@@ -172,7 +172,8 @@ export function DrawLayer({
         width={g.width}
         height={g.height - g.top}
         viewBox={`0 ${g.top} ${g.width} ${g.height - g.top}`}
-        style={{ position: "absolute", left: 0, top: g.top, pointerEvents: tool ? "auto" : "none" }}
+        /* Canvas chart punya z-index sendiri. Saat menggambar, lapisan ini harus menerima sentuhan lebih dulu. */
+        style={{ position: "absolute", left: 0, top: g.top, ...(tool ? { zIndex: 5 } : { pointerEvents: "none" }) }}
         role="img"
         aria-label={`${list.length} gambar di chart`}
       >

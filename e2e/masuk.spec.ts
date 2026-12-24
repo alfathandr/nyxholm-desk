@@ -105,7 +105,7 @@ test("masuk dengan passkey, dan token tidak tersimpan di browser", async ({ page
   await expect(page).toHaveURL(/\/nyxtrade\/masuk$/);
   await passkey(page).click();
   await expect(page).toHaveURL(/\/nyxtrade$/);
-  await expect(page.getByRole("heading", { name: "Anda sudah masuk" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
   expect(sent["rememberDevice"]).toBe(true);
   expect(sent["credential"]).toMatchObject({ type: "public-key" });
   expect(await storageDump(page)).not.toContain("token-rahasia-uji");
@@ -147,7 +147,7 @@ test("server tidak menjawab, lalu pulih", async ({ page }) => {
   await expect(page.locator("main").getByRole("alert")).toHaveText("Server Nyxholm tidak menjawab.");
   await page.unroute("**/v1/auth/refresh");
   await page.getByRole("button", { name: "Coba lagi" }).click();
-  await expect(page.getByRole("heading", { name: "Anda sudah masuk" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
 });
 
 test("sesi Cloudflare Access habis menawarkan muat ulang", async ({ page }) => {
@@ -168,14 +168,14 @@ test("token diperbarui sebelum kedaluwarsa, dan gangguan sesaat tidak mengeluark
   });
   await page.clock.install();
   await page.goto("/nyxtrade");
-  await expect(page.getByRole("heading", { name: "Anda sudah masuk" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
   const first = calls;
   await page.clock.fastForward("11:30");
   expect(calls).toBe(first);
   down = true;
   await page.clock.fastForward("01:00");
   await expect.poll(() => calls).toBe(first + 1);
-  await expect(page.getByRole("heading", { name: "Anda sudah masuk" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
   down = false;
   await page.clock.fastForward("00:06");
   await expect.poll(() => calls).toBe(first + 2);

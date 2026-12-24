@@ -6,7 +6,7 @@ import { addPasskeyDevice, storageDump } from "../passkey";
  * Dijalankan hanya bila NYX_GATEWAY_BIN dan NYX_LAMA_DIR diisi, lihat scripts/satu-origin.mjs.
  */
 const DAY = 86_400;
-const home = (page: Page) => page.getByRole("heading", { name: "Anda sudah masuk" });
+const home = (page: Page) => page.getByRole("heading", { name: "Beranda" });
 const enter = (page: Page) => page.getByRole("button", { name: "Masuk dengan passkey" });
 const cookie = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === "nx_rt");
 
@@ -133,6 +133,7 @@ test("keluar berlaku untuk kedua aplikasi dan semua tab", async ({ page, context
   const [a, b] = [await context.newPage(), await context.newPage()];
   await Promise.all([a.goto("/nyxtrade"), b.goto("/nyxtrade")]);
   await expect(home(b)).toBeVisible();
+  await a.locator(".nx-profile-btn").click();
   await a.getByRole("button", { name: "Keluar" }).click();
   await expect(enter(a)).toBeEnabled();
   await expect(enter(b)).toBeEnabled();

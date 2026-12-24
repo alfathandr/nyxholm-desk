@@ -73,7 +73,7 @@ function LastDecisions() {
     <Load name="Keputusan" of={[useAutopilot(), useAudit()]}>
       <div>
         {list.slice(0, 2).map((l) => (
-          <DecisionLogItem key={l.id} {...l} actions={l.actions ?? []} />
+          <DecisionLogItem key={l.id} {...l} actions={l.actions ?? []} defaultOpen={false} />
         ))}
       </div>
     </Load>

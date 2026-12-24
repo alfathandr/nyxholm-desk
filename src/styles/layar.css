@@ -63,6 +63,7 @@
 .is-port .t-home>.nx-scroll{display:contents!important}.is-port .t-home>.nx-scroll>*{order:1}.is-port .t-home .t-late{order:3}.is-port .t-home>.nx-scroll:last-child>*{order:2}.is-port .t-home{gap:8px}
 .is-port .t-home>.nx-scroll>*{flex-shrink:0}
 .is-port .t-list{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}.is-port .t-list>.t-wide{grid-column:1/-1}
+.ly-ai .ly-title{padding-bottom:12px}
 .ly-ai{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:max(12px,env(safe-area-inset-top))}
 .ly-ai-feed{padding:0 12px calc(84px + env(safe-area-inset-bottom))}
 .ly .ly-ai-tab{padding-top:0}
@@ -73,3 +74,6 @@
 .ly-fade{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--canvas) 28px)}
 .ly-dock{position:absolute;inset:0;z-index:4;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:0 8px}
 .ly-dock-card{pointer-events:auto;border-radius:var(--radius-xl);box-shadow:var(--shadow-float)}
+/* Label Demo Sim lebih lebar dari Live, dan harga backend bisa dua desimal: kolom PnL jangan tertutup tombol. */
+@container(max-width:920px){.ly .nx-table th,.ly .nx-table td{padding-left:5px;padding-right:5px}}
+.is-land .nx-itabs{gap:4px}.is-land .nx-topbar{gap:8px}.is-land .nx-itab{padding-left:8px;padding-right:10px}

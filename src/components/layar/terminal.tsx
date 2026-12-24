@@ -106,7 +106,7 @@ function useTerminal() {
       emas: on.ema
         ? [
             { speed: "fast" as const, data: ema(candles, 20) },
-            { speed: "slow" as const, data: ema(candles, 50) },
+            { speed: "mid" as const, data: ema(candles, 50) },
           ]
         : [],
       smas: on.sma ? [sma(candles, 50)] : [],
@@ -405,7 +405,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
   const extra = screen.height - 844;
   const note = 22;
-  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518 - note) - (draw ? 60 : 0) + extra) : 380;
+  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518 - note) - (draw ? 60 : 0) + extra) : 380 - (sel ? 0 : note);
   const pad = full ? 182 + note : sel ? 292 : 258 + note;
   const crypto = isCrypto(sym);
   const tabs = [
@@ -450,12 +450,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
         ) : (
           <>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 4px" }}>
-              <button
-                type="button"
-                className="ly-pick"
-                onClick={() => setSheet("instrument")}
-                aria-label={`Ganti instrumen, sekarang ${sym}`}
-              >
+              <button type="button" className="ly-pick" onClick={() => setSheet("instrument")} title="Ganti instrumen">
                 <InstrumentMark symbol={sym} size={40} />
                 <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                   <span className="heading" style={{ display: "flex", alignItems: "center", gap: 4 }}>

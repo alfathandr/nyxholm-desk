@@ -102,7 +102,8 @@ export interface NavBarProps {
   items?: { value: string; label: string; icon: string }[];
 }
 export interface ProfileSwitcherProps {
-  profiles: { id: string; name: string; detail: string; mode: Mode; connection?: "ok" | "failed" | "unknown" }[];
+  /** `mode` kosong bila server belum menjawab. */
+  profiles: { id: string; name: string; detail: string; mode?: Mode; connection?: "ok" | "failed" | "unknown" }[];
   value: string;
   onChange?: (id: string) => void;
   onManage?: () => void;

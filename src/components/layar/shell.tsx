@@ -57,10 +57,11 @@ function Nav({ rail }: { rail?: boolean }) {
   );
 }
 
+/** Selama jenis akun belum diketahui, menu tetap ada supaya pengguna bisa keluar. */
+const UNKNOWN = { list: [{ id: "-", name: "Akun", detail: "Belum dimuat", connection: "unknown" as const }], value: "-" };
 export function Profile({ hero }: { hero?: boolean }) {
-  const p = useProfiles();
+  const p = useProfiles() ?? UNKNOWN;
   const { say } = useUi();
-  if (!p) return <span />;
   const leave = () => logout().catch(() => say("Gagal keluar. Sesi masih aktif, coba lagi."));
   return <ProfileSwitcher profiles={p.list} value={p.value} locked onHero={!!hero} onLogout={() => void leave()} />;
 }

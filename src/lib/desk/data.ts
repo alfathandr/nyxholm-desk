@@ -184,7 +184,7 @@ export function useInstruments(): InstrumentView[] {
 
 export interface ChartData {
   candles: Candle[];
-  query: Pick<UseQueryResult, "data" | "isError" | "error" | "dataUpdatedAt" | "refetch" | "isFetching">;
+  query: Pick<UseQueryResult, "data" | "isError" | "error" | "errorUpdateCount" | "dataUpdatedAt" | "refetch" | "isFetching">;
   /** Hanya untuk instrumen aktif. */
   full: Awaited<ReturnType<typeof tradingApi.candles>> | undefined;
   empty: string | null;
@@ -192,7 +192,8 @@ export interface ChartData {
 const COUNT = 300;
 /** Candle instrumen aktif membawa volume dan analisa. Instrumen lain hanya dibaca lewat `watch-chart`. */
 export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): ChartData {
-  const status = useStatus().data;
+  const state = useStatus();
+  const status = state.data;
   const active = symbolOf(status?.instrument);
   const own = symbol === active;
   const full = useQuery({
@@ -217,7 +218,8 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): 
   return {
     candles,
     full: mine,
-    query: own || active === null ? full : watch,
+    /* Sebelum status dijawab, belum diketahui harus membaca dari endpoint yang mana. */
+    query: active === null ? state : own ? full : watch,
     empty: !own && watch.data && !watch.data.available ? "Belum ada harga untuk instrumen ini." : null,
   };
 }

@@ -10,6 +10,7 @@ import { MobileTitle } from "./shell";
 import { useUi } from "./ui-state";
 
 export const SYMBOL_OPTIONS = SYMBOLS.map((s) => ({ value: s, label: s.slice(0, 3) }));
+const PROMPTS = ["Analisa XAUUSD", "Ringkas hari ini"];
 const TABS = [
   { value: "live", label: "Live" },
   { value: "log", label: "Decision Log" },
@@ -37,7 +38,7 @@ export function Ai() {
         </div>
         {tab === "live" ? (
           <div className="ly-fill ly-ai-feed">
-            <Feed order="newest-first" />
+            <Feed order="newest-first" prompts={PROMPTS} />
           </div>
         ) : (
           <div className="ly-page ly-ai-tab">
@@ -63,7 +64,7 @@ export function Ai() {
     return (
       <div className="t-ai">
         <div style={{ minHeight: 0 }}>
-          <Feed defaultFilter="message" />
+          <Feed defaultFilter="message" prompts={PROMPTS} />
         </div>
         <div className="ly-col" style={{ minHeight: 0 }}>
           {pick}
@@ -87,7 +88,7 @@ export function Ai() {
         <Pill>Lihat di chart</Pill>
       </div>
       <div style={{ minHeight: 0 }}>
-        <Feed defaultFilter="message" header={false} />
+        <Feed defaultFilter="message" header={false} prompts={PROMPTS} />
       </div>
       <section aria-label="Decision Log" className="ly-col" style={{ minHeight: 0 }}>
         <Head tall title="Decision Log" end={<Filter compact />} />

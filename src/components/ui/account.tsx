@@ -75,7 +75,7 @@ export function ProfileSwitcher({
           <span className="label">{cur.name}</span>
           <span className="caption">{cur.detail}</span>
         </span>
-        <ModeTag mode={cur.mode} />
+        {cur.mode ? <ModeTag mode={cur.mode} /> : null}
         <Icon name="down" size={18} />
       </button>
       {open ? (
@@ -101,7 +101,7 @@ export function ProfileSwitcher({
                   <span className="caption nx-muted">{p.detail}</span>
                 </span>
                 <span className="nx-profile-side">
-                  <ModeTag mode={p.mode} />
+                  {p.mode ? <ModeTag mode={p.mode} /> : null}
                   <span className={cx("caption nx-conn", p.connection === "failed" ? "nx-down" : "nx-muted")}>
                     <Icon name={ic} size={14} />
                     {t}

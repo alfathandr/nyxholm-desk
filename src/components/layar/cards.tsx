@@ -48,7 +48,7 @@ export function BotTiles() {
             bot={b.bot}
             {...(b.mode ? { mode: b.mode } : {})}
             instruments={b.instruments}
-            aiGuard={!!b.aiGuard}
+            {...(b.aiGuard === undefined ? {} : { aiGuard: b.aiGuard })}
             {...(b.note ? { note: b.note } : {})}
             status={b.status}
             enabled={b.enabled}
@@ -75,7 +75,7 @@ export function BotRows({ at }: { at?: Symbol4 }) {
           bot={b.bot}
           {...(b.mode ? { mode: b.mode } : {})}
           instruments={b.instruments}
-          aiGuard={!!b.aiGuard}
+          {...(b.aiGuard === undefined ? {} : { aiGuard: b.aiGuard })}
           {...(b.note ? { note: b.note } : {})}
           status={b.status}
           enabled={b.enabled}

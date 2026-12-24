@@ -105,12 +105,14 @@ export function useBotViews(): BotView[] {
   const history = useHistory().data?.items;
   const positions = usePositions().data?.items;
   const active = useActiveSymbol();
+  const mode = useMode();
   return useMemo(
     () =>
-      [...(ai ? [aiBot(desk, ai, history ?? [], positions ?? [], active)] : []), ...(bots ?? []).map(pythonBot)].sort(
-        (a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot),
-      ),
-    [desk, bots, ai, history, positions, active],
+      [
+        ...(ai ? [{ ...aiBot(desk, ai, history ?? [], positions ?? [], active), ...(mode ? { mode } : {}) }] : []),
+        ...(bots ?? []).map(pythonBot),
+      ].sort((a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot)),
+    [desk, bots, ai, history, positions, active, mode],
   );
 }
 export const activeText = (bots: BotView[], killed: boolean) =>

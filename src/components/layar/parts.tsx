@@ -38,26 +38,29 @@ export function Head({
 
 export const Empty = ({ children }: { children: ReactNode }) => <div className="caption ly-empty">{children}</div>;
 
-type Q = Pick<UseQueryResult, "data" | "isError" | "error" | "dataUpdatedAt" | "refetch" | "isFetching">;
+type Q = Pick<UseQueryResult, "data" | "isError" | "error" | "errorUpdateCount" | "dataUpdatedAt" | "refetch" | "isFetching">;
 /**
  * Keadaan memuat dan gagal untuk satu panel. Bila data lama masih ada, datanya tetap tampil
  * bersama jam pengambilannya.
  */
 export function Load({ name, of, children }: { name: string; of: Q | Q[]; children: ReactNode }) {
   const list = Array.isArray(of) ? of : [of];
-  const failed = list.find((q) => q.isError);
+  /* Percobaan ulang menghapus error dari query. Pesan terakhir disimpan supaya panel tidak berkedip ke "Memuat". */
+  const reason = useRef<unknown>(null);
+  const failed = list.find((q) => q.isError || (q.data === undefined && q.errorUpdateCount > 0));
+  if (failed?.error) reason.current = failed.error;
   const missing = list.some((q) => q.data === undefined);
   if (missing && failed)
     return (
       <div role="alert" className="ly-empty">
         <div className="label nx-text">{name} gagal dimuat</div>
-        <div className="caption">{reasonOf(failed.error)}</div>
+        <div className="caption">{reasonOf(reason.current)}</div>
         <Button
           variant="neutral"
           size="s"
           icon="refresh"
           loading={failed.isFetching}
-          onClick={() => list.forEach((q) => q.isError && void q.refetch())}
+          onClick={() => list.forEach((q) => q.errorUpdateCount > 0 && void q.refetch())}
         >
           Coba lagi
         </Button>

@@ -398,7 +398,9 @@ export function AiFeed({
           )}
           {!list.length && !run ? (
             <p className="caption nx-muted nx-feedempty">
-              {filter === "message" ? "Belum ada chat. Tulis pertanyaan di bawah." : "Belum ada keputusan hari ini."}
+              {filter === "message"
+                ? `Belum ada chat.${locked ? "" : " Tulis pertanyaan di bawah."}`
+                : "Belum ada keputusan hari ini."}
             </p>
           ) : null}
           {first ? null : run}

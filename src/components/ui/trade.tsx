@@ -270,7 +270,7 @@ export function PositionTable({
                     type="button"
                     className="nx-row nx-rowpick"
                     aria-pressed={p.id === selected}
-                    aria-label={`Tampilkan rencana order ${p.symbol} di chart`}
+                    title="Tampilkan rencana order di chart"
                     onClick={() => onSelect(p.id)}
                   >
                     <b>{p.symbol}</b>
