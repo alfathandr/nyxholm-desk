@@ -1,0 +1,132 @@
+# Kebutuhan backend
+
+Daftar ini tidak dikerjakan di repo ini. Path berkas mengacu ke repo `alfathandr/nyxholm` commit `287cdea`. Prioritas: **Tinggi** memengaruhi keselamatan atau fitur inti, **Sedang** memengaruhi kelengkapan layar, **Rendah** bisa ditunda.
+
+| Kode | Kebutuhan | Prioritas | Sementara ini |
+|---|---|---|---|
+| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Disembunyikan |
+| KB-2 | Instrumen dan jenis di log AI | Sedang | Label "Instrumen aktif", atau dibaca dari teks bila pasti |
+| KB-3 | Bias, keyakinan, tren, status dan masa berlaku rencana | Rendah | Disembunyikan |
+| KB-4 | Dampak, perkiraan, nilai sebelumnya di kalender | Rendah | Disembunyikan, filter dampak tidak ditampilkan |
+| KB-5 | SL awal dan R untuk semua posisi dan trade | Sedang | `-` |
+| KB-6 | Pratinjau uang sebelum order | Tinggi | Tampil jarak harga dan R:R saja |
+| KB-7 | Performa per periode dan per bot | Sedang | Dihitung dari riwayat |
+| KB-8 | Analisa dan volume untuk instrumen non-aktif | Sedang | Keterangan tidak tersedia |
+| KB-9 | Harga impas sebenarnya | Sedang | SL ke `openPrice` dengan keterangan |
+| KB-10 | Pembuat pending order | Tinggi | "Pembuat tidak dikirim backend" |
+| KB-11 | Chat tamu terpisah | Rendah | Disembunyikan |
+| KB-12 | Chat baca saja untuk pemilik | Tinggi | Chat terkunci bersama aksi |
+| KB-13 | Hentikan empat bot dalam satu panggilan | Rendah | Dua panggilan yang sudah ada |
+| KB-14 | Push untuk aplikasi baru | Rendah | Tidak ditawarkan |
+
+## KB-1 Data tamu
+
+- **Endpoint**: `GET /v1/public/trading/chart?instrument=&timeframe=`, dan `GET /v1/public/trading/instruments`.
+- **Bentuk**: instruments `[{symbol, price, changePct, openPositions, lastDecision}]`. Posisi ditambah `volume`, `pnl`, `rMultiple`, `botName`. Trade selesai `[{side, volume, entryPrice, exitPrice, exitReason, pnl, closedAt, botName}]`.
+- **Alasan**: layar `Tamu` dan `TamuChart` menampilkan semuanya. Sekarang hanya instrumen aktif.
+- **Risiko**: lot dan PnL bersama-sama memungkinkan tamu menebak mata uang dan jenis akun (akun sen terlihat dari besarnya PnL per lot). Mode akun juga bisa tertebak. Penyaringan wajib di server. Usulan lebih aman: kirim `rMultiple` saja, tanpa uang.
+- **Berkas**: `apps/gateway/internal/server/trading_public.go`, `apps/trading-engine/app/api/router.py` (`/public-chart/activity`), modul `public_chart.py`.
+
+## KB-2 Instrumen di log AI
+
+- **Endpoint**: `GET /v1/trading/autopilot/state`, `recentLogs[]`.
+- **Bentuk**: tambah `instrument`, `kind: "cycle" | "bot_guard"`, `botId`, `positionId`.
+- **Alasan**: feed menyebut instrumen tiap keputusan. Sekarang instrumen penjaga bot hanya ada di dalam teks, dan log lama bisa salah label setelah instrumen aktif diganti.
+- **Risiko**: rendah, hanya tambahan field.
+- **Berkas**: `apps/trading-engine/app/schemas/trading.py` (`TradingAutopilotLogItem`), `app/pybots/autopilot_guard.py:727-755`.
+
+## KB-3 Bias, keyakinan, dan status rencana
+
+- **Endpoint**: `autopilot/state`.
+- **Bentuk**: `bias`, `confidencePct`, serta `planVisuals[].status` dan `planVisuals[].expiresAt`.
+- **Alasan**: ditampilkan di `AiHud`, `AiPlanCard`, dan legenda chart.
+- **Risiko**: angka keyakinan dari model mudah disalahartikan sebagai peluang menang. Lebih baik dihapus dari desain daripada ditambahkan.
+- **Berkas**: `app/bot/autopilot_context.py:1505-1560`, `app/bot/autopilot.py`.
+
+## KB-4 Kalender ekonomi
+
+- **Endpoint**: `GET /v1/trading/candles`, `economicCalendar.events[]`.
+- **Bentuk**: tambah `currency`, `impact`, `forecast`, `previous`.
+- **Alasan**: `EventRow` menampilkan keempatnya. Sumber sekarang (BLS, BEA, Fed) hanya memberi jadwal.
+- **Risiko**: butuh sumber data baru, mungkin berlisensi.
+- **Berkas**: `app/schemas/trading.py` (`TradingCalendarEvent`).
+
+## KB-5 SL awal dan R
+
+- **Endpoint**: `GET /v1/trading/positions`, `GET /v1/trading/history`.
+- **Bentuk**: `initialStopLoss`, `rMultiple`. Riwayat juga `stopLoss`, `takeProfit`, `openedAt`.
+- **Alasan**: R dihitung dari SL awal. SL yang sudah digeser memberi angka salah.
+- **Risiko**: rendah. Posisi yang dibuka di luar sistem tetap `null`.
+- **Berkas**: `app/schemas/trading.py`, `app/api/router.py:269-291`, `app/ledger/`.
+
+## KB-6 Pratinjau uang sebelum order
+
+- **Endpoint**: `POST /v1/trading/orders/preview`, tanpa mengirim order.
+- **Bentuk**: masuk `{instrument, side, volume, price?, stopLoss, takeProfit?}`; keluar `{riskMoney, rewardMoney, currency, requiredMargin, allowed, reasonCode, message}`.
+- **Alasan**: tiket order menampilkan risiko dan target dalam uang. Ukuran kontrak berbeda untuk akun sen, jadi perhitungan di klien bisa salah 100 kali.
+- **Risiko**: tidak boleh ikut batas laju order, dan tidak boleh menulis apa pun.
+- **Berkas**: `app/risk/guard.py`, `app/instruments.py`, `apps/gateway/internal/server/trading.go`.
+
+## KB-7 Performa per periode
+
+- **Endpoint**: `GET /v1/trading/performance/summary?from=&to=`.
+- **Bentuk**: ringkasan yang ada, ditambah `byBot[]`.
+- **Alasan**: kartu performa punya pilihan hari ini, 7 hari, dan bulan ini. Sekarang harus mengambil riwayat halaman demi halaman.
+- **Risiko**: beban query. Rendah.
+- **Berkas**: `apps/gateway/internal/server/trading_performance.go`, `app/ledger/performance.py`.
+
+## KB-8 Analisa instrumen non-aktif
+
+- **Endpoint**: `GET /v1/trading/python-bots/watch-chart`.
+- **Bentuk**: tambah `volume` di `bars`, lalu `dailyPivot`, `structures`, `marketHours`.
+- **Alasan**: tab instrumen lain sekarang hanya menampilkan candle.
+- **Risiko**: beban ke feed bila banyak yang membuka.
+- **Berkas**: `app/pybots/api.py:793-823`.
+
+## KB-9 Harga impas sebenarnya
+
+- **Endpoint**: `GET /v1/trading/positions`.
+- **Bentuk**: `trueBreakevenPrice`, `breakevenFeeBufferUsd`. Engine sudah menghitungnya untuk AI.
+- **Alasan**: tombol "SL ke entry" pada `openPrice` masih bisa rugi karena komisi dan swap.
+- **Risiko**: rendah.
+- **Berkas**: `app/bot/autopilot_context.py:1505-1511`, `app/schemas/trading.py`.
+
+## KB-10 Pembuat pending order
+
+- **Endpoint**: `GET /v1/trading/orders`.
+- **Bentuk**: `origin`, `botId`, `botName`.
+- **Alasan**: aturan proyek mewajibkan pembuat disebut di setiap entry.
+- **Risiko**: rendah.
+- **Berkas**: `app/schemas/trading.py` (`TradingOrder`), `app/api/router.py`.
+
+## KB-11 Chat tamu
+
+- **Endpoint**: `POST /v1/public/trading/chat/stream`.
+- **Bentuk**: `{instrument, message}`, jawaban SSE.
+- **Alasan**: ada di desain tamu.
+- **Risiko**: tinggi. Harus agent terpisah tanpa alat, tanpa akses akun, dengan batas laju per IP dan batas biaya. Prompt injection harus diuji.
+- **Berkas**: baru. Jangan memakai `app/chat/hermes.py`, karena modul itu bisa mengeksekusi order.
+
+## KB-12 Chat baca saja
+
+- **Endpoint**: `POST /v1/trading/chat/stream`.
+- **Bentuk**: tambah `allowActions: boolean`. Bila `false`, blok aksi tidak dieksekusi.
+- **Alasan**: chat mengeksekusi aksi langsung (`app/chat/hermes.py:301-315`, `:792-807`), tanpa `Idempotency-Key` dan tanpa layar konfirmasi. Klien tidak bisa mencegahnya selain dengan mengunci seluruh chat.
+- **Risiko**: tanpa ini, bertanya di chat pada akun real bisa berujung order.
+- **Berkas**: `app/chat/hermes.py`, `apps/gateway/internal/tradingx/`.
+
+## KB-13 Hentikan empat bot dalam satu panggilan
+
+- **Yang sudah ada**: `POST /v1/trading/python-bots/pause-all` menjeda tiga bot Python tanpa menutup posisi (`app/pybots/orchestrator.py:993-997`), dan `POST /v1/trading/autopilot/stop` menghentikan AI Autopilot. Bila AI masih memegang posisi, statusnya `winding_down` (`app/bot/autopilot.py:1483-1491`).
+- **Kebutuhan**: `POST /v1/trading/pause-all` yang mencakup keempatnya.
+- **Alasan**: dua panggilan tidak atomik. Bila salah satunya gagal, layar harus menyebut bot mana yang masih berjalan.
+- **Risiko**: rendah.
+- **Berkas**: `app/runtime.py`, `app/pybots/orchestrator.py`, `apps/gateway/internal/server/trading_python_bots.go`.
+
+## KB-14 Push
+
+- **Endpoint**: `POST /v1/push/subscribe` sudah ada dan menerima langganan dari service worker mana pun.
+- **Kebutuhan**: penanda aplikasi pada langganan, dan event trading sebagai sumber push. Pemakaian `Notif.Notify` yang ditemukan bukan dari trading.
+- **Alasan**: langganan dari aplikasi baru akan menerima semua notifikasi Nyxholm (surat, monitoring), dan perangkat dengan dua aplikasi menerimanya dua kali.
+- **Risiko**: sedang.
+- **Berkas**: `apps/gateway/internal/monitor/notify.go`, `apps/gateway/internal/server/monitoring.go:353-378`, `apps/gateway/internal/server/trading_events.go`.
