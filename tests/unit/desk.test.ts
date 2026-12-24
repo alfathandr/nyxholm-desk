@@ -3,7 +3,7 @@ import type { TradingAutopilotLogItem } from "@/lib/api/types/autopilot";
 import type { BotSummary } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingPosition } from "@/lib/api/types/trading";
 import { aiBot, calendar, heroView, notices, performance, profiles, pythonBot, riskItems } from "@/lib/desk/account";
-import { analysisLines, auditDecisions, liveState, logDecision, planView } from "@/lib/desk/ai";
+import { analysisLines, auditDecisions, liveState, logDecision, newest, planView } from "@/lib/desk/ai";
 import { ownerOf, plain, symbolOf, type Desk } from "@/lib/desk/base";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
 import { analysisOf, candlesOf, dayStats, nearLevels, withPrice } from "@/lib/desk/market";
@@ -316,4 +316,15 @@ describe("akun, performa, dan bot", () => {
     expect(e[0]).toMatchObject({ time: "20:00", title: "CPI", detail: "BLS" });
     expect(notices(mock.events())[1]!.text).toBe("MM Hunter Buy 0,02 lot XAUUSD di 4.478,95.");
   });
+});
+
+it("catatan penutupan posisi dari engine tidak tampil sebagai keputusan AI", () => {
+  const base = mock.autopilot().recentLogs[0]!;
+  const recentLogs = [
+    { ...base, id: "tutup", engineType: "system", providerLabel: "system", status: "ok", receipts: ["CLOSED SELL @ $4477.11"] },
+    { ...base, id: "pasar", engineType: "system", providerLabel: "system", status: "skipped" },
+    base,
+  ] as TradingAutopilotLogItem[];
+  expect(newest({ ...mock.autopilot(), recentLogs }).map((l) => l.id)).not.toContain("tutup");
+  expect(newest({ ...mock.autopilot(), recentLogs })).toHaveLength(2);
 });

@@ -6,8 +6,8 @@ Diperbarui: 24 Desember 2026.
 |---|---|---|
 | 0 | Pemeriksaan, pemetaan, dokumen | Selesai |
 | 1 | Fondasi: kerangka, token, komponen, klien API, mock | Selesai |
-| 2 | Login dan sesi | Selesai dikerjakan, menunggu konfirmasi pemilik |
-| 3 | Semua layar, baca saja | Belum mulai |
+| 2 | Login dan sesi | Selesai |
+| 3 | Semua layar, baca saja | Selesai dikerjakan, menunggu daftar uji pemilik di `deploy.md` |
 | 4 | Aksi, hanya `demo_sim` | Belum mulai |
 | 5 | PWA | Belum mulai |
 | 6 | Tamu dan berbagi gambar | Belum mulai |
@@ -21,7 +21,7 @@ Diperbarui: 24 Desember 2026.
 | pnpm | 10.28.0 |
 | Go | 1.27.5 |
 | Python | 3.13.18, dengan `uv` |
-| Docker | Daemon 29.10.2, berhasil dinyalakan manual dengan `dockerd`. Build image belum dicoba |
+| Docker | Daemon 29.10.2, berhasil dinyalakan manual dengan `dockerd`. Image berhasil dibangun dan dijalankan |
 | Chromium | Terpasang di `/opt/pw-browsers`, dipakai lewat Playwright |
 | Jaringan | `app.alfathandr.tech` sekarang ada di daftar host yang diizinkan. `GET /v1/public/trading/chart` dipanggil sekali pada 24 Desember 2026: aktif, 300 candle, bentuknya sesuai kontrak |
 
@@ -38,6 +38,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K5 | Bias, keyakinan, tren, dan dampak kalender disembunyikan | Tidak dikirim backend |
 | K7 | Frontend menyesuaikan backend dan desain. Tidak ada fitur tambahan | Keputusan pemilik, 24 Desember 2026 |
 | K8 | Galeri memakai pratinjau di `docs/desain` dengan bundel TSX, bukan rute aplikasi | Data pembandingnya sama persis, dan kode galeri tidak bisa ikut ke produksi |
+| K9 | Log penutupan posisi di `recentLogs` (`providerLabel: system`, `status: ok`) tidak tampil sebagai keputusan AI | Engine mencatatnya untuk semua posisi, termasuk yang ditutup manual |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Menunggu jawaban pemilik
@@ -49,11 +50,14 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | 3 | Ikon PWA berupa huruf "N" dari wordmark | Boleh | Belum dibuat (Fase 5) |
 | 4 | Halaman tamu dirilis dulu dengan data yang ada, atau menunggu backend | Rilis dulu: satu instrumen aktif, tanpa lot, PnL, nama bot, dan chat | Belum dikerjakan (Fase 6) |
 | 5 | Tombol "Stop bot": kill switch, atau hanya menghentikan bot | Dua pilihan di dialog: "Hentikan bot" (`pause-all` dan `autopilot/stop`, posisi tetap terbuka) dan "Kill switch" (semua posisi ditutup) | Nonaktif sampai Fase 4 |
-| 6 | Letak tombol Keluar, karena desain tidak memilikinya | Di menu pemilih akun | Sementara di halaman setelah masuk |
+| 6 | Letak tombol Keluar, karena desain tidak memilikinya | Di menu pemilih akun | Di menu pemilih akun |
 
 ## Belum diuji
 
-- Trading di gateway dan engine asli. Gateway e2e hanya membuktikan login dan sesi.
+- Harga, candle, dan posisi dari Exness sungguhan. Engine asli baru diuji dengan harga buatan di `demo_sim`.
+- Bot Python dan AI Autopilot yang benar-benar berjalan di engine asli. Tampilannya baru diuji dengan mock.
+- Candle instrumen lain (`watch-chart`) dari engine asli, karena sumbernya Exness. Harganya sudah terbukti tampil.
+- Traefik sungguhan. Label di compose belum pernah dibaca Traefik.
 - Login di `app.alfathandr.tech` di balik Cloudflare Access sungguhan. Pengalihannya baru disimulasikan.
 - Passkey di perangkat fisik. Pengujian memakai authenticator virtual Chromium.
 - Service worker lama saat offline di `/nyxtrade` (Fase 5). Saat online, dua aplikasi sudah diuji berdampingan dengan service worker lama aktif.
@@ -87,9 +91,14 @@ pnpm build && NYX_GATEWAY_BIN="$KERJA/gateway-e2e" NYX_LAMA_DIR="$KERJA/lama/app
 
 `scripts/satu-origin.mjs` menjalankan ketiganya di `http://localhost:3100` dengan pembagian path seperti Traefik.
 
-## Sisa kerja berikutnya (Fase 3)
+Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`, mode `demo_sim`, tanpa kredensial Exness. Engine tidak punya sumber harga tanpa Exness, jadi harga buatan dimasukkan lewat `market_data.publish_tick` dari skrip luar. Kode engine tidak diubah.
 
-1. Semua layar desain dengan data REST dan WebSocket, tombol aksi nonaktif.
-2. Keadaan kosong, memuat, dan gagal di tiap panel, serta putus-sambung WebSocket.
-3. Coba gateway dan engine asli mode `demo_sim` untuk mencocokkan kontrak trading.
-4. Dockerfile, compose Traefik, `docs/deploy.md` awal, dan daftar uji untuk pemilik.
+## Penyimpanan lokal
+
+`nyxtrade.gambar.{simbol}` untuk gambar di chart, `nyxtrade.chart` untuk pilihan indikator. Tidak ada data akun atau token.
+
+## Sisa kerja berikutnya (Fase 4)
+
+1. Hasil daftar uji pemilik di `deploy.md` dibahas dulu.
+2. Order, tutup, ubah SL/TP, bot, risiko, chat, dan ganti instrumen di `demo_sim`.
+3. Buka kunci di `useLock` dan `useCondition` (`src/lib/desk/views.ts`). Semua tombol aksi melewati keduanya.

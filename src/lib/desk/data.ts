@@ -220,6 +220,11 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): 
     full: mine,
     /* Sebelum status dijawab, belum diketahui harus membaca dari endpoint yang mana. */
     query: active === null ? state : own ? full : watch,
-    empty: !own && watch.data && !watch.data.available ? "Belum ada harga untuk instrumen ini." : null,
+    empty:
+      status?.marketFeedSource === "disconnected"
+        ? "Sumber harga belum tersambung di server."
+        : !own && watch.data && !watch.data.available
+          ? "Belum ada candle untuk instrumen ini."
+          : null,
   };
 }

@@ -182,7 +182,7 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | Daftar pending order | S4 | Ada. Batalkan: `DELETE /orders/{id}`. Pembuat: Belum ada, KB-10 |
 | Level terdekat dari harga | S10 | Turunan dari level yang ada. Hanya instrumen aktif |
 | Diperbarui jam sekian | Waktu respons terakhir | Turunan |
-| Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Perilaku tombol menunggu keputusan pertanyaan 5 di `status.md` |
+| Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Nonaktif sampai Fase 4, lihat pertanyaan 5 di `status.md` |
 | Bagikan portfolio | S2, S5 | PnL, jumlah trade, win rate, profit factor: Turunan. Persen: PnL dibagi (saldo sekarang - PnL periode), disembunyikan bila ada setoran atau penarikan (`kind: "balance"`). Kontribusi per bot: Turunan dari `botId` |
 | Bagikan order berjalan | S3, S9, S11 | Ada. Garis harga dari bar sejak entry, maksimal 500 bar |
 | Bagikan trade selesai | S5, S11 | Bot Python: SL, TP, R, dan lama posisi dari S19. AI dan manual: lama posisi Turunan dari pasangan `open` dan `close`; SL, TP, R disembunyikan, KB-5 |

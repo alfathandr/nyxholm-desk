@@ -77,7 +77,7 @@ Halaman login ikut terkunci Cloudflare Access. Tautan "Lihat sebagai tamu" tetap
 | 5 | Pesan AI tiga bagian | Siklus utama memakai empat bagian: Kondisi Pasar, Analisa, Planning, STATUS (`app/bot/autopilot_context.py:1514-1518`). Pesan penjaga posisi bot memakai tiga bagian (`app/pybots/autopilot_guard.py:744-750`) | Parser mendukung keduanya, teks utuh sebagai cadangan |
 | 6 | Kalender ekonomi lengkap | Hanya `source`, `name`, `time` | Dampak, perkiraan, dan sebelumnya tidak ada |
 | 7 | `confirmLive` untuk start bot | Juga untuk config, rollback, instrumen, koordinasi, reset harian, dan resume-all yang melonggarkan risiko live (`app/pybots/orchestrator.py:581`, `:699`, `:852`, `:915`, `:963`, `:1037`) | Dialog konfirmasi dipicu oleh 409 `live_confirmation_required` |
-| 8 | Gateway e2e bisa dipakai | `apps/gateway/cmd/e2e/main.go:132` tidak memasang trading | Cukup untuk Fase 2. Trading penuh perlu `cmd/gateway` mode dev dan engine, belum diuji |
+| 8 | Gateway e2e bisa dipakai | `apps/gateway/cmd/e2e/main.go:132` tidak memasang trading | Cukup untuk login. Layar trading diuji lewat `cmd/gateway` mode dev dan engine asli `demo_sim` |
 | 9 | Limit dan stop | XAUUSD selalu ditolak (`app/risk/guard.py:418`). Instrumen lain mengikuti `allowPendingOrders` | Tab Limit dan Stop mengikuti batas risiko |
 | 10 | Live adalah akun real | Akun registri punya `mode` sendiri: `real` atau `demo` broker | Label Live tetap mengikuti mode sistem `real`. Akun demo broker diberi keterangan tambahan |
 

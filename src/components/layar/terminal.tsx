@@ -405,7 +405,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
   const extra = screen.height - 844;
   const note = 22;
-  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518 - note) - (draw ? 60 : 0) + extra) : 380 - (sel ? 0 : note);
+  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518) - (draw ? 60 : 0) + extra) : 380 - (sel ? 0 : note);
   const pad = full ? 182 + note : sel ? 292 : 258 + note;
   const crypto = isCrypto(sym);
   const tabs = [
