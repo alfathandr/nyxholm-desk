@@ -1,6 +1,6 @@
 # Kebutuhan backend
 
-Daftar ini tidak dikerjakan di repo ini. Path berkas mengacu ke repo `alfathandr/nyxholm` commit `287cdea`. Prioritas: **Tinggi** memengaruhi keselamatan atau fitur inti, **Sedang** memengaruhi kelengkapan layar, **Rendah** bisa ditunda.
+Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerjakan di sana dari repo ini. KB-12 dihapus atas keputusan pemilik. Path berkas mengacu ke repo `alfathandr/nyxholm` commit `287cdea`. Prioritas: **Tinggi** memengaruhi keselamatan atau fitur inti, **Sedang** memengaruhi kelengkapan layar, **Rendah** bisa ditunda.
 
 | Kode | Kebutuhan | Prioritas | Sementara ini |
 |---|---|---|---|
@@ -15,7 +15,6 @@ Daftar ini tidak dikerjakan di repo ini. Path berkas mengacu ke repo `alfathandr
 | KB-9 | Harga impas sebenarnya | Sedang | SL ke `openPrice` dengan keterangan |
 | KB-10 | Pembuat pending order | Tinggi | "Pembuat tidak dikirim backend" |
 | KB-11 | Chat tamu terpisah | Rendah | Disembunyikan |
-| KB-12 | Chat baca saja untuk pemilik | Tinggi | Chat terkunci bersama aksi |
 | KB-13 | Hentikan empat bot dalam satu panggilan | Rendah | Dua panggilan yang sudah ada |
 | KB-14 | Push untuk aplikasi baru | Rendah | Tidak ditawarkan |
 
@@ -106,14 +105,6 @@ Daftar ini tidak dikerjakan di repo ini. Path berkas mengacu ke repo `alfathandr
 - **Alasan**: ada di desain tamu.
 - **Risiko**: tinggi. Harus agent terpisah tanpa alat, tanpa akses akun, dengan batas laju per IP dan batas biaya. Prompt injection harus diuji.
 - **Berkas**: baru. Jangan memakai `app/chat/hermes.py`, karena modul itu bisa mengeksekusi order.
-
-## KB-12 Chat baca saja
-
-- **Endpoint**: `POST /v1/trading/chat/stream`.
-- **Bentuk**: tambah `allowActions: boolean`. Bila `false`, blok aksi tidak dieksekusi.
-- **Alasan**: chat mengeksekusi aksi langsung (`app/chat/hermes.py:301-315`, `:792-807`), tanpa `Idempotency-Key` dan tanpa layar konfirmasi. Klien tidak bisa mencegahnya selain dengan mengunci seluruh chat.
-- **Risiko**: tanpa ini, bertanya di chat pada akun real bisa berujung order.
-- **Berkas**: `app/chat/hermes.py`, `apps/gateway/internal/tradingx/`.
 
 ## KB-13 Hentikan empat bot dalam satu panggilan
 

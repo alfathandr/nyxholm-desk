@@ -32,7 +32,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | No | Keputusan | Alasan |
 |---|---|---|
 | K1 | Satu host dengan path sendiri | `integrasi.md` bagian 1 |
-| K2 | Chat dianggap aksi tulis | Chat mengeksekusi order di server, `integrasi.md` bagian 5 nomor 3 |
+| K2 | Chat AI dipakai apa adanya, termasuk eksekusi order di akun `real` | Keputusan pemilik, 24 Desember 2026. Aturannya ada di backend |
 | K3 | Teks kill switch di desain diganti | Kill switch menutup posisi, `integrasi.md` bagian 5 nomor 4 |
 | K4 | `QuickOrder` ditambah baris Stop Loss | Backend mewajibkan SL, desain tidak menampilkannya |
 | K5 | Bias, keyakinan, tren, dan dampak kalender disembunyikan | Tidak dikirim backend |
@@ -47,7 +47,6 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | 3 | Ikon PWA berupa huruf "N" dari wordmark | Boleh | Belum dibuat (Fase 5) |
 | 4 | Halaman tamu dirilis dulu dengan data yang ada, atau menunggu backend | Rilis dulu: satu instrumen aktif, tanpa lot, PnL, nama bot, dan chat | Belum dikerjakan (Fase 6) |
 | 5 | Tombol "Stop bot": kill switch, atau hanya menghentikan bot | Dua pilihan di dialog: "Hentikan bot" (`pause-all` dan `autopilot/stop`, posisi tetap terbuka) dan "Kill switch" (semua posisi ditutup) | Nonaktif sampai Fase 4 |
-| 6 | Chat AI pada akun `real` | Terkunci sampai backend punya mode baca saja (KB-12) | Terkunci |
 
 ## Belum diuji
 

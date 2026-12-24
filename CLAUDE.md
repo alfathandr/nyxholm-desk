@@ -29,7 +29,8 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 - `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
 - Buka posisi wajib menyertakan `stopLoss`, dan nilainya terlihat sebelum tombol ditekan.
 - Satu `Idempotency-Key` per niat, dipakai ulang saat dicoba lagi. Jangan retry order secara otomatis. Hasil tidak pasti: muat ulang posisi dan order.
-- `POST /v1/trading/chat/stream` **bisa mengeksekusi order di server**. Perlakukan sebagai aksi tulis: ikut terkunci saat offline, data basi, atau aksi dimatikan.
+- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun `demo_sim` dan `real`. Seperti aksi lain, chat nonaktif saat offline dan pada Fase 3 yang baca saja.
+- Backend dipakai apa adanya. Repo ini hanya membangun frontend.
 - Kill switch menutup semua posisi dan membatalkan pending order. Teks di layar harus mengatakan itu.
 - Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.
 - Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.

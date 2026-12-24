@@ -125,7 +125,7 @@ Rumus turunan yang dipakai berulang:
 | `AiPlanCard` | S7 `recentLogs[].planVisuals` | Sisi, jenis, prioritas, zona, trigger, SL, TP: Ada. R:R: Turunan. Status rencana dan masa berlaku: Belum ada, KB-3 |
 | `DecisionLogItem` | S7 `recentLogs`, S16 | Siklus AI, jam, harga, isi, receipts: Ada. Instrumen siklus AI: Belum ada, KB-2. Keputusan bot Python dari S16 |
 | `ChatMessage` | `POST /chat/stream` | Ada. Riwayat tidak disimpan backend, hanya bertahan selama halaman terbuka |
-| `ChatComposer` | `POST /chat/stream` | `message` maksimal 4.000 karakter, `history` maksimal 20. **Bisa mengeksekusi order**, terkunci bersama tombol aksi. `/new`, `/status`, `/help` lokal. `/model` disembunyikan, tetap di Nyxholm |
+| `ChatComposer` | `POST /chat/stream` | `message` maksimal 4.000 karakter, `history` maksimal 20. Bisa mengeksekusi order sesuai aturan backend. Nonaktif di Fase 3 dan saat offline. `/new`, `/status`, `/help` lokal. `/model` disembunyikan, tetap di Nyxholm |
 | `AiFeed` | S7, S16, chat | Gabungan diurutkan waktu. Baris berjalan memakai `currentActivity` apa adanya |
 | `AiDrawer` | S7 | Lokal, ringkasan dari `lastSummary`. Bilah progres hanya hitung mundur nyata dari `lastCycleAt` ke `nextCycleAt` |
 
