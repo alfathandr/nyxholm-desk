@@ -30,6 +30,8 @@ Tanda status:
 | S15 | `GET /events` | `tsWib`, `instrument`, `category`, `event`, `severity`, `renderedMessage` |
 | S16 | `GET /python-bots/audit` | `eventType`, `instrument`, `message`, `skipReason`, `createdAt`, `botName` |
 | S17 | `GET /python-bots/coordination/exposure` | risiko ke SL per instrumen; batasnya di `GET /python-bots/coordination` |
+| S18 | `GET /python-bots/instruments/specs` | Semua instrumen: `digits`, `contractSize`, `centContractSize`, `volumeMin`, `volumeStep`, `marketHours` |
+| S19 | `GET /python-bots/trades` | Trade tertutup bot Python: `initialSl`, `finalSl`, `initialTp`, `durationSeconds`, `netPnlUsd` |
 | WS | `POST /ws-ticket` | `tick`, `status`, `autopilot_state` |
 | P1 | `GET /v1/public/trading/chart` | `items`, `dailyPivot`, `economicCalendar`, `structures`, `quote`, `activity` |
 
@@ -43,6 +45,8 @@ Rumus turunan yang dipakai berulang:
 | Lama posisi | sekarang - `openedAt` | `-` |
 | R posisi | S9 `rMultiple` untuk posisi bot Python. Posisi AI dan manual tidak punya SL awal | `-`, KB-5 |
 | Progres SL ke TP | (`currentPrice` - SL) / (TP - SL) menurut arah | Bilah disembunyikan bila SL atau TP kosong |
+| Uang di satu harga (risiko, target, per level) | selisih harga x lot x ukuran kontrak x `accountUnitsPerUsd`, dari S2 dan S18 (`src/lib/pnl.ts`). Perkiraan tanpa komisi dan swap | `-` |
+| R trade tertutup | (exit - entry) / (entry - `initialSl`) dari S19, dicocokkan lewat `positionId`. Trade AI dan manual tidak punya SL awal di sini | `-`, KB-5 |
 | Pembuat | `botId`, lalu `origin` (`AI_AUTOPILOT` ke AI Autopilot, lainnya ke Manual) | "Pembuat tidak diketahui" |
 | Label SL | S9 `slState`: `initial` ke SL, `be_plus` ke BE, `trailing` ke Trailing. Posisi lain: bandingkan SL dengan entry | SL |
 
@@ -99,7 +103,7 @@ Rumus turunan yang dipakai berulang:
 |---|---|---|
 | `PriceChart` | S10, S11, S9, S7, S14 | Diganti `lightweight-charts`, rincian di bagian 3 |
 | `ChartBotFilter` | S9 | Lokal, jumlah dari S3 |
-| `OrderLevels` | S3, S9 | SL, TP: Ada. BE, SL+, Trailing, TP bertahap: `exitPlan`, atau `exitPlans[id]` untuk posisi AI. Tanda perkiraan dari `estimated`. Nilai uang per level: Belum ada, KB-6 |
+| `OrderLevels` | S3, S9 | SL, TP: Ada. BE, SL+, Trailing, TP bertahap: `exitPlan`, atau `exitPlans[id]` untuk posisi AI. Tanda perkiraan dari `estimated`. Nilai uang per level: Turunan |
 | `ChartToolbar` | - | Lokal. Timeframe M1, M5, M15, H1, H4. Kamera menyimpan PNG di perangkat |
 | `DrawingTools` | - | Lokal, disimpan per instrumen di perangkat dengan awalan `nyxtrade.` |
 | `ChartFullscreen` | - | Lokal |
@@ -111,7 +115,7 @@ Rumus turunan yang dipakai berulang:
 | Komponen | Sumber | Status dan catatan |
 |---|---|---|
 | `QuickOrder` | S1, WS, `POST /positions` | Bid, ask, spread: Ada. **Desain tidak menampilkan SL**, jadi baris SL ditambahkan. Tombol terkunci sampai SL valid |
-| `OrderTicket` | S1, S6, S12, `POST /positions`, `POST /orders` | Limit dan Stop mengikuti `allowPendingOrders`; XAUUSD hanya market. Risiko dan target dalam uang: Belum ada, KB-6. Jarak harga dan R:R: Turunan |
+| `OrderTicket` | S1, S6, S12, `POST /positions`, `POST /orders` | Limit dan Stop mengikuti `allowPendingOrders`; XAUUSD hanya market. Risiko, target, dan R:R: Turunan |
 | `PositionCard` | S3, S9, S8 | Ada, kecuali R posisi AI dan manual. Ubah SL/TP: `PATCH /orders/{sltpOrderId}`, atau `POST /orders` dengan `orderType: "sltp"`. SL ke entry memakai `openPrice`, biaya belum tertutup, KB-9. Tutup: `DELETE /positions/{id}` |
 | `PositionTable` | S3, S9 | Sama dengan PositionCard |
 | `TradeRow` | S5 | Ada. `exitReason` dipetakan: `SL_HIT`, `SL_PLUS_HIT`, `BE_HIT`, `TP_HIT`, `TP_PARTIAL`, `AI_CLOSE`, `MANUAL_CLOSE`, `BOT_CLOSE`, `STOP_OUT`, `KILL_SWITCH`, `UNKNOWN` |
@@ -174,16 +178,16 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 |---|---|---|
 | Notifikasi (lonceng) | S15 | Ada. Nama bot tidak selalu tersedia sebagai field. Tanda sudah dibaca: Lokal |
 | Log audit bot | S16 | Ada untuk bot Python. AI Autopilot memakai S7 `recentLogs` |
-| Atur SL dan TP | S3 | Ada. "Hasil bila tersentuh" dalam uang: Belum ada, KB-6. Tampilkan jarak harga |
+| Atur SL dan TP | S3 | Ada. "Hasil bila tersentuh" dalam uang: Turunan |
 | Daftar pending order | S4 | Ada. Batalkan: `DELETE /orders/{id}`. Pembuat: Belum ada, KB-10 |
 | Level terdekat dari harga | S10 | Turunan dari level yang ada. Hanya instrumen aktif |
 | Diperbarui jam sekian | Waktu respons terakhir | Turunan |
 | Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Perilaku tombol menunggu keputusan pertanyaan 5 di `status.md` |
 | Bagikan portfolio | S2, S5 | PnL, jumlah trade, win rate, profit factor: Turunan. Persen: PnL dibagi (saldo sekarang - PnL periode), disembunyikan bila ada setoran atau penarikan (`kind: "balance"`). Kontribusi per bot: Turunan dari `botId` |
 | Bagikan order berjalan | S3, S9, S11 | Ada. Garis harga dari bar sejak entry, maksimal 500 bar |
-| Bagikan trade selesai | S5, S11 | Lama posisi: Turunan dari pasangan `open` dan `close`. SL, TP, R: Belum ada, KB-5, disembunyikan |
+| Bagikan trade selesai | S5, S11 | Bot Python: SL, TP, R, dan lama posisi dari S19. AI dan manual: lama posisi Turunan dari pasangan `open` dan `close`; SL, TP, R disembunyikan, KB-5 |
 | Data basi, putus, offline | WS, `quote.observedAt`, `maxQuoteAgeMs` | Turunan. Semua tombol aksi terkunci |
-| Pasar tutup | S1 `marketHours` | Ada untuk instrumen aktif saja |
+| Pasar tutup | S1 `marketHours`, S18 `marketHours` | Ada untuk semua instrumen |
 
 ## 6. Yang sengaja tidak dibawa
 

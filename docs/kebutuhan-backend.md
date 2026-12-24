@@ -1,6 +1,6 @@
 # Kebutuhan backend
 
-Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerjakan di sana dari repo ini. KB-12 dihapus atas keputusan pemilik. Path berkas mengacu ke repo `alfathandr/nyxholm` commit `287cdea`. Prioritas: **Tinggi** memengaruhi keselamatan atau fitur inti, **Sedang** memengaruhi kelengkapan layar, **Rendah** bisa ditunda.
+Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerjakan di sana dari repo ini. Frontend yang menyesuaikan, jadi tidak satu pun butir di sini menahan pekerjaan. KB-12 dihapus atas keputusan pemilik. KB-6 dihapus karena uang per harga bisa dihitung di klien dari data yang sudah ada. Path berkas mengacu ke repo `alfathandr/nyxholm` commit `287cdea`. Prioritas: **Tinggi** memengaruhi keselamatan atau fitur inti, **Sedang** memengaruhi kelengkapan layar, **Rendah** bisa ditunda.
 
 | Kode | Kebutuhan | Prioritas | Sementara ini |
 |---|---|---|---|
@@ -8,8 +8,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 | KB-2 | Instrumen dan jenis di log AI | Sedang | Label "Instrumen aktif", atau dibaca dari teks bila pasti |
 | KB-3 | Bias, keyakinan, tren, status dan masa berlaku rencana | Rendah | Disembunyikan |
 | KB-4 | Dampak, perkiraan, nilai sebelumnya di kalender | Rendah | Disembunyikan, filter dampak tidak ditampilkan |
-| KB-5 | SL awal dan R untuk semua posisi dan trade | Sedang | `-` |
-| KB-6 | Pratinjau uang sebelum order | Tinggi | Tampil jarak harga dan R:R saja |
+| KB-5 | SL awal dan R untuk posisi dan trade AI atau manual (bot Python sudah ada) | Rendah | `-` |
 | KB-7 | Performa per periode dan per bot | Sedang | Dihitung dari riwayat |
 | KB-8 | Analisa dan volume untuk instrumen non-aktif | Sedang | Keterangan tidak tersedia |
 | KB-9 | Harga impas sebenarnya | Sedang | SL ke `openPrice` dengan keterangan |
@@ -58,14 +57,6 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 - **Risiko**: rendah. Posisi yang dibuka di luar sistem tetap `null`.
 - **Berkas**: `app/schemas/trading.py`, `app/api/router.py:269-291`, `app/ledger/`.
 
-## KB-6 Pratinjau uang sebelum order
-
-- **Endpoint**: `POST /v1/trading/orders/preview`, tanpa mengirim order.
-- **Bentuk**: masuk `{instrument, side, volume, price?, stopLoss, takeProfit?}`; keluar `{riskMoney, rewardMoney, currency, requiredMargin, allowed, reasonCode, message}`.
-- **Alasan**: tiket order menampilkan risiko dan target dalam uang. Ukuran kontrak berbeda untuk akun sen, jadi perhitungan di klien bisa salah 100 kali.
-- **Risiko**: tidak boleh ikut batas laju order, dan tidak boleh menulis apa pun.
-- **Berkas**: `app/risk/guard.py`, `app/instruments.py`, `apps/gateway/internal/server/trading.go`.
-
 ## KB-7 Performa per periode
 
 - **Endpoint**: `GET /v1/trading/performance/summary?from=&to=`.
@@ -77,7 +68,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 ## KB-8 Analisa instrumen non-aktif
 
 - **Endpoint**: `GET /v1/trading/python-bots/watch-chart`.
-- **Bentuk**: tambah `volume` di `bars`, lalu `dailyPivot`, `structures`, `marketHours`.
+- **Bentuk**: tambah `volume` di `bars`, lalu `dailyPivot`, `structures`.
 - **Alasan**: tab instrumen lain sekarang hanya menampilkan candle.
 - **Risiko**: beban ke feed bila banyak yang membuka.
 - **Berkas**: `app/pybots/api.py:793-823`.

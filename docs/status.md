@@ -4,8 +4,8 @@ Diperbarui: 24 Desember 2026.
 
 | Fase | Isi | Status |
 |---|---|---|
-| 0 | Pemeriksaan, pemetaan, dokumen | Selesai dikerjakan, menunggu konfirmasi pemilik |
-| 1 | Fondasi: kerangka, token, komponen, klien API, mock | Belum mulai |
+| 0 | Pemeriksaan, pemetaan, dokumen | Selesai |
+| 1 | Fondasi: kerangka, token, komponen, klien API, mock | Selesai dikerjakan, menunggu konfirmasi pemilik |
 | 2 | Login dan sesi | Belum mulai |
 | 3 | Semua layar, baca saja | Belum mulai |
 | 4 | Aksi, hanya `demo_sim` | Belum mulai |
@@ -22,10 +22,10 @@ Diperbarui: 24 Desember 2026.
 | Go | 1.27.5 |
 | Python | 3.13.18, dengan `uv` |
 | Docker | Daemon 29.10.2, berhasil dinyalakan manual dengan `dockerd`. Build image belum dicoba |
-| Chromium | Terpasang di `/opt/pw-browsers`, dipakai lewat Playwright. Belum dijalankan |
-| Jaringan | `app.alfathandr.tech` tidak ada di daftar host yang diizinkan |
+| Chromium | Terpasang di `/opt/pw-browsers`, dipakai lewat Playwright |
+| Jaringan | `app.alfathandr.tech` sekarang ada di daftar host yang diizinkan. Belum dipanggil |
 
-Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScript 6.0.3, Vitest 5.1.0, Playwright 1.65.1, `lightweight-charts` 5.3, `@tabler/icons-react` 3.52.0.
+Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScript 6.0.3, Vitest 5.1.0, Playwright 1.65.1, `lightweight-charts` 5.4, `@tabler/icons-react` 3.52.0.
 
 ## Keputusan
 
@@ -36,6 +36,8 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K3 | Teks kill switch di desain diganti | Kill switch menutup posisi, `integrasi.md` bagian 5 nomor 4 |
 | K4 | `QuickOrder` ditambah baris Stop Loss | Backend mewajibkan SL, desain tidak menampilkannya |
 | K5 | Bias, keyakinan, tren, dan dampak kalender disembunyikan | Tidak dikirim backend |
+| K7 | Frontend menyesuaikan backend dan desain. Tidak ada fitur tambahan | Keputusan pemilik, 24 Desember 2026 |
+| K8 | Galeri memakai pratinjau di `docs/desain` dengan bundel TSX, bukan rute aplikasi | Data pembandingnya sama persis, dan kode galeri tidak bisa ikut ke produksi |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Menunggu jawaban pemilik
@@ -51,12 +53,22 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 ## Belum diuji
 
 - Gateway dan engine asli belum dijalankan di sesi ini. Kontrak dibaca dari kode.
-- `GET /v1/public/trading/chart` produksi belum dipanggil karena host-nya diblokir jaringan sesi.
+- `GET /v1/public/trading/chart` produksi belum dipanggil di sesi mana pun.
 - Perilaku service worker lama terhadap `/nyxtrade` disimpulkan dari kode, belum dari browser.
 
-## Sisa kerja berikutnya (Fase 1)
+## Perintah
 
-1. Kerangka Next.js dengan `basePath`, TypeScript strict, lint, Vitest, Playwright.
-2. Token, font, dan komponen design system ke TSX, dengan galeri khusus dev.
-3. Klien API bertipe, urutan baca error, dan idempotency.
-4. Mock REST, SSE, dan WS: normal, data basi, putus, ditolak risk guard, sesi habis.
+| Perintah | Kegunaan |
+|---|---|
+| `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` | Pemeriksaan wajib |
+| `pnpm e2e --trace off` | Banding piksel semua komponen dengan desain (3 tema, 390 dan 960 px), interaksi chart, axe |
+| `pnpm galeri` | Galeri TSX di `/galeri.html`, desain asli di `/asli/galeri.html`, port 4400 |
+| `pnpm mock` | Mock API di port 4401, skenario di `tests/mock/server.ts` |
+| `NYX_GATEWAY_URL=http://127.0.0.1:4401 pnpm dev` | Aplikasi dengan mock, dibuka lewat `localhost`. Host selain localhost ditolak |
+
+## Sisa kerja berikutnya (Fase 2)
+
+1. Alur sesi: `auth/refresh`, `auth/status`, passkey, device login, logout, refresh sebelum kedaluwarsa, dan penanganan `refresh_race`.
+2. Layar Masuk untuk empat ukuran sesuai desain.
+3. Uji ke gateway e2e dari repo lama yang dibangun ke folder di luar clone-nya.
+4. Uji dua aplikasi yang terbuka bersamaan, dan pastikan token tidak ada di penyimpanan browser.
