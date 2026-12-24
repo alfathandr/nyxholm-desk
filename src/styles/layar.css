@@ -7,12 +7,14 @@
 .ly-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
 .ly-fill{flex:1;min-height:0}
 .ly-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+/* Kartu posisi butuh sekitar 290 px. Di bawah itu disusun satu kolom, dan tidak pernah lebih dari dua. */
+.ly-two.is-cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(290px,calc(50% - 4px))),1fr))}
 .ly-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .ly-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;min-height:28px;padding:0 4px}
 .ly-head-48{min-height:48px}
 .is-tab .ly-head{min-height:44px}
-.ly-more{display:inline-flex;align-items:center;gap:4px}
-.is-tab .ly-more{min-height:44px}
+.ly-more{display:inline-flex;align-items:center;gap:4px;min-height:var(--control-dense);margin:-4px 0}
+.is-tab .ly-more{min-height:44px;margin:0}
 .is-mob .ly-head{min-height:0;padding:12px 4px 0}
 .is-mob .ly-more{min-height:44px;margin:-12px 0}
 .ly-empty{background:var(--surface-1);border-radius:var(--radius-xl);padding:24px 16px;text-align:center;color:var(--text-muted)}
@@ -80,11 +82,20 @@
 /* Label Demo Sim lebih lebar dari Live, dan harga backend bisa dua desimal: kolom PnL jangan tertutup tombol. */
 @container(max-width:920px){.ly .nx-table th,.ly .nx-table td{padding-left:5px;padding-right:5px}}
 .is-land .nx-itabs{gap:4px}.is-land .nx-topbar{gap:8px}.is-land .nx-itab{padding-left:8px;padding-right:10px}
+.ly .nx-tablewrap:is([data-fit="1"],[data-fit="2"]) :is(th,td){padding-left:5px;padding-right:5px}
+.nx-tablewrap:is([data-fit="2"],[data-fit="3"],[data-fit="4"]) .is-extra{display:none}
+.ly .nx-tablewrap:is([data-fit="3"],[data-fit="4"]) :is(th,td){padding-left:3px;padding-right:3px;font-size:12px}.ly .nx-tablewrap:is([data-fit="3"],[data-fit="4"]) .nx-delta{font-size:12px}
+.nx-tablewrap[data-fit="4"] :is(th,td):last-child{position:static}
+/* Di 1024 px harga di bilah instrumen disembunyikan supaya keempat instrumen terlihat. Harganya ada di layar. */
+@media(max-width:1150px){.is-land .nx-itab>.num-md{display:none}.is-land .nx-itab-main{margin-right:0}}
 /* Bilah instrumen: muat di lebar sempit, dan bisa digeser bila nama akun panjang. Tidak pernah tertutup pemilih akun. */
 .nx-topbar .nx-itabs{overflow-x:auto;scrollbar-width:none}.nx-topbar .nx-itab{flex:none}
-@media(min-width:1200px) and (max-width:1399px){.nx-topbar .nx-itabs{gap:4px}.nx-topbar .nx-itab{padding:0 10px 0 8px;gap:7px}.nx-topbar .nx-itab-main{margin-right:0}}
+@media(min-width:1200px) and (max-width:1399px){.nx-topbar .nx-profile-btn{max-width:260px}.nx-topbar .nx-itabs{gap:4px}.nx-topbar .nx-itab{padding:0 10px 0 8px;gap:7px}.nx-topbar .nx-itab-main{margin-right:0}}
 @media(max-width:833px){.is-port .nx-topbar .nx-itab{padding:0 12px}.is-port .nx-topbar .nx-itab .nx-mark{display:none}}
 /* Jawaban chat dan perintah lokal bisa beberapa baris. */
 .nx-bubble{white-space:pre-line;overflow-wrap:anywhere}
 /* Pita peringatan sudah melewati poni, jadi isi di bawahnya tidak perlu jarak itu lagi. */
 .ly-alert~.ly-page,.ly-alert~.ly-ai,.ly-alert~.ly-term .ly-term-scroll{padding-top:12px}
+/* Nama akun: di ponsel boleh dua baris, supaya akun yang dipakai tetap terbaca. */
+.nx-profile-opt .nx-profile-text>*{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:430px){.nx-profile-btn.on-hero{gap:6px;padding:4px 10px 4px 14px}.nx-profile-btn.on-hero .label{font-size:13px;line-height:16px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.is-mob .nx-live .caption{white-space:normal}}

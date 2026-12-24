@@ -85,7 +85,7 @@ export function AuditRows({ bot }: { bot: BotKey }) {
       : []
     : (audit.data?.items ?? []).map((a) => ({ id: a.id, at: a.createdAt, text: auditText(a) }));
   return (
-    <Load name="Log audit" of={isAi ? ai : audit}>
+    <Load name="Log audit" as="lines" of={isAi ? ai : audit}>
       {rows.slice(0, MAX).map((r) => (
         <div key={r.id} className="ly-row ly-audit">
           <span className="num-sm nx-num nx-muted">{clock(r.at)}</span>
@@ -107,7 +107,7 @@ function Notices() {
         <h2 className="heading nx-grow">Notifikasi</h2>
         <IconButton variant="ghost" icon="close" label="Tutup panel" onClick={close} />
       </header>
-      <Load name="Notifikasi" of={events}>
+      <Load name="Notifikasi" as="lines" of={events}>
         {list.map((n) => (
           <div key={n.id} className="ly-row" style={{ display: "grid", gap: 2 }}>
             <div className="nx-row">

@@ -177,5 +177,7 @@ export interface InstrumentView {
   high: string;
   closed: boolean;
   active: boolean;
+  /** Harga pertama belum dijawab server. */
+  loading: boolean;
 }
 export const rangeText = (v: number | null, digits: number) => (v === null ? EMPTY : price(v, digits));

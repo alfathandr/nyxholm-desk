@@ -501,6 +501,11 @@ export function RiskGuard({ items, killActive, onKill, locked, note }: RiskGuard
             <Icon name="halt" size={14} />
             Kill switch aktif
           </span>
+        ) : items.some((i) => i.pct >= 100) ? (
+          <span className="nx-pill nx-pill-warn">
+            <Icon name="warning" size={14} />
+            Batas tercapai
+          </span>
         ) : (
           <span className="nx-pill nx-pill-up">
             <Icon name="check" size={14} />

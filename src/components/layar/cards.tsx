@@ -15,7 +15,7 @@ import { useUi } from "./ui-state";
 
 /** Tanpa `two`, kartu disusun satu kolom mengikuti wadahnya. */
 const Grid = ({ two, children }: { two?: boolean | undefined; children: ReactNode }) =>
-  two ? <div className="ly-two">{children}</div> : children;
+  two ? <div className="ly-two is-cards">{children}</div> : children;
 
 export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: boolean; first?: Symbol4; empty: ReactNode }) {
   const { open } = useUi();
@@ -27,7 +27,7 @@ export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: b
     .filter((p) => !bots || (p.bot !== "manual" && p.bot !== "unknown"))
     .sort((a, b) => Number(b.symbol === first) - Number(a.symbol === first));
   return (
-    <Load name="Posisi" space={bots ? 142 : 198} of={usePositions()}>
+    <Load name="Posisi" as={bots ? "positions" : "position"} space={bots ? 142 : 198} of={usePositions()}>
       {rows.length ? (
         <Grid two={two}>
           {rows.map((view) => {
@@ -70,7 +70,7 @@ export function BotTiles() {
   const locked = useBotLock();
   const views = useBotViews();
   return (
-    <Load name="Bot" space={370} of={[useBots(), useAutopilot()]}>
+    <Load name="Bot" as="tiles" space={370} of={[useBots(), useAutopilot()]}>
       <div className="ly-two">
         {views.map((b) => (
           <BotTile
@@ -101,7 +101,7 @@ export function BotRows({ at }: { at?: Symbol4 }) {
   const locked = useBotLock();
   const views = useBotViews().filter((b) => !at || (b.enabled && b.instruments.includes(at)));
   return (
-    <Load name="Bot" of={[useBots(), useAutopilot()]}>
+    <Load name="Bot" as="bots" of={[useBots(), useAutopilot()]}>
       {views.map((b) => (
         <BotRow
           key={b.bot}
@@ -133,7 +133,7 @@ export function Trades({ two, max }: { two?: boolean; max?: number }) {
   const items = useHistory().data?.items ?? [];
   const rows = useTrades().slice(0, max ?? 50);
   return (
-    <Load name="Riwayat" of={useHistory()}>
+    <Load name="Riwayat" as="rows" of={useHistory()}>
       {rows.length ? (
         <Grid two={two}>
           {rows.map((view) => {
@@ -157,7 +157,7 @@ export function Pending({ wide, empty }: { wide?: boolean; empty?: ReactNode }) 
   const busy = useBusy();
   const mobile = screen.layout === "mobile";
   return (
-    <Load name="Order" of={useOrders()}>
+    <Load name="Order" as="rows" of={useOrders()}>
       {rows.map((o) => (
         <div key={o.id} className="ly-order" style={mobile ? { padding: 12 } : undefined}>
           <InstrumentMark symbol={o.symbol} size={mobile ? 40 : 36} />
@@ -189,7 +189,7 @@ export function Calendar() {
   const source = chart.full?.economicCalendar;
   const rows = calendar(source?.events ?? [], now);
   return (
-    <Load name="Kalender" of={chart.query}>
+    <Load name="Kalender" as="rows" of={chart.query}>
       {rows.map(({ id, ...e }) => (
         <EventRow key={id} {...e} />
       ))}

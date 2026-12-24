@@ -96,22 +96,6 @@ export interface BotsOverview {
   items: BotSummary[];
 }
 
-export interface BotOpenPosition {
-  positionId: string;
-  instrument: string;
-  side: "buy" | "sell";
-  volume: string;
-  openPrice: string;
-  stopLoss: string | null;
-  takeProfit: string | null;
-  floatingPnlUsd: number | null;
-  rMultiple: number | null;
-  pyramidLayer: number | null;
-  pyramidGroupId: string | null;
-  mode: string;
-  openedAt: string;
-}
-
 export interface BotInstrumentToggleResult {
   instrument: string;
   enabled: boolean;
@@ -133,33 +117,6 @@ export interface BotAuditItem {
   message: string | null;
   payload: Record<string, unknown> | null;
   createdAt: string;
-}
-
-export type TelemetryWindow = "24h" | "7d" | "30d";
-
-export interface BotTelemetryItem {
-  botId: string;
-  botName: string;
-  instrument: string | null;
-  totalTrades: number;
-  winRate: number | null;
-  profitFactor: number | null;
-  expectancyUsd: number | null;
-  netPnlUsd: number | null;
-  grossPnlUsd: number | null;
-  totalSpreadAndFeeUsd: number | null;
-  frictionRatioPct: number | null;
-  avgHoldSeconds: number | null;
-  avgMaeR: number | null;
-  avgMfeR: number | null;
-  maxDrawdownUsd: number | null;
-  skipReasonBreakdown: Record<string, number>;
-}
-
-export interface BotTelemetry {
-  window: TelemetryWindow;
-  mode: BotRunMode;
-  items: BotTelemetryItem[];
 }
 
 export type BotMarkerKind = "entry" | "exit" | "partial" | "pyramid" | "sltp";

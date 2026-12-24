@@ -1,8 +1,8 @@
 "use client";
 
 /** Gabungan data dan adaptor yang dipakai lebih dari satu layar. */
-import { useEffect, useMemo, useState } from "react";
-import type { BotId, Symbol4 } from "@/components/ui/types";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { BotId } from "@/components/ui/types";
 import { ApiError } from "@/lib/api/http";
 import { clock } from "@/lib/format";
 import { useDraftModes } from "./act";
@@ -19,7 +19,6 @@ import {
   useDesk,
   useExposure,
   useHistory,
-  useInstruments,
   useLimits,
   useOrders,
   usePositions,
@@ -42,6 +41,20 @@ export const reasonOf = (e: unknown): string =>
   e instanceof ApiError && e.message ? e.message : "Server Nyxholm tidak menjawab.";
 
 const QUIET = 10_000;
+/* Satu detak untuk semua komponen. React hanya merender ulang saat basi berganti, bukan setiap detik. */
+const watchers = new Set<() => void>();
+let beat: ReturnType<typeof setInterval> | undefined;
+function onBeat(f: () => void) {
+  watchers.add(f);
+  beat ??= setInterval(() => watchers.forEach((w) => w()), 1000);
+  return () => {
+    watchers.delete(f);
+    if (watchers.size) return;
+    clearInterval(beat);
+    beat = undefined;
+  };
+}
+const isQuiet = () => lastPriceAt() > 0 && Date.now() - lastPriceAt() > QUIET;
 export interface Condition {
   /** Untuk pita peringatan. Null bila semua berjalan biasa. */
   alert: string | null;
@@ -57,7 +70,7 @@ export interface Condition {
 export function useCondition(): Condition {
   const link = useLink();
   const status = useStatus().data;
-  const now = useNow();
+  const quiet = useSyncExternalStore(onBeat, isQuiet, () => false);
   const at = lastPriceAt();
   const open = status?.marketHours?.isOpen !== false;
   const text = !link.online
@@ -66,7 +79,7 @@ export function useCondition(): Condition {
       ? "Sesi Cloudflare Access habis."
       : link.socket === "retrying" || link.socket === "stopped"
         ? "Harga langsung terputus. Menyambung ulang."
-        : open && status && (status.quote?.isStale || (at > 0 && now - at > QUIET))
+        : open && status && (status.quote?.isStale || quiet)
           ? `Harga basi.${at ? ` Terakhir ${clock(at, true)} WIB.` : ""}`
           : null;
   const lock = !link.online || link.accessExpired ? text : null;
@@ -147,4 +160,3 @@ export function useMode() {
   const m = useStatus().data?.mode;
   return m ? accountMode(m) : null;
 }
-export const useInstrument = (s: Symbol4 | null) => useInstruments().find((i) => i.symbol === s) ?? null;

@@ -121,7 +121,9 @@ export interface BalanceHeroProps {
   pnl: string;
   pnlLabel?: string;
   floating: string;
-  running: number;
+  running: number | null;
+  /** Angka diganti kerangka selama akun pertama kali dimuat. */
+  loading?: boolean;
   curve?: number[];
   header?: ReactNode;
   defaultHidden?: boolean;
@@ -144,6 +146,7 @@ export interface InstrumentRowProps {
   bots?: BotId[];
   selected?: boolean;
   closed?: boolean;
+  loading?: boolean;
   onClick?: () => void;
 }
 export interface PerformanceCardProps {
@@ -608,7 +611,7 @@ export interface ShareSheetProps {
   onNotice?: (text: string) => void;
 }
 export interface InstrumentTabsProps {
-  items: { symbol: Symbol4; price: string; change: string; tone: Tone }[];
+  items: { symbol: Symbol4; price: string; change: string; tone: Tone; loading?: boolean }[];
   value?: Symbol4;
   onChange?: (symbol: Symbol4) => void;
   href?: string;
@@ -625,7 +628,6 @@ export interface AiLiveState {
   countdown?: string | null;
   progress?: number;
 }
-export type AiFeedMessage = Extract<AiFeedItem, { type: "message" }>;
 export type AiFeedDecision = Extract<AiFeedItem, { type: "decision" }>;
 export type AiFeedItem =
   | {

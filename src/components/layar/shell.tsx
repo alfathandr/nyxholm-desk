@@ -166,7 +166,7 @@ function Topbar() {
   const items = useInstruments();
   const { sym, setSym, screen } = useUi();
   const tabs = useMemo(
-    () => items.map((i) => ({ symbol: i.symbol, price: i.price, change: i.day.change, tone: i.day.tone })),
+    () => items.map((i) => ({ symbol: i.symbol, price: i.price, change: i.day.change, tone: i.day.tone, loading: i.loading })),
     [items],
   );
   /* Tab di Beranda adalah tautan ke Terminal. Pindah tanpa memuat ulang supaya sesi dan harga tetap hidup. */

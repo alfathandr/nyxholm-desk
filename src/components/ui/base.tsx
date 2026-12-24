@@ -436,6 +436,11 @@ export function InstrumentMark({ symbol, size = 44 }: InstrumentMarkProps) {
   );
 }
 
+/** Satu balok kerangka selama data dimuat. Tanpa lebar, balok mengisi barisnya. */
+export const Sk = ({ w, h = 12, round }: { w?: number | string; h?: number; round?: boolean }) => (
+  <span className={cx("nx-sk", w === undefined && "is-fill", round && "is-round")} style={{ width: w, height: h }} aria-hidden />
+);
+
 export function useWidth<E extends HTMLElement = HTMLDivElement>(initial = 640): [RefObject<E | null>, number] {
   const ref = useRef<E>(null);
   const [w, setW] = useState(initial);

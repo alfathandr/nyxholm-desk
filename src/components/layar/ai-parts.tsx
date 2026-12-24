@@ -63,7 +63,7 @@ export function Feed({
   const items = useMemo(() => [...list, ...chat.messages].sort((a, b) => a.at - b.at), [list, chat.messages]);
   if (!ai.data || !live)
     return drawer ? null : (
-      <Load name="AI Autopilot" of={ai}>
+      <Load name="AI Autopilot" as="feed" of={ai}>
         {null}
       </Load>
     );
@@ -122,7 +122,7 @@ export function Logs() {
   const list = useLogs();
   const [ai, audit] = [useAutopilot(), useAudit()];
   return (
-    <Load name="Decision Log" of={[ai, audit]}>
+    <Load name="Decision Log" as="rows" of={[ai, audit]}>
       {list.slice(0, LOGS).map((l, i) => (
         <DecisionLogItem key={l.id} {...l} actions={l.actions ?? []} defaultOpen={i < 2} />
       ))}

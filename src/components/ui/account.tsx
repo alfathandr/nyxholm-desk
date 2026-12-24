@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useId } from "react";
-import { Icon, Button, Segmented, Delta, InstrumentMark, Sparkline, ModeTag, BotBadge, pathOf, useWidth, cx } from "./base";
+import { Sk, Icon, Button, Segmented, Delta, InstrumentMark, Sparkline, ModeTag, BotBadge, pathOf, useWidth, cx } from "./base";
 import type {
   BalanceHeroProps,
   InstrumentRowProps,
@@ -152,6 +152,7 @@ export function BalanceHero({
   curve,
   header,
   defaultHidden = false,
+  loading,
 }: BalanceHeroProps) {
   const [hidden, setHidden] = useState(defaultHidden);
   const [ref, w] = useWidth(320);
@@ -173,7 +174,9 @@ export function BalanceHero({
           </button>
         </div>
         <div className="num-hero nx-num">
-          {hidden ? (
+          {loading ? (
+            <Sk w={190} h={36} />
+          ) : hidden ? (
             m
           ) : (
             <>
@@ -188,7 +191,7 @@ export function BalanceHero({
         <div ref={ref} className="nx-hero-curve">
           <svg width={w} height="64" viewBox={`0 0 ${w} 64`} role="img" aria-label="Kurva ekuitas">
             <path
-              d={pathOf(curve, w - 8, 64, 5)}
+              d={loading ? "" : pathOf(curve, w - 8, 64, 5)}
               fill="none"
               stroke="currentColor"
               strokeWidth="2.25"
@@ -201,15 +204,15 @@ export function BalanceHero({
       <div className="nx-hero-stats">
         <div className="nx-hero-chip">
           <span className="caption">{pnlLabel}</span>
-          <span className="num-md nx-num">{hidden ? m : pnl}</span>
+          <span className="num-md nx-num">{loading ? <Sk w={64} h={16} /> : hidden ? m : pnl}</span>
         </div>
         <div className="nx-hero-chip">
           <span className="caption">Floating</span>
-          <span className="num-md nx-num">{hidden ? m : floating}</span>
+          <span className="num-md nx-num">{loading ? <Sk w={48} h={16} /> : hidden ? m : floating}</span>
         </div>
         <div className="nx-hero-chip">
           <span className="caption">Running</span>
-          <span className="num-md nx-num">{running} posisi</span>
+          <span className="num-md nx-num">{loading && running === null ? <Sk w={52} h={16} /> : `${running ?? "-"} posisi`}</span>
         </div>
       </div>
     </section>
@@ -241,6 +244,7 @@ export function InstrumentRow({
   onClick,
   bots = [],
   closed,
+  loading,
 }: InstrumentRowProps) {
   return (
     <button type="button" className={cx("nx-irow", selected && "is-active")} aria-pressed={selected} onClick={onClick}>
@@ -256,9 +260,9 @@ export function InstrumentRow({
       </span>
       <span className="nx-irow-spark">{spark ? <Sparkline data={spark} tone={closed ? "flat" : tone} /> : null}</span>
       <span className="nx-irow-val">
-        <span className="num-md nx-num">{price}</span>
+        <span className="num-md nx-num">{loading ? <Sk w={68} h={16} /> : price}</span>
         <span className="nx-irow-sub">
-          <Delta value={change} tone={tone} size="sm" icon={false} />
+          {loading ? <Sk w={44} /> : <Delta value={change} tone={tone} size="sm" icon={false} />}
           {spread ? <span className="caption nx-muted nx-num nx-irow-spread">spr {spread}</span> : null}
         </span>
       </span>
@@ -324,9 +328,9 @@ export function InstrumentTabs({ items, value, onChange = () => {}, href }: Inst
             <InstrumentMark symbol={i.symbol} size={28} />
             <span className="nx-itab-main">
               <span className="label">{i.symbol}</span>
-              <Delta value={i.change} tone={i.tone} size="sm" icon={false} />
+              {i.loading ? <Sk w={44} /> : <Delta value={i.change} tone={i.tone} size="sm" icon={false} />}
             </span>
-            <span className="num-md nx-num">{i.price}</span>
+            <span className="num-md nx-num">{i.loading ? <Sk w={60} h={16} /> : i.price}</span>
           </>
         );
         const p = { className: cx("nx-itab", i.symbol === value && "is-active"), onClick: () => onChange(i.symbol) };

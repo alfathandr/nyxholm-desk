@@ -152,12 +152,13 @@ export function useInstruments(): InstrumentView[] {
       queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.watchChart({ instrument: s, timeframe: "H1", count: 48 }, signal),
       refetchInterval: s === active ? 60_000 : 10_000,
     })),
-    combine: (r) => r.map((q) => q.data),
+    /* null berarti sudah dicoba dan gagal, undefined berarti belum dijawab. */
+    combine: (r) => r.map((q) => q.data ?? (q.errorUpdateCount ? null : undefined)),
   });
   return useMemo(
     () =>
       SYMBOLS.map((symbol, i) => {
-        const w = watch[i];
+        const w = watch[i] ?? undefined;
         const isActive = symbol === active;
         const q = isActive ? quoteOf(status?.quote) : w?.quote ? { bid: w.quote.bid, ask: w.quote.ask } : null;
         const h1 = barsOf(w);
@@ -178,6 +179,7 @@ export function useInstruments(): InstrumentView[] {
           high: rangeText(day.high, digits),
           closed: isActive && status?.marketHours ? !status.marketHours.isOpen : hours?.isOpen === false,
           active: isActive,
+          loading: last === null && watch[i] === undefined,
         };
       }),
     [watch, active, status, desk],

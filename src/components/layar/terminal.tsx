@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BotBadge,
   Button,
@@ -23,6 +23,7 @@ import {
   Segmented,
   Switch,
 } from "@/components/ui";
+import { Sk } from "@/components/ui/base";
 import type { ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import {
@@ -136,7 +137,7 @@ function useTerminal() {
       ];
 
   const view = (height: number, wheelZoom: boolean) => (
-    <Load name="Chart" space={height} of={chart.query}>
+    <Load name="Chart" as="chart" space={height} of={chart.query}>
       {candles.length ? (
         <PriceChart
           key={`${sym}-${prefs.tf}`}
@@ -407,7 +408,12 @@ function Actions({ order }: { order: ChartOrder }) {
       <Button variant="sell-soft" disabled={off} onClick={() => open({ kind: "close", id: order.id })}>
         Tutup
       </Button>
-      <IconButton icon="share" label="Bagikan order" disabled={!p} onClick={() => open({ kind: "share", of: "position", id: order.id })} />
+      <IconButton
+        icon="share"
+        label="Bagikan order"
+        disabled={!p}
+        onClick={() => open({ kind: "share", of: "position", id: order.id })}
+      />
     </div>
   );
 }
@@ -476,7 +482,7 @@ export function Terminal() {
 const count = (n: number | undefined) => (n ? { count: n } : {});
 
 function Mobile({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, setSym, setFocus, full, setFull } = useUi();
+  const { screen, sym, active, setSym, setFocus, full, setFull } = useUi();
   const [draw, setDraw] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useState("pos");
@@ -542,13 +548,13 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
                     {sym} <Icon name="down" size={18} />
                   </span>
                   <span className="caption nx-muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {i.active ? i.name : "Hanya dilihat"} <LiveTag />
+                    {i.active || !active ? i.name : "Hanya dilihat"} <LiveTag />
                   </span>
                 </span>
               </button>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                <span className="num-lg nx-num">{i.price}</span>
-                <Delta value={i.day.change} tone={i.day.tone} size="sm" icon={false} />
+                <span className="num-lg nx-num">{i.loading ? <Sk w={92} h={20} /> : i.price}</span>
+                {i.loading ? <Sk w={48} /> : <Delta value={i.day.change} tone={i.day.tone} size="sm" icon={false} />}
               </div>
               <IconButton icon="plus" label="Order lengkap" onClick={() => setSheet("ticket")} />
             </div>
@@ -663,6 +669,24 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
 type Side = "ai" | "pos" | "order" | "plan" | "bot" | "book";
 const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", plan: "Rencana", bot: "Bot", book: "Book" };
 
+/** Bilah filter bot dan zoom di bawah chart, ditambah jarak dalam kartunya. */
+const CHART_REST = 56;
+/** Tinggi yang benar-benar tersisa untuk chart. Bilah alat bisa dua baris dan pita peringatan bisa muncul. */
+function useRoom(on: boolean, fallback: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return setRoom(null);
+    const read = () => setRoom(Math.max(200, el.clientHeight - CHART_REST));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [on]);
+  return [ref, on ? (room ?? fallback) : fallback] as const;
+}
+
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
 function Wide({ t, q }: { t: T; q: Quick }) {
   const { screen, sym, setSym, focus, setFocus, full, setFull, open: show } = useUi();
@@ -724,13 +748,16 @@ function Wide({ t, q }: { t: T; q: Quick }) {
   };
 
   const h = screen.height;
-  const height = desktop
+  const guess = desktop
     ? full
       ? h - 128
       : Math.max(320, 460 + Math.round((h - 900) * 0.7))
     : port
       ? Math.max(280, (full ? (open ? h - 678 : h - 204) : h - 720) - (draw ? 60 : 0))
       : Math.max(260, full ? h - 140 : h - 204);
+  /* Di desktop biasa dan tablet potret, sisa tinggi dipakai panel di bawah chart. */
+  const fills = desktop ? full : !port;
+  const [rowRef, height] = useRoom(fills, guess);
 
   const symbols = <Segmented variant="quiet" size="s" label="Instrumen" options={SYMBOL_OPTIONS} value={sym} onChange={setSym} />;
   const tag = mode ? <ModeTag mode={mode} /> : null;
@@ -850,7 +877,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
           </div>
         </div>
         {draw && port ? t.tools("horizontal") : null}
-        <div style={{ display: "flex", gap: 8, minHeight: 0 }}>
+        <div ref={rowRef} className={fills ? "ly-fill" : undefined} style={{ display: "flex", gap: 8, minHeight: 0 }}>
           {draw && !port ? t.tools("vertical") : null}
           <div className="ly-chart">{t.view(height, true)}</div>
         </div>
@@ -862,7 +889,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
                 size="s"
                 label="Isi panel bawah"
                 options={[
-                  { value: "pos", label: "Posisi", count: rows.length },
+                  { value: "pos", label: "Posisi", ...(positions.data ? { count: rows.length } : {}) },
                   { value: "ord", label: "Order", ...count(pending.length) },
                   { value: "his", label: "Riwayat" },
                 ]}
@@ -875,7 +902,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
             </div>
             <div className="nx-scroll ly-fill">
               {list === "pos" ? (
-                <Load name="Posisi" space={136} of={positions}>
+                <Load name="Posisi" as="table" space={136} of={positions}>
                   {rows.length ? (
                     <PositionTable
                       rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}

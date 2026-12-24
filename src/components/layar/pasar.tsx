@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { Delta, InstrumentMark, InstrumentRow, PriceChart } from "@/components/ui";
+import { Sk } from "@/components/ui/base";
 import type { Symbol4 } from "@/components/ui/types";
 import { useChart, useInstruments } from "@/lib/desk/data";
 import { lastPriceAt } from "@/lib/desk/link";
@@ -20,7 +21,7 @@ function Area({ sym, height, digits, volume }: { sym: Symbol4; height: number; d
   const candles = useMemo(() => chart.candles.slice(-BARS), [chart.candles]);
   const times = useMemo(() => timeLabels(candles, "M5"), [candles]);
   return (
-    <Load name="Chart" space={height} of={chart.query}>
+    <Load name="Chart" as="chart" space={height} of={chart.query}>
       {candles.length ? (
         <PriceChart
           key={sym}
@@ -49,6 +50,7 @@ function Rows({ spread }: { spread?: boolean }) {
       key={i.symbol}
       symbol={i.symbol}
       name={i.name}
+      loading={i.loading}
       price={i.price}
       change={i.day.change}
       tone={i.day.tone}
@@ -64,16 +66,19 @@ function Rows({ spread }: { spread?: boolean }) {
 
 const Price = ({ i }: { i: InstrumentView }) => (
   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-    <span className="num-xl nx-num">{i.price}</span>
-    <Delta value={i.day.change} tone={i.day.tone} size="sm" />
+    <span className="num-xl nx-num">{i.loading ? <Sk w={116} h={26} /> : i.price}</span>
+    {i.loading ? <Sk w={56} /> : <Delta value={i.day.change} tone={i.day.tone} size="sm" />}
   </div>
 );
-const Name = ({ i }: { i: InstrumentView }) => (
-  <div className="nx-grow" style={{ display: "flex", flexDirection: "column" }}>
-    <span className="heading">{i.symbol}</span>
-    <span className="caption nx-muted">{i.active ? i.name : `${i.name} · Hanya dilihat`}</span>
-  </div>
-);
+const Name = ({ i }: { i: InstrumentView }) => {
+  const { active } = useUi();
+  return (
+    <div className="nx-grow" style={{ display: "flex", flexDirection: "column" }}>
+      <span className="heading">{i.symbol}</span>
+      <span className="caption nx-muted">{i.active || !active ? i.name : `${i.name} · Hanya dilihat`}</span>
+    </div>
+  );
+};
 const Facts = ({ i }: { i: InstrumentView }) =>
   (
     [
@@ -98,7 +103,7 @@ function Levels({ i }: { i: InstrumentView }) {
   return (
     <section className="nx-card" style={{ gap: 8 }}>
       <h3 className="heading">Level terdekat dari harga</h3>
-      <Load name="Level" of={chart.query}>
+      <Load name="Level" as="lines" of={chart.query}>
         {near.length ? (
           <div className="ly-four">
             {near.map((n) => (

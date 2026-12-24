@@ -17,13 +17,13 @@ import { useUi } from "./ui-state";
 function Hero({ header }: { header?: boolean }) {
   const desk = useDesk();
   const account = useAccount();
-  const running = usePositions().data?.items.length;
+  const positions = usePositions();
   const items = useHistory().data?.items;
   const curve = useMemo(() => {
     const c = cumulative(trades(items ?? []).filter((t) => t.at >= periodStart("Hari ini")));
     return c.length > 1 ? c : [0, 0];
   }, [items]);
-  const v = heroView(desk, running ?? 0, curve);
+  const v = heroView(desk, positions.data?.items.length ?? null, curve);
   const top = header
     ? [
         <Profile key="p" hero />,
@@ -35,7 +35,7 @@ function Hero({ header }: { header?: boolean }) {
     : undefined;
   return (
     <>
-      <BalanceHero {...v} {...(top ? { header: top } : {})} />
+      <BalanceHero {...v} loading={account.data === undefined && !account.isError} {...(top ? { header: top } : {})} />
       {account.isError ? (
         <Load name="Saldo" of={account}>
           {null}
@@ -72,7 +72,7 @@ function Performance() {
 function LastDecisions() {
   const list = useDecisions();
   return (
-    <Load name="Keputusan" space={128} of={[useAutopilot(), useAudit()]}>
+    <Load name="Keputusan" as="rows" space={128} of={[useAutopilot(), useAudit()]}>
       <div>
         {list.slice(0, 2).map((l) => (
           <DecisionLogItem key={l.id} {...l} actions={l.actions ?? []} defaultOpen={false} />
@@ -89,7 +89,7 @@ function Table() {
   const router = useRouter();
   const rows = usePositionViews();
   return (
-    <Load name="Posisi" space={136} of={usePositions()}>
+    <Load name="Posisi" as="table" space={136} of={usePositions()}>
       {rows.length ? (
         <PositionTable
           rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}
@@ -171,6 +171,7 @@ function Mobile() {
           key={i.symbol}
           symbol={i.symbol}
           name={i.name}
+          loading={i.loading}
           price={i.price}
           change={i.day.change}
           tone={i.day.tone}

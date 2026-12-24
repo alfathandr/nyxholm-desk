@@ -76,7 +76,7 @@ export function Bot() {
     return (
       <main className="ly-page">
         <MobileTitle title="Bot" side={activeText(views, killed)} />
-        <Load name="Bot" space={956} of={of}>
+        <Load name="Bot" as="cards" space={956} of={of}>
           <Cards onPick={(bot) => open({ kind: "bot", bot })} audit />
         </Load>
         <Guard />
@@ -91,7 +91,7 @@ export function Bot() {
   };
   const list = (
     <>
-      <Load name="Bot" space={480} of={of}>
+      <Load name="Bot" as="cards" space={480} of={of}>
         <div className="ly-two">
           <Cards picked={beside ? picked : undefined} onPick={pick} />
         </div>

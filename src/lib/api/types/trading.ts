@@ -355,21 +355,6 @@ export interface TradingDemoProfile {
   updatedAt: string;
 }
 
-export interface TradingDemoProfileUpdate {
-  /** Initial balance in account currency */
-  initialBalance?: string;
-  accountType?: TradingDemoAccountType;
-  currency?: TradingDemoCurrency;
-  /** Fixed simulator conversion rate for one USD */
-  accountUnitsPerUsd?: string;
-  leverage?: number;
-  commissionPerLotSide?: string;
-  swapFree?: boolean;
-  swapLongPerLot?: string;
-  swapShortPerLot?: string;
-  stopOutLevelPct?: string;
-}
-
 export interface TradingInstrumentRiskLimits {
   instrument: string;
   maxLotPerTrade: string;
@@ -490,8 +475,6 @@ export interface TradingWsTicket {
 }
 
 export type TradingTimeframe = TradingCandlesResponse["timeframe"];
-/** Semua field opsional, yang tidak dikirim tetap memakai nilai sekarang. */
-export type TradingRiskLimitsUpdate = Partial<TradingRiskLimits>;
 
 /** Respons candle asli juga membawa analisa struktur, yang belum ada di skema OpenAPI. */
 export type TradingCandlesWithStructures = TradingCandlesResponse & { structures?: TradingChartStructures | null };

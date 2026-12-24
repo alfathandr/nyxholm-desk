@@ -164,33 +164,6 @@ export interface TradingAutopilotState {
   recentLogs: TradingAutopilotLogItem[];
 }
 
-export type TradingHistorySection = "chat" | "ledger" | "performance";
-
-export type TradingHistoryView = Partial<Record<TradingHistorySection, string>>;
-
-export interface TradingJournalMistakeStat {
-  tag: string;
-  count: number;
-  totalLossUsd: number;
-  fixRecommendation: string;
-}
-
-export interface TradingJournalSummary {
-  totalTrades: number;
-  wins: number;
-  losses: number;
-  breakevens: number;
-  winRatePct: number;
-  netPnlUsd: number;
-  grossProfitUsd: number;
-  grossLossUsd: number;
-  profitFactor: number | null;
-  avgWinUsd: number;
-  avgLossUsd: number;
-  topMistakes: TradingJournalMistakeStat[];
-  improvementActions: string[];
-}
-
 export interface TradingJournalEntry {
   id: string;
   mode: TradingMode;

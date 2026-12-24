@@ -29,12 +29,6 @@ export interface ExnessAccount {
   updatedAt: number;
 }
 
-export interface ExnessTestResult {
-  ok: boolean;
-  message: string;
-  account: ExnessAccount;
-}
-
 /** Akun yang dijalankan engine dari secret environment server, bukan dari registry. Hanya baca. */
 export interface ExnessEnvAccount {
   source: "env";

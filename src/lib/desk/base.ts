@@ -1,8 +1,8 @@
 /** Potongan kecil yang dipakai semua adaptor: instrumen, pembuat, teks AI, dan uang. */
-import type { BotId, Mode, Symbol4, Tone } from "@/components/ui/types";
+import type { BotId, Mode, Symbol4 } from "@/components/ui/types";
 import type { InstrumentSpec } from "@/lib/api/types/market";
 import type { TradingAccount, TradingMode, TradingQuote } from "@/lib/api/types/trading";
-import { EMPTY, money, price, tone, toNumber, type Numeric } from "@/lib/format";
+import { EMPTY, money, price, toNumber, type Numeric } from "@/lib/format";
 import { contractSize, moneyAt } from "@/lib/pnl";
 
 export const SYMBOLS: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"];
@@ -66,8 +66,6 @@ export function quoteOf(q: Pick<TradingQuote, "bid" | "ask"> | null | undefined)
 }
 /** Selisih dua harga bisa meninggalkan sisa biner, jadi dibulatkan ke digit instrumen. */
 export const spreadText = (q: Quote | null, digits: number) => (q ? price(Math.max(0, q.ask - q.bid), digits) : EMPTY);
-
-export const withTone = (v: Numeric, text: string): { value: string; tone: Tone } => ({ value: text, tone: tone(v) });
 
 /** Emoji dan penanda markdown dari agent tidak ditampilkan. Isi kalimatnya tidak diubah. */
 export const plain = (s: string | null | undefined): string =>

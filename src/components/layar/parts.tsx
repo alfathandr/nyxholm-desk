@@ -8,6 +8,7 @@ import { Button, Icon, IconButton } from "@/components/ui";
 import { cx } from "@/components/ui/base";
 import { clock } from "@/lib/format";
 import { reasonOf } from "@/lib/desk/views";
+import { Skeleton, type Shape } from "./skeleton";
 import { useUi } from "./ui-state";
 
 export function Head({
@@ -57,12 +58,15 @@ export function Load({
   name,
   of,
   space,
+  as = "card",
   children,
 }: {
   name: string;
   of: Q | Q[];
   /** Perkiraan tinggi isinya, supaya bagian di bawahnya tidak bergeser setelah data datang. */
   space?: number | undefined;
+  /** Bentuk kerangka yang tampil selama data pertama dimuat. */
+  as?: Shape;
   children: ReactNode;
 }) {
   const list = Array.isArray(of) ? of : [of];
@@ -87,12 +91,7 @@ export function Load({
         </Button>
       </div>
     );
-  if (missing)
-    return (
-      <div role="status" className="caption ly-empty" style={space ? { minHeight: space, alignContent: "center" } : undefined}>
-        Memuat {name.toLowerCase()}
-      </div>
-    );
+  if (missing) return <Skeleton name={name} as={as} space={space} />;
   return (
     <>
       {failed ? (
@@ -159,7 +158,10 @@ export function Dialog({
   return createPortal(
     <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={mobile ? "ly-sheet" : "nx-modal"}>
       <div className={mobile ? "ly-scrim" : "nx-modal-scrim"} onClick={onClose} />
-      <div className={mobile ? "ly-sheet-box" : cx("nx-modal-box", wide && "is-share")} style={max ? { maxHeight: max } : undefined}>
+      <div
+        className={mobile ? "ly-sheet-box" : cx("nx-modal-box", wide && "is-share")}
+        style={max ? { maxHeight: max } : undefined}
+      >
         {title ? (
           <div className="ly-sheet-card">
             {head}

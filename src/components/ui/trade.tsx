@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { Icon, IconButton, Button, Segmented, Stepper, BotBadge, ModeTag, Delta, InstrumentMark, cx } from "./base";
 import type {
   OrderBookProps,
@@ -235,6 +236,29 @@ export function PositionCard({
   );
 }
 
+/**
+ * Kolom aksi menempel di kanan, jadi tabel yang lebih lebar dari wadahnya akan tertutup olehnya. Di sini tabel
+ * dirapatkan bertahap sampai muat: jarak kolom, kolom tambahan, lalu ukuran huruf. Bila tetap tidak muat, kolom aksi ikut bergulir.
+ */
+function useFit() {
+  const ref = useRef<HTMLDivElement>(null);
+  const fit = useRef(() => {
+    const el = ref.current;
+    if (!el) return;
+    for (const level of ["", "1", "2", "3", "4"]) {
+      el.dataset["fit"] = level;
+      if (el.scrollWidth <= el.clientWidth) return;
+    }
+  });
+  useLayoutEffect(() => fit.current());
+  useLayoutEffect(() => {
+    const ro = new ResizeObserver(() => fit.current());
+    ro.observe(ref.current!);
+    return () => ro.disconnect();
+  }, []);
+  return ref;
+}
+
 export function PositionTable({
   rows,
   onEdit = () => {},
@@ -247,8 +271,9 @@ export function PositionTable({
 }: PositionTableProps) {
   const modes = rows.some((p) => p.mode);
   const off = typeof locked === "function" ? locked : () => !!locked;
+  const wrap = useFit();
   return (
-    <div className="nx-tablewrap" tabIndex={0} role="region" aria-label="Posisi terbuka">
+    <div ref={wrap} className="nx-tablewrap" tabIndex={0} role="region" aria-label="Posisi terbuka">
       <table className="nx-table">
         <thead>
           <tr>

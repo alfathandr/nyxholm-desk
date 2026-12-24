@@ -500,6 +500,32 @@ function Chart({
     H - 9,
     21,
   );
+
+  /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
+     Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
+  const named: { x: number; y: number; half: number }[] = [];
+  /* Label order di kanan bisa menjorok ke dalam chart. Lebarnya diperkirakan dari jumlah hurufnya. */
+  const pills = new Map(orders.map((o) => ["o" + o.id, W - (`${SHORT[o.bot]} ${o.pnl}`.length * 6.6 + 40)]));
+  const marks = markers
+    .filter((m) => m.at >= off && m.at < last1)
+    .map((m) => {
+      const ex = m.kind === "exit";
+      const away = (m.side === "buy") !== ex ? 1 : -1;
+      const side = !ex && step > 11 ? (m.side === "buy" ? " Buy" : " Sell") : "";
+      let label = step > 4.5 && !so && (!ex || step > 11) ? `${ex ? m.pnl : SHORT[m.bot]}${side}` : null;
+      const [x, y] = [X(m.at), markY(m)];
+      let dy = away > 0 ? 19 : -11;
+      if (label) {
+        const half = label.length * 3.4;
+        const taken = () =>
+          named.some((q) => Math.abs(q.x - x) < q.half + half && Math.abs(q.y - y - dy) < 13) ||
+          left.some((q) => x + half > (pills.get(q.key) ?? W) && Math.abs(q.ty - y - dy + 4) < 20);
+        for (let k = 0; k < 4 && taken(); k++) dy += away * 13;
+        if (taken()) label = null;
+        else named.push({ x, y: y + dy, half });
+      }
+      return { m, ex, label, x, y, dy };
+    });
   const layer: CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
   const clip: CSSProperties = { overflow: "hidden" };
   const macdMax = macd ? Math.max(...[...macd.line, ...macd.signal, ...macd.hist].map((v) => Math.abs(v ?? 0))) || 1 : 1;
@@ -687,34 +713,22 @@ function Chart({
                 strokeDasharray={o.mode === "shadow" ? "4 3" : undefined}
               />
             ))}
-            {markers
-              .filter((m) => m.at >= off && m.at < last1)
-              .map((m, i) => {
-                const ex = m.kind === "exit";
-                const below = (m.side === "buy") !== ex;
-                return (
-                  <g key={i} transform={`translate(${X(m.at)} ${markY(m)})`} opacity={so && m.orderId !== sel ? 0.3 : 1}>
-                    <path
-                      d={glyph(m.bot, 6, m.side === "sell")}
-                      fill={ex ? "var(--surface-1)" : botVar(m.bot)}
-                      stroke={ex ? botVar(m.bot) : "var(--surface-1)"}
-                      strokeWidth={ex ? 2 : 1}
-                      strokeLinejoin="round"
-                    />
-                    {step > 4.5 && !so && (!ex || step > 11) ? (
-                      <text
-                        y={below ? 19 : -11}
-                        textAnchor="middle"
-                        className="nx-axis nx-mklabel"
-                        style={{ fill: botVar(m.bot) }}
-                      >
-                        {ex ? m.pnl : SHORT[m.bot]}
-                        {!ex && step > 11 ? (m.side === "buy" ? " Buy" : " Sell") : ""}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
+            {marks.map(({ m, ex, label, x, y, dy }, i) => (
+              <g key={i} transform={`translate(${x} ${y})`} opacity={so && m.orderId !== sel ? 0.3 : 1}>
+                <path
+                  d={glyph(m.bot, 6, m.side === "sell")}
+                  fill={ex ? "var(--surface-1)" : botVar(m.bot)}
+                  stroke={ex ? botVar(m.bot) : "var(--surface-1)"}
+                  strokeWidth={ex ? 2 : 1}
+                  strokeLinejoin="round"
+                />
+                {label ? (
+                  <text y={dy} textAnchor="middle" className="nx-axis nx-mklabel" style={{ fill: botVar(m.bot) }}>
+                    {label}
+                  </text>
+                ) : null}
+              </g>
+            ))}
             {patterns
               .filter((q) => q.at >= off && q.at < last1)
               .map((q, i) => {

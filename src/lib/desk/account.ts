@@ -36,11 +36,11 @@ export interface Hero {
   cents: string;
   pnl: string;
   floating: string;
-  running: number;
+  running: number | null;
   curve: number[];
 }
 /** PnL hari ini adalah hasil yang sudah ditutup ditambah floating, sama dengan kartu bot. */
-export function heroView(d: Desk, running: number, today: number[]): Hero {
+export function heroView(d: Desk, running: number | null, today: number[]): Hero {
   const a = d.account;
   const [whole = EMPTY, cents] = cash(d, a?.equity, false).split(",");
   const [real, open] = [toNumber(a?.realizedPnlToday), toNumber(a?.floatingPnl)];
