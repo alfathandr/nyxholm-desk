@@ -7,10 +7,10 @@ import { cx } from "@/components/ui/base";
 import { calendar, type BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
 import { useActiveSymbol, useAutopilot, useBots, useChart, useHistory, useOrders, usePositions } from "@/lib/desk/data";
+import { closedOrder } from "@/lib/desk/share";
 import { useBotViews, useCondition, useLock, useNow, usePending, usePositionViews, useTrades } from "@/lib/desk/views";
 import { slots, useActions } from "./actions";
 import { Empty, Load } from "./parts";
-import { NO_SHARE } from "./shell";
 import { useUi } from "./ui-state";
 
 /** Tanpa `two`, kartu disusun satu kolom mengikuti wadahnya. */
@@ -18,7 +18,7 @@ const Grid = ({ two, children }: { two?: boolean | undefined; children: ReactNod
   two ? <div className="ly-two">{children}</div> : children;
 
 export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: boolean; first?: Symbol4; empty: ReactNode }) {
-  const { say, open } = useUi();
+  const { open } = useUi();
   const act = useActions();
   const busy = useBusy();
   const { lock, orderLock } = useCondition();
@@ -44,7 +44,7 @@ export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: b
                       onEdit: () => open({ kind: "levels", id }),
                       onBreakeven: () => act.breakeven(view),
                       onClose: () => open({ kind: "close", id }),
-                      onShare: () => say(NO_SHARE),
+                      onShare: () => open({ kind: "share", of: "position", id }),
                     })}
               />
             );
@@ -129,15 +129,18 @@ export function BotRows({ at }: { at?: Symbol4 }) {
 }
 
 export function Trades({ two, max }: { two?: boolean; max?: number }) {
-  const { say } = useUi();
+  const { open } = useUi();
+  const items = useHistory().data?.items ?? [];
   const rows = useTrades().slice(0, max ?? 50);
   return (
     <Load name="Riwayat" of={useHistory()}>
       {rows.length ? (
         <Grid two={two}>
-          {rows.map(({ id, ...t }) => (
-            <TradeRow key={id} {...t} onShare={() => say(NO_SHARE)} />
-          ))}
+          {rows.map((view) => {
+            const { id, ...t } = view;
+            const share = closedOrder(view, items) ? { onShare: () => open({ kind: "share", of: "trade", id }) } : {};
+            return <TradeRow key={id} {...t} {...share} />;
+          })}
         </Grid>
       ) : (
         <Empty>Belum ada trade yang ditutup.</Empty>

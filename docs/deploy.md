@@ -145,3 +145,16 @@ Nomor 21 sampai 26 butuh login, jadi menunggu KB-15.
 | 30 | Periksa semua layar tegak dan mendatar | Tidak ada tombol di balik poni atau garis bawah |
 | 31 | Ketik di chat dan kolom lot | Layar tidak membesar sendiri, kolom terlihat di atas keyboard |
 | 32 | Ulangi nomor 20, 25, dan 26 | Sama |
+
+## Daftar uji berbagi gambar
+
+Tidak ada langkah yang mengirim order. Ulangi di Android, iPhone, dan desktop.
+
+| No | Langkah | Yang harus terjadi |
+|---|---|---|
+| B1 | Tombol Bagikan di Beranda, pilih "7 hari" | Angkanya sama dengan kartu Performa. Tidak ada dolar, nama akun, atau nomor akun |
+| B2 | Tekan "Bagikan" di ponsel | Menu berbagi terbuka dengan satu gambar PNG |
+| B3 | Tekan "Bagikan" di desktop | Menu berbagi terbuka, atau pesan "Gambar disalin" dan gambar bisa ditempel |
+| B4 | Tekan "Simpan" | Gambar masuk ke unduhan, 1080 x 1350, atau 1080 x 1920 untuk Story |
+| B5 | Bagikan satu posisi berjalan dan satu trade dari Riwayat | Arah, harga, pembuat, dan label Live atau Demo Sim sesuai |
+| B6 | Bagikan trade yang ditutup bot Python | R, SL, dan TP sama dengan catatan bot di Nyxholm lama |

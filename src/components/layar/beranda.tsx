@@ -11,7 +11,7 @@ import { slots } from "./actions";
 import { Hud, useDecisions } from "./ai-parts";
 import { BotTiles, Positions, Trades } from "./cards";
 import { Empty, Head, Load } from "./parts";
-import { Bell, NO_SHARE, Profile, Share } from "./shell";
+import { Bell, Profile, Share } from "./shell";
 import { useUi } from "./ui-state";
 
 function Hero({ header }: { header?: boolean }) {
@@ -83,7 +83,7 @@ function LastDecisions() {
 }
 
 function Table() {
-  const { say, open, setSym, setFocus } = useUi();
+  const { open, setSym, setFocus } = useUi();
   const lock = useLock();
   const busy = useBusy();
   const router = useRouter();
@@ -96,7 +96,7 @@ function Table() {
           locked={(id) => !!lock || busy.has(slots.position(String(id)))}
           onEdit={(id) => open({ kind: "levels", id: String(id) })}
           onClose={(id) => open({ kind: "close", id: String(id) })}
-          onShare={() => say(NO_SHARE)}
+          onShare={(id) => open({ kind: "share", of: "position", id: String(id) })}
           onSelect={(id) => {
             const p = rows.find((x) => x.id === id);
             if (!p) return;

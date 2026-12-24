@@ -84,6 +84,13 @@ export function periodStart(p: Period, now = Date.now()): number {
 /** Riwayat terjauh yang dibutuhkan semua periode. */
 export const historyFrom = (now = Date.now()) => Math.min(periodStart("7 hari", now), periodStart("Bulan ini", now));
 
+/** Saldo di awal periode. Setoran atau penarikan membuatnya tidak bisa dihitung mundur. */
+export function periodBase(d: Desk, inside: TradingHistoryItem[], total: number): number | null {
+  const now = toNumber(d.account?.balance);
+  const base = now === null || inside.some((h) => h.kind === "balance") ? null : now - total;
+  return base && base > 0 ? base : null;
+}
+
 export function performance(
   d: Desk,
   items: TradingHistoryItem[],
@@ -95,16 +102,13 @@ export function performance(
   const list = trades(inside);
   const total = list.reduce((s, t) => s + t.pnl, 0);
   const [win, loss] = [1, -1].map((s) => list.reduce((a, t) => a + Math.max(0, t.pnl * s), 0)) as [number, number];
-  /* Setoran atau penarikan membuat saldo awal periode tidak bisa dihitung mundur. */
-  const moved = inside.some((h) => h.kind === "balance");
-  const start = toNumber(d.account?.balance);
-  const base = start === null || moved ? null : start - total;
+  const base = periodBase(d, inside, total);
   return {
     curve: cumulative(list),
     total: cash(d, total),
     tone: tone(total),
     stats: [
-      { label: "Dari saldo awal", value: base && base > 0 ? percent((total / base) * 100) : EMPTY, tone: tone(total) },
+      { label: "Dari saldo awal", value: base ? percent((total / base) * 100) : EMPTY, tone: tone(total) },
       { label: "Trade", value: String(list.length) },
       { label: "Win rate", value: winRate(list) },
       { label: "Profit factor", value: loss > 0 ? price(win / loss, 1) : EMPTY },

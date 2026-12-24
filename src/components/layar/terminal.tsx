@@ -63,7 +63,7 @@ import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
 import { DrawLayer, useDrawings } from "./draw-layer";
 import { Dialog, Empty, Head, Load } from "./parts";
-import { LiveTag, NO_SHARE } from "./shell";
+import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
 
 type Tool = DrawTool | "cursor";
@@ -389,7 +389,7 @@ function Selected({ t, order, large }: { t: T; order: ChartOrder; large?: boolea
   );
 }
 function Actions({ order }: { order: ChartOrder }) {
-  const { say, open } = useUi();
+  const { open } = useUi();
   const act = useActions();
   const { lock, orderLock } = useCondition();
   const busy = useBusy().has(slots.position(order.id));
@@ -407,7 +407,7 @@ function Actions({ order }: { order: ChartOrder }) {
       <Button variant="sell-soft" disabled={off} onClick={() => open({ kind: "close", id: order.id })}>
         Tutup
       </Button>
-      <IconButton icon="share" label="Bagikan order" onClick={() => say(NO_SHARE)} />
+      <IconButton icon="share" label="Bagikan order" disabled={!p} onClick={() => open({ kind: "share", of: "position", id: order.id })} />
     </div>
   );
 }
@@ -665,7 +665,7 @@ const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", pl
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
 function Wide({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, setSym, focus, setFocus, full, setFull, say, open: show } = useUi();
+  const { screen, sym, setSym, focus, setFocus, full, setFull, open: show } = useUi();
   const lock = useLock();
   const busy = useBusy();
   const desktop = screen.layout === "desktop";
@@ -894,7 +894,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
                           ...(p.bot === "unknown" ? {} : { bots: ALL_BOTS.filter((b) => b === p.bot || prefs.bots.includes(b)) }),
                         });
                       }}
-                      onShare={() => say(NO_SHARE)}
+                      onShare={(id) => show({ kind: "share", of: "position", id: String(id) })}
                     />
                   ) : (
                     NO_POSITION

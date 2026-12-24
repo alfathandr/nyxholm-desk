@@ -183,9 +183,9 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | Level terdekat dari harga | S10 | Turunan dari level yang ada. Hanya instrumen aktif |
 | Diperbarui jam sekian | Waktu respons terakhir | Turunan |
 | Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Dialog dua pilihan, lihat K13 di `status.md` |
-| Bagikan portfolio | S2, S5 | PnL, jumlah trade, win rate, profit factor: Turunan. Persen: PnL dibagi (saldo sekarang - PnL periode), disembunyikan bila ada setoran atau penarikan (`kind: "balance"`). Kontribusi per bot: Turunan dari `botId` |
-| Bagikan order berjalan | S3, S9, S11 | Ada. Garis harga dari bar sejak entry, maksimal 500 bar |
-| Bagikan trade selesai | S5, S11 | Bot Python: SL, TP, R, dan lama posisi dari S19. AI dan manual: lama posisi Turunan dari pasangan `open` dan `close`; SL, TP, R disembunyikan, KB-5 |
+| Bagikan portfolio | S2, S5 | PnL, jumlah trade, win rate, profit factor: Turunan. Persen: PnL dibagi (saldo sekarang - PnL periode), `-` bila ada setoran atau penarikan (`kind: "balance"`). Kontribusi per bot: Turunan dari `botId` |
+| Bagikan order berjalan | S3, S9, S11 | Ada. Garis harga dari S11, 24 bar sebelum entry sampai sekarang, timeframe terkecil yang muat dalam 500 bar. Tanpa bar: entry dan harga terakhir |
+| Bagikan trade selesai | S5, S11 | Bot Python: SL, TP, R, dan lama posisi dari S19. AI dan manual: lama posisi Turunan dari pasangan `open` dan `close`; SL, TP, R disembunyikan, KB-5. Trade tanpa arah atau harga entry tidak punya tombol Bagikan |
 | Data basi, putus, offline | WS, `quote.observedAt`, `maxQuoteAgeMs` | Turunan. Dua tingkat kunci, lihat K16 di `status.md` |
 | Pasar tutup | S1 `marketHours`, S18 `marketHours` | Ada untuk semua instrumen |
 

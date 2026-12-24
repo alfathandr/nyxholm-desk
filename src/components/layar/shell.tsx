@@ -96,10 +96,10 @@ export function Profile({ hero }: { hero?: boolean }) {
   );
 }
 export function Share({ variant = "solid" }: { variant?: "solid" | "hero" }) {
-  const { say } = useUi();
-  return <IconButton icon="share" label="Bagikan portfolio" variant={variant} onClick={() => say(NO_SHARE)} />;
+  const { open } = useUi();
+  const share = () => open({ kind: "share", of: "portfolio" });
+  return <IconButton icon="share" label="Bagikan portfolio" variant={variant} onClick={share} />;
 }
-export const NO_SHARE = "Berbagi gambar belum tersedia di versi ini.";
 export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const { open } = useUi();
   return <IconButton icon="bell" label="Notifikasi" variant={variant} onClick={() => open({ kind: "notif" })} />;

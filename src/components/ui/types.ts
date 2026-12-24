@@ -560,6 +560,8 @@ export interface SharePortfolioData {
   date: string;
   mode: Mode;
   pct: string;
+  /** Dasar persennya, bila bukan ekuitas awal periode. */
+  note?: string;
   pnl: string;
   balance: string;
   tone: Tone;

@@ -99,11 +99,14 @@ export function Dialog({
   label,
   title,
   max,
+  wide,
   onClose,
   children,
 }: {
   label: string;
   title?: string;
+  /** Kotak lebar untuk panel berbagi. */
+  wide?: boolean;
   max?: number;
   onClose: () => void;
   children: ReactNode;
@@ -145,7 +148,7 @@ export function Dialog({
   return createPortal(
     <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={mobile ? "ly-sheet" : "nx-modal"}>
       <div className={mobile ? "ly-scrim" : "nx-modal-scrim"} onClick={onClose} />
-      <div className={mobile ? "ly-sheet-box" : "nx-modal-box"} style={max ? { maxHeight: max } : undefined}>
+      <div className={mobile ? "ly-sheet-box" : cx("nx-modal-box", wide && "is-share")} style={max ? { maxHeight: max } : undefined}>
         {title ? (
           <div className="ly-sheet-card">
             {head}

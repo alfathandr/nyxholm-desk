@@ -23,6 +23,8 @@ export type Panel =
   | { kind: "levels"; id: string }
   | { kind: "stop" }
   | { kind: "install" }
+  | { kind: "share"; of: "portfolio" }
+  | { kind: "share"; of: "position" | "trade"; id: string }
   | Confirm;
 interface UiState {
   screen: Screen;

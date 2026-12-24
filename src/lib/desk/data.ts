@@ -1,8 +1,8 @@
 "use client";
 
 import { QueryCache, QueryClient, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useMemo } from "react";
-import type { Candle, Symbol4 } from "@/components/ui/types";
+import { useMemo, useState } from "react";
+import type { BotId, Candle, Symbol4 } from "@/components/ui/types";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { AccessExpiredError, ApiError } from "@/lib/api/http";
@@ -14,6 +14,7 @@ import { historyFrom } from "./account";
 import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
 import { markAccessExpired, useLink } from "./link";
+import { shareTimeframe, type ClosedOrder } from "./share";
 import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
 
 export const makeClient = () =>
@@ -58,6 +59,7 @@ export const useAutopilot = () =>
 export const useBots = () =>
   useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
 
+const PYTHON = new Set<BotId>(["mm_hunter", "hyper_scalper", "trend_runner"]);
 const PAGE = 100;
 const PAGES = 10;
 export interface History {
@@ -227,4 +229,50 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): 
           ? "Belum ada candle untuk instrumen ini."
           : null,
   };
+}
+
+/**
+ * Bar untuk gambar order, dibaca sekali. Null selama memuat. Daftar kosong bila tidak bisa diambil,
+ * dan gambarnya memakai harga entry dan harga terakhir saja.
+ */
+export function useShareBars(symbol: Symbol4 | undefined, openedAt: number | null, enabled = true): Candle[] | null {
+  const [now] = useState(() => Date.now());
+  const known = symbol !== undefined && openedAt !== null && Number.isFinite(openedAt);
+  const tf = shareTimeframe(openedAt ?? now, now);
+  const q = useQuery({
+    queryKey: keys.line(symbol ?? "XAUUSD", tf),
+    queryFn: ({ signal }) => botsApi.watchChart({ instrument: symbol!, timeframe: tf, count: 500 }, signal),
+    enabled: enabled && known,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  return useMemo(() => {
+    if (!enabled || !symbol) return null;
+    if (!known) return [];
+    return q.data ? barsOf(q.data) : q.isFetching ? null : [];
+  }, [enabled, symbol, known, q.data, q.isFetching]);
+}
+/** Catatan trade bot Python yang menutup order ini. AI dan order manual tidak punya catatan seperti ini. */
+export function useShareTrade(o: ClosedOrder | null) {
+  const position = o?.item.positionId;
+  const python = !!o && !!position && PYTHON.has(o.bot);
+  const q = useQuery({
+    queryKey: keys.trade(position ?? ""),
+    queryFn: ({ signal }) =>
+      botsApi.trades(
+        {
+          botId: o!.bot,
+          since: new Date(o!.closedAt - 5 * 60_000).toISOString(),
+          until: new Date(o!.closedAt + 86_400_000).toISOString(),
+          limit: 500,
+        },
+        signal,
+      ),
+    enabled: python,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  return { trade: q.data?.items.find((t) => t.positionId === position), ready: !!o && (!python || !q.isFetching) };
 }

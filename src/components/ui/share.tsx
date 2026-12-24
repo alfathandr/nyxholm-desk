@@ -123,6 +123,7 @@ function paint(
   const curve = kind === "order" ? d.line : d.curve,
     cy = story ? 780 : 555,
     ch = split - cy - 46;
+  const noR = d.r === "-";
   const lo = Math.min(...curve),
     hi = Math.max(...curve),
     X = (i: number) => P + (i * (W - 2 * P - 14)) / (curve.length - 1),
@@ -167,7 +168,7 @@ function paint(
   ctx.restore();
 
   const y0 = story ? 440 : 252,
-    big = opt.money ? d.pnl : kind === "order" ? d.r : d.pct;
+    big = opt.money ? d.pnl : kind === "order" ? (noR ? d.pct : d.r) : d.pct;
   if (kind === "order") {
     const w = text(d.symbol, P, y0, 68, 700, ink);
     const s = pill(d.side === "buy" ? "Buy" : "Sell", P + w + 24, y0 - 52, v("hero-chip"), v("on-hero-chip"));
@@ -176,10 +177,14 @@ function paint(
   text(big, P - 6, y0 + (story ? 200 : 180), story ? 210 : 190, 700, lose ? v("down") : ink, "left", W - 2 * P);
   const line2 =
     kind === "order"
-      ? [opt.money && d.r, `Harga ${d.pct}`].filter(Boolean).join("  ·  ")
+      ? noR && !opt.money
+        ? "perubahan harga dari entry"
+        : [opt.money && !noR && d.r, `Harga ${d.pct}`].filter(Boolean).join("  ·  ")
       : opt.money
-        ? `${d.pct}  ·  Ekuitas ${d.balance}`
-        : "dari ekuitas awal periode";
+        ? [d.pct !== "-" && d.pct, `Ekuitas ${d.balance}`].filter(Boolean).join("  ·  ")
+        : d.pct === "-"
+          ? "Persen tidak tersedia"
+          : (d.note ?? "dari ekuitas awal periode");
   text(line2, P, y0 + (story ? 272 : 246), 40, 600, ink, "left", W - 2 * P);
 
   /* Bagian bawah: sel angka, lalu baris bot. */
@@ -196,13 +201,15 @@ function paint(
                 ["R:R rencana", d.rr],
               ]
             : []),
-        ]
+          /* Nilai yang tidak dikirim backend tidak dicetak. */
+        ].filter(([, n]) => n !== "-")
       : d.stats.map((s) => [s.label, s.value])
   ) as [label: string, value: string][];
   const rows = Math.ceil(cells.length / 3),
     footY = H - (story ? 210 : 64),
     bots = kind === "order" ? [] : d.bots,
-    rowH = story ? 92 : 74;
+    /* Lebih dari empat pembuat tetap muat di ruang yang sama. */
+    rowH = ((story ? 92 : 74) * 4) / Math.max(4, bots.length);
   const used = rows * 122 + (kind === "order" ? 96 : 28 + bots.length * rowH),
     room = footY - 70 - split;
   let y = split + Math.max(28, (room - used) / 2);
@@ -228,7 +235,7 @@ function paint(
   };
   if (kind === "order") {
     rule(y + 6);
-    who(d.bot, y + 60, d.bot === "manual" ? "Dibuka sendiri" : "Dibuka oleh bot", "flat");
+    who(d.bot, y + 60, d.bot === "manual" ? "Dibuka sendiri" : d.bot === "unknown" ? "" : "Dibuka oleh bot", "flat");
   } else {
     y += 14;
     bots.forEach((b, i) => {
@@ -287,7 +294,7 @@ export function ShareCard({
   const d = data as Data;
   const alt =
     kind === "order"
-      ? `${d.symbol} ${d.side === "buy" ? "Buy" : "Sell"}, ${showMoney ? d.pnl : d.r}, ${d.status}`
+      ? `${d.symbol} ${d.side === "buy" ? "Buy" : "Sell"}, ${showMoney ? d.pnl : d.r === "-" ? d.pct : d.r}, ${d.status}`
       : `${d.title}, ${showMoney ? d.pnl : d.pct}`;
   return (
     <div className="nx-share" style={{ aspectRatio: `${W} / ${H}` }}>
@@ -311,18 +318,31 @@ export function ShareSheet({
     [money, setMoney] = useState(false),
     [levels, setLevels] = useState(false),
     [per, setPer] = useState(periods[0]?.value ?? ""),
-    img = useRef<Image | null>(null);
+    img = useRef<(Image & { shown: string }) | null>(null);
   const d = (kind === "order" ? data : (periods.find((p) => p.value === per) || periods[0])?.data) as Data;
   const file = `nyxholm-${kind === "order" ? `${d.symbol}-${d.side}` : per}-${format}.png`.toLowerCase();
-  const asFile = () => img.current && img.current.blob && new File([img.current.blob], file, { type: "image/png" });
+  /* Gambar lama tidak boleh terkirim setelah pilihan diganti, misalnya nominal baru saja dimatikan. */
+  const shown = [format, money, levels, per].join();
+  const fresh = () => (img.current?.shown === shown ? img.current : null);
+  /* Tombol yang ditekan sebelum gambarnya jadi dijalankan begitu gambarnya jadi. */
+  const queued = useRef<{ shown: string; act: () => void } | null>(null);
+  const press = (act: () => void) => () => {
+    if (fresh()) act();
+    else queued.current = { shown, act };
+  };
+  const hasLevels = kind === "order" && [d.sl, d.tp, d.rr].some((v) => v !== "-");
+  const asFile = () => fresh()?.blob && new File([img.current!.blob!], file, { type: "image/png" });
   const save = () => {
-    if (!img.current) return;
+    const i = fresh();
+    if (!i) return;
     const a = document.createElement("a");
-    a.href = img.current.url;
+    const url = i.blob ? URL.createObjectURL(i.blob) : i.url;
+    a.href = url;
     a.download = file;
     document.body.appendChild(a);
     a.click();
     a.remove();
+    if (i.blob) setTimeout(() => URL.revokeObjectURL(url), 60_000);
     onNotice("Gambar dikirim ke unduhan.");
   };
   const share = async () => {
@@ -357,7 +377,10 @@ export function ShareSheet({
           showMoney={money}
           showLevels={levels}
           onImage={(i) => {
-            img.current = i;
+            img.current = { ...i, shown };
+            const q = queued.current;
+            queued.current = null;
+            if (q?.shown === shown) q.act();
           }}
         />
       </div>
@@ -389,13 +412,16 @@ export function ShareSheet({
           checked={money}
           onChange={setMoney}
         />
-        {kind === "order" ? <Switch label="Tampilkan SL dan TP" checked={levels} onChange={setLevels} /> : null}
+        {hasLevels ? <Switch label="Tampilkan SL dan TP" checked={levels} onChange={setLevels} /> : null}
+        {kind === "portfolio" && d.pct === "-" ? (
+          <p className="caption">Persen tidak bisa dihitung karena ada setoran, penarikan, atau saldo awal yang tidak diketahui.</p>
+        ) : null}
       </div>
       <div className="nx-sheet-act">
-        <Button size="l" variant="neutral" icon="download" onClick={save}>
+        <Button size="l" variant="neutral" icon="download" onClick={press(save)}>
           Simpan
         </Button>
-        <Button size="l" icon="share" onClick={share}>
+        <Button size="l" icon="share" onClick={press(() => void share())}>
           Bagikan
         </Button>
       </div>

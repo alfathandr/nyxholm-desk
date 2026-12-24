@@ -15,6 +15,7 @@ import { useBotViews, useCondition, useLock, usePending, usePositionViews } from
 import { clock } from "@/lib/format";
 import { slots, useActions } from "./actions";
 import { CardHead, Dialog, Load } from "./parts";
+import { SharePortfolio, SharePosition, ShareTrade } from "./share";
 import { useUi, type Confirm } from "./ui-state";
 
 export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }) {
@@ -338,6 +339,18 @@ export function Panels() {
       return (
         <Dialog label="Pasang aplikasi" onClose={close}>
           <InstallIos />
+        </Dialog>
+      );
+    case "share":
+      return (
+        <Dialog wide label={panel.of === "portfolio" ? "Bagikan portfolio" : "Bagikan order"} onClose={close}>
+          {panel.of === "portfolio" ? (
+            <SharePortfolio />
+          ) : panel.of === "position" ? (
+            <SharePosition id={panel.id} />
+          ) : (
+            <ShareTrade id={panel.id} />
+          )}
         </Dialog>
       );
     case "bot":

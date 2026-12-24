@@ -62,6 +62,7 @@ const fresh = () => ({
   observedAt: Date.now(),
   positions: sample.positions(),
   orders: sample.orders(),
+  history: sample.history(),
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
@@ -171,7 +172,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "positions")) return { mode: s.mode, items: s.positions.map((x) => ({ ...x, mode: s.mode })) };
       if (is("GET", "orders")) return { mode: s.mode, items: s.orders };
       if (is("GET", "history"))
-        return { mode: s.mode, items: sample.history().slice(0, Number(q.get("limit") ?? 50)), nextCursor: null };
+        return { mode: s.mode, items: s.history.slice(0, Number(q.get("limit") ?? 50)).map((h) => ({ ...h, mode: s.mode })), nextCursor: null };
       if (is("GET", "candles"))
         return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
       if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };

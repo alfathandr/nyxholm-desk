@@ -1,6 +1,6 @@
 # Status
 
-Diperbarui: 24 Desember 2026.
+Diperbarui: 25 Desember 2026.
 
 | Fase | Isi | Status |
 |---|---|---|
@@ -9,8 +9,8 @@ Diperbarui: 24 Desember 2026.
 | 2 | Login dan sesi | Selesai |
 | 3 | Semua layar, baca saja | Selesai |
 | 4 | Aksi di akun `real` dan `demo_sim` | Selesai, daftar uji pemilik di `deploy.md` |
-| 5 | PWA | Selesai dikerjakan, menunggu konfirmasi dan daftar uji di `deploy.md` |
-| 6 | Tamu dan berbagi gambar | Tamu menunggu backend (K14). Berbagi gambar belum mulai |
+| 5 | PWA | Selesai, daftar uji di `deploy.md` |
+| 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, menunggu konfirmasi. Tamu menunggu backend (K14) |
 | 7 | Siap rilis | Belum mulai |
 
 ## Lingkungan sesi
@@ -53,6 +53,10 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K21 | Ajakan memasang hanya ada di menu akun | Brief meminta ajakan yang tidak mengganggu, dan desain tidak punya layarnya |
 | K22 | Kembali ke depan setelah 5 detik atau lebih: tombol terkunci sampai sambungan dan data baru datang | Ponsel membekukan halaman di latar, dan socket bisa mati tanpa kabar |
 | K23 | Push, badge, dan wake lock tidak dipasang | Push menunggu KB-14. Badge dan wake lock tidak ada di desain |
+| K24 | Gambar order tanpa R mencetak perubahan harga dari entry. SL, TP, R:R, dan durasi yang tidak dikirim backend tidak dicetak | R hanya ada untuk bot Python, KB-5 |
+| K25 | Persen di gambar portfolio memakai saldo awal periode, sama dengan kartu Performa. Bila ada setoran atau penarikan, persennya kosong dan panel menyebut alasannya | Saldo awal tidak bisa dihitung mundur |
+| K26 | Isi gambar dibekukan saat panel dibuka. Nominal, lot, SL, dan TP mati sejak awal. Nama akun tidak pernah dicetak | Gambar tidak boleh berubah di antara melihat dan mengirim |
+| K27 | "Bagikan" memakai menu berbagi, lalu clipboard, lalu unduhan. "Simpan" selalu mengunduh | Mengikuti README `ShareSheet` di desain |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -68,6 +72,8 @@ Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Serve
 - Login di host baru di balik Cloudflare Access sungguhan. Pengalihannya baru disimulasikan.
 - Passkey di perangkat fisik. Pengujian memakai authenticator virtual Chromium.
 - Kedua tahap KB-15.
+- Menu berbagi, clipboard, dan unduhan di Android, iOS, dan browser desktop sungguhan. Di test, menu berbagi dan clipboard ditiru, unduhannya nyata di Chromium.
+- Durasi, SL awal, dan R di gambar trade bot Python dengan data engine asli, karena belum ada bot yang membuka posisi.
 - PWA di perangkat sungguhan: pemasangan Android dan iOS, passkey dan Cloudflare Access di aplikasi yang terpasang, keyboard virtual, dan tarik untuk memuat ulang. Safe area baru disimulasikan di Chromium.
 
 ## Perintah
@@ -115,8 +121,10 @@ Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Ko
 
 Sumbernya `src/pwa/sw.js`, disajikan `src/app/sw.js/route.ts` dengan penanda build di baris pertama. Satu cache per versi, `nyxtrade-aset-{build}`, berisi `/_next/static`, ikon, font, dan `offline.html`. Halaman dan `/v1` tidak disimpan. Penanda bisa ditetapkan lewat `NYXTRADE_BUILD` saat build, selain itu dipakai waktu build.
 
-## Sisa kerja berikutnya (Fase 6)
+## Sisa kerja berikutnya (Fase 7)
 
-1. Berbagi gambar portfolio dan order.
-2. Halaman tamu menunggu backend (K14).
-3. Nama host dari pemilik, untuk `APP_HOST`.
+1. Workflow lint, typecheck, test, dan build image, tanpa deploy otomatis.
+2. CSP dan header keamanan. Gambar berbagi memakai `data:` untuk pratinjau dan `blob:` untuk unduhan. Tinjau juga `s-maxage` pada HTML.
+3. Pemeriksaan aksesibilitas dan performa, `deploy.md` final, dan cara kembali ke versi sebelumnya.
+4. Halaman tamu menunggu backend (K14).
+5. Nama host dari pemilik, untuk `APP_HOST`.
