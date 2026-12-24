@@ -54,9 +54,15 @@ export function serveGallery(port = 4400) {
       "/_src/tokens.css": join(root, "src/styles/tokens.css"),
       "/_src/ui.css": join(root, "src/styles/ui.css"),
     }[path];
-    const original = path.startsWith("/asli/");
+    const original = path.startsWith("/asli/") || path.startsWith("/desain/");
     const font = path.startsWith("/_src/fonts/");
-    const file = source ?? (font ? join(root, "src/styles", path.slice(5)) : join(design, original ? path.slice(5) : path));
+    const file =
+      source ??
+      (font
+        ? join(root, "src/styles", path.slice(5))
+        : path.startsWith("/desain/")
+          ? join(root, "docs", path)
+          : join(design, original ? path.slice(5) : path));
     try {
       if (!(await stat(file)).isFile()) throw new Error("bukan berkas");
       const type = TYPES[extname(file)] ?? "application/octet-stream";

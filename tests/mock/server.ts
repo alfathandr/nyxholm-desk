@@ -6,7 +6,8 @@
  *
  * Skenario diganti dengan POST /__mock/scenario {"name": "..."}:
  *   normal, basi (harga berhenti), putus (WebSocket diputus), ditolak (risk guard menolak order),
- *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai).
+ *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai),
+ *   belum-masuk (cookie sesi tidak ada; login passkey dan perangkat lain berhasil).
  */
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -17,7 +18,7 @@ import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
-export const SCENARIOS = ["normal", "basi", "putus", "ditolak", "sesi-habis", "hilang"] as const;
+export const SCENARIOS = ["normal", "basi", "putus", "ditolak", "sesi-habis", "hilang", "belum-masuk"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 class Problem extends Error {
@@ -51,6 +52,7 @@ const fresh = () => ({
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
+  polls: 0,
   tickets: new Set<string>(),
   answers: new Map<string, { status: number; body: unknown }>(),
   calls: [] as Call[],
@@ -113,9 +115,37 @@ export async function startMock(port = 0): Promise<MockServer> {
       return method === m && want.length === p.length && want.every((w, i) => w === "*" || w === p[i]);
     };
     if (area === "auth") {
-      if (is("POST", "refresh")) return { accessToken: randomUUID(), expiresAt: new Date(Date.now() + 600_000).toISOString() };
+      const out = s.scenario === "belum-masuk";
+      const tokens = () => ({ accessToken: randomUUID(), expiresAt: new Date(Date.now() + 600_000).toISOString() });
+      const enter = () => (scenario("normal"), tokens());
+      if (is("POST", "refresh")) {
+        if (out) throw new Problem(401, "unauthenticated", "Authentication required");
+        return tokens();
+      }
       if (is("GET", "status"))
-        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: true, vaultInitialized: true };
+        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: !out, vaultInitialized: true };
+      if (is("POST", "passkey/login/begin"))
+        return { publicKey: { challenge: randomUUID().replaceAll("-", ""), rpId: "localhost", userVerification: "required" } };
+      if (is("POST", "passkey/login/finish")) return enter();
+      if (is("POST", "logout")) return scenario("belum-masuk");
+      if (is("POST", "device/start")) {
+        s.polls = 0;
+        return {
+          requestId: randomUUID(),
+          pollKey: randomUUID(),
+          approveKey: "kunci-contoh",
+          userCode: "7KQM-X4RT",
+          deviceSummary: "Chrome, Linux",
+          expiresAt: new Date(Date.now() + 180_000).toISOString(),
+        };
+      }
+      /* Disetujui pada pertanyaan ketiga. */
+      if (is("POST", "device/poll")) return ++s.polls < 3 ? { status: "pending" } : { status: "approved", ...enter() };
+      if (is("POST", "device/reject")) return { ok: true };
+    }
+    if (area === "public" && is("GET", "trading/chart")) {
+      const { instrument, items } = sample.candles(s.instrument, "M5", 300);
+      return { instrument, timeframe: "M5", items, quote: status().quote };
     }
     if (area === "trading") {
       if (is("GET", "status")) return status();
