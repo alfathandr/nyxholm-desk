@@ -225,6 +225,22 @@ test("tidak ada aksi tulis yang bisa ditekan", async ({ page }) => {
   expect(sent).toEqual([]);
 });
 
+for (const [width, height] of [
+  [768, 1024],
+  [834, 1194],
+  [1194, 834],
+  [1280, 800],
+] as const)
+  test(`bilah instrumen muat dan tidak tertutup pemilih akun, ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/nyxtrade/terminal");
+    const tabs = page.locator(".nx-itabs");
+    await expect(tabs.getByRole("button", { name: /EURUSD/ })).toBeVisible();
+    await expect.poll(() => tabs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    const [a, b] = [await tabs.boundingBox(), await page.locator(".nx-profile-btn").boundingBox()];
+    expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x);
+  });
+
 test("melihat instrumen lain tidak mengubah instrumen aktif", async ({ page }) => {
   const sent = writes(page);
   await open(page, "/terminal");
