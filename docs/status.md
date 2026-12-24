@@ -10,8 +10,8 @@ Diperbarui: 25 Desember 2026.
 | 3 | Semua layar, baca saja | Selesai |
 | 4 | Aksi di akun `real` dan `demo_sim` | Selesai, daftar uji pemilik di `deploy.md` |
 | 5 | PWA | Selesai, daftar uji di `deploy.md` |
-| 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, menunggu konfirmasi. Tamu menunggu backend (K14) |
-| 7 | Siap rilis | Belum mulai |
+| 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, daftar uji di `deploy.md`. Tamu menunggu backend (K14) |
+| 7 | Siap rilis | Selesai dikerjakan, menunggu konfirmasi dan pengaturan pemilik di `deploy.md` |
 
 ## Lingkungan sesi
 
@@ -57,6 +57,8 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K25 | Persen di gambar portfolio memakai saldo awal periode, sama dengan kartu Performa. Bila ada setoran atau penarikan, persennya kosong dan panel menyebut alasannya | Saldo awal tidak bisa dihitung mundur |
 | K26 | Isi gambar dibekukan saat panel dibuka. Nominal, lot, SL, dan TP mati sejak awal. Nama akun tidak pernah dicetak | Gambar tidak boleh berubah di antara melihat dan mengirim |
 | K27 | "Bagikan" memakai menu berbagi, lalu clipboard, lalu unduhan. "Simpan" selalu mengunduh | Mengikuti README `ShareSheet` di desain |
+| K28 | Push ke `main` men-deploy ke `~/docker-deployment/nyxholm-trading` lewat GitHub Actions, dengan pola workflow Nyxholm | Keputusan pemilik, 25 Desember 2026. Menggantikan rencana awal tanpa deploy otomatis |
+| K29 | Halaman dirender per permintaan | Nonce CSP harus baru setiap kali. Isinya tidak memuat data, dan semua layar dimuat di awal supaya pindah layar tetap bisa saat offline |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -74,6 +76,7 @@ Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Serve
 - Kedua tahap KB-15.
 - Menu berbagi, clipboard, dan unduhan di Android, iOS, dan browser desktop sungguhan. Di test, menu berbagi dan clipboard ditiru, unduhannya nyata di Chromium.
 - Durasi, SL awal, dan R di gambar trade bot Python dengan data engine asli, karena belum ada bot yang membuka posisi.
+- Workflow deploy ke VPS. `ci.yml` sudah berjalan di GitHub, dan `deploy.sh` diuji di Docker lokal: pasang, tag tidak ada, versi tidak sehat, dan kembali otomatis. Langkah SSH dan GHCR baru berjalan setelah PR digabung.
 - PWA di perangkat sungguhan: pemasangan Android dan iOS, passkey dan Cloudflare Access di aplikasi yang terpasang, keyboard virtual, dan tarik untuk memuat ulang. Safe area baru disimulasikan di Chromium.
 
 ## Perintah
@@ -121,10 +124,19 @@ Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Ko
 
 Sumbernya `src/pwa/sw.js`, disajikan `src/app/sw.js/route.ts` dengan penanda build di baris pertama. Satu cache per versi, `nyxtrade-aset-{build}`, berisi `/_next/static`, ikon, font, dan `offline.html`. Halaman dan `/v1` tidak disimpan. Penanda bisa ditetapkan lewat `NYXTRADE_BUILD` saat build, selain itu dipakai waktu build.
 
-## Sisa kerja berikutnya (Fase 7)
+## Performa
 
-1. Workflow lint, typecheck, test, dan build image, tanpa deploy otomatis.
-2. CSP dan header keamanan. Gambar berbagi memakai `data:` untuk pratinjau dan `blob:` untuk unduhan. Tinjau juga `s-maxage` pada HTML.
-3. Pemeriksaan aksesibilitas dan performa, `deploy.md` final, dan cara kembali ke versi sebelumnya.
-4. Halaman tamu menunggu backend (K14).
-5. Nama host dari pemilik, untuk `APP_HOST`.
+Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cache, data mock, median tiga kali. Sesi sudah ada, jadi `/login` langsung pindah ke `/`:
+
+| Halaman | LCP | CLS | Total Blocking Time | JavaScript |
+|---|---|---|---|---|
+| `/login` | 0,31 dtk | 0,06 | 326 ms | 303 KB |
+| `/` | 1,12 dtk | 0,07 | 359 ms | 299 KB |
+| `/terminal` | 1,30 dtk | 0,05 | 454 ms | 299 KB |
+
+## Sisa kerja
+
+1. Pemilik: secret GitHub, `.env` di VPS, DNS dan Access untuk host baru, sesuai `deploy.md`. Kerjakan sebelum menggabungkan PR, karena push ke `main` langsung men-deploy.
+2. KB-15 di backend, supaya login di host baru diterima.
+3. Daftar uji pemilik di `deploy.md`.
+4. Halaman tamu setelah KB-1 (K14).
