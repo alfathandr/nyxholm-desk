@@ -13,6 +13,14 @@ Diperbarui: 25 Desember 2026.
 | 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, daftar uji di `deploy.md`. Tamu menunggu backend (K14) |
 | 7 | Siap rilis | Selesai dikerjakan, menunggu konfirmasi dan pengaturan pemilik di `deploy.md` |
 
+## Audit sebelum deploy
+
+- Kontrak: 118 tipe dan semua panggilan API dicocokkan dengan gateway dan engine Nyxholm. Tidak ada path, metode, atau field yang salah.
+- `e2e/rapi.spec.ts` memeriksa isi kartu tidak keluar dan tidak saling menimpa, dengan angka sebesar akun live yang ramai, dari 320 sampai 1280 px, serta kerangka selama data dimuat.
+- Tabel posisi merapat bertahap sampai muat (`useFit` di `ui/trade.tsx`), karena kolom aksinya menempel di kanan.
+- Ponsel mendatar: chart di kiri, order dan AI di kanan.
+- Chart pendek melepas label level terjauh dari harga. Label order selalu tetap.
+
 ## Lingkungan sesi
 
 | Alat | Versi atau keadaan |
@@ -130,9 +138,9 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 
 | Halaman | LCP | CLS | Total Blocking Time | JavaScript |
 |---|---|---|---|---|
-| `/login` | 0,31 dtk | 0,06 | 326 ms | 303 KB |
-| `/` | 1,12 dtk | 0,07 | 359 ms | 299 KB |
-| `/terminal` | 1,30 dtk | 0,05 | 454 ms | 299 KB |
+| `/login` | 1,62 dtk | 0,08 | 274 ms | 305 KB |
+| `/` | 1,42 dtk | 0,08 | 468 ms | 301 KB |
+| `/terminal` | 1,29 dtk | 0,05 | 448 ms | 301 KB |
 
 ## Sisa kerja
 

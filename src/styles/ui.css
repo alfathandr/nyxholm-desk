@@ -144,7 +144,7 @@ button:disabled{cursor:not-allowed}
 .nx-event-main,.nx-event-side{display:grid;gap:2px}.nx-event-side{justify-items:end}
 
 /* Di kolom sempit angka mengecil supaya harga panjang seperti BTCUSD tetap berjarak dari tepi tombol. */
-.nx-quick .nx-order{container-type:inline-size}.nx-quick .nx-order .nx-num{font-size:min(16px,17cqi)}
+.nx-quick .nx-order{container-type:inline-size}@container(max-width:88px){.nx-quick .nx-order .nx-num{font-size:17cqi}}
 .nx-quick{display:grid;grid-template-columns:minmax(0,1fr) minmax(128px,1.1fr) minmax(0,1fr);gap:var(--space-2);background:var(--surface-1);border-radius:var(--radius-xl);padding:var(--space-2)}
 .nx-quick-lot{display:grid;justify-items:center;gap:4px}.nx-quick-lot .nx-field{width:100%;gap:0}.nx-quick-lot label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .nx-quick-lot .nx-stepper input{padding:0}
