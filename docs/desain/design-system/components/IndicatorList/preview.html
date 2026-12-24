@@ -1,0 +1,10 @@
+<!-- @dsCard group="Chart" height=940 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:420px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const I=[["Overlay","EMA","20, 50",1],["Overlay","SMA","50",0],["Overlay","Bollinger Bands","20, 2",0],["Overlay","VWAP","Anchor 07:00 WIB",0],["Overlay","Pivot Fibonacci harian","P, R1 sampai R3, S1 sampai S3",1],["Struktur dan likuiditas","Fair Value Gap","Zona aktif",1],["Struktur dan likuiditas","Zona likuiditas","EQH, EQL, PDH, PDL, sesi",1],["Struktur dan likuiditas","Pola candle","Tweezer, Sweep",1],["Struktur dan likuiditas","Volume Profile","POC, VAH, VAL, pPOC",1],["Struktur dan likuiditas","VPVR","24 baris",1],["Struktur dan likuiditas","Whale Walls","BTCUSD dan ETHUSD",1],["Panel bawah","Volume","20",1],["Panel bawah","RSI","14",0],["Panel bawah","MACD","12, 26, 9",0]];const App=()=>{const[a,b]=S(I.map((x,i)=>({id:i,group:x[0],name:x[1],detail:x[2],on:!!x[3]})));return h(N.IndicatorList,{items:a,onToggle:id=>b(a.map(x=>x.id===id?{...x,on:!x.on}:x))})};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

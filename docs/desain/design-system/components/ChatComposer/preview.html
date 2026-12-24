@@ -1,0 +1,10 @@
+<!-- @dsCard group="AI" height=400 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:420px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const c=[{cmd:"/model",desc:"Ganti model AI"},{cmd:"/new",desc:"Mulai chat baru"},{cmd:"/status",desc:"Status engine dan bot"},{cmd:"/help",desc:"Daftar perintah"}];const App=()=>{const[a,b]=S("/"),[d,e]=S("");return h("div",{className:"s"},h(N.ChatComposer,{value:d,onChange:e,commands:c,prompts:["Analisa XAUUSD","Ringkas hari ini"]}),h(N.ChatComposer,{value:a,onChange:b,commands:c}))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

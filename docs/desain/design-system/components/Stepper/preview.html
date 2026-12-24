@@ -1,0 +1,10 @@
+<!-- @dsCard group="Dasar" height=222 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:360px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>{const[a,b]=S(60),[c,d]=S(0.02);return h("div",{className:"s"},h(N.Stepper,{label:"Entry Scan Interval",unit:"detik",min:10,max:3600,step:10,value:a,onChange:b,hint:"Rentang 10 sampai 3600."}),h(N.Stepper,{label:"Lot",min:.01,max:50,step:.01,digits:2,value:c,onChange:d}))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

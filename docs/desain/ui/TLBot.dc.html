@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Bot tablet lanskap</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script>window.NYX_LAND = true;</script>
+<script src="data.js"></script>
+<script src="desk.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+.is-port .nx-itab>.num-md{display:none}.is-port .nx-itab-main{margin-right:0}.is-port .nx-itabs{gap:4px}.is-port .nx-itab{padding:0 9px 0 8px;gap:7px}.is-port .nx-topbar{gap:6px}.is-port .nx-topbar .nx-profile-btn{padding:4px 12px}
+.t-home,.t-pasar,.t-bot,.t-ai{display:grid;gap:12px;flex:1;min-height:0}
+.is-land .t-home{grid-template-columns:minmax(0,1fr) 404px}.is-land .t-pasar{grid-template-columns:340px minmax(0,1fr)}.is-land .t-bot{grid-template-columns:minmax(0,1fr) 340px}.t-ai{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.is-land .t-ai{grid-template-columns:minmax(0,1fr) 420px}
+.is-port .t-one{display:flex;flex-direction:column;gap:12px;overflow-y:auto;scrollbar-width:none}.is-port .t-one>.nx-scroll{overflow:visible;flex:none}
+.is-port .t-home>.nx-scroll{display:contents!important}.is-port .t-home>.nx-scroll>*{order:1}.is-port .t-home .t-late{order:3}.is-port .t-home>.nx-scroll:last-child>*{order:2}.is-port .t-home{gap:8px}
+.t-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.is-port .t-list{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}.is-port .t-list>.t-wide{grid-column:1/-1}
+</style>
+</helmet>
+<div class="{{dir}}" style="position: relative; width: {{W}}; height: {{H}}; box-sizing: border-box; overflow: hidden; padding: 12px; display: flex; gap: 12px; background: var(--canvas); color: var(--text); font-family: var(--font-sans)">
+<div class="nx-rail" style="display: {{chrome}}">
+<div style="height: 52px; display: grid; place-items: center"><x-import component-from-global-scope="NyxTrade.Wordmark" width="{{62}}"></x-import></div>
+<nav class="nx-nav nx-nav-rail" aria-label="Navigasi utama">
+<a class="nx-nav-item" href="{{go.Beranda}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="home" size="{{22}}"></x-import><span class="nx-nav-label">Beranda</span></a>
+<a class="nx-nav-item" href="{{go.Pasar}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="market" size="{{22}}"></x-import><span class="nx-nav-label">Pasar</span></a>
+<a class="nx-nav-item" href="{{go.Terminal}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{22}}"></x-import><span class="nx-nav-label">Terminal</span></a>
+<a class="nx-nav-item is-active" href="{{go.Bot}}" onClick="{{leave}}" aria-current="page"><x-import component-from-global-scope="NyxTrade.Icon" name="bot" size="{{22}}"></x-import><span class="nx-nav-label">Bot</span></a>
+<a class="nx-nav-item" href="{{go.AI}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="chat" size="{{22}}"></x-import><span class="nx-nav-label">AI</span></a>
+</nav>
+<div style="margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px"><x-import component-from-global-scope="NyxTrade.IconButton" icon="share" label="Bagikan portfolio" on-click="{{sharePortfolio}}"></x-import><x-import component-from-global-scope="NyxTrade.IconButton" icon="bell" label="Notifikasi" on-click="{{openNotif}}"></x-import><div style="display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 8px; color: var(--down)"><x-import component-from-global-scope="NyxTrade.IconButton" icon="{{killIcon}}" label="{{killLabel}}" on-click="{{kill}}"></x-import><span class="caption">{{killText}}</span></div></div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<header class="nx-topbar" style="display: {{chrome}}">
+<h1 class="title" style="margin: 0; padding-left: 8px">Bot</h1>
+<span style="flex: 1"></span>
+<x-import component-from-global-scope="NyxTrade.ProfileSwitcher" profiles="{{profiles}}" value="{{profile}}" on-change="{{setProfile}}"></x-import>
+</header>
+<div class="t-bot t-one">
+<div class="nx-scroll" style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div class="t-two">
+<sc-for list="{{cards}}" as="b" hint-placeholder-count="4">
+<div style="border-radius: var(--radius-xl); outline: {{b.ring}}; outline-offset: -1.5px; display: grid"><x-import component-from-global-scope="NyxTrade.BotCard" bot="{{b.id}}" mode="{{b.mode}}" status="{{b.status}}" status-detail="{{b.detail}}" enabled="{{b.enabled}}" on-toggle="{{b.toggle}}" pnl="{{b.pnl}}" tone="{{b.tone}}" open="{{b.open}}" trades="{{b.trades}}" win-rate="{{b.win}}" instruments="{{b.instruments}}" ai-guard="{{b.aiGuard}}" warning="{{b.warning}}" on-settings="{{b.gear}}" on-pause="{{b.pause}}"></x-import></div>
+</sc-for>
+</div>
+<div style="display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px"><h2 class="heading" style="margin: 0">Posisi yang dipegang bot</h2><a href="{{go.Terminal}}" onClick="{{leave}}" class="label" style="display: inline-flex; align-items: center; gap: 4px; min-height: 44px; text-decoration: none">Buka chart <x-import component-from-global-scope="NyxTrade.Icon" name="right" size="{{16}}"></x-import></a></div>
+<div class="t-two">
+<sc-for list="{{held}}" as="p" hint-placeholder-count="2">
+<x-import component-from-global-scope="NyxTrade.PositionCard" symbol="{{p.symbol}}" bot="{{p.bot}}" mode="{{p.mode}}" side="{{p.side}}" lot="{{p.lot}}" entry="{{p.entry}}" current="{{p.current}}" sl="{{p.sl}}" tp="{{p.tp}}" pnl="{{p.pnl}}" tone="{{p.tone}}" r="{{p.r}}" age="{{p.age}}" progress="{{p.progress}}" entry-at="{{p.entryAt}}" ai-guard="{{p.aiGuard}}" sl-label="{{p.slLabel}}" read-only="{{yes}}"></x-import>
+</sc-for>
+</div>
+<sc-if value="{{noHeld}}" hint-placeholder-val="{{false}}">
+<div class="caption" style="background: var(--surface-1); border-radius: var(--radius-xl); padding: 24px 16px; text-align: center; color: var(--text-muted)">Tidak ada posisi yang dipegang bot.</div>
+</sc-if>
+<div class="t-two" style="align-items: start">
+<x-import component-from-global-scope="NyxTrade.RiskGuard" items="{{risk}}" kill-active="{{killed}}" on-kill="{{kill}}"></x-import>
+<div class="nx-card" style="gap: 4px">
+<h3 class="heading">Log audit {{pickedName}}</h3>
+<sc-for list="{{audit}}" as="a" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--line)"><span class="num-sm nx-num" style="color: var(--text-muted)">{{a.time}}</span><span class="body">{{a.text}}</span></div>
+</sc-for>
+</div>
+</div>
+</div>
+<sc-if value="{{land}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll">{{settings}}</div>
+</sc-if>
+</div>
+</div>
+{{dialog}}
+<sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+<div role="status" class="label" style="position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 30; background: var(--text); color: var(--canvas); border-radius: var(--radius-lg); padding: 14px 20px; box-shadow: var(--shadow-float); white-space: nowrap">{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"land":{"editor":"boolean","default":false},"$preview":{"width":834,"height":1194}}'>
+class Component extends DCLogic {
+  state = window.NyxDesk.init({ picked: "mm_hunter" });
+  componentWillUnmount() { window.NyxDesk.stop(this); }
+  renderVals() {
+    const D = window.NyxDemo, s = this.state, k = window.NyxDesk.kit(this), id = s.picked;
+    const held = k.rows.filter((p) => p.bot !== "manual");
+    return { ...k, yes: true, held, noHeld: !held.length, cards: k.bots.map((b) => ({ ...b, ring: b.id === id && k.land ? "1.5px solid var(--accent)" : "none", gear: () => (k.land ? this.setState({ picked: b.id }) : (this.setState({ picked: b.id }), b.settings())) })), settings: React.createElement(window.NyxTrade.BotSettings, { key: id, ...k.panel(id), onPause: id === "ai_autopilot" ? null : k.pause(id) }), pickedName: D.names[id],
+      audit: D.log.filter((l) => l.bot === id).map((l) => ({ time: l.time.slice(0, 5), text: `${l.symbol}: ${l.lines[2].text}` })).concat([{ time: "09:02", text: "Config revisi 3 berlaku. Diubah oleh Anda." }, { time: "08:55", text: "Bot dinyalakan oleh Anda." }]) };
+  }
+}
+</script>
+</body>
+</html>

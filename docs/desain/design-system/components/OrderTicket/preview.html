@@ -1,0 +1,10 @@
+<!-- @dsCard group="Trading" height=724 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>{const[s,t]=S("buy"),[k,l]=S("limit"),[a,b]=S(.02),[c,d]=S(4471.2),[e,f]=S(4498);return h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(300px,1fr))",gap:12,alignItems:"start"}},h(N.OrderTicket,{symbol:"XAUUSD",types:["market"],profile:"Exness Raw",mode:"live",side:s,onSide:t,lot:a,onLot:b,sl:c,onSl:d,tp:e,onTp:f,risk:"-$22,08",target:"+$31,52",rr:"1 : 1,43"}),h(N.OrderTicket,{symbol:"BTCUSD",profile:"Demo Simulator",mode:"demo_sim",side:"sell",type:k,onType:l,price:97200,lot:.01,sl:97900,tp:95200,risk:"-$7,00",target:"+$20,00",rr:"1 : 2,86",blockedReason:"3 dari 3 slot posisi terpakai. Tutup satu posisi untuk membuka order baru."}))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

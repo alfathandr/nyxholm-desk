@@ -1,0 +1,32 @@
+<!-- @dsCard group="Contoh layar" height=1468 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:390px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const walk=(n,s,v,d)=>{let x=s,q=7;const r=()=>(q=(q*16807)%2147483647)/2147483647;return Array.from({length:n},(_,i)=>{const o=x,c=o+(r()-0.5+d(i))*v,h=Math.max(o,c)+r()*v*.5,l=Math.min(o,c)-r()*v*.5;x=c;return{o,c,h,l,v:20+r()*80}})};
+const ema=(a,n)=>{const k=2/(n+1);let e=a[0].c;return a.map(c=>e=c.c*k+e*(1-k))};
+const candles=walk(84,4468,3.4,i=>i<26?-.13:i<44?.3:i<56?-.12:.17);
+const shift=4482.15-candles[83].c;candles.forEach(c=>["o","c","h","l"].forEach(k=>c[k]+=shift));
+const last=4482.15;
+const curve=[0,12,8,26,21,40,33,30,48,62,55,71,66,90,84,102,97,118,131,126,149,143,162,184];
+const profiles=[{id:"r",name:"Exness Raw",detail:"USD · 1:500",mode:"live",connection:"ok"},{id:"s",name:"Exness Standard",detail:"USD · 1:200",mode:"live",connection:"failed"},{id:"d",name:"Demo Simulator",detail:"USD · saldo awal $10.000",mode:"demo_sim",connection:"ok"}];
+const sp={xau:[4,5,3,6,5,8,7,9,8,11],btc:[9,8,9,7,6,7,5,4,5,3],eth:[3,4,4,6,5,7,6,8,7,8],eur:[5,5,6,5,5,4,5,5,6,5]};
+
+const B0={ai_autopilot:{enabled:true,scanInterval:60,guardInterval:15},mm_hunter:{enabled:true,mode:"live",instruments:["XAUUSD"],aiGuard:false},hyper_scalper:{enabled:false,mode:"demo_sim",instruments:["XAUUSD","BTCUSD"],aiGuard:false},trend_runner:{enabled:true,mode:"live",instruments:["BTCUSD","ETHUSD"],aiGuard:true}};
+const R={ai_autopilot:["SCANNING","+$96,40","up","+$96,40","up","$0,00","flat","5","80%","+$638,10","71",0],mm_hunter:["IN_POSITION","+$61,20","up","+$54,80","up","+$6,40","up","6","67%","+$412,35","58",1],hyper_scalper:["SCANNING","-$12,80","down","-$12,80","down","$0,00","flat","7","43%","+$88,20","132",0],trend_runner:["IN_POSITION","+$39,40","up","+$35,32","up","+$4,08","up","2","100%","+$205,70","19",1]};
+const App=()=>{const[a,b]=S("home"),[v,sv]=S(B0),[o,so]=S(null),[ask,sa]=S(null);const f=()=>{};
+const H=(t,x)=>h("div",{className:"nx-cardhead",style:{padding:"12px 4px 0"}},h("h2",{className:"heading"},t),x);
+const ch=k=>(n,key)=>{const live=n.mode==="live"&&(key==="mode"||(key==="enabled"&&n.enabled));live?sa({k,n}):sv({...v,[k]:n})};
+const st=k=>v[k].enabled?R[k][0]:"OFF";
+const bot=k=>h(N.BotTile,{key:k,bot:k,mode:v[k].mode||"live",instruments:v[k].instruments||["XAUUSD"],aiGuard:v[k].aiGuard,note:k==="ai_autopilot"?"Scan "+v[k].scanInterval+" dtk":null,status:st(k),pnl:R[k][1],tone:R[k][2],enabled:v[k].enabled,onToggle:e=>ch(k)({...v[k],enabled:e},"enabled"),onOpen:()=>so(k)});
+const names={mm_hunter:"MM Hunter",hyper_scalper:"Hyper Scalper",trend_runner:"Trend Runner"};
+const panel=()=>{const r=R[o];return h(N.BotSettings,{bot:o,value:v[o],onChange:ch(o),status:st(o),open:r[11],today:[{label:"Realisasi",value:r[3],tone:r[4]},{label:"Floating",value:r[5],tone:r[6]},{label:"Trade",value:r[7]},{label:"Win rate",value:r[8]}],month:[{label:"Realisasi",value:r[9],tone:"up"},{label:"Trade",value:r[10]}],monthSince:"1 Des 2026",onPause:o==="ai_autopilot"?null:f,onAudit:f,onClose:()=>so(null)})};
+const confirm=()=>h(N.ConfirmSheet,{title:"Jalankan "+names[ask.k]+" di mode live?",body:"Bot akan mengirim order ke akun Exness tanpa bertanya lagi.",facts:[{label:"Profile",value:"Exness Raw"},{label:"Instrumen",value:ask.n.instruments.join(", ")||"-"}],acknowledge:"Saya paham order ini memakai uang sungguhan.",confirmLabel:"Jalankan live",cancelLabel:"Batal",onConfirm:()=>{sv({...v,[ask.k]:ask.n});sa(null)},onCancel:()=>sa(null)});
+return h("div",{style:{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:8}},h(N.BalanceHero,{balance:"$12.568",cents:",58",sub:"Rp 204,9 juta",pnl:"+$184,20",floating:"+$10,48",running:2,curve,header:[h(N.ProfileSwitcher,{key:1,profiles,value:"r",onHero:true}),h(N.IconButton,{key:2,icon:"bell",label:"Notifikasi",variant:"hero"})]}),
+H("Posisi berjalan",h("span",{className:"num-sm nx-num nx-up"},"+$10,48")),h(N.PositionCard,{symbol:"XAUUSD",bot:"mm_hunter",mode:"live",side:"buy",lot:"0,02",entry:"4.478,95",current:"4.482,15",sl:"4.471,20",tp:"4.498,00",pnl:"+$6,40",tone:"up",r:"+0,41R",age:"12 mnt",entryAt:29,progress:41}),h(N.PositionCard,{symbol:"BTCUSD",bot:"trend_runner",aiGuard:true,mode:"live",side:"sell",lot:"0,01",entry:"96.828,50",current:"96.420,50",sl:"96.828,50",slLabel:"BE",tp:"95.200,00",pnl:"+$4,08",tone:"up",r:"+0,80R",age:"1 jam",entryAt:0,progress:25}),
+H("Bot trading"),h("div",{style:{position:"relative",zIndex:o||ask?6:"auto"}},h("div",{style:{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:8}},Object.keys(v).map(bot)),o||ask?h("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,.6)"},onClick:()=>{sa(null);so(null)}}):null,o||ask?h("div",{key:ask?"c":o,style:{position:"absolute",bottom:0,left:0,right:0}},ask?confirm():panel()):null),
+H("Instrumen"),h(N.InstrumentRow,{symbol:"XAUUSD",name:"Emas",price:"4.482,15",change:"+0,84%",tone:"up",spark:sp.xau}),h(N.InstrumentRow,{symbol:"BTCUSD",name:"Bitcoin",price:"96.420,50",change:"-1,12%",tone:"down",spark:sp.btc}),h("div",{style:{position:"sticky",bottom:16,paddingTop:8}},h(N.NavBar,{value:a,onChange:b})))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>
