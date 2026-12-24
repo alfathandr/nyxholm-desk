@@ -11,7 +11,9 @@ const enter = (page: Page) => page.getByRole("button", { name: "Masuk dengan pas
 /** Pendaftaran passkey ada di Nyxholm lama, jadi di sini lewat API gateway langsung. */
 async function register(page: Page): Promise<void> {
   await addPasskeyDevice(page.context(), page);
-  await page.goto("/login");
+  /* Aplikasi melarang pembuatan passkey lewat Permissions-Policy, jadi pendaftaran memakai halaman kosong. */
+  await page.route("**/__daftar", (r) => r.fulfill({ contentType: "text/html", body: "<title>Daftar</title>" }));
+  await page.goto("/__daftar");
   await page.evaluate(async () => {
     const post = async (path: string, body?: unknown) => {
       const r = await fetch(`/v1/auth/passkey/register/${path}`, {
