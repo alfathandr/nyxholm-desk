@@ -88,6 +88,7 @@ const messy = (page: Page) =>
 for (const [w, h] of [
   [320, 640],
   [390, 844],
+  [844, 390],
   [768, 1024],
   [1024, 768],
   [1280, 800],
@@ -133,3 +134,13 @@ for (const [w, h] of [
     release();
     await expect(page.locator(".nx-sk")).toHaveCount(0);
   });
+
+test("ponsel mendatar: chart tidak tertutup panel order", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(at("/terminal"));
+  await expect(page.locator(".ly-chart canvas").first()).toBeVisible();
+  const chart = (await page.locator(".ly-chart").boundingBox())!;
+  const order = (await page.getByRole("group", { name: "Order cepat" }).boundingBox())!;
+  expect(chart.x + chart.width).toBeLessThanOrEqual(order.x);
+  expect(order.y + order.height).toBeLessThanOrEqual(390);
+});

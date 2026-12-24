@@ -143,6 +143,8 @@ button:disabled{cursor:not-allowed}
 .nx-event{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--space-3);align-items:center;padding:12px;border-radius:var(--radius-lg);background:var(--surface-1)}
 .nx-event-main,.nx-event-side{display:grid;gap:2px}.nx-event-side{justify-items:end}
 
+/* Di kolom sempit angka mengecil supaya harga panjang seperti BTCUSD tetap berjarak dari tepi tombol. */
+.nx-quick .nx-order{container-type:inline-size}.nx-quick .nx-order .nx-num{font-size:min(16px,17cqi)}
 .nx-quick{display:grid;grid-template-columns:minmax(0,1fr) minmax(128px,1.1fr) minmax(0,1fr);gap:var(--space-2);background:var(--surface-1);border-radius:var(--radius-xl);padding:var(--space-2)}
 .nx-quick-lot{display:grid;justify-items:center;gap:4px}.nx-quick-lot .nx-field{width:100%;gap:0}.nx-quick-lot label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .nx-quick-lot .nx-stepper input{padding:0}
@@ -273,5 +275,5 @@ a.nx-btn,a.nx-iconbtn{text-decoration:none}a.nx-btn-primary,a.nx-btn-primary:hov
 .nx-sk-tile{min-height:181px}.nx-num>.nx-sk{margin:2px 0}
 .is-desk .is-cards>.nx-sk-body,.is-tab .is-cards>.nx-sk-body{grid-template-columns:repeat(2,minmax(0,1fr))}
 .nx-sk-chart{display:flex;flex-direction:column;justify-content:space-around;padding:0 4px}
-.nx-sk-feed{display:flex;flex-direction:column;gap:var(--space-2);height:100%}.nx-sk-feed .nx-sk{border-radius:var(--radius-lg);background:var(--surface-1)}
-.nx-hero .nx-sk{background:color-mix(in srgb,var(--on-hero) 26%,transparent)}.nx-hero-chip .nx-sk{background:color-mix(in srgb,var(--on-hero-chip) 28%,transparent);margin:2px 0}.nx-hero .num-hero .nx-sk{margin:4px 0}
+.nx-sk-feed{display:flex;flex-direction:column;gap:var(--space-2);height:100%}.nx-sk-feed>.nx-sk{background:var(--surface-1)}
+.nx-hero .nx-sk{background:color-mix(in srgb,var(--on-hero) 26%,transparent)}.nx-hero-chip .nx-sk{background:color-mix(in srgb,var(--on-hero-chip) 28%,transparent);margin:2px 0}.nx-hero .num-hero .nx-sk{margin:7px 0}

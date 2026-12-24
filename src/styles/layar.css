@@ -79,6 +79,8 @@
 .ly-fade{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--canvas) 28px)}
 .ly-dock{position:absolute;inset:0;z-index:4;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:0 8px}
 .ly-dock-card{pointer-events:auto;border-radius:var(--radius-xl);box-shadow:var(--shadow-float)}
+/* Ponsel mendatar: layarnya terlalu pendek untuk panel melayang di atas chart, jadi panel pindah ke kolom kanan. */
+@media(max-height:499px) and (min-width:560px){.ly-term{--side:min(320px,46vw)}.ly-term .ly-fade{display:none}.ly-term-scroll{padding-right:calc(var(--side) + 8px);padding-bottom:calc(92px + env(safe-area-inset-bottom))!important}.ly-dock{left:auto;width:var(--side)}.ly-dock-card{min-height:0;overflow-y:auto;scrollbar-width:none}}
 /* Label Demo Sim lebih lebar dari Live, dan harga backend bisa dua desimal: kolom PnL jangan tertutup tombol. */
 @container(max-width:920px){.ly .nx-table th,.ly .nx-table td{padding-left:5px;padding-right:5px}}
 .is-land .nx-itabs{gap:4px}.is-land .nx-topbar{gap:8px}.is-land .nx-itab{padding-left:8px;padding-right:10px}

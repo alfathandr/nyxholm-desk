@@ -494,12 +494,16 @@ function Chart({
           })),
         ]),
   ];
-  const left = stack(
-    tags.filter((t) => inside(t.y)),
-    top + 9,
-    H - 9,
-    21,
-  );
+  /* Chart pendek tidak memuat semua label. Label order tetap, label level terjauh dari harga dilepas lebih dulu. */
+  const shownTags = tags.filter((t) => inside(t.y));
+  const must = new Set(orders.map((o) => "o" + o.id));
+  while (shownTags.reduce((n, t) => n + (t.h || 20) + 1, 0) > H - top - 4) {
+    const spare = shownTags.filter((t) => !must.has(t.key) && !lv.some((l) => l.key === t.key));
+    if (!spare.length) break;
+    const far = spare.reduce((p, q) => (Math.abs(q.y - Y(last.c)) > Math.abs(p.y - Y(last.c)) ? q : p));
+    shownTags.splice(shownTags.indexOf(far), 1);
+  }
+  const left = stack(shownTags, top + 9, H - 9, 21);
 
   /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
      Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */

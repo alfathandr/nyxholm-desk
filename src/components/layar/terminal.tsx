@@ -496,7 +496,13 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   const extra = screen.height - 844;
   /* Tinggi catatan di bawah tombol, atau tombol "Jadikan aktif" yang lebih tinggi. */
   const note = q.activate ? 52 : 22;
-  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518) - (draw ? 60 : 0) + extra) : 380 - (sel ? 0 : note);
+  /* Ponsel mendatar: panel ada di samping chart, bukan di bawahnya. */
+  const flat = screen.height < 500 && screen.land;
+  const height = flat
+    ? Math.max(180, screen.height - 124 - (draw ? 60 : 0))
+    : full
+      ? Math.max(260, (sel ? (more ? 318 : 494) : 518) - (draw ? 60 : 0) + extra)
+      : 380 - (sel ? 0 : note);
   const pad = full ? 182 + note : sel ? 292 : 258 + note;
   const crypto = isCrypto(sym);
   const tabs = [

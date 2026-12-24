@@ -116,9 +116,16 @@ function Body({ as, space }: { as: Shape; space?: number | undefined }) {
     case "feed":
       return (
         <div className="nx-sk-feed">
-          <Sk h={56} />
-          <Sk h={132} />
-          <Sk h={132} />
+          <div className="nx-card">
+            <Line />
+          </div>
+          {times(2).map((i) => (
+            <div key={i} className="nx-card">
+              <Sk w={112} />
+              <Sk h={14} />
+              <Sk w="72%" h={14} />
+            </div>
+          ))}
           <span className="nx-grow" />
           <Sk h={52} round />
         </div>
@@ -133,6 +140,7 @@ function Body({ as, space }: { as: Shape; space?: number | undefined }) {
           <Sk h={14} />
           <Sk w="86%" h={14} />
           <Sk w="60%" h={14} />
+          {space && space > 220 ? <span className="nx-sk is-fill nx-grow" /> : null}
         </div>
       );
   }
