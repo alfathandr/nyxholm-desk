@@ -107,7 +107,7 @@ const ready = async (url) => {
   stop(1);
 };
 await Promise.all([
-  ready(`http://127.0.0.1:${APP}${basePath}/masuk`),
+  ready(`http://127.0.0.1:${APP}${basePath}/login`),
   ready(`http://127.0.0.1:${GATEWAY}/`),
   lamaDir && ready(`http://127.0.0.1:${LAMA}/login`),
 ]);

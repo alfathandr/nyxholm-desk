@@ -28,7 +28,7 @@ test("belum ada passkey: arahkan ke Nyxholm, lalu sesi dari sana langsung berlak
   await page.goto(at());
   await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toBeVisible();
   await register(page);
-  await page.goto(at("/masuk"));
+  await page.goto(at("/login"));
   await expect(home(page)).toBeVisible();
 });
 
@@ -40,7 +40,7 @@ test("login passkey, umur sesi, muat ulang, dan token hanya di memori", async ({
   ] as const) {
     await context.clearCookies();
     await page.goto(at());
-    await expect(page).toHaveURL(url("/masuk"));
+    await expect(page).toHaveURL(url("/login"));
     await expect(enter(page)).toBeEnabled();
     await page.getByRole("checkbox", { name: "Ingat perangkat ini" }).setChecked(keep);
     const answer = page.waitForResponse("**/v1/auth/passkey/login/finish");
@@ -68,7 +68,7 @@ test("passkey yang tidak dikenal ditolak, lalu dikunci setelah lima kali", async
   await context.clearCookies();
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await page.goto(at("/masuk"));
+  await page.goto(at("/login"));
   /* Tanda tangan dirusak di perjalanan, jadi gateway sendiri yang menolak. */
   await page.route("**/v1/auth/passkey/login/finish", async (r) => {
     const body = r.request().postDataJSON() as { credential: { response: { signature: string } } };
@@ -101,7 +101,7 @@ test("dua aplikasi dan dua tab dimuat ulang bersamaan tanpa kehilangan sesi", as
     await Promise.all([page.reload(), a.reload(), b.reload()]);
     await Promise.all([home(a), home(b)].map((h) => expect(h).toBeVisible()));
   }
-  expect(visited.filter((p) => p.endsWith("/masuk"))).toEqual([]);
+  expect(visited.filter((p) => p.endsWith("/login"))).toEqual([]);
   /* Sesi tidak dicabut di server: aplikasi lama juga masih masuk. */
   await page.goto("/onboarding");
   await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
@@ -162,7 +162,7 @@ test("masuk dari perangkat lain: disetujui, ditolak, dan dibatalkan", async ({ p
   await register(page);
   const other = await browser.newContext({ baseURL: "http://localhost:3100", locale: "id-ID" });
   const pc = await other.newPage();
-  await pc.goto(at("/masuk"));
+  await pc.goto(at("/login"));
   const start = async () => {
     const answer = pc.waitForResponse("**/v1/auth/device/start");
     await pc.getByRole("button", { name: /Masuk dari perangkat lain|Buat kode baru/ }).click();

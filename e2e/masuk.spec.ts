@@ -39,7 +39,7 @@ for (const [name, width, height] of SIZES)
     );
     await signedOut(page);
     await page.setViewportSize({ width, height });
-    await page.goto(at("/masuk"));
+    await page.goto(at("/login"));
     await expect(passkey(page)).toBeEnabled();
     await expect(page.getByText("4.482,15")).toBeVisible();
 
@@ -103,7 +103,7 @@ test("masuk dengan passkey, dan token tidak tersimpan di browser", async ({ page
     return r.fulfill(answer(200, tokens()));
   });
   await page.goto(at());
-  await expect(page).toHaveURL(url("/masuk"));
+  await expect(page).toHaveURL(url("/login"));
   await passkey(page).click();
   await expect(page).toHaveURL(url());
   await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
@@ -114,7 +114,7 @@ test("masuk dengan passkey, dan token tidak tersimpan di browser", async ({ page
 
 test("pesan kesalahan login", async ({ page, context }) => {
   await signedOut(page);
-  await page.goto(at("/masuk"));
+  await page.goto(at("/login"));
   const say = async (status: number, body: unknown, text: string | RegExp, headers = {}) => {
     await page.route("**/v1/auth/passkey/login/begin", (r) => r.fulfill({ ...answer(status, body), headers }));
     await passkey(page).click();
@@ -137,8 +137,8 @@ test("pesan kesalahan login", async ({ page, context }) => {
 
 test("belum punya passkey diarahkan ke Nyxholm", async ({ page }) => {
   await signedOut(page, false);
-  await page.goto(at("/masuk"));
-  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute("href", "/onboarding");
+  await page.goto(at("/login"));
+  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute("href", "https://app.alfathandr.tech/onboarding");
   await expect(passkey(page)).toHaveCount(0);
 });
 
@@ -187,7 +187,7 @@ for (const theme of ["dark", "light", "exness"])
   test(`axe, layar masuk di tema ${theme}`, async ({ page }) => {
     await signedOut(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(at("/masuk"));
+    await page.goto(at("/login"));
     await page.evaluate((t) => (document.documentElement.dataset["theme"] = t), theme);
     const check = async () => {
       const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

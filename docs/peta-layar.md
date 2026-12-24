@@ -168,7 +168,7 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | `LayarPenuh` | `/terminal` (keadaan layar penuh) | Sama dengan Terminal, feed AI tetap ada |
 | `Bot`, `DBot`, `TBot`, `TLBot` | `/bot` | BotCard, BotSettings, posisi milik bot, RiskGuard, log audit S16 |
 | `AI`, `DAI`, `TAI`, `TLAI` | `/ai` | Feed, log dengan filter bot, HUD, rencana |
-| `Masuk`, `DMasuk`, `TMasuk`, `TLMasuk` | `/masuk` | `/v1/auth/*`. Harga dan garis di panel: Belum ada tanpa login. Memakai P1 bila chart publik aktif (instrumen aktif saja), selain itu panel polos |
+| `Masuk`, `DMasuk`, `TMasuk`, `TLMasuk` | `/login` | `/v1/auth/*`. Harga dan garis di panel: Belum ada tanpa login. Memakai P1 bila chart publik aktif (instrumen aktif saja), selain itu panel polos |
 | `Tamu`, `DTamu`, `TTamu`, `TLTamu` | `/tamu` | Belum ada data untuk empat instrumen, KB-1. Langsung ke chart instrumen aktif |
 | `TamuChart`, `DTamuChart`, `TTamuChart`, `TLTamuChart` | `/tamu` | P1. Lot, PnL, R, nama bot, riwayat trade: Belum ada, KB-1. Chat tamu: Belum ada, KB-11. Semuanya disembunyikan |
 

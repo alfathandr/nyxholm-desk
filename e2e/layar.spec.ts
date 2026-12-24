@@ -369,5 +369,5 @@ test("notifikasi, log audit, dan keluar", async ({ page }) => {
   await page.route("**/v1/auth/logout", (r) => r.fulfill({ status: 204 }));
   await page.route("**/v1/auth/refresh", (r) => r.fulfill(json(401, { code: "unauthenticated" })));
   await page.getByRole("button", { name: "Keluar" }).click();
-  await expect(page).toHaveURL(/\/masuk$/);
+  await expect(page).toHaveURL(/\/login$/);
 });

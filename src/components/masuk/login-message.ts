@@ -11,6 +11,7 @@ export function loginMessage(e: unknown): string {
       return `Terlalu banyak percobaan. Coba lagi ${wait}.`;
     }
     if (e.code === "no_passkey") return "Belum ada passkey. Daftarkan dulu di Nyxholm.";
+    if (e.code === "cross_origin_denied") return "Server Nyxholm belum menerima login dari alamat ini.";
     if (e.status === 401) return "Passkey tidak dikenali.";
     return "Login gagal. Coba lagi.";
   }

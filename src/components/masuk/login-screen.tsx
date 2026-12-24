@@ -4,6 +4,7 @@ import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui";
+import { NYXHOLM } from "@/lib/config";
 import { loginWithPasskey, useSession } from "@/lib/session";
 import { DeviceLogin } from "./device-login";
 import { loginMessage } from "./login-message";
@@ -86,8 +87,8 @@ export function LoginScreen() {
               ) : (
                 <>
                   <p className="body">Belum ada passkey. Daftarkan dulu di Nyxholm, lalu kembali ke sini.</p>
-                  {/* Di luar basePath, jadi bukan next/link. */}
-                  <a className="nx-btn nx-btn-primary nx-btn-l nx-block" href="/onboarding">
+                  {/* Bukan rute aplikasi ini, jadi bukan next/link. */}
+                  <a className="nx-btn nx-btn-primary nx-btn-l nx-block" href={`${NYXHOLM}/onboarding`}>
                     <Icon name="key" size={20} />
                     <span>Buka Nyxholm</span>
                   </a>

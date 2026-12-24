@@ -6,25 +6,22 @@ Versi Fase 4. Semua langkah dijalankan pemilik di VPS. Tidak ada berkas, `.env`,
 
 Satu container `nyxholm_trading_web` di stack Compose sendiri, tersambung ke jaringan `proxy_net` yang sudah ada.
 
-| Path di `app.alfathandr.tech` | Tujuan | Priority Traefik |
-|---|---|---|
-| `/v1` | Gateway Nyxholm, tidak berubah | 100 |
-| `APP_PATH`, sekarang `/nyxtrade` | Aplikasi ini | 50 |
-| Sisanya | Web Nyxholm, tidak berubah | 10 |
+| Alamat | Tujuan |
+|---|---|
+| `<host baru>/v1/auth`, `/v1/trading`, `/v1/public/trading` | Gateway Nyxholm yang sudah berjalan |
+| `<host baru>` sisanya | Aplikasi ini |
+| `app.alfathandr.tech` | Nyxholm lama, tidak berubah |
 
-Container berjalan sebagai uid 65532, filesystem baca saja, tanpa kapabilitas, tanpa volume, dan tanpa rahasia. Browser yang memanggil `/v1`, jadi container ini tidak perlu mencapai gateway.
+Container berjalan sebagai uid 65532, filesystem baca saja, tanpa kapabilitas, tanpa volume, dan tanpa rahasia. Traefik yang meneruskan `/v1`, jadi container ini tidak perlu mencapai gateway.
 
-Cloudflare Access untuk host ini sudah mencakup `/nyxtrade`. Tidak ada aturan Bypass yang perlu ditambah sampai halaman tamu dibuat di Fase 6.
+`APP_HOST` tidak boleh `app.alfathandr.tech`. Bila terisi begitu, router aplikasi ini tidak aktif dan Nyxholm lama tetap terbuka.
 
-## Host dan path
+## Cloudflare untuk host baru
 
-`APP_HOST` dan `APP_PATH` di `deploy/.env` menentukan alamat aplikasi. `APP_PATH` ikut dipakai saat build, jadi image harus di-build ulang bila diganti.
+1. DNS: record `A` host baru ke IP VPS, status Proxied, sama seperti `app.alfathandr.tech`.
+2. Zero Trust, Access, Applications: tambahkan host baru sebagai domain kedua di aplikasi Access milik `app.alfathandr.tech`. Jangan membuat aplikasi Access baru, karena gateway hanya menerima satu AUD.
 
-| `APP_HOST` | `APP_PATH` | Keadaan |
-|---|---|---|
-| `app.alfathandr.tech` | `/nyxtrade` | Login jalan dengan backend sekarang |
-| Host baru, misalnya `trade.alfathandr.tech` | kosong | Aplikasi di root. Login ditolak sampai backend menerima host itu, lihat KB-15. DNS, Cloudflare Access, dan router `/v1` untuk host itu juga perlu dibuat |
-| `app.alfathandr.tech` | kosong | Jangan dipakai. Nyxholm lama tidak bisa dibuka |
+Setelah dua langkah ini halaman `/login` terbuka, tetapi login masih ditolak dengan pesan "Server Nyxholm belum menerima login dari alamat ini." sampai backend menerima host baru. Rinciannya di KB-15 (`kebutuhan-backend.md`).
 
 ## Pemasangan pertama
 
@@ -42,7 +39,7 @@ Selama pull request belum digabung, pindah dulu ke branch-nya:
 git switch claude/focused-babbage-2v6oua
 ```
 
-Isi `NYXTRADE_TAG` di `.env` dengan commit yang akan di-build, misalnya hasil `git rev-parse --short HEAD`. Cocokkan `TRAEFIK_CERTRESOLVER` dengan `.env` Nyxholm bila di sana diisi. Lalu:
+Isi `APP_HOST` di `.env` dengan host baru, dan `NYXTRADE_TAG` dengan commit yang akan di-build, misalnya hasil `git rev-parse --short HEAD`. Cocokkan `TRAEFIK_CERTRESOLVER` dengan `.env` Nyxholm bila di sana diisi. Lalu:
 
 ```bash
 docker compose up -d --build --wait
@@ -54,7 +51,7 @@ docker compose up -d --build --wait
 docker inspect nyxholm_trading_web --format '{{.State.Health.Status}} {{.Config.User}}'
 ```
 
-Hasil yang benar: `healthy 65532:65532`. Setelah itu buka `https://app.alfathandr.tech/nyxtrade` dan pastikan `https://app.alfathandr.tech` tetap membuka Nyxholm lama.
+Hasil yang benar: `healthy 65532:65532`. Setelah itu buka host baru, pastikan `/login` tampil, dan pastikan `https://app.alfathandr.tech` tetap membuka Nyxholm lama.
 
 ## Versi baru
 
@@ -78,9 +75,11 @@ Untuk mencabut aplikasi ini sepenuhnya:
 docker compose down
 ```
 
-Nyxholm lama tidak terpengaruh. `/nyxtrade` kembali dijawab web lama dengan 404.
+Nyxholm lama tidak terpengaruh.
 
 ## Daftar uji pemilik setelah Fase 4
+
+Semua langkah di bawah butuh KB-15, karena tanpa itu login ditolak.
 
 Versi ini mengirim order sungguhan. Di akun `real`, Buy dan Sell cepat langsung terkirim saat ditekan. Mulai dari bagian demo. Untuk bagian real pakai 0,01 lot. Catat nomor yang gagal beserta screenshot.
 
@@ -88,8 +87,8 @@ Versi ini mengirim order sungguhan. Di akun `real`, Buy dan Sell cepat langsung 
 
 | No | Langkah | Hasil yang benar |
 |---|---|---|
-| 1 | Buka aplikasi di browser yang sudah masuk ke Nyxholm | Langsung ke Beranda, tanpa login lagi |
-| 2 | Keluar lewat menu pemilih akun, lalu masuk dengan passkey | Masuk berhasil, dan Nyxholm lama ikut keluar lalu masuk |
+| 1 | Buka host baru, masuk, tutup tab, lalu buka lagi | Pertama ke `/login`, setelah masuk ke `/`, kunjungan berikutnya langsung ke `/` |
+| 2 | Keluar lewat menu pemilih akun | Kembali ke `/login`. Nyxholm lama tetap masuk, karena sesinya terpisah per host |
 | 3 | Bandingkan ekuitas, PnL, posisi, dan chart M5 dengan Nyxholm lama | Sama |
 | 4 | Matikan internet 10 detik, lalu nyalakan | Semua tombol aksi terkunci, lalu terbuka lagi setelah harga bergerak |
 | 5 | Biarkan terbuka sampai sesi Cloudflare Access habis | Muncul tombol "Muat ulang", dan login Access muncul setelah ditekan |

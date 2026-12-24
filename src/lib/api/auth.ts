@@ -1,4 +1,5 @@
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { NYXHOLM } from "../config";
 import { request } from "./http";
 import type { TradingCandle, TradingQuote } from "./types/trading";
 
@@ -50,8 +51,8 @@ export const authApi = {
   deviceCancel: ({ requestId, pollKey }: DeviceRequest) => post<unknown>("device/reject", { requestId, pollKey }),
 };
 
-/** Halaman persetujuan milik Nyxholm, di origin yang sama. */
-export const approveUrl = (key?: string) => `${location.origin}/login/approve${key ? `?t=${encodeURIComponent(key)}` : ""}`;
+/** Halaman persetujuan milik Nyxholm. */
+export const approveUrl = (key?: string) => `${NYXHOLM || location.origin}/login/approve${key ? `?t=${encodeURIComponent(key)}` : ""}`;
 
 /** Bagian chart publik yang dipakai panel masuk. Hanya instrumen aktif, dan 404 bila dimatikan pemilik. */
 export interface PublicChart {

@@ -75,7 +75,8 @@ async function refreshOnce(): Promise<boolean> {
         await sleep(delay);
         continue;
       }
-      if (race || (e instanceof ApiError && e.status === 401)) {
+      /* 403: gateway belum menerima origin ini. Layar login yang menjelaskannya, bukan "server tidak menjawab". */
+      if (race || (e instanceof ApiError && (e.status === 401 || e.code === "cross_origin_denied"))) {
         const status = await authApi.status().catch(() => null);
         if (status) set({ hasPasskey: status.hasPasskey });
         return (signOut(), false);
@@ -147,7 +148,7 @@ export async function pollDevice(device: DeviceRequest): Promise<"pending" | "ex
   return r.status;
 }
 
-/** Berlaku juga untuk Nyxholm lama, karena sesinya satu. Gagal berarti sesi di server masih hidup. */
+/** Berlaku juga untuk Nyxholm lama bila hostnya sama, karena cookie sesinya satu. Gagal berarti sesi di server masih hidup. */
 export async function logout(): Promise<void> {
   try {
     await authApi.logout();

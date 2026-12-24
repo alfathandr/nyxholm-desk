@@ -11,7 +11,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const { phase } = useSession();
   const router = useRouter();
   useEffect(() => {
-    if (phase === "anonymous") router.replace("/masuk");
+    if (phase === "anonymous") router.replace("/login");
   }, [phase, router]);
 
   if (phase === "authenticated") return children;

@@ -50,6 +50,17 @@ describe("sesi", () => {
     expect(s.sessionState().phase).toBe("authenticated");
   });
 
+  it("origin yang belum diterima gateway mengarah ke login, bukan ke server tidak menjawab", async () => {
+    const refused = json(403, { code: "cross_origin_denied", title: "Cross-origin request denied" });
+    answers["/auth/refresh"] = [refused];
+    const s = await load();
+    expect(await s.renew()).toBe(false);
+    expect(s.sessionState().phase).toBe("anonymous");
+    expect(loginMessage(new ApiError("x", 403, "cross_origin_denied"))).toBe(
+      "Server Nyxholm belum menerima login dari alamat ini.",
+    );
+  });
+
   it("refresh_race dicoba lagi, dan total jedanya di bawah tenggang 10 detik milik server", async () => {
     answers["/auth/refresh"] = [race, race, good()];
     const s = await load();

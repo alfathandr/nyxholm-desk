@@ -31,7 +31,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 
 | No | Keputusan | Alasan |
 |---|---|---|
-| K1 | Aplikasi di root, tanpa `/nyxtrade` | Keputusan pemilik, 24 Desember 2026. Path diatur saat build lewat `NYXTRADE_BASE_PATH`, bawaannya kosong. Host yang dipakai masih harus dipilih, lihat di bawah |
+| K1 | Aplikasi di root hostnya sendiri, di-deploy terpisah. `/login` lalu `/` | Keputusan pemilik, 24 Desember 2026. `/v1` di host itu diteruskan Traefik ke gateway Nyxholm yang sama, `integrasi.md` bagian 1 |
 | K2 | Chat AI dipakai apa adanya, termasuk eksekusi order di akun `real` | Keputusan pemilik, 24 Desember 2026. Aturannya ada di backend |
 | K3 | Teks kill switch di desain diganti | Kill switch menutup posisi, `integrasi.md` bagian 5 nomor 4 |
 | K4 | `QuickOrder` ditambah baris Stop Loss | Backend mewajibkan SL, desain tidak menampilkannya |
@@ -50,26 +50,19 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K18 | Tiket Limit atau Stop tidak pernah berubah sendiri menjadi market | Ditemukan saat uji dengan engine asli: izin pending berubah saat tiket terbuka |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
-## Menunggu jawaban pemilik
+## Penghalang
 
-Host untuk aplikasi di root. Backend hanya menerima satu origin, `https://app.alfathandr.tech` (`integrasi.md` bagian 1).
-
-| Pilihan | Login | Yang perlu dilakukan |
-|---|---|---|
-| A. `app.alfathandr.tech/nyxtrade` | Jalan sekarang | Tidak ada. Nilai bawaan `deploy/.env.example` |
-| B. Host sendiri di root, misalnya `trade.alfathandr.tech` | Ditolak sampai backend menerima host itu | KB-15, diputuskan dan dikerjakan pemilik |
-
-Root di `app.alfathandr.tech` tidak ditawarkan karena menutup Nyxholm lama.
+Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Server Nyxholm belum menerima login dari alamat ini."
 
 ## Belum diuji
 
 - Exness sungguhan. Mode `real` diuji dengan gateway dan engine asli yang tersambung ke Exness tiruan lokal: REST dan WebSocket ditiru dari kontrak di `apps/trading-engine/tests`. Perilaku broker asli seperti slippage, requote, dan batas permintaan bisa berbeda.
 - Order yang dibuka sendiri oleh bot dan AI Autopilot. Saklar, mode, dan status sudah diuji di engine asli, tetapi tidak ada sinyal yang sampai membuka posisi.
 - Chat dengan AI sungguhan. Engine asli menjawab lewat aplikasi, tetapi tanpa penyedia AI.
-- Traefik sungguhan. Label di compose belum pernah dibaca Traefik.
-- Login di `app.alfathandr.tech` di balik Cloudflare Access sungguhan. Pengalihannya baru disimulasikan.
+- Traefik di VPS. Label sudah diuji dengan Traefik 3.5 lokal dan dua layanan tiruan sebagai gateway dan web lama.
+- Login di host baru di balik Cloudflare Access sungguhan. Pengalihannya baru disimulasikan.
 - Passkey di perangkat fisik. Pengujian memakai authenticator virtual Chromium.
-- Service worker lama saat offline di `/nyxtrade` (Fase 5). Saat online, dua aplikasi sudah diuji berdampingan dengan service worker lama aktif.
+- Kedua tahap KB-15.
 
 ## Perintah
 
@@ -100,7 +93,11 @@ NYXTRADE_BASE_PATH=/nyxtrade pnpm build && NYX_GATEWAY_BIN="$KERJA/gateway-e2e" 
 
 `scripts/satu-origin.mjs` menjalankan ketiganya di `http://localhost:3100` dengan pembagian path seperti Traefik.
 
-Aplikasi harus di-build dengan `NYXTRADE_BASE_PATH=/nyxtrade` karena berbagi origin dengan web lama.
+Test sesi bersama web lama memakai build `NYXTRADE_BASE_PATH=/nyxtrade`, karena berbagi origin. Test di root, termasuk host yang belum diterima gateway, memakai build biasa tanpa web lama:
+
+```bash
+pnpm build && NYX_GATEWAY_BIN="$KERJA/gateway-e2e" pnpm e2e --trace off
+```
 
 Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Kode engine tidak diubah. Untuk `demo_sim`, harga buatan dimasukkan lewat `market_data.publish_tick` dari skrip luar. Untuk `real`, skrip luar mengisi `_exness_transport` dengan `httpx.MockTransport` dan `_ws_connect` dengan WebSocket tiruan, seperti test engine sendiri, lalu dua akun berkunci palsu didaftarkan di gateway lokal. Gateway perlu `NYX_TRADING_EGRESS_PROXY_ADDR=127.0.0.1:8091` dan engine `NYX_TRADING_AI_BRIDGE_URL=http://127.0.0.1:8091`. Tidak ada panggilan ke Exness.
 
@@ -110,5 +107,5 @@ Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Ko
 
 ## Sisa kerja berikutnya (Fase 5)
 
-1. Pilihan host dari pemilik, karena menentukan `start_url`, `scope`, dan service worker.
+1. Nama host dari pemilik, untuk `APP_HOST`. `start_url`, `scope`, dan `id` PWA adalah `/`.
 2. Manifest, ikon sesuai K12, service worker, halaman offline, dan banner pembaruan.

@@ -18,6 +18,7 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 ## Batas aplikasi
 
 - Aplikasi berada di root secara bawaan. Path lain ditetapkan saat build lewat `NYXTRADE_BASE_PATH`, jadi jangan menulis path aplikasi secara tetap di kode.
+- Halaman login di `/login`, beranda di `/`. Aplikasi di-deploy di hostnya sendiri, dan Traefik meneruskan `/v1` di host itu ke gateway Nyxholm.
 - Browser memanggil `/v1/...` sebagai path relatif. Tidak ada Route Handler atau Server Action yang meniru atau meneruskan API Nyxholm.
 - Tidak ada salinan kode Go atau Python dari repo lama, dan tidak ada impor lintas repo. Tipe yang diperlukan disalin.
 - Mock API hanya untuk test dan pengembangan UI, di folder test, tidak ikut build produksi.

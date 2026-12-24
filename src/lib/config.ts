@@ -4,5 +4,11 @@
  */
 export const BASE_PATH = process.env.NYXTRADE_BASE_PATH ?? "";
 
-/** API Nyxholm berada di luar BASE_PATH, pada origin yang sama. */
+/**
+ * Alamat Nyxholm lama, untuk pendaftaran passkey dan persetujuan perangkat yang hanya ada di sana.
+ * Kosong bila aplikasi ini dipasang di dalam host yang sama.
+ */
+export const NYXHOLM = BASE_PATH ? "" : "https://app.alfathandr.tech";
+
+/** API Nyxholm berada di luar BASE_PATH, pada origin yang sama dengan halaman. */
 export const API = "/v1";

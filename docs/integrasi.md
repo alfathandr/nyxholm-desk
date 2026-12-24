@@ -4,7 +4,11 @@ Acuan: `alfathandr/nyxholm` commit `287cdeac34937adbdb795ceb43b163d5f30d3117`. S
 
 ## 1. Keputusan origin
 
-**Pemilik memilih aplikasi di root (24 Desember 2026).** Kode mengikuti itu: `NYXTRADE_BASE_PATH` kosong secara bawaan. Backend sekarang hanya menerima origin `https://app.alfathandr.tech`, dan root host itu milik Nyxholm lama. Jadi aplikasi baru bisa di root setelah backend menerima host kedua (KB-15). Sampai saat itu, build dengan `NYXTRADE_BASE_PATH=/nyxtrade` di host yang sama adalah satu-satunya bentuk yang bisa login. Sisa bagian ini dan bagian 2 membahas bentuk tersebut.
+**Pemilik memilih aplikasi di root hostnya sendiri, di-deploy terpisah dari Nyxholm lama (24 Desember 2026).** `/login` untuk masuk, `/` setelah masuk atau bila sesi masih ada.
+
+Browser memanggil `/v1` di host aplikasi ini, dan Traefik meneruskannya ke gateway Nyxholm yang sama. Memanggil `https://app.alfathandr.tech/v1` langsung dari host lain tidak bisa: gateway tidak mengirim header CORS, `Origin` diperiksa persis, dan cookie sesinya `SameSite=Strict`.
+
+Gateway belum menerima host kedua, jadi login ditolak sampai KB-15 ada. Bentuk path di host yang sama (`NYXTRADE_BASE_PATH=/nyxtrade`) hanya disimpan untuk menguji sesi bersama web lama. Bagian 2 membahas bentuk itu.
 
 | Pilihan | Login dan passkey | Perubahan backend | Hasil |
 |---|---|---|---|
@@ -26,9 +30,13 @@ Bukti:
 | Cookie refresh `HttpOnly`, `Secure`, `SameSite=Strict`, path `/v1/auth` | `apps/gateway/internal/auth/service.go:86-92` |
 | Cloudflare Access mengunci satu aplikasi `app.alfathandr.tech` | `docs/deploy.md:20` |
 
-`/nyxtrade` tidak bentrok. Web lama hanya mengenal daftar path di `apps/web/src/lib/security.ts:43-60` dan nama itu tidak ada di sana. Hindari `trading`, karena sudah menjadi modul web lama.
+Path yang diteruskan dari host baru ke gateway hanya yang dipakai aplikasi ini. Semua panggilan di `src/lib/api` berada di bawahnya, dan modul Nyxholm lain tidak terbuka di host baru.
 
-Rencana Traefik: router `nyxtrade` dengan rule ``Host(`app.alfathandr.tech`) && PathPrefix(`/nyxtrade`)`` dan priority 50. `/v1` tetap ke gateway karena priority-nya 100. `PathPrefix` juga cocok dengan path seperti `/nyxtrade-lain`; web lama tidak memakainya.
+| Path | Isi |
+|---|---|
+| `/v1/auth` | Status, refresh, passkey, perangkat lain, keluar |
+| `/v1/trading` | Semua data dan aksi trading, chat, dan WebSocket `/v1/trading/ws` |
+| `/v1/public/trading` | Chart publik di panel login |
 
 Compose harus memakai nama proyek dan direktori sendiri. Skrip deploy lama menjalankan `docker compose up -d --remove-orphans` (`deploy/scripts/deploy.sh:49`), sehingga container dengan nama proyek `nyxholm` yang tidak ada di compose lama akan dihapus.
 
@@ -99,7 +107,7 @@ Bypass yang ada sekarang: `/public/trading-chart`, `/public/trading-chart/assets
 
 Bypass tambahan yang direncanakan, dikerjakan pemilik di Fase 6:
 
-- `/nyxtrade/tamu`
-- `/nyxtrade/tamu/*`
+- `/tamu`
+- `/tamu/*`
 
-Aset halaman tamu harus dilayani dari bawah `/nyxtrade/tamu/`, bukan `/nyxtrade/_next/static/*`, supaya kode pemilik tidak ikut terbuka. Caranya diputuskan dan dibuktikan di Fase 6. Bila tidak bisa, halaman tamu memakai build terpisah.
+Aset halaman tamu harus dilayani dari bawah `/tamu/`, bukan `/_next/static/*`, supaya kode pemilik tidak ikut terbuka. Caranya diputuskan dan dibuktikan di Fase 6. Bila tidak bisa, halaman tamu memakai build terpisah.
