@@ -125,7 +125,8 @@ export function BotTile({
   const b = BOTS[bot];
   return (
     <article className="nx-card nx-bottile">
-      <button type="button" className="nx-bottile-open" onClick={onOpen} aria-label={`Buka pengaturan ${b.name}`}>
+      <button type="button" className="nx-bottile-open" onClick={onOpen}>
+        <span className="nx-sr">Buka pengaturan </span>
         <span className="nx-bottile-top">
           <BotBadge bot={bot} />
           <Icon name="right" size={16} />

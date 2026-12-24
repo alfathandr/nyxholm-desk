@@ -393,7 +393,7 @@ function Chart({
           className={cx("nx-otag nx-num", on && "is-on")}
           style={{ ...st, "--bot": botVar(o.bot) }}
           aria-pressed={on}
-          aria-label={`${on ? "Tutup" : "Buka"} rencana order ${BOTS[o.bot].name}`}
+          aria-label={`${SHORT[o.bot]} ${o.pnl}, ${on ? "tutup" : "buka"} rencana order ${BOTS[o.bot].name}`}
           onClick={(e) => {
             e.stopPropagation();
             pick(o.id);
@@ -466,7 +466,9 @@ function Chart({
                   className={cx("nx-lv nx-num", on && "is-on", g.swept && "is-swept")}
                   style={{ ...st, color: `var(${g.v})`, maxWidth: on ? undefined : zone - 2 }}
                   aria-expanded={on}
-                  aria-label={g.items.map((q) => `${q.label} ${nf(q.price, digits)}`).join(", ")}
+                  aria-label={`${on ? "" : `${g.arrow ? g.arrow + " " : ""}${g.text}: `}${g.items
+                    .map((q) => `${q.label} ${nf(q.price, digits)}${q.swept ? " swept" : ""}`)
+                    .join(" ")}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setTip(on ? null : g.key);

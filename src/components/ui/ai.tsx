@@ -187,7 +187,7 @@ export function ChatMessage({ role, time, model, streaming, children }: ChatMess
     <div className={cx("nx-msg", `is-${role}`)}>
       <div className="nx-bubble body">
         {children}
-        {streaming ? <span className="nx-caret" aria-label="Sedang menulis" /> : null}
+        {streaming ? <span className="nx-caret" role="img" aria-label="Sedang menulis" /> : null}
       </div>
       <span className="caption nx-muted nx-num">
         {role === "user" ? "Anda" : model || "AI"} · {time}
@@ -518,14 +518,8 @@ export function AiDrawer({ live, summary, children, defaultSnap = 0 }: AiDrawerP
   };
   return (
     <>
-      <button
-        type="button"
-        className="nx-peek"
-        aria-expanded={snap > 0}
-        aria-label="Buka chat dan keputusan AI"
-        {...ev}
-        onClick={safe(1)}
-      >
+      <button type="button" className="nx-peek" aria-expanded={snap > 0} {...ev} onClick={safe(1)}>
+        <span className="nx-sr">Buka chat dan keputusan AI. </span>
         <span className="nx-peek-grab" aria-hidden />
         <span className={cx("nx-live-ic", live.state !== "standby" && "is-on")}>
           {live.state === "analyzing" ? <span className="nx-spin" aria-hidden /> : <Icon name="ai" size={16} />}

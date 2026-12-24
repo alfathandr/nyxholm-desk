@@ -60,7 +60,7 @@ export function ChartBotFilter({
             type="button"
             aria-pressed={on}
             title={BOTS[b].name}
-            aria-label={compact ? BOTS[b].name : undefined}
+            aria-label={compact ? `${BOTS[b].name}${counts[b] ? `, ${counts[b]}` : ""}` : undefined}
             className={cx("nx-chip nx-bfchip", on && "is-on", compact && "is-compact")}
             onClick={() => onChange(on ? value.filter((x) => x !== b) : [...value, b])}
           >

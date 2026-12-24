@@ -14,6 +14,8 @@ const config: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
+  /* Aturan proyek ada di CLAUDE.md. Jangan biarkan next dev menulis AGENTS.md. */
+  agentRules: false,
   ...(gateway
     ? { rewrites: async () => [{ source: "/v1/:path*", destination: `${gateway}/v1/:path*`, basePath: false as const }] }
     : {}),

@@ -21,12 +21,13 @@ export const SCENARIOS = ["normal", "basi", "putus", "ditolak", "sesi-habis", "h
 export type Scenario = (typeof SCENARIOS)[number];
 
 class Problem extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    title: string,
-  ) {
+  /* Node hanya membuang tipe, jadi parameter property tidak bisa dipakai di sini. */
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, title: string) {
     super(title);
+    this.status = status;
+    this.code = code;
   }
 }
 type Body = Record<string, unknown>;
