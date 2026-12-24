@@ -16,6 +16,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 | KB-11 | Chat tamu terpisah | Rendah | Disembunyikan |
 | KB-13 | Hentikan empat bot dalam satu panggilan | Rendah | Dua panggilan yang sudah ada |
 | KB-14 | Push untuk aplikasi baru | Rendah | Tidak ditawarkan |
+| KB-15 | Origin kedua supaya aplikasi bisa di root host sendiri | Sedang | Dipasang di `/nyxtrade` pada host yang sama |
 
 ## KB-1 Data tamu
 
@@ -112,3 +113,13 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 - **Alasan**: langganan dari aplikasi baru akan menerima semua notifikasi Nyxholm (surat, monitoring), dan perangkat dengan dua aplikasi menerimanya dua kali.
 - **Risiko**: sedang.
 - **Berkas**: `apps/gateway/internal/monitor/notify.go`, `apps/gateway/internal/server/monitoring.go:353-378`, `apps/gateway/internal/server/trading_events.go`.
+
+## KB-15 Origin kedua
+
+Hanya diperlukan bila aplikasi ini dipasang di root host sendiri, misalnya `trade.alfathandr.tech`.
+
+- **Yang sudah ada**: satu `NYX_APP_ORIGIN` dan satu RP ID yang harus sama dengan host origin itu.
+- **Kebutuhan**: daftar origin yang diterima untuk pemeriksaan `Origin`, WebSocket, dan passkey, dengan RP ID yang mencakup kedua host (`alfathandr.tech`) atau RP ID per origin. Cloudflare Access dan router `/v1` juga perlu mencakup host baru.
+- **Alasan**: `Origin` diperiksa persis, dan passkey terikat pada RP ID.
+- **Risiko**: tinggi. Menyentuh login seluruh Nyxholm. Mengganti RP ID membuat passkey yang sudah terdaftar tidak berlaku. Sesi kedua host terpisah karena cookie hanya berlaku per host.
+- **Berkas**: `apps/gateway/internal/config/config.go:44`, `:146-174`, `apps/gateway/internal/middleware/middleware.go:138-168`, `apps/gateway/internal/auth/service.go:86-92`, `deploy/docker-compose.yml`.

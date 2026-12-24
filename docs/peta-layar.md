@@ -76,7 +76,7 @@ Rumus turunan yang dipakai berulang:
 | Komponen | Sumber | Status dan catatan |
 |---|---|---|
 | `NavBar` | - | Lokal |
-| `ProfileSwitcher` | S1, S12, `GET /demo/profile` | Ada. Ganti ke demo: `PUT /mode`. Ganti akun Exness: `POST /accounts/{id}/activate`, lalu `PUT /mode` bila perlu. Koneksi gagal dari `lastTestStatus`. Keduanya aksi Fase 4 |
+| `ProfileSwitcher` | S1, S12, `GET /demo/profile` | Ada. Ganti ke demo: `PUT /mode`. Ganti akun Exness: `POST /accounts/{id}/activate`, lalu `PUT /mode` bila perlu. Koneksi gagal dari `lastTestStatus`. Keduanya dengan konfirmasi |
 | `BalanceHero` | S2, S5 | Saldo, PnL hari ini, floating, jumlah berjalan: Ada. Kurva hari ini: Turunan dari kumulatif `netPnl` S5 |
 | `KpiTile` | S2, S13 | Ada |
 | `InstrumentRow` | S1, S11, S8 | Harga: Ada. Perubahan dan sparkline: Turunan. Bot: `activeInstruments` |
@@ -129,7 +129,7 @@ Rumus turunan yang dipakai berulang:
 | `AiPlanCard` | S7 `recentLogs[].planVisuals` | Sisi, jenis, prioritas, zona, trigger, SL, TP: Ada. R:R: Turunan. Status rencana dan masa berlaku: Belum ada, KB-3 |
 | `DecisionLogItem` | S7 `recentLogs`, S16 | Siklus AI, jam, harga, isi, receipts: Ada. Instrumen siklus AI: Belum ada, KB-2. Keputusan bot Python dari S16 |
 | `ChatMessage` | `POST /chat/stream` | Ada. Riwayat tidak disimpan backend, hanya bertahan selama halaman terbuka |
-| `ChatComposer` | `POST /chat/stream` | `message` maksimal 4.000 karakter, `history` maksimal 20. Bisa mengeksekusi order sesuai aturan backend. Nonaktif di Fase 3 dan saat offline. `/new`, `/status`, `/help` lokal. `/model` disembunyikan, tetap di Nyxholm |
+| `ChatComposer` | `POST /chat/stream` | `message` maksimal 4.000 karakter, `history` maksimal 20. Bisa mengeksekusi order sesuai aturan backend. Nonaktif saat offline. `/new`, `/status`, `/model`, `/help` dijawab lokal. Pengaturan model tetap di Nyxholm |
 | `AiFeed` | S7, S16, chat | Gabungan diurutkan waktu. Baris berjalan memakai `currentActivity` apa adanya |
 | `AiDrawer` | S7 | Lokal, ringkasan dari `lastSummary`. Bilah progres hanya hitung mundur nyata dari `lastCycleAt` ke `nextCycleAt` |
 
@@ -182,11 +182,11 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | Daftar pending order | S4 | Ada. Batalkan: `DELETE /orders/{id}`. Pembuat: Belum ada, KB-10 |
 | Level terdekat dari harga | S10 | Turunan dari level yang ada. Hanya instrumen aktif |
 | Diperbarui jam sekian | Waktu respons terakhir | Turunan |
-| Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Nonaktif sampai Fase 4, lihat pertanyaan 5 di `status.md` |
+| Stop bot (rail) | `POST /python-bots/pause-all`, `POST /autopilot/stop`, `POST /kill-switch` | Ada. Dialog dua pilihan, lihat K13 di `status.md` |
 | Bagikan portfolio | S2, S5 | PnL, jumlah trade, win rate, profit factor: Turunan. Persen: PnL dibagi (saldo sekarang - PnL periode), disembunyikan bila ada setoran atau penarikan (`kind: "balance"`). Kontribusi per bot: Turunan dari `botId` |
 | Bagikan order berjalan | S3, S9, S11 | Ada. Garis harga dari bar sejak entry, maksimal 500 bar |
 | Bagikan trade selesai | S5, S11 | Bot Python: SL, TP, R, dan lama posisi dari S19. AI dan manual: lama posisi Turunan dari pasangan `open` dan `close`; SL, TP, R disembunyikan, KB-5 |
-| Data basi, putus, offline | WS, `quote.observedAt`, `maxQuoteAgeMs` | Turunan. Semua tombol aksi terkunci |
+| Data basi, putus, offline | WS, `quote.observedAt`, `maxQuoteAgeMs` | Turunan. Dua tingkat kunci, lihat K16 di `status.md` |
 | Pasar tutup | S1 `marketHours`, S18 `marketHours` | Ada untuk semua instrumen |
 
 ## 6. Yang sengaja tidak dibawa

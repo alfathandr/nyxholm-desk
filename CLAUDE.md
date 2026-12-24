@@ -17,6 +17,7 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 
 ## Batas aplikasi
 
+- Aplikasi berada di root secara bawaan. Path lain ditetapkan saat build lewat `NYXTRADE_BASE_PATH`, jadi jangan menulis path aplikasi secara tetap di kode.
 - Browser memanggil `/v1/...` sebagai path relatif. Tidak ada Route Handler atau Server Action yang meniru atau meneruskan API Nyxholm.
 - Tidak ada salinan kode Go atau Python dari repo lama, dan tidak ada impor lintas repo. Tipe yang diperlukan disalin.
 - Mock API hanya untuk test dan pengembangan UI, di folder test, tidak ikut build produksi.
@@ -27,9 +28,10 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 - Instrumen aktif hanya satu untuk seluruh sistem. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
 - Mode akun (`demo_sim`, `real`) dan mode bot (`shadow`, `demo_sim`, `live`) adalah dua hal berbeda. Label Live selalu terlihat saat akun `real`.
 - `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
+- Buy dan Sell cepat langsung terkirim saat ditekan, juga di akun `real`. Ini keputusan pemilik, jangan ditambah konfirmasi atau tekan-tahan.
 - Buka posisi wajib menyertakan `stopLoss`, dan nilainya terlihat sebelum tombol ditekan.
 - Satu `Idempotency-Key` per niat, dipakai ulang saat dicoba lagi. Jangan retry order secara otomatis. Hasil tidak pasti: muat ulang posisi dan order.
-- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun `demo_sim` dan `real`. Seperti aksi lain, chat nonaktif saat offline dan pada Fase 3 yang baca saja.
+- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun `demo_sim` dan `real`. Seperti aksi lain, chat nonaktif saat offline.
 - Backend dipakai apa adanya. Repo ini hanya membangun frontend.
 - Kill switch menutup semua posisi dan membatalkan pending order. Teks di layar harus mengatakan itu.
 - Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.

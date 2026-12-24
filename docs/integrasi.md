@@ -4,12 +4,13 @@ Acuan: `alfathandr/nyxholm` commit `287cdeac34937adbdb795ceb43b163d5f30d3117`. S
 
 ## 1. Keputusan origin
 
-**Usulan: satu host, path sendiri, `https://app.alfathandr.tech/nyxtrade`.** Nama path menunggu konfirmasi pemilik.
+**Pemilik memilih aplikasi di root (24 Desember 2026).** Kode mengikuti itu: `NYXTRADE_BASE_PATH` kosong secara bawaan. Backend sekarang hanya menerima origin `https://app.alfathandr.tech`, dan root host itu milik Nyxholm lama. Jadi aplikasi baru bisa di root setelah backend menerima host kedua (KB-15). Sampai saat itu, build dengan `NYXTRADE_BASE_PATH=/nyxtrade` di host yang sama adalah satu-satunya bentuk yang bisa login. Sisa bagian ini dan bagian 2 membahas bentuk tersebut.
 
 | Pilihan | Login dan passkey | Perubahan backend | Hasil |
 |---|---|---|---|
-| Path di host yang sama | Jalan apa adanya | Tidak ada | Dipilih |
-| Subdomain baru | Ditolak pemeriksaan origin, cookie tidak ikut | Origin ganda, RP ID, cookie, CORS | Ditolak |
+| Path di host yang sama | Jalan apa adanya | Tidak ada | Bisa dipakai sekarang |
+| Root di `app.alfathandr.tech` | Jalan | Tidak ada, tetapi web lama harus pindah | Ditolak, menutup Nyxholm lama |
+| Subdomain baru di root | Ditolak pemeriksaan origin dan RP ID | KB-15 | Menunggu pemilik |
 | Subdomain + proxy pemalsu `Origin` | Jalan | Tidak ada | Dilarang aturan 6 |
 
 Bukti:
@@ -87,6 +88,8 @@ Halaman login ikut terkunci Cloudflare Access. Tautan "Lihat sebagai tamu" tetap
 - Uang akun mengikuti `account.currency`, termasuk akun sen (USC). PnL bot (`...Usd`) dan batas risiko selalu dalam USD. Keduanya tidak dijumlahkan.
 - Order dibatasi 10 per menit dan 60 per jam pada akun real (`apps/gateway/internal/server/trading_guard.go:25-26`). 429 `trading_write_rate_limited` membawa `Retry-After`. Kill switch tidak dibatasi.
 - Mengganti mode akun mematikan AI Autopilot. Mengganti akun Exness tidak menutup posisi di akun lama (`apps/trading-engine/app/runtime.py:1697-1728`).
+- Status HTTP saja tidak cukup untuk menilai hasil order. 202 bisa berisi `rejected` atau `failed`. 502 dengan kode `trading_engine_rejected`, `broker_auth_error`, atau `account_*` adalah penolakan pasti. 502 dan 500 lainnya berarti hasilnya belum pasti (`src/lib/desk/act.ts`).
+- Setelah broker mengeksekusi, daftar posisi engine bisa tertinggal sesaat, jadi pemeriksaan setelah jawaban hilang diulang.
 - Mengganti instrumen ditolak bila ada posisi terbuka atau pending order di instrumen mana pun (`apps/trading-engine/app/runtime.py:3851-3864`).
 - Setiap aksi manual di akun real memicu notifikasi WhatsApp.
 

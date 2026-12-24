@@ -1,7 +1,7 @@
 # Nyxholm Trading di VPS yang sama dengan Nyxholm, sebagai stack Compose sendiri. Langkahnya di docs/deploy.md.
-#   app.<domain>/nyxtrade*  -> container ini (priority 50)
-#   app.<domain>/v1/*       -> gateway Nyxholm, tidak berubah (priority 100)
-#   app.<domain>/*          -> web Nyxholm, tidak berubah (priority 10)
+#   APP_PATH=/nyxtrade  -> APP_HOST/nyxtrade* ke container ini, sisanya tetap ke web Nyxholm
+#   APP_PATH kosong     -> seluruh APP_HOST ke container ini, jadi APP_HOST harus host sendiri
+#   APP_HOST/v1/*       -> gateway Nyxholm (priority 100), tidak diatur di sini
 # Container ini hanya menyajikan halaman. Tidak ada rahasia, volume, atau koneksi ke gateway.
 name: nyxholm-trading
 
@@ -10,6 +10,8 @@ services:
     image: ${NYXTRADE_IMAGE:-nyxholm-trading}:${NYXTRADE_TAG:?isi NYXTRADE_TAG di .env, misalnya commit yang di-build}
     build:
       context: ..
+      args:
+        NYXTRADE_BASE_PATH: ${APP_PATH:-}
     container_name: nyxholm_trading_web
     read_only: true
     cap_drop: [ALL]
@@ -22,7 +24,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=proxy_net"
-      - "traefik.http.routers.nyxtrade-web.rule=Host(`${APP_HOST:?isi APP_HOST di .env}`) && PathPrefix(`/nyxtrade`)"
+      - "traefik.http.routers.nyxtrade-web.rule=Host(`${APP_HOST:?isi APP_HOST di .env}`)${APP_PATH:+ && PathPrefix(`${APP_PATH}`)}"
       - "traefik.http.routers.nyxtrade-web.priority=50"
       - "traefik.http.routers.nyxtrade-web.entrypoints=websecure"
       - "traefik.http.routers.nyxtrade-web.tls=true"
