@@ -54,6 +54,7 @@ function Nav({ rail }: { rail?: boolean }) {
         const on = at === href;
         return (
           <Link
+            prefetch
             key={href}
             href={href}
             className={cx("nx-nav-item", on && "is-active")}

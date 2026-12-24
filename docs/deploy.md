@@ -1,6 +1,6 @@
 # Deploy
 
-Versi Fase 5. Semua langkah dijalankan pemilik di VPS. Tidak ada berkas, `.env`, atau container Nyxholm yang diubah.
+Pengaturan GitHub, Cloudflare, dan VPS dijalankan pemilik. Setelah itu deploy berjalan dari GitHub Actions ke `~/docker-deployment/nyxholm-trading`. Tidak ada berkas, `.env`, atau container Nyxholm yang diubah.
 
 ## Yang dipasang
 
@@ -25,59 +25,89 @@ Setelah dua langkah ini halaman `/login` terbuka, tetapi login masih ditolak den
 
 Bila aplikasi tidak bisa dipasang di Android atau ikonnya kosong, layanan pemasangan Chrome mungkin tertahan Access. Tambahkan policy Bypass hanya untuk `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, dan `/icon-maskable-512.png` di host baru. Isinya hanya nama aplikasi dan logo.
 
-## Pemasangan pertama
+## GitHub
+
+Polanya sama dengan Nyxholm. Push ke `main`, termasuk saat pull request digabung, langsung men-deploy. Selesaikan bagian ini dan bagian VPS sebelum menggabungkan PR pertama. Bila secret belum ada, job deploy gagal dengan pesan jelas dan VPS tidak tersentuh.
+
+1. Settings, Actions, General: izinkan Actions. Workflow permissions cukup "Read repository contents".
+2. Settings, Environments, buat `production`. Isi nilainya sama dengan repo Nyxholm, karena VPS dan penggunanya sama. Secret di repo Nyxholm tidak terbagi ke repo ini, jadi harus diisi lagi.
+
+| Jenis | Nama | Isi |
+|---|---|---|
+| Secret | `VPS_HOST` | IP atau hostname VPS |
+| Secret | `VPS_USER` | Pengguna SSH yang menjalankan Docker |
+| Secret | `VPS_SSH_KEY` | Kunci privat SSH untuk deploy |
+| Secret | `VPS_KNOWN_HOSTS` | Keluaran `ssh-keyscan -t ed25519 <VPS>`, sidik jarinya sudah dicocokkan |
+| Variable, opsional | `VPS_DEPLOY_DIR` | Bawaan `docker-deployment/nyxholm-trading`, relatif terhadap home |
+| Variable, opsional | `VPS_PORT` | Bawaan `22` |
+| Variable, opsional | `APP_URL` | Alamat aplikasi, tampil sebagai tautan di GitHub |
+| Variable, opsional | `HEALTH_URL` | Alamat yang harus menjawab 200 setelah deploy. Kosongkan bila hostnya di belakang Cloudflare Access, karena yang dijawab adalah pengalihan login |
+
+GitHub tidak menampilkan isi secret lama. Bila kunci privatnya tidak disimpan, buat pasangan kunci baru khusus repo ini dan tambahkan kunci publiknya ke `~/.ssh/authorized_keys` di VPS:
 
 ```bash
-git clone https://github.com/alfathandr/Nyxholm-Trading.git ~/docker-deployment/nyxholm-trading
+ssh-keygen -t ed25519 -f nyxholm-trading-deploy -C "gha-nyxholm-trading" -N ""
 ```
+
+Yang dijalankan workflow:
+
+| Workflow | Kapan | Isi |
+|---|---|---|
+| `ci.yml` | Pull request | Lint, typecheck, unit, build, e2e, axe, dan image dijalankan seperti di produksi |
+| `deploy.yml` | Push ke `main` | `ci.yml`, image ke `ghcr.io/alfathandr/nyxholm-trading-web`, salin compose dan skrip ke VPS, `deploy.sh`, health check |
+| `deploy.yml`, Run workflow | Manual | Kosong untuk commit terbaru, atau SHA lama untuk kembali |
+
+## Pemasangan pertama di VPS
 
 ```bash
-cd ~/docker-deployment/nyxholm-trading/deploy && cp .env.example .env
+mkdir -p ~/docker-deployment/nyxholm-trading
 ```
 
-Selama pull request belum digabung, pindah dulu ke branch-nya:
+Buat `~/docker-deployment/nyxholm-trading/.env` berisi satu baris, ganti dengan host baru:
 
 ```bash
-git switch claude/focused-babbage-2v6oua
+echo "APP_HOST=<host baru>" > ~/docker-deployment/nyxholm-trading/.env
 ```
 
-Isi `APP_HOST` di `.env` dengan host baru, dan `NYXTRADE_TAG` dengan commit yang akan di-build, misalnya hasil `git rev-parse --short HEAD`. Cocokkan `TRAEFIK_CERTRESOLVER` dengan `.env` Nyxholm bila di sana diisi. Lalu:
+Tambahkan `TRAEFIK_CERTRESOLVER` hanya bila diisi juga di `.env` Nyxholm. `NYXTRADE_TAG` diisi otomatis.
+
+Image-nya privat. Bila Docker di VPS belum login ke GHCR, atau tokennya hanya untuk paket Nyxholm, login dengan token `read:packages`:
 
 ```bash
-docker compose up -d --build --wait
+docker login ghcr.io -u alfathandr
 ```
+
+Setelah itu gabungkan PR. Berkas compose dan skrip disalin oleh workflow, jadi repo tidak perlu di-clone di VPS.
 
 ## Pemeriksaan
 
 ```bash
-docker inspect nyxholm_trading_web --format '{{.State.Health.Status}} {{.Config.User}}'
+docker inspect nyxholm_trading_web --format '{{.Config.Image}} {{.State.Health.Status}} {{.Config.User}}'
 ```
 
-Hasil yang benar: `healthy 65532:65532`. Setelah itu buka host baru, pastikan `/login` tampil, dan pastikan `https://app.alfathandr.tech` tetap membuka Nyxholm lama.
-
-## Versi baru
-
-```bash
-git pull
-```
-
-Ganti `NYXTRADE_TAG` ke commit baru, lalu jalankan lagi `docker compose up -d --build --wait`. Image lama tetap tersimpan dengan tag lama.
+Hasil yang benar: tag `sha-<commit>`, `healthy`, dan `65532:65532`. Setelah itu buka host baru, pastikan `/login` tampil, dan pastikan `https://app.alfathandr.tech` tetap membuka Nyxholm lama.
 
 ## Kembali ke versi sebelumnya
 
-Isi `NYXTRADE_TAG` dengan tag lama, lalu:
+Bila versi baru tidak sehat dalam 150 detik, `deploy.sh` kembali sendiri ke versi sebelumnya dan workflow ditandai gagal.
+
+Untuk kembali karena alasan lain, buka Actions, `deploy`, Run workflow, lalu isi SHA lengkap versi lama. Langsung dari VPS juga bisa:
 
 ```bash
-docker compose up -d --no-build --wait
+cd ~/docker-deployment/nyxholm-trading && ./scripts/deploy.sh sha-<commit lama>
 ```
 
-Untuk mencabut aplikasi ini sepenuhnya:
+Lima image terakhir disimpan di VPS. Untuk mencabut aplikasi ini sepenuhnya:
 
 ```bash
-docker compose down
+cd ~/docker-deployment/nyxholm-trading && docker compose down
 ```
 
 Nyxholm lama tidak terpengaruh.
+
+## Header keamanan
+
+Dikirim oleh aplikasi, jadi tidak ada yang perlu diatur di Traefik. Setiap halaman punya CSP dengan nonce sendiri (`src/proxy.ts`) dan `Cache-Control: no-store`. Skrip hanya dari aplikasi ini, dan koneksi hanya ke host yang sama. Akibatnya skrip yang disisipkan Cloudflare, seperti Web Analytics atau Rocket Loader, diblokir. Biarkan fitur itu mati untuk host ini. Header lain ada di `next.config.ts`.
 
 ## Daftar uji pemilik setelah Fase 4
 
@@ -133,7 +163,7 @@ Nomor 21 sampai 26 butuh login, jadi menunggu KB-15.
 | 23 | Tekan lama ikon | Pintasan Terminal, Bot, dan AI |
 | 24 | Terminal: isi lot, tarik layar ke bawah | Keyboard tidak menutupi kolom, halaman tidak memuat ulang |
 | 25 | Pindah ke aplikasi lain 1 menit, lalu kembali | Buy dan Sell terkunci sesaat, lalu terbuka dengan harga baru |
-| 26 | Pasang versi baru di VPS saat aplikasi terbuka, pindah aplikasi, lalu kembali | Pita "Versi baru tersedia". Isi tiket tidak hilang sampai "Muat ulang" ditekan |
+| 26 | Deploy versi baru saat aplikasi terbuka, pindah aplikasi, lalu kembali | Pita "Versi baru tersedia". Isi tiket tidak hilang sampai "Muat ulang" ditekan |
 
 ### iPhone dan iPad, Safari
 

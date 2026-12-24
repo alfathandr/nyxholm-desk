@@ -8,9 +8,7 @@ name: nyxholm-trading
 
 services:
   web:
-    image: ${NYXTRADE_IMAGE:-nyxholm-trading}:${NYXTRADE_TAG:?isi NYXTRADE_TAG di .env, misalnya commit yang di-build}
-    build:
-      context: ..
+    image: ${NYXTRADE_IMAGE:-ghcr.io/alfathandr/nyxholm-trading-web}:${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}
     container_name: nyxholm_trading_web
     read_only: true
     cap_drop: [ALL]

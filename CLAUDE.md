@@ -13,7 +13,7 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 5. Jangan mengarang data. Nilai yang tidak dikirim backend tampil sebagai `-` atau disembunyikan. Data contoh dari `docs/desain/ui/data.js` hanya boleh dipakai di test dan mock API.
 6. Jangan melemahkan keamanan demi membuat login jalan, misalnya proxy yang memalsukan header `Origin`, menyimpan token di `localStorage`, atau mematikan pemeriksaan. Jangan mematikan verifikasi TLS.
 7. Rahasia tidak masuk Git, log, bundle klien, atau `NEXT_PUBLIC_*`.
-8. Git: kerjakan di branch kerja, bukan langsung di `main`. Commit kecil per bagian dan push berkala. Satu PR per fase. Hanya pemilik repo yang melakukan merge.
+8. Git: kerjakan di branch kerja, bukan langsung di `main`. Commit kecil per bagian dan push berkala. Satu PR per fase. Hanya pemilik repo yang melakukan merge. Push ke `main` men-deploy ke VPS lewat `.github/workflows/deploy.yml`.
 
 ## Batas aplikasi
 
