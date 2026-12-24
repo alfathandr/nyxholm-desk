@@ -14,7 +14,7 @@ const Side = ({ side }: { side: "buy" | "sell" }) => (
   <span className={cx("nx-side", side === "buy" ? "is-buy" : "is-sell")}>{side === "buy" ? "Buy" : "Sell"}</span>
 );
 
-export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabled }: QuickOrderProps) {
+export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabled, note }: QuickOrderProps) {
   return (
     <div className="nx-quick" role="group" aria-label="Order cepat">
       <button type="button" className="nx-order nx-order-sell" disabled={disabled} onClick={onSell}>
@@ -29,6 +29,7 @@ export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabl
         <span className="label">Buy</span>
         <span className="num-md nx-num">{ask}</span>
       </button>
+      {note ? <p className="caption nx-muted nx-quick-note">{note}</p> : null}
     </div>
   );
 }
@@ -160,6 +161,7 @@ export function PositionCard({
   onClose,
   onShare,
   readOnly,
+  locked,
 }: PositionCardProps) {
   return (
     <article className="nx-card nx-pos">
@@ -183,14 +185,16 @@ export function PositionCard({
         </div>
       </header>
       <div className="nx-range" role="img" aria-label={`Harga ${current}, antara SL ${sl} dan TP ${tp}`}>
-        <span className="nx-range-track">
-          <span
-            className={`nx-range-fill nx-${tone}`}
-            style={{ left: `${Math.min(entryAt, progress)}%`, width: `${Math.abs(progress - entryAt)}%` }}
-          />
-          <span className="nx-range-entry" style={{ left: `${entryAt}%` }} />
-          <span className={`nx-range-now nx-${tone}`} style={{ left: `${progress}%` }} />
-        </span>
+        {progress !== undefined && entryAt !== undefined ? (
+          <span className="nx-range-track">
+            <span
+              className={`nx-range-fill nx-${tone}`}
+              style={{ left: `${Math.min(entryAt, progress)}%`, width: `${Math.abs(progress - entryAt)}%` }}
+            />
+            <span className="nx-range-entry" style={{ left: `${entryAt}%` }} />
+            <span className={`nx-range-now nx-${tone}`} style={{ left: `${progress}%` }} />
+          </span>
+        ) : null}
         <span className="nx-range-lab num-sm nx-num">
           <span>
             <span className="caption nx-muted">{slLabel}</span>
@@ -208,13 +212,13 @@ export function PositionCard({
       </div>
       {readOnly ? null : (
         <div className={cx("nx-pos-act", onShare && "has-share")}>
-          <Button variant="neutral" onClick={onEdit}>
+          <Button variant="neutral" onClick={onEdit} disabled={locked}>
             Atur SL/TP
           </Button>
-          <Button variant="neutral" onClick={onBreakeven}>
+          <Button variant="neutral" onClick={onBreakeven} disabled={locked}>
             SL ke entry
           </Button>
-          <Button variant="sell-soft" onClick={onClose}>
+          <Button variant="sell-soft" onClick={onClose} disabled={locked}>
             Tutup
           </Button>
           {onShare ? <IconButton icon="share" label={`Bagikan ${symbol}`} onClick={onShare} /> : null}
@@ -232,6 +236,7 @@ export function PositionTable({
   onSelect,
   selected,
   readOnly,
+  locked,
 }: PositionTableProps) {
   const modes = rows.some((p) => p.mode);
   return (
@@ -296,8 +301,20 @@ export function PositionTable({
                     {onShare ? (
                       <IconButton variant="ghost" icon="share" label={`Bagikan ${p.symbol}`} onClick={() => onShare(p.id)} />
                     ) : null}
-                    <IconButton variant="ghost" icon="draw" label={`Atur SL/TP ${p.symbol}`} onClick={() => onEdit(p.id)} />
-                    <IconButton variant="ghost" icon="close" label={`Tutup posisi ${p.symbol}`} onClick={() => onClose(p.id)} />
+                    <IconButton
+                      variant="ghost"
+                      icon="draw"
+                      label={`Atur SL/TP ${p.symbol}`}
+                      onClick={() => onEdit(p.id)}
+                      disabled={locked}
+                    />
+                    <IconButton
+                      variant="ghost"
+                      icon="close"
+                      label={`Tutup posisi ${p.symbol}`}
+                      onClick={() => onClose(p.id)}
+                      disabled={locked}
+                    />
                   </span>
                 </td>
               )}
@@ -309,7 +326,17 @@ export function PositionTable({
   );
 }
 
-const EXIT = { SL: "SL", SL_PLUS: "SL+", BE: "Breakeven", TP: "TP", AI: "AI", MANUAL: "Manual", SYSTEM: "Sistem" };
+const EXIT = {
+  SL: "SL",
+  SL_PLUS: "SL+",
+  BE: "Breakeven",
+  TP: "TP",
+  AI: "AI",
+  BOT: "Bot",
+  MANUAL: "Manual",
+  SYSTEM: "Sistem",
+  UNKNOWN: "Ditutup",
+};
 export function TradeRow({ symbol, bot, side, lot, open, close, exit, pnl, tone, time, onShare }: TradeRowProps) {
   return (
     <div className="nx-trade">
@@ -317,7 +344,7 @@ export function TradeRow({ symbol, bot, side, lot, open, close, exit, pnl, tone,
       <div className="nx-grow">
         <div className="nx-row">
           <span className="num-md">{symbol}</span>
-          <Side side={side} />
+          {side ? <Side side={side} /> : null}
           <span className="num-sm nx-num">{lot}</span>
         </div>
         <div className="nx-row caption nx-muted nx-num">

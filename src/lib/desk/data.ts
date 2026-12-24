@@ -1,0 +1,223 @@
+"use client";
+
+import { QueryCache, QueryClient, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useMemo } from "react";
+import type { Candle, Symbol4 } from "@/components/ui/types";
+import { accountsApi } from "@/lib/api/accounts";
+import { botsApi } from "@/lib/api/bots";
+import { AccessExpiredError, ApiError } from "@/lib/api/http";
+import { autopilotApi, tradingApi } from "@/lib/api/trading";
+import type { BotChartActivity } from "@/lib/api/types/bots";
+import type { TradingHistoryItem, TradingTimeframe } from "@/lib/api/types/trading";
+import { price, toNumber } from "@/lib/format";
+import { historyFrom } from "./account";
+import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
+import { keys } from "./keys";
+import { markAccessExpired, useLink } from "./link";
+import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
+
+export const makeClient = () =>
+  new QueryClient({
+    queryCache: new QueryCache({ onError: (e) => e instanceof AccessExpiredError && markAccessExpired() }),
+    defaultOptions: {
+      queries: {
+        staleTime: 2000,
+        /* Penolakan 4xx tidak berubah dengan diulang. */
+        retry: (n, e) =>
+          !(e instanceof AccessExpiredError || (e instanceof ApiError && e.status >= 400 && e.status < 500)) && n < 2,
+        retryDelay: (n) => 1000 * 2 ** n,
+      },
+    },
+  });
+
+/** Selama WebSocket terbuka, REST hanya menjadi pemeriksaan berkala. */
+const useBeat = (open: number, closed: number) => (useLink().socket === "open" ? open : closed);
+
+export const useStatus = () =>
+  useQuery({ queryKey: keys.status, queryFn: ({ signal }) => tradingApi.status(signal), refetchInterval: useBeat(15_000, 5000) });
+export const useAccount = () =>
+  useQuery({
+    queryKey: keys.account,
+    queryFn: ({ signal }) => tradingApi.account(signal),
+    refetchInterval: useBeat(15_000, 5000),
+  });
+export const usePositions = () =>
+  useQuery({
+    queryKey: keys.positions,
+    queryFn: ({ signal }) => tradingApi.positions(signal),
+    refetchInterval: 5000,
+  });
+export const useOrders = () =>
+  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: 5000 });
+export const useAutopilot = () =>
+  useQuery({
+    queryKey: keys.autopilot,
+    queryFn: ({ signal }) => autopilotApi.state(50, signal),
+    refetchInterval: 5000,
+  });
+export const useBots = () =>
+  useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
+
+const PAGE = 100;
+const PAGES = 10;
+export interface History {
+  items: TradingHistoryItem[];
+  /** Riwayat lebih panjang daripada yang dimuat, jadi angka periode terpanjang tidak lengkap. */
+  truncated: boolean;
+}
+export const useHistory = () =>
+  useQuery({
+    queryKey: keys.history,
+    refetchInterval: 30_000,
+    queryFn: async ({ signal }): Promise<History> => {
+      const from = historyFrom();
+      const items: TradingHistoryItem[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < PAGES; i++) {
+        const r = await tradingApi.history({ limit: PAGE, ...(cursor ? { cursor } : {}) }, signal);
+        items.push(...r.items);
+        const oldest = r.items[r.items.length - 1];
+        if (!r.nextCursor || r.nextCursor === cursor || !oldest || Date.parse(oldest.timestamp) < from)
+          return { items, truncated: false };
+        cursor = r.nextCursor;
+      }
+      return { items, truncated: true };
+    },
+  });
+
+export const useLimits = () =>
+  useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });
+export const useSpecs = () =>
+  useQuery({ queryKey: keys.specs, queryFn: ({ signal }) => tradingApi.specs(signal), refetchInterval: 60_000 });
+export const useExposure = () =>
+  useQuery({ queryKey: keys.exposure, queryFn: ({ signal }) => botsApi.exposure(signal), refetchInterval: 15_000 });
+export const useAccounts = () =>
+  useQuery({ queryKey: keys.accounts, queryFn: ({ signal }) => accountsApi.list(signal), refetchInterval: 60_000 });
+export const useDemoProfile = () =>
+  useQuery({ queryKey: keys.demo, queryFn: ({ signal }) => tradingApi.demoProfile(signal), refetchInterval: 60_000 });
+export const useEvents = (enabled: boolean) =>
+  useQuery({ queryKey: keys.events, queryFn: ({ signal }) => tradingApi.events({ limit: 30 }, signal), enabled });
+/** Tanpa `bot`, semua bot sekaligus. */
+export const useAudit = (bot?: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.audit(bot ?? "semua"),
+    queryFn: ({ signal }) => botsApi.audit({ limit: 60, ...(bot ? { botId: bot } : {}) }, signal),
+    refetchInterval: 15_000,
+    enabled,
+  });
+export const useBook = (symbol: Symbol4, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.book(symbol),
+    queryFn: ({ signal }) => tradingApi.orderBook(20, signal),
+    refetchInterval: 3000,
+    enabled,
+  });
+
+export const useActiveSymbol = (): Symbol4 | null => symbolOf(useStatus().data?.instrument);
+
+/** Data dasar untuk semua hitungan uang dan digit. */
+export function useDesk(): Desk {
+  const specs = useSpecs().data?.items;
+  const account = useAccount().data;
+  return useMemo(() => ({ specs: specs ?? [], account }), [specs, account]);
+}
+
+const activityQuery = (s: Symbol4) => ({
+  queryKey: keys.activity(s),
+  queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.chartActivity(s, signal),
+  refetchInterval: 5000,
+});
+export const useActivity = (s: Symbol4) => useQuery(activityQuery(s));
+export function useActivities(symbols: Symbol4[]): Partial<Record<Symbol4, BotChartActivity>> {
+  const list = SYMBOLS.filter((s) => symbols.includes(s));
+  return useQueries({
+    queries: list.map(activityQuery),
+    combine: (r) =>
+      Object.fromEntries(list.flatMap((s, i) => (r[i]?.data ? [[s, r[i].data]] : []))) as Partial<
+        Record<Symbol4, BotChartActivity>
+      >,
+  });
+}
+
+/** Harga dan ringkasan hari ini untuk empat instrumen. Tidak mengubah instrumen aktif. */
+export function useInstruments(): InstrumentView[] {
+  const status = useStatus().data;
+  const active = symbolOf(status?.instrument);
+  const desk = useDesk();
+  const watch = useQueries({
+    queries: SYMBOLS.map((s) => ({
+      queryKey: keys.watch(s, "H1"),
+      queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.watchChart({ instrument: s, timeframe: "H1", count: 48 }, signal),
+      refetchInterval: s === active ? 60_000 : 10_000,
+    })),
+    combine: (r) => r.map((q) => q.data),
+  });
+  return useMemo(
+    () =>
+      SYMBOLS.map((symbol, i) => {
+        const w = watch[i];
+        const isActive = symbol === active;
+        const q = isActive ? quoteOf(status?.quote) : w?.quote ? { bid: w.quote.bid, ask: w.quote.ask } : null;
+        const h1 = barsOf(w);
+        const last = q?.bid ?? h1[h1.length - 1]?.c ?? null;
+        const digits = digitsOf(desk, symbol, isActive ? status?.quote?.bid : last);
+        const day = dayStats(h1, last);
+        const hours = desk.specs.find((x) => symbolOf(x.instrument) === symbol)?.marketHours;
+        return {
+          symbol,
+          name: SYMBOL_NAME[symbol],
+          digits,
+          quote: q,
+          last,
+          price: price(last, digits),
+          spread: isActive && status?.quote?.spreadPrice ? price(status.quote.spreadPrice, digits) : spreadText(q, digits),
+          day,
+          low: rangeText(day.low, digits),
+          high: rangeText(day.high, digits),
+          closed: isActive && status?.marketHours ? !status.marketHours.isOpen : hours?.isOpen === false,
+          active: isActive,
+        };
+      }),
+    [watch, active, status, desk],
+  );
+}
+
+export interface ChartData {
+  candles: Candle[];
+  query: Pick<UseQueryResult, "isPending" | "isError" | "error" | "refetch">;
+  /** Hanya untuk instrumen aktif. */
+  full: Awaited<ReturnType<typeof tradingApi.candles>> | undefined;
+  empty: string | null;
+}
+const COUNT = 300;
+/** Candle instrumen aktif membawa volume dan analisa. Instrumen lain hanya dibaca lewat `watch-chart`. */
+export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): ChartData {
+  const status = useStatus().data;
+  const active = symbolOf(status?.instrument);
+  const own = symbol === active;
+  const full = useQuery({
+    queryKey: keys.candles(symbol, tf),
+    queryFn: ({ signal }) => tradingApi.candles({ timeframe: tf, count: COUNT }, signal),
+    refetchInterval: 15_000,
+    enabled: own,
+  });
+  const watch = useQuery({
+    queryKey: [...keys.watch(symbol, tf), count],
+    queryFn: ({ signal }) => botsApi.watchChart({ instrument: symbol, timeframe: tf, count }, signal),
+    refetchInterval: 5000,
+    enabled: active !== null && !own,
+  });
+  /* Setelah instrumen aktif diganti di tempat lain, jawaban lama bisa milik instrumen sebelumnya. */
+  const mine = own && symbolOf(full.data?.instrument) === symbol ? full.data : undefined;
+  const base = useMemo(() => (own ? candlesOf(mine) : barsOf(watch.data)), [own, mine, watch.data]);
+  const quote = own ? status?.quote : undefined;
+  const bid = own ? toNumber(quote?.bid) : (watch.data?.quote?.bid ?? null);
+  const at = own ? Date.parse(quote?.sourceTimestamp ?? "") / 1000 : (watch.data?.quote?.at ?? 0);
+  const candles = useMemo(() => withPrice(base, bid, Number.isFinite(at) ? at : 0, tf), [base, bid, at, tf]);
+  return {
+    candles,
+    full: mine,
+    query: own || active === null ? full : watch,
+    empty: !own && watch.data && !watch.data.available ? "Belum ada harga untuk instrumen ini." : null,
+  };
+}

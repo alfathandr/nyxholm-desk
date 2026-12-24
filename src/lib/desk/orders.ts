@@ -1,0 +1,264 @@
+/** Posisi, order, dan riwayat backend menjadi bentuk yang dibaca komponen. */
+import type {
+  BotId,
+  Candle,
+  ChartMarker,
+  ChartOrder,
+  Mode,
+  OrderPlanLevel,
+  PositionCardProps,
+  Symbol4,
+  TradeRowProps,
+} from "@/components/ui/types";
+import type { BotChartActivity, BotChartPosition, BotTrade, ExitLevel } from "@/lib/api/types/bots";
+import type { TradingHistoryItem, TradingOrder, TradingPosition } from "@/lib/api/types/trading";
+import { clock, duration, EMPTY, lot, price, rMultiple, tone, toNumber } from "@/lib/format";
+import { accountMode, cash, digitsOf, ownerOf, symbolOf, usd, valueAt, type Desk } from "./base";
+
+type SlKind = NonNullable<ChartOrder["slKind"]>;
+const SL_LABEL: Record<SlKind, string> = { sl: "SL", sl_be: "BE", sl_plus: "SL+" };
+
+/** SL di entry berarti impas, SL yang sudah melewati entry berarti mengunci untung. */
+export function stopKind(p: TradingPosition, active: BotChartPosition | undefined): SlKind {
+  if (active?.slState === "be_plus") return "sl_be";
+  if (active?.slState === "trailing") return "sl_plus";
+  const [entry, sl] = [toNumber(p.openPrice), toNumber(p.stopLoss)];
+  if (entry === null || sl === null) return "sl";
+  const d = (sl - entry) * (p.side === "buy" ? 1 : -1);
+  return d === 0 ? "sl_be" : d > 0 ? "sl_plus" : "sl";
+}
+
+export interface PositionView extends Omit<PositionCardProps, "onEdit" | "onBreakeven" | "onClose" | "onShare"> {
+  id: string;
+  mode: Mode;
+  raw: TradingPosition;
+}
+export function positionView(
+  d: Desk,
+  p: TradingPosition,
+  activity: BotChartActivity | undefined,
+  guarded: ReadonlySet<string>,
+  now: number,
+): PositionView {
+  const digits = digitsOf(d, p.instrument, p.openPrice);
+  const active = activity?.positions.find((x) => x.positionId === p.id);
+  const [entry, current, sl, tp] = [p.openPrice, p.currentPrice, p.stopLoss, p.takeProfit].map(toNumber);
+  const span = sl != null && tp != null ? tp - sl : 0;
+  const along = (v: number | null | undefined) =>
+    v == null || sl == null || !span ? undefined : Math.max(0, Math.min(100, ((v - sl) / span) * 100));
+  const bot = ownerOf(p);
+  return {
+    id: p.id,
+    raw: p,
+    symbol: symbolOf(p.instrument) ?? (p.instrument as Symbol4),
+    bot,
+    mode: accountMode(p.mode),
+    side: p.side,
+    lot: lot(p.volume),
+    entry: price(entry, digits),
+    current: price(current, digits),
+    sl: price(sl, digits),
+    tp: price(tp, digits),
+    slLabel: active?.slState === "trailing" ? "Trailing" : SL_LABEL[stopKind(p, active)],
+    pnl: cash(d, p.floatingPnl),
+    tone: tone(p.floatingPnl),
+    r: rMultiple(active?.rMultiple),
+    age: duration(Math.max(0, now - Date.parse(p.openedAt)) / 1000),
+    aiGuard: guarded.has(bot),
+    ...(along(current) === undefined ? {} : { progress: along(current)!, entryAt: along(entry)! }),
+  };
+}
+
+/** Letak candle yang memuat satu waktu. -1 bila lebih tua dari candle pertama. */
+export function indexAt(candles: Candle[], seconds: number): number {
+  let [lo, hi] = [0, candles.length - 1];
+  if (!candles.length || seconds < candles[0]!.t!) return -1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (candles[m]!.t! <= seconds) lo = m;
+    else hi = m - 1;
+  }
+  return lo;
+}
+const seconds = (iso: string) => Date.parse(iso) / 1000;
+
+function planOf(d: Desk, p: TradingPosition, levels: ExitLevel[]): OrderPlanLevel[] {
+  const worth = (at: number, volume: number | string) =>
+    valueAt(d, { symbol: p.instrument, side: p.side, entry: p.openPrice, price: at, volume });
+  return levels.flatMap((l) => {
+    if (l.kind === "partial_skipped") return [];
+    const lock = l.newStopLoss === null ? null : worth(l.newStopLoss, p.volume);
+    const part = l.kind === "partial" && l.closeVolume ? worth(l.price, l.closeVolume) : null;
+    return [
+      {
+        kind: l.kind,
+        price: l.price,
+        done: l.done,
+        estimated: l.estimated,
+        ...(lock === null ? {} : { locks: cash(d, lock) }),
+        ...(part === null ? {} : { money: cash(d, part) }),
+      },
+    ];
+  });
+}
+
+/** Order di chart: posisi broker, ditambah posisi virtual dari bot mode Shadow. */
+export function chartOrders(
+  d: Desk,
+  symbol: Symbol4,
+  positions: TradingPosition[],
+  activity: BotChartActivity | undefined,
+  candles: Candle[],
+): ChartOrder[] {
+  const at = (iso: string | null | undefined) => (iso ? Math.max(0, indexAt(candles, seconds(iso))) : 0);
+  const mine = positions.filter((p) => symbolOf(p.instrument) === symbol);
+  const real = mine.map((p): ChartOrder => {
+    const active = activity?.positions.find((x) => x.positionId === p.id);
+    const [sl, tp] = [toNumber(p.stopLoss), toNumber(p.takeProfit)];
+    const worth = (v: number) => cash(d, valueAt(d, { symbol, side: p.side, entry: p.openPrice, price: v, volume: p.volume }));
+    const levels = active?.exitPlan ?? activity?.exitPlans?.[p.id] ?? [];
+    return {
+      id: p.id,
+      bot: ownerOf(p),
+      side: p.side,
+      lot: lot(p.volume),
+      mode: accountMode(p.mode),
+      entry: Number(p.openPrice),
+      at: at(p.openedAt),
+      pnl: cash(d, p.floatingPnl),
+      tone: tone(p.floatingPnl),
+      slKind: stopKind(p, active),
+      plan: planOf(d, p, levels),
+      ...(active?.rMultiple == null ? {} : { r: rMultiple(active.rMultiple) }),
+      ...(sl === null ? {} : { sl, slMoney: worth(sl) }),
+      ...(tp === null ? {} : { tp, tpMoney: worth(tp) }),
+    };
+  });
+  const virtual = (activity?.positions ?? [])
+    .filter((a) => a.shadow && !mine.some((p) => p.id === a.positionId))
+    .map((a): ChartOrder => {
+      const [sl, tp] = [toNumber(a.stopLoss), toNumber(a.takeProfit)];
+      return {
+        id: a.positionId,
+        bot: ownerOf(a),
+        side: a.side,
+        lot: lot(a.volume),
+        mode: "shadow",
+        entry: Number(a.openPrice),
+        at: at(a.openedAt),
+        pnl: usd(a.floatingPnlUsd),
+        tone: tone(a.floatingPnlUsd),
+        ...(a.rMultiple === null ? {} : { r: rMultiple(a.rMultiple) }),
+        ...(sl === null ? {} : { sl }),
+        ...(tp === null ? {} : { tp }),
+      };
+    });
+  return [...real, ...virtual];
+}
+
+const CLOSING = new Set<TradingHistoryItem["kind"]>(["close", "sl", "tp", "stop_out"]);
+export const closings = (items: TradingHistoryItem[]) => items.filter((h) => CLOSING.has(h.kind));
+
+/** Penanda entry posisi terbuka selalu ada. Entry dan exit yang sudah selesai hanya saat `past` menyala. */
+export function chartMarkers(
+  d: Desk,
+  symbol: Symbol4,
+  orders: ChartOrder[],
+  activity: BotChartActivity | undefined,
+  history: TradingHistoryItem[],
+  candles: Candle[],
+  past: boolean,
+): ChartMarker[] {
+  const live = orders.map((o): ChartMarker => ({ at: o.at, side: o.side, bot: o.bot, kind: "entry", orderId: o.id }));
+  if (!past) return live;
+  const open = new Set(orders.map((o) => o.id));
+  const out = new Map<string, ChartMarker>();
+  const put = (key: string, iso: string, m: Omit<ChartMarker, "at">) => {
+    const at = indexAt(candles, seconds(iso));
+    if (at >= 0 && !out.has(key)) out.set(key, { at, ...m });
+  };
+  for (const h of history) {
+    if (symbolOf(h.instrument) !== symbol || (h.positionId && open.has(h.positionId))) continue;
+    const side = h.direction ?? null;
+    if (h.kind === "open" && (h.direction ?? h.side))
+      put(`in:${h.positionId}`, h.timestamp, { side: (h.direction ?? h.side)!, bot: ownerOf(h), kind: "entry" });
+    if (CLOSING.has(h.kind) && side)
+      put(`out:${h.positionId}:${h.timestamp}`, h.timestamp, { side, bot: ownerOf(h), kind: "exit", pnl: cash(d, h.netPnl) });
+  }
+  for (const m of activity?.markers ?? []) {
+    if (m.positionId && open.has(m.positionId)) continue;
+    if (m.kind === "entry") put(`in:${m.positionId}`, m.time, { side: m.side, bot: ownerOf(m), kind: "entry" });
+  }
+  return [...out.values(), ...live];
+}
+
+const EXIT: Record<NonNullable<TradingHistoryItem["exitReason"]>, TradeRowProps["exit"]> = {
+  SL_HIT: "SL",
+  SL_PLUS_HIT: "SL_PLUS",
+  BE_HIT: "BE",
+  TP_HIT: "TP",
+  TP_PARTIAL: "TP",
+  AI_CLOSE: "AI",
+  MANUAL_CLOSE: "MANUAL",
+  BOT_CLOSE: "BOT",
+  STOP_OUT: "SYSTEM",
+  KILL_SWITCH: "SYSTEM",
+  UNKNOWN: "UNKNOWN",
+};
+export interface TradeView extends Omit<TradeRowProps, "onShare"> {
+  id: string;
+}
+export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] =>
+  closings(items).map((h) => {
+    const digits = digitsOf(d, h.instrument, h.entryPrice ?? h.exitPrice);
+    return {
+      id: h.id,
+      symbol: symbolOf(h.instrument) ?? (h.instrument as Symbol4),
+      bot: ownerOf(h),
+      /* `side` pada deal penutup adalah sisi deal, bukan arah posisi. */
+      side: h.direction ?? null,
+      lot: lot(h.volume),
+      open: price(h.entryPrice, digits),
+      close: price(h.exitPrice, digits),
+      exit: EXIT[h.exitReason ?? "UNKNOWN"] ?? "UNKNOWN",
+      pnl: cash(d, h.netPnl),
+      tone: tone(h.netPnl),
+      time: clock(h.timestamp),
+    };
+  });
+
+/** R trade tertutup memakai SL awal, yang hanya ada pada trade bot Python. */
+export function tradeR(t: BotTrade | undefined): string {
+  if (!t || t.exitPrice === null) return EMPTY;
+  const risk = (t.entryPrice - t.initialSl) * (t.side === "buy" ? 1 : -1);
+  return risk > 0 ? rMultiple(((t.exitPrice - t.entryPrice) * (t.side === "buy" ? 1 : -1)) / risk) : EMPTY;
+}
+
+export interface PendingView {
+  id: string;
+  symbol: Symbol4;
+  text: string;
+  price: number | null;
+  raw: TradingOrder;
+}
+/** Hanya order yang menunggu. SL dan TP milik posisi juga dikirim di daftar ini dan sudah tampil di posisinya. */
+export const pendingViews = (d: Desk, orders: TradingOrder[]): PendingView[] =>
+  orders
+    .filter((o) => o.orderType !== "sltp" && (o.state === "placed" || o.state === "pending_new"))
+    .map((o) => {
+      const at = toNumber(o.price);
+      const side = o.side ? (o.side === "buy" ? "Buy" : "Sell") : "Order";
+      return {
+        id: o.id,
+        raw: o,
+        price: at,
+        symbol: symbolOf(o.instrument) ?? (o.instrument as Symbol4),
+        text: `${side} ${o.orderType === "limit" ? "Limit" : "Stop"} ${lot(o.volume)} lot di ${price(at, digitsOf(d, o.instrument, o.price))}`,
+      };
+    });
+
+export const countBy = (orders: { bot: BotId }[]): Partial<Record<BotId, number>> => {
+  const out: Partial<Record<BotId, number>> = {};
+  for (const o of orders) out[o.bot] = (out[o.bot] ?? 0) + 1;
+  return out;
+};

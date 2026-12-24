@@ -158,14 +158,20 @@ export async function startMock(port = 0): Promise<MockServer> {
         return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
       if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };
       if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
-      if (is("GET", "events")) return { events: [], nextCursor: "" };
+      if (is("GET", "events")) return { events: sample.events(), nextCursor: "" };
+      if (is("GET", "demo/profile")) return sample.demoProfile();
+      if (is("GET", "orderbook")) return sample.orderBook(s.instrument);
+      if (is("GET", "python-bots/coordination/exposure")) return sample.exposure();
       if (is("GET", "autopilot/state")) return s.autopilot;
       if (is("GET", "python-bots"))
         return { engineMode: s.mode, activeInstrument: s.instrument, killSwitchActive: s.halt, items: s.bots };
       if (is("GET", "python-bots/instruments/specs")) return { accountProfile: "raw_spread", items: sample.specs() };
       if (is("GET", "python-bots/trades"))
         return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
-      if (is("GET", "python-bots/audit")) return { items: [] };
+      if (is("GET", "python-bots/audit")) {
+        const id = q.get("botId");
+        return { items: sample.audit().filter((a) => !id || a.botId === id) };
+      }
       if (is("GET", "python-bots/chart-activity") || is("GET", "python-bots/watch-chart")) {
         const sym = q.get("instrument");
         if (!sample.isSym(sym)) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");

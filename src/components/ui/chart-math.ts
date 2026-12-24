@@ -17,6 +17,7 @@ export const SHORT: Record<BotId, string> = {
   hyper_scalper: "Scalper",
   trend_runner: "Runner",
   manual: "Manual",
+  unknown: "Tanpa nama",
 };
 export const botVar = (b: BotId) => `var(--bot-${BOTS[b].v})`;
 

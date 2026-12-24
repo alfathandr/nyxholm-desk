@@ -2,6 +2,7 @@ import { request, type SendOptions } from "./http";
 import type {
   BotAuditItem,
   BotChartActivity,
+  BotExposure,
   BotInstrumentToggleResult,
   BotRunMode,
   BotSummary,
@@ -31,6 +32,8 @@ export const botsApi = {
     get<WatchChartResponse>("/watch-chart", s, q),
   audit: (q: { botId?: string; instrument?: string; limit?: number; since?: string }, s?: Signal) =>
     get<{ items: BotAuditItem[] }>("/audit", s, q),
+  /** Risiko ke SL per instrumen, gabungan semua bot, AI, dan manual. */
+  exposure: (s?: Signal) => get<BotExposure>("/coordination/exposure", s),
   trades: (
     q: { botId?: string; mode?: BotRunMode; since?: string; until?: string; limit?: number; cursor?: string },
     s?: Signal,

@@ -1,11 +1,19 @@
 /** Data contoh untuk mock API. Angkanya mengikuti contoh di docs/desain/ui/data.js. Tidak dipakai aplikasi. */
 import type { ExnessAccount } from "../../src/lib/api/types/accounts.ts";
 import type { TradingAutopilotState } from "../../src/lib/api/types/autopilot.ts";
-import type { BotChartActivity, BotSummary, BotTrade, PythonBotId } from "../../src/lib/api/types/bots.ts";
-import type { InstrumentSpec } from "../../src/lib/api/types/market.ts";
+import type {
+  BotAuditItem,
+  BotChartActivity,
+  BotExposure,
+  BotSummary,
+  BotTrade,
+  PythonBotId,
+} from "../../src/lib/api/types/bots.ts";
+import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
 import type {
   TradingAccount,
   TradingCandlesWithStructures,
+  TradingDemoProfile,
   TradingHistoryItem,
   TradingOrder,
   TradingPosition,
@@ -536,3 +544,133 @@ export const accounts = (): ExnessAccount[] => [
     lastTestMessage: "Koneksi ditolak",
   }),
 ];
+
+export const demoProfile = (): TradingDemoProfile => ({
+  initialBalance: "10000.00",
+  accountType: "raw_spread",
+  currency: "USD",
+  accountUnitsPerUsd: "1",
+  leverage: 500,
+  contractSize: "100",
+  commissionPerLotSide: "3.50",
+  swapFree: true,
+  swapLongPerLot: "0",
+  swapShortPerLot: "0",
+  marginCallLevelPct: "30",
+  stopOutLevelPct: "0",
+  revision: 1,
+  updatedAt: ago(600),
+});
+
+export const exposure = (): BotExposure => ({
+  items: [
+    { instrument: "XAUUSD", totalLots: 0.02, netLots: 0.02, riskToSlUsd: 15.5, unprotectedPositions: 0 },
+    { instrument: "BTCUSD", totalLots: 0.01, netLots: -0.01, riskToSlUsd: 0, unprotectedPositions: 0 },
+  ],
+  limits: { maxCombinedInstrumentRiskUsd: 20, maxTotalOpenPositionsAllBots: 4 },
+});
+
+const AUDIT: [min: number, bot: PythonBotId, sym: Sym | null, event: string, reason: string | null, text: string][] = [
+  [12, "mm_hunter", "XAUUSD", "SIGNAL_EXECUTED", null, "Sweep Low Asia ditolak, Buy 0,02 lot di 4478.95"],
+  [28, "trend_runner", "BTCUSD", "SIGNAL_SKIPPED", "Spread di atas batas", "Breakout dilewati"],
+  [61, "trend_runner", "BTCUSD", "SIGNAL_EXECUTED", null, "Breakout struktur, Sell 0,01 lot di 96828.50"],
+  [95, "hyper_scalper", null, "LIFECYCLE", null, "Bot dihentikan"],
+  [140, "mm_hunter", "XAUUSD", "SIGNAL_SKIPPED", "R:R di bawah batas", "Mean reversion dilewati"],
+];
+export const audit = (): BotAuditItem[] =>
+  AUDIT.map(([min, botId, instrument, eventType, skipReason, message], i) => ({
+    id: `a${i}`,
+    botId,
+    botName: NAMES[botId],
+    instrument,
+    eventType,
+    mode: "demo_sim",
+    skipReason,
+    message,
+    payload: null,
+    createdAt: ago(min),
+  }));
+
+const EVENTS: [min: number, sym: Sym, text: string][] = [
+  [3, "BTCUSD", "SL BTCUSD milik Trend Runner dipindah ke titik impas."],
+  [12, "XAUUSD", "🟢 **MM Hunter** Buy 0,02 lot XAUUSD di 4.478,95."],
+  [73, "XAUUSD", "TP XAUUSD tersentuh, hasil +$27,00."],
+];
+export const events = (): DeskEvent[] =>
+  EVENTS.map(([min, instrument, renderedMessage], i) => ({
+    id: `e${i}`,
+    ts: ago(min),
+    tsWib: `${iso(Date.now() - min * 60_000 + 7 * 3_600_000)
+      .slice(0, 19)
+      .replace("T", " ")} WIB`,
+    instrument,
+    category: "trade",
+    event: "position",
+    severity: "info",
+    renderedMessage,
+    createdAt: Date.now() - min * 60_000,
+  }));
+
+export function orderBook(sym: Sym): TradingOrderBookResponse {
+  const base = {
+    instrument: sym,
+    timestamp: iso(Date.now()),
+    exnessBasis: null,
+    topBidWall: null,
+    topAskWall: null,
+    imbalancePct: 0,
+    error: null,
+  };
+  if (sym !== "BTCUSD" && sym !== "ETHUSD")
+    return {
+      ...base,
+      supported: false,
+      source: null,
+      sourceSymbol: null,
+      midPrice: null,
+      spread: null,
+      bidVolumeTotal: "0",
+      askVolumeTotal: "0",
+      bids: [],
+      asks: [],
+    };
+  const { last, k } = MARKET[sym];
+  const side = (d: 1 | -1) => {
+    let total = 0;
+    return Array.from({ length: 20 }, (_, i) => {
+      const size = i === 3 ? 8.4 : 0.6 + ((i * 7) % 5) * 0.4;
+      total += size;
+      return {
+        price: (last + d * (0.5 + i) * k * 0.2).toFixed(2),
+        size: size.toFixed(4),
+        total: total.toFixed(4),
+        notionalUsd: (size * last).toFixed(2),
+        depthPct: (total / 58) * 100,
+        isWall: i === 3,
+      };
+    });
+  };
+  const wall = (s: "bid" | "ask", d: number, notional: string) => ({
+    side: s,
+    price: (last + d * k).toFixed(2),
+    exchangePrice: (last + d * k).toFixed(2),
+    zoneLow: (last + (d - 0.2) * k).toFixed(2),
+    zoneHigh: (last + (d + 0.2) * k).toFixed(2),
+    size: "30",
+    notionalUsd: notional,
+    strengthRatio: 6,
+  });
+  return {
+    ...base,
+    supported: true,
+    source: "binance",
+    sourceSymbol: `${sym}T`,
+    midPrice: last.toFixed(2),
+    spread: (k * 0.2).toFixed(2),
+    bidVolumeTotal: "58.0000",
+    askVolumeTotal: "42.0000",
+    whaleWalls: [wall("ask", 5.5, "4200000"), wall("bid", -9, "2600000")],
+    bids: side(-1),
+    asks: side(1),
+  };
+}

@@ -271,3 +271,9 @@ export interface BotTrade {
   openedAt: string;
   closedAt: string;
 }
+
+export interface BotExposure {
+  items: { instrument: string; totalLots: number; netLots: number; riskToSlUsd: number; unprotectedPositions: number }[];
+  /** Null berarti tanpa batas. */
+  limits: { maxCombinedInstrumentRiskUsd: number | null; maxTotalOpenPositionsAllBots: number | null };
+}

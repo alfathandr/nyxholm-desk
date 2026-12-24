@@ -231,6 +231,7 @@ export function Segmented<T extends string>({
   label,
   variant = "pill",
   size = "m",
+  disabled,
 }: SegmentedProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const move = (e: KeyboardEvent) => {
@@ -256,9 +257,10 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={o.value === value}
-          tabIndex={o.value === value ? 0 : -1}
+          tabIndex={o.value === value || (o === options[0] && !options.some((x) => x.value === value)) ? 0 : -1}
           className={cx("nx-seg-item", o.value === value && "is-active")}
           onClick={() => onChange(o.value)}
+          disabled={disabled}
         >
           {o.icon ? <Icon name={o.icon} size={16} /> : null}
           <span>{o.label}</span>
@@ -306,6 +308,7 @@ export function Stepper({
   unit,
   hint,
   digits = 0,
+  disabled,
 }: StepperProps) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -328,7 +331,7 @@ export function Stepper({
         <button
           type="button"
           aria-label={`Kurangi ${label}`}
-          disabled={value <= min}
+          disabled={disabled || value <= min}
           onClick={() => onChange(clamp(value - step))}
         >
           <Icon name="minus" size={18} />
@@ -336,6 +339,7 @@ export function Stepper({
         <input
           id={id}
           inputMode="decimal"
+          disabled={disabled}
           className="nx-num"
           value={draft ?? fmt(value)}
           onChange={(e) => setDraft(e.target.value)}
@@ -347,7 +351,7 @@ export function Stepper({
         <button
           type="button"
           aria-label={`Tambah ${label}`}
-          disabled={value >= max}
+          disabled={disabled || value >= max}
           onClick={() => onChange(clamp(value + step))}
         >
           <Icon name="plus" size={18} />
@@ -369,6 +373,7 @@ export const BOTS = {
   hyper_scalper: { name: "Hyper Scalper", icon: "scalper", v: "scalper", focus: "Momentum M1, time stop ketat" },
   trend_runner: { name: "Trend Runner", icon: "runner", v: "runner", focus: "Breakout, partial TP, pyramiding" },
   manual: { name: "Manual", icon: "manual", v: "manual", focus: "Posisi Anda sendiri" },
+  unknown: { name: "Pembuat tidak diketahui", icon: "eye-off", v: "manual", focus: "" },
 };
 export function BotBadge({ bot, compact }: BotBadgeProps) {
   const b = BOTS[bot];

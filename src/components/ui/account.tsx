@@ -55,6 +55,8 @@ export function ProfileSwitcher({
   defaultOpen = false,
   onHero,
   onManage,
+  onLogout,
+  locked,
 }: ProfileSwitcherProps) {
   const [open, setOpen] = useState(defaultOpen);
   const id = useId();
@@ -87,6 +89,7 @@ export function ProfileSwitcher({
                 role="radio"
                 aria-checked={p.id === cur.id}
                 className="nx-profile-opt"
+                disabled={locked && p.id !== cur.id}
                 onClick={() => {
                   onChange(p.id);
                   setOpen(false);
@@ -110,6 +113,11 @@ export function ProfileSwitcher({
           {onManage ? (
             <Button variant="ghost" icon="settings" block onClick={onManage}>
               Kelola profile
+            </Button>
+          ) : null}
+          {onLogout ? (
+            <Button variant="ghost" icon="power" block onClick={onLogout}>
+              Keluar
             </Button>
           ) : null}
         </div>

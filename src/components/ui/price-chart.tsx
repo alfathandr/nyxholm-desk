@@ -501,7 +501,7 @@ function Chart({
   );
   const layer: CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
   const clip: CSSProperties = { overflow: "hidden" };
-  const macdMax = macd ? Math.max(...[...macd.line, ...macd.signal, ...macd.hist].map(Math.abs)) || 1 : 1;
+  const macdMax = macd ? Math.max(...[...macd.line, ...macd.signal, ...macd.hist].map((v) => Math.abs(v ?? 0))) || 1 : 1;
   const macdY = (q: number) => H + TIME + (rsi ? SUB : 0) + SUB / 2 - (q / macdMax) * (SUB / 2 - 5);
   const rsiY = (v: number) => H + TIME + 4 + (1 - v / 100) * (SUB - 8);
 
@@ -786,7 +786,7 @@ function Chart({
           {macd ? (
             <g>
               {macd.hist.map((q, i) =>
-                i < off || i >= last1 ? null : (
+                q === null || i < off || i >= last1 ? null : (
                   <rect
                     key={i}
                     x={X(i) - bw / 2}

@@ -32,6 +32,7 @@ export function AiHud({
   enabled,
   onToggle,
   cycle,
+  locked,
 }: AiHudProps) {
   const on = state !== "standby";
   return (
@@ -52,6 +53,7 @@ export function AiHud({
           label={enabled ? "Matikan AI Autopilot" : "Nyalakan AI Autopilot"}
           checked={enabled}
           onChange={onToggle}
+          disabled={locked}
         />
       </header>
       {summary ? <p className="body">{summary}</p> : null}
@@ -64,7 +66,7 @@ export function AiHud({
           </span>
         ) : null}
         <span className="nx-grow" />
-        <Button variant="neutral" icon="scan" loading={state === "analyzing"} onClick={onScan}>
+        <Button variant="neutral" icon="scan" loading={state === "analyzing"} onClick={onScan} disabled={locked}>
           Scan sekarang
         </Button>
       </footer>
@@ -72,7 +74,7 @@ export function AiHud({
   );
 }
 
-export function AiPlanCard({ cycle, plans, validFor }: AiPlanCardProps) {
+export function AiPlanCard({ cycle, plans, validFor, madeAt }: AiPlanCardProps) {
   return (
     <section className="nx-card">
       <header className="nx-cardhead">
@@ -82,7 +84,7 @@ export function AiPlanCard({ cycle, plans, validFor }: AiPlanCardProps) {
           </span>
           Rencana AI #{cycle}
         </h3>
-        <span className="caption nx-muted nx-num">Berlaku {validFor}</span>
+        <span className="caption nx-muted nx-num">{validFor ? `Berlaku ${validFor}` : madeAt ? `Dibuat ${madeAt}` : null}</span>
       </header>
       {plans.map((p, i) => (
         <article key={i} className="nx-plan">
@@ -91,7 +93,7 @@ export function AiPlanCard({ cycle, plans, validFor }: AiPlanCardProps) {
             <span className="label">{p.kind}</span>
             <span className="caption nx-muted">{p.priority}</span>
             <span className="nx-grow" />
-            <span className={cx("nx-pill nx-num", p.hot ? "nx-pill-ai" : "nx-pill-idle")}>{p.status}</span>
+            {p.status ? <span className={cx("nx-pill nx-num", p.hot ? "nx-pill-ai" : "nx-pill-idle")}>{p.status}</span> : null}
           </div>
           <dl className="nx-plan-kv nx-num">
             {[
@@ -146,7 +148,8 @@ export function DecisionLogItem({
               {cycle ? <span className="nx-num"> #{cycle}</span> : null}
             </span>
             <span className="caption nx-muted nx-num">
-              {symbol} · {time}
+              {symbol ? `${symbol} · ` : ""}
+              {time}
             </span>
           </span>
           <span className={`nx-pill nx-pill-${tone}`}>
@@ -203,6 +206,7 @@ export function ChatComposer({
   prompts = [],
   commands = [],
   streaming,
+  disabled,
   placeholder = "Tanya posisi, analisa, atau ketik /",
 }: ChatComposerProps) {
   const show = value.startsWith("/") ? commands.filter((c) => c.cmd.startsWith(value)) : [];
@@ -220,7 +224,7 @@ export function ChatComposer({
       ) : prompts.length ? (
         <div className="nx-prompts">
           {prompts.map((p) => (
-            <button key={p} type="button" className="nx-chip" onClick={() => onChange(p)}>
+            <button key={p} type="button" className="nx-chip" disabled={disabled} onClick={() => onChange(p)}>
               {p}
             </button>
           ))}
@@ -233,8 +237,14 @@ export function ChatComposer({
           onSend?.(value);
         }}
       >
-        <input aria-label="Pesan ke AI" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
-        <button type="submit" className="nx-send" aria-label="Kirim pesan" disabled={!value.trim() || streaming}>
+        <input
+          aria-label="Pesan ke AI"
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+        />
+        <button type="submit" className="nx-send" aria-label="Kirim pesan" disabled={disabled || !value.trim() || streaming}>
           <Icon name="send" />
         </button>
       </form>
@@ -258,7 +268,7 @@ function FeedDecision({
   const [t, ic, tone] = DEC[decision],
     b = BOTS[bot];
   return (
-    <article className={cx("nx-fdec", fresh && "is-fresh")} aria-label={`${b.name}, ${symbol}, ${t}`}>
+    <article className={cx("nx-fdec", fresh && "is-fresh")} aria-label={[b.name, symbol, t].filter(Boolean).join(", ")}>
       <header>
         <BotBadge bot={bot} />
         <span className="caption nx-muted nx-num nx-grow">{guard ? "Kawal posisi" : cycle ? `#${cycle}` : ""}</span>
@@ -268,8 +278,9 @@ function FeedDecision({
         </span>
       </header>
       <span className="caption nx-muted nx-num">
-        {symbol}
-        {price ? ` ${price}` : ""} · {time}
+        {[symbol, price].filter(Boolean).join(" ")}
+        {symbol || price ? " · " : ""}
+        {time}
       </span>
       <dl>
         {lines.map((l) => (
@@ -317,6 +328,7 @@ export function AiFeed({
   defaultFilter = "all",
   filters = true,
   placeholder,
+  locked,
 }: AiFeedProps) {
   const [filter, setFilter] = useState<"all" | "decision" | "message">(defaultFilter),
     [draft, setDraft] = useState(""),
@@ -361,7 +373,7 @@ export function AiFeed({
   const newest = shown.length ? shown[shown.length - 1]!.id : null;
   return (
     <section className="nx-feed" aria-label="AI Autopilot dan chat">
-      {header && live ? <AiLive live={live} enabled={enabled} onToggle={onToggle} onScan={onScan} /> : null}
+      {header && live ? <AiLive live={live} enabled={enabled} onToggle={onToggle} onScan={onScan} locked={locked} /> : null}
       {filters ? (
         <Segmented variant="quiet" size="s" label="Isi aliran AI" options={FILTERS} value={filter} onChange={setFilter} />
       ) : null}
@@ -411,6 +423,7 @@ export function AiFeed({
         prompts={prompts}
         commands={commands}
         streaming={busy}
+        disabled={locked}
         {...(placeholder ? { placeholder } : {})}
       />
     </section>
@@ -423,7 +436,8 @@ function AiLive({
   enabled = false,
   onToggle,
   onScan,
-}: Pick<AiFeedProps, "enabled" | "onToggle" | "onScan"> & { live: AiLiveState }) {
+  locked,
+}: Pick<AiFeedProps, "enabled" | "onToggle" | "onScan" | "locked"> & { live: AiLiveState }) {
   const running = live.state === "analyzing";
   return (
     <header className={cx("nx-live", enabled && "is-on")}>
@@ -435,7 +449,7 @@ function AiLive({
         <span className="caption nx-muted nx-num">{live.note}</span>
       </div>
       {onScan ? (
-        <IconButton variant="ghost" icon="scan" label="Scan sekarang" onClick={onScan} disabled={running || !enabled} />
+        <IconButton variant="ghost" icon="scan" label="Scan sekarang" onClick={onScan} disabled={running || !enabled || locked} />
       ) : null}
       {onToggle ? (
         <Switch
@@ -443,6 +457,7 @@ function AiLive({
           label={enabled ? "Matikan AI Autopilot" : "Nyalakan AI Autopilot"}
           checked={enabled}
           onChange={onToggle}
+          disabled={locked}
         />
       ) : null}
       <span className="nx-livebar" aria-hidden>

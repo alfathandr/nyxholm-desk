@@ -211,22 +211,27 @@ export function IndicatorList({ items, onToggle = () => {}, onEdit }: IndicatorL
   );
 }
 
-export function EventRow({ time, currency, title, impact, forecast, previous, eta }: EventRowProps) {
+export function EventRow({ time, currency, title, impact, forecast, previous, eta, detail }: EventRowProps) {
   return (
     <div className="nx-event">
       <span className="num-md nx-num">{time}</span>
       <span className="nx-event-main">
         <span className="label">{title}</span>
         <span className="caption nx-muted nx-num">
-          {currency} · Perkiraan {forecast} · Sebelumnya {previous}
+          {detail ?? `${currency} · Perkiraan ${forecast} · Sebelumnya ${previous}`}
         </span>
       </span>
       <span className="nx-event-side">
-        <span
-          className={cx("nx-pill", impact === "Tinggi" ? "nx-pill-down" : impact === "Sedang" ? "nx-pill-warn" : "nx-pill-idle")}
-        >
-          {impact}
-        </span>
+        {impact ? (
+          <span
+            className={cx(
+              "nx-pill",
+              impact === "Tinggi" ? "nx-pill-down" : impact === "Sedang" ? "nx-pill-warn" : "nx-pill-idle",
+            )}
+          >
+            {impact}
+          </span>
+        ) : null}
         {eta ? <span className="caption nx-muted nx-num">{eta}</span> : null}
       </span>
     </div>

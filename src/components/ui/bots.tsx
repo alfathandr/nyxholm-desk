@@ -33,6 +33,7 @@ export function BotCard({
   onSettings,
   onPause,
   onAudit,
+  locked,
 }: BotCardProps) {
   const b = BOTS[bot];
   return (
@@ -45,7 +46,13 @@ export function BotCard({
           <h3 className="heading">{b.name}</h3>
           <span className="caption nx-muted">{b.focus}</span>
         </div>
-        <Switch hideLabel label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`} checked={enabled} onChange={onToggle} />
+        <Switch
+          hideLabel
+          label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`}
+          checked={enabled}
+          onChange={onToggle}
+          disabled={locked}
+        />
       </header>
       <div className="nx-bot-tags">
         <StatusPill status={status} detail={statusDetail} />
@@ -86,7 +93,7 @@ export function BotCard({
             icon={status === "PAUSED" ? "play" : "pause"}
             label={`${status === "PAUSED" ? "Lanjutkan" : "Jeda"} ${b.name}`}
             onClick={onPause}
-            disabled={!enabled}
+            disabled={!enabled || locked}
           />
         ) : null}
         {onAudit ? <IconButton variant="ghost" icon="history" label={`Log audit ${b.name}`} onClick={onAudit} /> : null}
@@ -121,6 +128,7 @@ export function BotTile({
   pnl,
   tone = "flat",
   onOpen,
+  locked,
 }: BotTileProps) {
   const b = BOTS[bot];
   return (
@@ -143,7 +151,13 @@ export function BotTile({
       </button>
       <div className="nx-cardhead">
         <StatusPill status={status} detail={statusDetail} />
-        <Switch hideLabel label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`} checked={enabled} onChange={onToggle} />
+        <Switch
+          hideLabel
+          label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`}
+          checked={enabled}
+          onChange={onToggle}
+          disabled={locked}
+        />
       </div>
     </article>
   );
@@ -163,6 +177,7 @@ export function BotRow({
   pnl,
   tone = "flat",
   onOpen,
+  locked,
 }: BotRowProps) {
   const b = BOTS[bot];
   return (
@@ -186,7 +201,13 @@ export function BotRow({
           <StatusPill status={status} detail={statusDetail} />
         </span>
         <IconButton variant="ghost" icon="settings" label={`Pengaturan ${b.name}`} onClick={onOpen} />
-        <Switch hideLabel label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`} checked={enabled} onChange={onToggle} />
+        <Switch
+          hideLabel
+          label={`${enabled ? "Matikan" : "Nyalakan"} ${b.name}`}
+          checked={enabled}
+          onChange={onToggle}
+          disabled={locked}
+        />
       </div>
     </article>
   );
@@ -250,6 +271,7 @@ export function BotSettings({
   month,
   monthSince,
   warning,
+  locked,
   onPause,
   onAudit,
   onClose,
@@ -280,6 +302,7 @@ export function BotSettings({
           label={`${value.enabled ? "Matikan" : "Nyalakan"} ${b.name}`}
           checked={value.enabled}
           onChange={set("enabled")}
+          disabled={!!locked}
         />
         {onClose ? <IconButton icon="close" label="Tutup panel" onClick={onClose} /> : null}
       </header>
@@ -289,6 +312,7 @@ export function BotSettings({
           <span>{warning}</span>
         </p>
       ) : null}
+      {locked ? <p className="caption nx-muted">{locked}</p> : null}
       {ai ? (
         <>
           <Stepper
@@ -300,6 +324,7 @@ export function BotSettings({
             value={v.scanInterval}
             onChange={set("scanInterval")}
             hint="Dipakai saat tidak ada posisi. Rentang 10 sampai 3600."
+            disabled={!!locked}
           />
           <Stepper
             label="Active Position Guard"
@@ -310,8 +335,9 @@ export function BotSettings({
             value={v.guardInterval}
             onChange={set("guardInterval")}
             hint="Dipakai saat ada posisi terbuka (scalping). Rentang 10 sampai 300."
+            disabled={!!locked}
           />
-          <Button block loading={saving} disabled={!dirty} onClick={onSave}>
+          <Button block loading={saving} disabled={!dirty || !!locked} onClick={onSave}>
             Simpan interval
           </Button>
         </>
@@ -328,10 +354,12 @@ export function BotSettings({
               ]}
               value={v.mode}
               onChange={set("mode")}
+              disabled={!!locked}
             />
             <span className={cx("caption", v.mode === "live" ? "nx-down" : "nx-muted")}>
               {
                 {
+                  off: "Bot sedang mati.",
                   shadow: "Posisi virtual. Tidak ada order ke broker.",
                   demo_sim: "Order masuk ke Demo Simulator.",
                   live: "Order masuk ke akun Exness dengan uang sungguhan.",
@@ -351,6 +379,7 @@ export function BotSettings({
                       hideLabel
                       label={`${b.name} di ${s}`}
                       checked={on}
+                      disabled={!!locked}
                       onChange={() =>
                         set("instruments")(on ? ins.filter((x) => x !== s) : ALL.filter((x) => x === s || ins.includes(x)))
                       }
@@ -376,6 +405,7 @@ export function BotSettings({
             }
             checked={v.aiGuard}
             onChange={set("aiGuard")}
+            disabled={!!locked}
           />
         </>
       )}
@@ -388,7 +418,12 @@ export function BotSettings({
       {onPause || onAudit ? (
         <div className="nx-setact">
           {onPause ? (
-            <Button variant="neutral" icon={status === "PAUSED" ? "play" : "pause"} disabled={!value.enabled} onClick={onPause}>
+            <Button
+              variant="neutral"
+              icon={status === "PAUSED" ? "play" : "pause"}
+              disabled={!value.enabled || !!locked}
+              onClick={onPause}
+            >
               {status === "PAUSED" ? "Lanjut" : "Jeda"}
             </Button>
           ) : null}
@@ -449,7 +484,7 @@ export function ConfirmSheet({
   );
 }
 
-export function RiskGuard({ items, killActive, onKill }: RiskGuardProps) {
+export function RiskGuard({ items, killActive, onKill, locked, note }: RiskGuardProps) {
   return (
     <section className="nx-card">
       <header className="nx-cardhead">
@@ -492,9 +527,16 @@ export function RiskGuard({ items, killActive, onKill }: RiskGuardProps) {
           </div>
         );
       })}
-      <Button variant={killActive ? "neutral" : "danger"} icon={killActive ? "play" : "halt"} block onClick={onKill}>
+      <Button
+        variant={killActive ? "neutral" : "danger"}
+        icon={killActive ? "play" : "halt"}
+        block
+        onClick={onKill}
+        disabled={locked}
+      >
         {killActive ? "Buka kunci trading" : "Hentikan semua bot"}
       </Button>
+      {note ? <p className="caption nx-muted">{note}</p> : null}
     </section>
   );
 }

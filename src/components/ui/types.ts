@@ -8,7 +8,8 @@ declare module "react" {
 }
 
 export type Tone = "up" | "down" | "flat";
-export type BotId = "ai_autopilot" | "mm_hunter" | "hyper_scalper" | "trend_runner" | "manual";
+/** `unknown`: backend tidak menyebut pembuatnya. */
+export type BotId = "ai_autopilot" | "mm_hunter" | "hyper_scalper" | "trend_runner" | "manual" | "unknown";
 export type Mode = "shadow" | "demo_sim" | "live";
 export type Symbol4 = "XAUUSD" | "BTCUSD" | "ETHUSD" | "EURUSD";
 export type BotStatus = "OFF" | "SCANNING" | "IN_POSITION" | "COOLDOWN" | "PAUSED" | "DAY_HALTED" | "ERROR";
@@ -44,6 +45,7 @@ export interface SegmentedProps<T extends string = string> {
   label: string;
   variant?: "pill" | "quiet";
   size?: "s" | "m";
+  disabled?: boolean;
 }
 export interface SwitchProps {
   checked: boolean;
@@ -63,6 +65,7 @@ export interface StepperProps {
   digits?: number;
   unit?: string;
   hint?: string;
+  disabled?: boolean;
 }
 export interface BotBadgeProps {
   bot: BotId;
@@ -103,6 +106,8 @@ export interface ProfileSwitcherProps {
   value: string;
   onChange?: (id: string) => void;
   onManage?: () => void;
+  onLogout?: () => void;
+  locked?: boolean;
   onHero?: boolean;
   defaultOpen?: boolean;
 }
@@ -163,6 +168,8 @@ export interface BotCardProps {
   instruments?: Symbol4[];
   aiGuard?: boolean;
   warning?: string;
+  /** Saklar dan jeda tidak bisa dipakai. */
+  locked?: boolean;
   onSettings?: () => void;
   onPause?: () => void;
   onAudit?: () => void;
@@ -177,6 +184,7 @@ export interface BotTileProps {
   statusDetail?: string;
   enabled: boolean;
   onToggle?: (v: boolean) => void;
+  locked?: boolean;
   pnl: string;
   tone?: Tone;
   onOpen?: () => void;
@@ -188,7 +196,7 @@ export interface InstrumentChipsProps {
   label?: string;
 }
 export type AiSettings = { enabled: boolean; scanInterval: number; guardInterval: number };
-export type PythonBotSettings = { enabled: boolean; mode: Mode; instruments: Symbol4[]; aiGuard: boolean };
+export type PythonBotSettings = { enabled: boolean; mode: Mode | "off"; instruments: Symbol4[]; aiGuard: boolean };
 export interface BotSettingsProps {
   bot: BotId;
   value: AiSettings | PythonBotSettings;
@@ -203,6 +211,8 @@ export interface BotSettingsProps {
   month?: { label: string; value: string; tone?: Tone }[];
   monthSince?: string;
   warning?: string;
+  /** Alasan semua saklar terkunci. */
+  locked?: string;
   onPause?: () => void;
   onAudit?: () => void;
   onClose?: () => void;
@@ -222,6 +232,8 @@ export interface ConfirmSheetProps {
 export interface RiskGuardProps {
   items: { label: string; used: string; limit: string; pct: number }[];
   killActive?: boolean;
+  locked?: boolean;
+  note?: string;
   onKill?: () => void;
 }
 export interface Candle {
@@ -289,7 +301,7 @@ export interface PriceChartProps {
   focus?: string | null;
   onFocus?: (id: string | null) => void;
   markers?: ChartMarker[];
-  emas?: { speed: "fast" | "mid" | "slow"; data: number[] }[];
+  emas?: { speed: "fast" | "mid" | "slow"; data: (number | null)[] }[];
   lines?: { kind: "entry" | "sl" | "tp" | "ai" | "pending" | "level"; price: number; label?: string }[];
   zones?: { from: number; top: number; bottom: number; label: string }[];
   vpvr?: boolean;
@@ -298,10 +310,10 @@ export interface PriceChartProps {
   walls?: { side: "buy" | "sell"; price: number; size: number; label: string }[];
   events?: { at: number; label: string }[];
   smas?: (number | null)[][];
-  vwap?: number[];
+  vwap?: (number | null)[];
   bands?: { upper: (number | null)[]; mid: (number | null)[]; lower: (number | null)[] };
-  macd?: { line: number[]; signal: number[]; hist: number[] };
-  rsi?: number[];
+  macd?: { line: (number | null)[]; signal: (number | null)[]; hist: (number | null)[] };
+  rsi?: (number | null)[];
   volume?: boolean;
   times?: string[];
 }
@@ -343,11 +355,13 @@ export interface IndicatorListProps {
 }
 export interface EventRowProps {
   time: string;
-  currency: string;
   title: string;
-  impact: "Tinggi" | "Sedang" | "Rendah";
-  forecast: string;
-  previous: string;
+  /** Pengganti mata uang, perkiraan, dan nilai sebelumnya bila sumber tidak mengirimnya. */
+  detail?: string;
+  currency?: string;
+  impact?: "Tinggi" | "Sedang" | "Rendah";
+  forecast?: string;
+  previous?: string;
   eta?: string;
 }
 export interface QuickOrderProps {
@@ -359,6 +373,7 @@ export interface QuickOrderProps {
   onBuy?: () => void;
   onSell?: () => void;
   disabled?: boolean;
+  note?: string;
 }
 export interface OrderTicketProps {
   symbol: Symbol4;
@@ -400,10 +415,12 @@ export interface PositionCardProps {
   tone: Tone;
   r: string;
   age: string;
-  progress: number;
-  entryAt: number;
+  /** Tidak diisi bila SL atau TP kosong, dan bilahnya tidak digambar. */
+  progress?: number;
+  entryAt?: number;
   aiGuard?: boolean;
   readOnly?: boolean;
+  locked?: boolean;
   onEdit?: () => void;
   onBreakeven?: () => void;
   onClose?: () => void;
@@ -431,15 +448,16 @@ export interface PositionTableProps {
   onSelect?: (id: string | number) => void;
   selected?: string | number | null;
   readOnly?: boolean;
+  locked?: boolean;
 }
 export interface TradeRowProps {
   symbol: Symbol4;
   bot: BotId;
-  side: "buy" | "sell";
+  side: "buy" | "sell" | null;
   lot: string;
   open: string;
   close: string;
-  exit: "SL" | "SL_PLUS" | "BE" | "TP" | "AI" | "MANUAL" | "SYSTEM";
+  exit: "SL" | "SL_PLUS" | "BE" | "TP" | "AI" | "BOT" | "MANUAL" | "SYSTEM" | "UNKNOWN";
   pnl: string;
   tone: Tone;
   time: string;
@@ -461,17 +479,20 @@ export interface AiHudProps {
   confidence?: string;
   summary?: string;
   enabled: boolean;
+  locked?: boolean;
   onToggle?: (v: boolean) => void;
   onScan?: () => void;
 }
 export interface AiPlanCardProps {
   cycle: number;
-  validFor: string;
+  validFor?: string;
+  /** Jam rencana dibuat, dipakai bila masa berlakunya tidak diketahui. */
+  madeAt?: string;
   plans: {
     side: "buy" | "sell";
     kind: string;
     priority: string;
-    status: string;
+    status?: string;
     hot?: boolean;
     entry: string;
     sl: string;
@@ -481,7 +502,7 @@ export interface AiPlanCardProps {
 }
 export interface DecisionLogItemProps {
   bot?: BotId;
-  symbol: Symbol4;
+  symbol?: Symbol4;
   time: string;
   cycle?: number;
   decision: "executed" | "hold" | "skipped" | "error" | "guard";
@@ -503,6 +524,7 @@ export interface ChatComposerProps {
   prompts?: string[];
   commands?: { cmd: string; desc: string }[];
   streaming?: boolean;
+  disabled?: boolean;
   placeholder?: string;
 }
 
@@ -591,7 +613,7 @@ export type AiFeedItem =
       id: string | number;
       type: "decision";
       bot: BotId;
-      symbol: Symbol4;
+      symbol?: Symbol4;
       time: string;
       cycle?: number;
       guard?: boolean;
@@ -610,6 +632,8 @@ export interface AiFeedProps {
   onScan?: () => void;
   onSend?: (text: string) => void;
   busy?: boolean;
+  /** Saklar AI, scan, dan chat tidak bisa dipakai. */
+  locked?: boolean;
   prompts?: string[];
   commands?: { cmd: string; desc: string }[];
   header?: boolean;
