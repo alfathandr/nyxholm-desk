@@ -1,0 +1,495 @@
+/** Kontrak REST trading, disalin dari skema OpenAPI Nyxholm. Uang, harga, dan lot berupa string desimal. */
+import type { TradingChartStructures } from "./autopilot";
+
+export type TradingMode = "demo_sim" | "real";
+
+export type TradingSide = "buy" | "sell";
+
+export type TradingAccountType = "standard" | "standard_cent" | "pro" | "raw_spread" | "zero" | "unknown";
+
+export type TradingDemoAccountType = "standard" | "standard_cent" | "pro" | "raw_spread" | "zero";
+
+export type TradingDemoCurrency =
+  | "AED"
+  | "ARS"
+  | "AUD"
+  | "AZN"
+  | "BDT"
+  | "BHD"
+  | "BND"
+  | "BRL"
+  | "CAD"
+  | "CHF"
+  | "CNY"
+  | "EGP"
+  | "EUR"
+  | "GBP"
+  | "GHS"
+  | "HKD"
+  | "HUF"
+  | "IDR"
+  | "INR"
+  | "JOD"
+  | "JPY"
+  | "KES"
+  | "KRW"
+  | "KWD"
+  | "KZT"
+  | "MAD"
+  | "MBT"
+  | "MXN"
+  | "MYR"
+  | "NGN"
+  | "NZD"
+  | "OMR"
+  | "PHP"
+  | "PKR"
+  | "QAR"
+  | "SAR"
+  | "SGD"
+  | "THB"
+  | "UAH"
+  | "UGX"
+  | "USD"
+  | "UZS"
+  | "VND"
+  | "XOF"
+  | "ZAR"
+  | "USC"
+  | "EUC"
+  | "GBC"
+  | "CHC"
+  | "AUC"
+  | "CAC"
+  | "IDC"
+  | "VNC"
+  | "JPC"
+  | "THC";
+
+export interface TradingMarketHours {
+  instrument: string;
+  isOpen: boolean;
+  is24x7: boolean;
+  status: "open" | "maintenance_caution" | "closed_daily_break" | "closed_weekend";
+  reason?: string | null;
+  nextTransitionUtc?: string | null;
+}
+
+export interface TradingQuote {
+  instrument: string;
+  /** Decimal string Bid price */
+  bid: string;
+  /** Decimal string Ask price */
+  ask: string;
+  /** Live spread dalam quote price units (legacy alias) */
+  spreadUsd: string;
+  /** Live spread dalam quote price units (ask - bid) */
+  spreadPrice?: string | null;
+  /** Biaya spread aktual dalam USD pada reference lot */
+  spreadCostUsd?: string | null;
+  /** Reference lot size untuk spreadCostUsd */
+  spreadCostLot?: string | null;
+  /** Legacy spread dalam points (ask - bid) / 10^-point_digits */
+  spreadPoints: string;
+  sourceTimestamp: string;
+  observedAt: string;
+  ageMs: number;
+  isStale: boolean;
+}
+
+export interface TradingStatus {
+  mode: TradingMode;
+  instrument: string;
+  supportedInstruments?: string[];
+  exnessConnected: boolean;
+  exnessAccessPoint?: string | null;
+  marketFeedSource: "exness_ws" | "simulated_fallback" | "disconnected";
+  realAccountConfigured: boolean;
+  autopilotPhase: "off" | "active" | "winding_down";
+  haltActive: boolean;
+  haltReason?: string | null;
+  quote?: TradingQuote;
+  marketHours?: TradingMarketHours;
+}
+
+export interface TradingAccount {
+  mode: TradingMode;
+  accountType: TradingAccountType;
+  currency: string;
+  /** Account currency units per USD, when available */
+  accountUnitsPerUsd?: string;
+  contractSize?: string;
+  leverage: number;
+  balance: string;
+  equity: string;
+  usedMargin: string;
+  freeMargin: string;
+  /** Null saat usedMargin = 0 */
+  marginLevelPct?: string | null;
+  floatingPnl: string;
+  realizedPnlToday: string | null;
+  dailyDrawdownPct: string;
+  dailyProfitPct: string;
+  marginCallLevelPct: string;
+  stopOutLevelPct: string;
+  openPositionsCount: number;
+  revision: number;
+  updatedAt: string;
+}
+
+export interface TradingCandle {
+  /**
+   * Unix epoch seconds (UTC) untuk Lightweight Charts
+   */
+  time: number;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume?: string;
+}
+
+export interface TradingDailyPivot {
+  /** Previous completed Exness trading day (UTC) */
+  sourceDay: string;
+  p: string;
+  r1: string;
+  r2: string;
+  r3: string;
+  s1: string;
+  s2: string;
+  s3: string;
+}
+
+export interface TradingCalendarEvent {
+  source: "BLS" | "BEA" | "Fed";
+  name: string;
+  /**
+   * Scheduled release as UTC Unix seconds
+   */
+  time: number;
+}
+
+export interface TradingEconomicCalendar {
+  status: "fresh" | "partial" | "stale" | "unavailable";
+  events: TradingCalendarEvent[];
+}
+
+export interface TradingCandlesResponse {
+  instrument: string;
+  timeframe: "M1" | "M5" | "M15" | "H1" | "H4";
+  source: string;
+  dailyPivot?: TradingDailyPivot;
+  economicCalendar?: TradingEconomicCalendar;
+  items: TradingCandle[];
+}
+
+export interface TradingPosition {
+  id: string;
+  mode: TradingMode;
+  instrument: string;
+  side: TradingSide;
+  volume: string;
+  openPrice: string;
+  currentPrice: string;
+  stopLoss?: string | null;
+  takeProfit?: string | null;
+  floatingPnl: string | null;
+  commission: string;
+  swap: string;
+  usedMargin: string;
+  sltpOrderId?: string | null;
+  comment?: string | null;
+  openedAt: string;
+  /**
+   * Who opened the position (origin registry). MANUAL and EXTERNAL are protected from AI changes.
+   */
+  origin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | null;
+  /** Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position. */
+  manualRatchetAllowed?: boolean | null;
+  /** Pemilik posisi menurut engine. Tidak ada pada data lama. */
+  botId?: string | null;
+  botName?: string | null;
+}
+
+export interface TradingPositionsResponse {
+  mode: TradingMode;
+  items: TradingPosition[];
+}
+
+export interface TradingOpenPositionRequest {
+  instrument: string;
+  side: TradingSide;
+  /** Lot XAU/USD (string desimal, mis. 0.05) */
+  volume: string;
+  /** Wajib diisi (Hard Risk Guard) */
+  stopLoss: string;
+  takeProfit?: string | null;
+  deviationPoints?: number;
+  comment?: string;
+}
+
+export interface TradingOrder {
+  id: string;
+  mode: TradingMode;
+  positionId?: string | null;
+  instrument: string;
+  orderType: "limit" | "stop" | "sltp";
+  state: "pending_new" | "placed" | "filled" | "cancelled" | "rejected";
+  side?: TradingSide;
+  volume?: string | null;
+  price?: string | null;
+  stopLoss?: string | null;
+  takeProfit?: string | null;
+  comment?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+export interface TradingOrdersResponse {
+  mode: TradingMode;
+  items: TradingOrder[];
+}
+
+export interface TradingPlaceOrderRequest {
+  instrument: string;
+  orderType: "limit" | "stop" | "sltp";
+  side?: TradingSide;
+  volume?: string;
+  price?: string;
+  positionId?: string;
+  stopLoss?: string | null;
+  takeProfit?: string | null;
+  comment?: string;
+}
+
+export interface TradingModifyOrderRequest {
+  price?: string | null;
+  stopLoss?: string | null;
+  takeProfit?: string | null;
+}
+
+export interface TradingOperationAck {
+  operationId: string;
+  clientRequestId?: string | null;
+  status: "accepted" | "confirmed" | "rejected" | "failed";
+  mode: TradingMode;
+  positionId?: string | null;
+  orderId?: string | null;
+  message?: string | null;
+}
+
+export interface TradingHistoryItem {
+  id: string;
+  mode: TradingMode;
+  kind: "open" | "close" | "sl" | "tp" | "stop_out" | "balance" | "swap_fee" | "commission" | "cancelled" | "rejected";
+  positionId?: string | null;
+  orderId?: string | null;
+  instrument: string;
+  side?: TradingSide;
+  volume: string;
+  entryPrice?: string | null;
+  exitPrice?: string | null;
+  spreadUsd?: string | null;
+  spreadPoints?: string | null;
+  commission: string;
+  swap: string;
+  netPnl: string;
+  reason?: string | null;
+  timestamp: string;
+  /** Trade direction = side of the OPENING deal. Exness reports a SELL position's closing deal as BUY, so `side` on a close deal is the raw broker deal side. */
+  direction?: TradingSide | null;
+  /** Where `direction` came from: open_deal | registry | position | close_inverted | unknown. `close_inverted` means only the close deal side was known. */
+  directionSource?: string | null;
+  exitReason?: TradingExitReason | null;
+  /** Who closed the position (close deals only): broker | ai | bot | manual | system | unknown. */
+  origin?: string | null;
+  /** Volume-weighted average exit price over every closing fill of the position. */
+  vwapExit?: string | null;
+  /**
+   * Who opened the position (origin registry).
+   */
+  positionOrigin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | null;
+  /** Pemilik posisi menurut engine. Tidak ada pada data lama. */
+  botId?: string | null;
+  botName?: string | null;
+}
+
+export type TradingExitReason =
+  | "SL_HIT"
+  | "SL_PLUS_HIT"
+  | "BE_HIT"
+  | "TP_PARTIAL"
+  | "TP_HIT"
+  | "AI_CLOSE"
+  | "MANUAL_CLOSE"
+  | "BOT_CLOSE"
+  | "STOP_OUT"
+  | "KILL_SWITCH"
+  | "UNKNOWN";
+
+export interface TradingHistoryResponse {
+  mode: TradingMode;
+  items: TradingHistoryItem[];
+  nextCursor?: string | null;
+}
+
+export interface TradingDemoProfile {
+  /** Initial balance in account currency */
+  initialBalance: string;
+  accountType: TradingDemoAccountType;
+  currency?: TradingDemoCurrency;
+  /** Fixed simulator conversion rate for one USD */
+  accountUnitsPerUsd?: string;
+  leverage: number;
+  contractSize: string;
+  commissionPerLotSide: string;
+  swapFree: boolean;
+  swapLongPerLot: string;
+  swapShortPerLot: string;
+  marginCallLevelPct: string;
+  stopOutLevelPct: string;
+  revision: number;
+  updatedAt: string;
+}
+
+export interface TradingDemoProfileUpdate {
+  /** Initial balance in account currency */
+  initialBalance?: string;
+  accountType?: TradingDemoAccountType;
+  currency?: TradingDemoCurrency;
+  /** Fixed simulator conversion rate for one USD */
+  accountUnitsPerUsd?: string;
+  leverage?: number;
+  commissionPerLotSide?: string;
+  swapFree?: boolean;
+  swapLongPerLot?: string;
+  swapShortPerLot?: string;
+  stopOutLevelPct?: string;
+}
+
+export interface TradingInstrumentRiskLimits {
+  instrument: string;
+  maxLotPerTrade: string;
+  maxSpreadPrice?: string | null;
+  maxSpreadCostUsd?: string | null;
+  maxEntryDriftPrice?: string | null;
+  maxChasePrice?: string | null;
+  minRoomToTargetPrice?: string | null;
+  allowPendingOrders: boolean;
+  /**
+   * Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif.
+   */
+  minSlSpreadMultiplier?: number | null;
+  /**
+   * Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif.
+   */
+  minSlAtrMultiplier?: number | null;
+  /**
+   * Override per-instrumen; null = ikut nilai global. Timeframe ATR untuk lantai SL: M5 atau M15.
+   */
+  minSlAtrTimeframe?: "M5" | "M15" | null;
+  /**
+   * Override per-instrumen; null = ikut nilai global. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif.
+   */
+  minLiveRr?: number | null;
+  /** Override per-instrumen; null = ikut nilai global. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python). */
+  blockArmedOnLlmTimeout?: boolean | null;
+}
+
+export interface TradingRiskLimits {
+  /** Selalu true di safety belt */
+  requireStopLoss: boolean;
+  maxLotPerTrade: string;
+  maxOpenPositions: number;
+  /** Batas posisi terbuka semua bot dan manual. Belum ada di skema OpenAPI. */
+  maxTotalPositions?: number;
+  /** Batas rugi harian dalam USD ($) */
+  maxDailyLossUsd: string;
+  maxQuoteAgeMs: number;
+  /** Batas spread price legacy alias */
+  maxSpreadUsd?: string | null;
+  /** Batas risiko SL maksimal per posisi dalam USD ($) */
+  maxRiskPerTradeUsd?: string | null;
+  /** Plafon risiko per trade dalam persen equity (kosong = mati) */
+  maxRiskPctOfEquity?: string | null;
+  /** Batas entry drift legacy alias */
+  maxEntryDriftUsd?: string | null;
+  activeInstrument?: string | null;
+  /** Batas spread maksimal dalam quote price units */
+  maxSpreadPrice?: string | null;
+  /** Batas biaya spread maksimal dalam USD ($) */
+  maxSpreadCostUsd?: string | null;
+  /** Batas entry drift maksimal dalam quote price units */
+  maxEntryDriftPrice?: string | null;
+  /** Batas chase maksimal untuk armed plan dalam quote price units */
+  maxChasePrice?: string | null;
+  /** Ruang minimal ke S/R terdekat dalam quote price units */
+  minRoomToTargetPrice?: string | null;
+  /** Izinkan AI Autopilot memasang pending limit/stop order */
+  allowPendingOrders?: boolean;
+  /**
+   * Mode ukuran risiko per trade (bucket tetap atau persen ekuitas)
+   */
+  riskMode?: "FIXED_BUCKET" | "PERCENT_EQUITY";
+  /** Nilai risiko per trade sesuai riskMode */
+  riskValue?: string;
+  /**
+   * Profil kurva ratchet (R = kelipatan risiko awal, AUTO/USD/USC = nominal uang)
+   */
+  ratchetProfile?: "AUTO" | "USD" | "USC" | "R";
+  /**
+   * Ambang profit puncak (dalam R) sebelum ratchet mulai mengunci SL
+   */
+  breathingR?: number;
+  /** Daftar pasangan [peak, lock] custom untuk kurva ratchet */
+  ratchetSteps?: number[][] | null;
+  /** Ambang profit nominal uang untuk mode big runner */
+  bigRunnerMoney?: string | null;
+  /**
+   * Ambang profit (dalam R) untuk mode big runner
+   */
+  bigRunnerR?: number;
+  /**
+   * Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif.
+   */
+  minSlSpreadMultiplier?: number;
+  /**
+   * Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif.
+   */
+  minSlAtrMultiplier?: number;
+  /**
+   * Armed Executor gate. Timeframe ATR untuk lantai SL: M5 atau M15.
+   */
+  minSlAtrTimeframe?: "M5" | "M15";
+  /**
+   * Armed Executor gate. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif.
+   */
+  minLiveRr?: number;
+  /** Armed Executor gate. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python). */
+  blockArmedOnLlmTimeout?: boolean;
+  instruments?: {
+    [key: string]: TradingInstrumentRiskLimits;
+  };
+}
+
+export interface TradingKillSwitchResult {
+  autopilotState: "OFF";
+  haltActive: boolean;
+  closedPositions: number;
+  cancelledOrders: number;
+  errors?: string[];
+  timestamp: string;
+}
+
+export interface TradingWsTicket {
+  ticket: string;
+  expiresAt: string;
+}
+
+export type TradingTimeframe = TradingCandlesResponse["timeframe"];
+/** Semua field opsional, yang tidak dikirim tetap memakai nilai sekarang. */
+export type TradingRiskLimitsUpdate = Partial<TradingRiskLimits>;
+
+/** Respons candle asli juga membawa analisa struktur, yang belum ada di skema OpenAPI. */
+export type TradingCandlesWithStructures = TradingCandlesResponse & { structures?: TradingChartStructures | null };
