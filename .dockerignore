@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+.next
+coverage
+test-results
+playwright-report
+docs
+tests
+e2e
+.env
+.env.*
+*.zip
+*.md
