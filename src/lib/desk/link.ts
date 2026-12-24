@@ -9,20 +9,21 @@ import { keys } from "./keys";
 export interface Link {
   socket: SocketState;
   online: boolean;
-  /** Jam perangkat saat harga baru terakhir diterima. 0 bila belum ada. */
-  priceAt: number;
   /** Data REST sudah dimuat ulang sejak sambungan terakhir terbuka. */
   synced: boolean;
   /** Cloudflare Access meminta login ulang. Hanya muat ulang halaman yang bisa memperbaikinya. */
   accessExpired: boolean;
 }
-const START: Link = { socket: "connecting", online: true, priceAt: 0, synced: false, accessExpired: false };
+const START: Link = { socket: "connecting", online: true, synced: false, accessExpired: false };
 let state = START;
 const listeners = new Set<() => void>();
 function set(next: Partial<Link>): void {
   state = { ...state, ...next };
   listeners.forEach((l) => l());
 }
+/** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
+let priceAt = 0;
+export const lastPriceAt = () => priceAt;
 export const linkState = () => state;
 export const markAccessExpired = () => !state.accessExpired && set({ accessExpired: true });
 export const useLink = (): Link =>
@@ -38,7 +39,6 @@ export const useLink = (): Link =>
 export function startLink(qc: QueryClient): () => void {
   let waiting: TradingWsMessage = { type: "tick" };
   let frame = 0;
-  let observed = "";
   let run = 0;
 
   /* Tick bisa datang lebih cepat daripada layar. Hanya nilai terakhir per frame yang ditulis. */
@@ -60,10 +60,7 @@ export function startLink(qc: QueryClient): () => void {
   };
   const onMessage = (m: TradingWsMessage) => {
     const quote = m.quote ?? m.status?.quote;
-    if (quote && quote.observedAt !== observed) {
-      observed = quote.observedAt;
-      if (!quote.isStale) set({ priceAt: Date.now() });
-    }
+    if (quote && !quote.isStale) priceAt = Date.now();
     waiting = { ...waiting, ...m };
     if (!frame) frame = requestAnimationFrame(flush);
   };
@@ -94,5 +91,6 @@ export function startLink(qc: QueryClient): () => void {
     run++;
     stop();
     state = START;
+    priceAt = 0;
   };
 }

@@ -1,0 +1,854 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  BotBadge,
+  Button,
+  ChartBotFilter,
+  ChartToolbar,
+  Delta,
+  DrawingTools,
+  Icon,
+  IconButton,
+  IndicatorList,
+  InstrumentMark,
+  InstrumentRow,
+  ModeTag,
+  OrderBook,
+  OrderLevels,
+  OrderTicket,
+  PositionTable,
+  PriceChart,
+  QuickOrder,
+  Segmented,
+  Switch,
+} from "@/components/ui";
+import type { ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
+import type { TradingTimeframe } from "@/lib/api/types/trading";
+import {
+  DEFAULTS,
+  INDICATORS,
+  loadPrefs,
+  savePrefs,
+  SERIES,
+  SERIES_NAME,
+  type ChartPrefs,
+  type IndicatorId,
+} from "@/lib/desk/chart-prefs";
+import { cash, isCrypto, specOf, valueAt } from "@/lib/desk/base";
+import {
+  useAccount,
+  useActivity,
+  useBook,
+  useChart,
+  useDesk,
+  useHistory,
+  useInstruments,
+  useLimits,
+  usePositions,
+} from "@/lib/desk/data";
+import type { DrawTool } from "@/lib/desk/drawings";
+import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
+import { analysisOf, bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
+import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
+import { useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
+import { price } from "@/lib/format";
+import { riskReward } from "@/lib/pnl";
+import { SYMBOL_OPTIONS } from "./ai";
+import { Feed, Plan, usePlan } from "./ai-parts";
+import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
+import { DrawLayer, useDrawings } from "./draw-layer";
+import { Dialog, Empty, Head, Load } from "./parts";
+import { LiveTag, NO_SHARE } from "./shell";
+import { ALL_BOTS, useUi } from "./ui-state";
+
+type Tool = DrawTool | "cursor";
+type Extra = "indicator" | "calendar" | "settings";
+const NO_POSITION = <Empty>Tidak ada posisi terbuka. Buka dari tombol Buy atau Sell.</Empty>;
+const NO_ORDER = <Empty>Tidak ada order limit atau stop yang menunggu.</Empty>;
+const BOOK_NOTE = "Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness.";
+const EXTRA: Record<Extra, string> = { indicator: "Indikator", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
+
+/** Semua keadaan chart, dipakai ketiga layout. */
+function useTerminal() {
+  const { sym, say, focus, setFocus } = useUi();
+  const [prefs, setPrefs] = useState<ChartPrefs>(DEFAULTS);
+  useEffect(() => setPrefs(loadPrefs()), []);
+  const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
+  const [tool, setTool] = useState<Tool>("cursor");
+  const i = useInstruments().find((x) => x.symbol === sym)!;
+  const desk = useDesk();
+  const chart = useChart(sym, prefs.tf);
+  const positions = usePositions().data?.items;
+  const activity = useActivity(sym).data;
+  const history = useHistory().data?.items;
+  const book = useBook(sym, i.active && isCrypto(sym));
+  const pending = usePending();
+  const plan = usePlan();
+  const drawings = useDrawings(sym);
+  const { candles, full } = chart;
+  const { on } = prefs;
+
+  const all = useMemo(
+    () => chartOrders(desk, sym, positions ?? [], activity, candles),
+    [desk, sym, positions, activity, candles],
+  );
+  /* Order yang pembuatnya tidak diketahui tidak punya tombol filter, jadi selalu tampil. */
+  const seen = (b: ChartOrder["bot"]) => b === "unknown" || prefs.bots.includes(b);
+  const orders = prefs.orders ? all.filter((o) => seen(o.bot)) : [];
+  const sel = orders.find((o) => o.id === focus) ?? null;
+  const markers = chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot));
+  const times = useMemo(() => timeLabels(candles, prefs.tf), [candles, prefs.tf]);
+  const layers = useMemo(() => {
+    const a = analysisOf(full, candles);
+    const v = on.vwap ? vwap(candles) : null;
+    return {
+      emas: on.ema
+        ? [
+            { speed: "fast" as const, data: ema(candles, 20) },
+            { speed: "slow" as const, data: ema(candles, 50) },
+          ]
+        : [],
+      smas: on.sma ? [sma(candles, 50)] : [],
+      ...(on.bb ? { bands: bollinger(candles) } : {}),
+      ...(v ? { vwap: v } : {}),
+      ...(on.rsi ? { rsi: rsi(candles) } : {}),
+      ...(on.macd ? { macd: macd(candles) } : {}),
+      levels: [...(on.pivot ? a.pivots : []), ...(on.liq ? a.liquidity : []), ...(on.vp ? a.profile : [])],
+      patterns: on.pat ? a.patterns : [],
+      zones: on.fvg ? a.zones.map((z) => ({ ...z, label: `FVG ${prefs.tf}` })) : [],
+    };
+  }, [full, candles, on, prefs.tf]);
+  const volume = candles.some((c) => c.v);
+  const lines: NonNullable<PriceChartProps["lines"]> = sel
+    ? []
+    : [
+        ...(prefs.plan && i.active && plan
+          ? plan.entries.map((e) => ({ kind: "ai" as const, price: e.price, label: e.side === "buy" ? "AI Buy" : "AI Sell" }))
+          : []),
+        ...pending
+          .filter((o) => o.symbol === sym && o.price !== null)
+          .map((o) => ({ kind: "pending" as const, price: o.price!, label: o.text.split(" ").slice(0, 2).join(" ") })),
+      ];
+
+  const view = (height: number, wheelZoom: boolean) => (
+    <Load name="Chart" of={chart.query}>
+      {candles.length ? (
+        <PriceChart
+          key={`${sym}-${prefs.tf}`}
+          candles={candles}
+          height={height}
+          digits={i.digits}
+          series={prefs.series}
+          wheelZoom={wheelZoom}
+          times={times}
+          legend={{ symbol: sym, timeframe: prefs.tf, spread: i.spread }}
+          {...layers}
+          volume={on.vol && volume}
+          vpvr={on.vpvr && volume}
+          walls={on.wall ? wallsOf(i.active ? book.data : undefined) : []}
+          lines={lines}
+          orders={orders}
+          markers={markers}
+          focus={sel?.id ?? null}
+          onFocus={setFocus}
+          footer={
+            <ChartBotFilter
+              compact
+              value={prefs.bots}
+              onChange={(bots) => up({ bots })}
+              counts={countBy(all)}
+              history={prefs.history}
+              onHistory={(h) => up({ history: h })}
+            />
+          }
+          overlay={(g) => (
+            <DrawLayer
+              g={g}
+              candles={candles}
+              step={SECONDS[prefs.tf]}
+              digits={i.digits}
+              list={drawings.list}
+              tool={tool === "cursor" ? null : tool}
+              magnet={prefs.magnet}
+              onAdd={(d) => {
+                drawings.add(d);
+                setTool("cursor");
+              }}
+            />
+          )}
+        />
+      ) : (
+        <div style={{ height, display: "grid", placeItems: "center" }}>
+          <Empty>{chart.empty ?? "Belum ada candle."}</Empty>
+        </div>
+      )}
+    </Load>
+  );
+  const tools = (layout: "horizontal" | "vertical") => {
+    const try_ = (ok: boolean) => ok || say("Belum ada gambar di chart ini.");
+    return (
+      <DrawingTools
+        layout={layout}
+        tool={tool}
+        onTool={(t) => setTool(t as Tool)}
+        magnet={prefs.magnet}
+        onMagnet={() => up({ magnet: !prefs.magnet })}
+        onUndo={() => try_(drawings.undo())}
+        onRedo={() => (drawings.redo() ? true : say("Tidak ada gambar untuk diulangi."))}
+        onClear={() => try_(drawings.clear())}
+      />
+    );
+  };
+  const toolbar = {
+    style: () => {
+      const series = SERIES[(SERIES.indexOf(prefs.series) + 1) % SERIES.length]!;
+      up({ series });
+      say(`Tipe chart: ${SERIES_NAME[series]}.`);
+    },
+    plan: () => up({ plan: !prefs.plan }),
+    save: () => say(savePrefs(prefs) ? "Layout chart tersimpan di perangkat ini." : "Layout chart gagal disimpan."),
+    camera: () => say("Menyimpan gambar chart belum tersedia di versi ini."),
+  };
+  return {
+    i,
+    desk,
+    prefs,
+    up,
+    sel,
+    view,
+    tools,
+    toolbar,
+    tool,
+    setTool,
+    indicators: INDICATORS.filter((q) => on[q.id]).length,
+    book,
+  };
+}
+type T = ReturnType<typeof useTerminal>;
+
+/* Jarak SL bawaan, sama dengan desain: SL di sisi rugi, TP dua kalinya. */
+const STOP: Record<Symbol4, number> = { XAUUSD: 8, BTCUSD: 160, ETHUSD: 8.8, EURUSD: 0.00048 };
+
+function useQuick(t: T) {
+  const { sym, active } = useUi();
+  const lock = useLock();
+  const min = specOf(t.desk, sym)?.volumeMin ?? 0.01;
+  const [picked, setLot] = useState<{ sym: Symbol4; lot: number } | null>(null);
+  const lot = picked?.sym === sym ? picked.lot : min;
+  const q = t.i.quote;
+  const note = active && sym !== active ? `Hanya dilihat. Instrumen aktif: ${active}.` : lock;
+  return {
+    lot,
+    note,
+    setLot: (v: number) => setLot({ sym, lot: v }),
+    bid: price(q?.bid, t.i.digits),
+    ask: price(q?.ask, t.i.digits),
+  };
+}
+type Quick = ReturnType<typeof useQuick>;
+const Quick = ({ t, q }: { t: T; q: Quick }) => (
+  <QuickOrder bid={q.bid} ask={q.ask} spread={t.i.spread} lot={q.lot} onLot={q.setLot} disabled note={q.note} />
+);
+
+function Ticket({ t, q }: { t: T; q: Quick }) {
+  const { sym } = useUi();
+  const mode = useMode();
+  const profiles = useProfiles();
+  const limits = useLimits().data;
+  const last = t.i.last ?? 0;
+  const fresh = (side: "buy" | "sell") => {
+    const d = side === "buy" ? 1 : -1;
+    return {
+      sym,
+      side,
+      type: "market" as "market" | "limit" | "stop",
+      price: last,
+      sl: last - d * STOP[sym],
+      tp: last + d * 2 * STOP[sym],
+    };
+  };
+  const [own, set] = useState<ReturnType<typeof fresh> | null>(null);
+  const v = own?.sym === sym ? own : fresh(own?.side ?? "buy");
+  const up = (o: Partial<typeof v>) => set({ ...v, ...o });
+  const entry = v.type === "market" ? (v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid) : v.price;
+  const at = (p: number) => (entry ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
+  const [risk, target] = [at(v.sl), at(v.tp)];
+  const rr = entry ? riskReward(v.side, entry, v.sl, v.tp) : null;
+  /* XAUUSD menolak limit dan stop di engine. */
+  const pending = sym !== "XAUUSD" && limits?.allowPendingOrders !== false;
+  return (
+    <OrderTicket
+      symbol={sym}
+      profile={profiles?.list.find((p) => p.id === profiles.value)?.name ?? "-"}
+      mode={mode ?? "demo_sim"}
+      types={pending ? ["market", "limit", "stop"] : ["market"]}
+      type={v.type}
+      onType={(type) => up({ type: type as typeof v.type })}
+      side={v.side}
+      onSide={(side) => up({ ...fresh(side), type: v.type })}
+      price={v.price}
+      onPrice={(p) => up({ price: p })}
+      lot={q.lot}
+      onLot={q.setLot}
+      sl={v.sl}
+      onSl={(sl) => up({ sl })}
+      tp={v.tp}
+      onTp={(tp) => up({ tp })}
+      digits={t.i.digits}
+      risk={cash(t.desk, risk)}
+      target={cash(t.desk, target)}
+      rr={rr === null ? "-" : `1 : ${price(rr, 1)}`}
+      blockedReason={q.note}
+    />
+  );
+}
+
+function Selected({ t, order, large }: { t: T; order: ChartOrder; large?: boolean }) {
+  const { say } = useUi();
+  return (
+    <>
+      <OrderLevels order={order} digits={t.i.digits} />
+      {large ? <Actions say={say} /> : null}
+    </>
+  );
+}
+const Actions = ({ say }: { say: (t: string) => void }) => (
+  <div className="nx-pos-act has-share">
+    <Button variant="neutral" disabled>
+      Atur SL/TP
+    </Button>
+    <Button variant="neutral" disabled>
+      SL ke entry
+    </Button>
+    <Button variant="sell-soft" disabled>
+      Tutup
+    </Button>
+    <IconButton icon="share" label="Bagikan order" onClick={() => say(NO_SHARE)} />
+  </div>
+);
+const OrderHead = ({ order, large, end }: { order: ChartOrder; large?: boolean; end?: ReactNode }) => (
+  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <BotBadge bot={order.bot} />
+    {order.mode ? <ModeTag mode={order.mode} /> : null}
+    <span className="num-sm nx-num nx-muted nx-grow">{order.r}</span>
+    <Delta value={order.pnl} tone={order.tone} {...(large ? { size: "lg" as const } : {})} icon={false} />
+    {end}
+  </div>
+);
+
+function Indicators({ t }: { t: T }) {
+  const { say } = useUi();
+  const { on } = t.prefs;
+  return (
+    <IndicatorList
+      items={INDICATORS.map((q) => ({ ...q, on: on[q.id] }))}
+      onToggle={(id) => t.up({ on: { ...on, [id]: !on[id as IndicatorId] } })}
+      onEdit={() => say("Periode indikator diatur di Nyxholm.")}
+    />
+  );
+}
+const ChartSettings = ({ t }: { t: T }) => (
+  <>
+    <Switch
+      label="Tampilkan order di chart"
+      hint="Garis entry dengan nama bot"
+      checked={t.prefs.orders}
+      onChange={(orders) => t.up({ orders })}
+    />
+    <Switch
+      label="Tampilkan riwayat order"
+      hint="Penanda order yang sudah ditutup"
+      checked={t.prefs.history}
+      onChange={(history) => t.up({ history })}
+    />
+    <Switch label="Rencana AI di chart" hint="Garis titik kuning" checked={t.prefs.plan} onChange={(plan) => t.up({ plan })} />
+  </>
+);
+
+function Book({ t }: { t: T }) {
+  const { sym, active } = useUi();
+  if (!isCrypto(sym)) return <Empty>Order book hanya tersedia untuk BTCUSD dan ETHUSD.</Empty>;
+  if (!t.i.active) return <Empty>Order book mengikuti instrumen aktif{active ? `, sekarang ${active}` : ""}.</Empty>;
+  const d = t.book.data;
+  return (
+    <Load name="Order book" of={t.book}>
+      {d?.supported && d.bids.length ? (
+        <OrderBook {...bookOf(d, t.i.digits)} note={BOOK_NOTE} />
+      ) : (
+        <Empty>{d?.error ?? "Order book sedang tidak tersedia."}</Empty>
+      )}
+    </Load>
+  );
+}
+
+export function Terminal() {
+  const { screen } = useUi();
+  const t = useTerminal();
+  const q = useQuick(t);
+  return screen.layout === "mobile" ? <Mobile t={t} q={q} /> : <Wide t={t} q={q} />;
+}
+
+const count = (n: number | undefined) => (n ? { count: n } : {});
+
+function Mobile({ t, q }: { t: T; q: Quick }) {
+  const { screen, sym, setSym, setFocus, full, setFull, say } = useUi();
+  const [draw, setDraw] = useState(false);
+  const [more, setMore] = useState(false);
+  const [tab, setTab] = useState("pos");
+  const [sheet, setSheet] = useState<Extra | "instrument" | "ticket" | null>(null);
+  const items = useInstruments();
+  const positions = usePositions().data?.items;
+  const pending = usePending();
+  const { i, sel, prefs } = t;
+  useEffect(() => setMore(false), [sel?.id]);
+  /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
+  const extra = screen.height - 844;
+  const note = 22;
+  const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518 - note) - (draw ? 60 : 0) + extra) : 380;
+  const pad = full ? 182 + note : sel ? 292 : 258 + note;
+  const crypto = isCrypto(sym);
+  const tabs = [
+    { value: "pos", label: "Posisi", ...(positions ? { count: positions.length } : {}) },
+    { value: "ord", label: "Order", ...count(pending.length) },
+    { value: "his", label: "Riwayat" },
+    ...(crypto ? [{ value: "book", label: "Book" }] : []),
+  ];
+  const shown = tab === "book" && !crypto ? "pos" : tab;
+  const use = (k: string) => {
+    if (k === "draw") return leaveDraw();
+    if (k === "fullscreen") return setFull(true);
+    if (k in EXTRA) return setSheet(k as Extra);
+    t.toolbar[k as keyof T["toolbar"]]?.();
+  };
+  const leaveDraw = () => {
+    setDraw(!draw);
+    t.setTool("cursor");
+  };
+  const close = () => setSheet(null);
+  return (
+    <main className="ly-term">
+      <div className="ly-term-scroll" style={{ paddingBottom: `calc(${pad}px + env(safe-area-inset-bottom))` }}>
+        <h1 className="nx-sr">Terminal</h1>
+        {full ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <Segmented
+              variant="quiet"
+              size="s"
+              label="Timeframe"
+              options={TIMEFRAMES.map((v) => ({ value: v, label: v }))}
+              value={prefs.tf}
+              onChange={(tf) => t.up({ tf })}
+            />
+            <div style={{ display: "flex", alignItems: "center" }}>
+              <LiveTag />
+              <IconButton variant="ghost" icon="indicator" label="Indikator" onClick={() => setSheet("indicator")} />
+              <IconButton variant="ghost" icon="draw" label="Alat gambar" active={draw} onClick={leaveDraw} />
+              <IconButton variant="ghost" icon="close" label="Keluar layar penuh" onClick={() => setFull(false)} />
+            </div>
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 4px" }}>
+              <button
+                type="button"
+                className="ly-pick"
+                onClick={() => setSheet("instrument")}
+                aria-label={`Ganti instrumen, sekarang ${sym}`}
+              >
+                <InstrumentMark symbol={sym} size={40} />
+                <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                  <span className="heading" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    {sym} <Icon name="down" size={18} />
+                  </span>
+                  <span className="caption nx-muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {i.active ? i.name : "Hanya dilihat"} <LiveTag />
+                  </span>
+                </span>
+              </button>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+                <span className="num-lg nx-num">{i.price}</span>
+                <Delta value={i.day.change} tone={i.day.tone} size="sm" icon={false} />
+              </div>
+              <IconButton icon="plus" label="Order lengkap" onClick={() => setSheet("ticket")} />
+            </div>
+            <ChartToolbar
+              timeframe={prefs.tf}
+              onTimeframe={(tf) => t.up({ tf: tf as TradingTimeframe })}
+              active={[...(draw ? ["draw"] : []), ...(prefs.plan ? ["plan"] : [])]}
+              onTool={use}
+              indicatorCount={t.indicators}
+            />
+          </>
+        )}
+        {draw ? t.tools("horizontal") : null}
+        <div className="ly-chart" style={{ flex: "none" }}>
+          {t.view(height, full)}
+        </div>
+        {full ? null : (
+          <>
+            {prefs.plan && i.active ? <Plan /> : null}
+            <Segmented label="Isi panel" options={tabs} value={shown} onChange={setTab} />
+            {shown === "pos" ? <Positions first={sym} empty={NO_POSITION} /> : null}
+            {shown === "ord" ? <Pending empty={NO_ORDER} /> : null}
+            {shown === "his" ? <Trades /> : null}
+            {shown === "book" ? <Book t={t} /> : null}
+          </>
+        )}
+      </div>
+      {full ? null : (
+        <div
+          aria-hidden
+          className="ly-fade"
+          style={{ height: `calc(${258 + (sel ? 0 : note)}px + env(safe-area-inset-bottom))` }}
+        />
+      )}
+      <div className="ly-dock" style={{ paddingBottom: `calc(${full ? 12 : 84}px + env(safe-area-inset-bottom))` }}>
+        <Feed drawer order="newest-first" />
+        <div className="ly-dock-card">
+          {sel ? (
+            <section className="nx-card" aria-label="Order terpilih" style={{ padding: "8px 12px 12px", gap: 8 }}>
+              <OrderHead
+                order={sel}
+                end={
+                  <IconButton
+                    variant="ghost"
+                    icon={more ? "down" : "right"}
+                    label={more ? "Sembunyikan rincian" : "Tampilkan rincian"}
+                    onClick={() => setMore(!more)}
+                  />
+                }
+              />
+              {more ? <Selected t={t} order={sel} /> : null}
+              <Actions say={say} />
+            </section>
+          ) : (
+            <Quick t={t} q={q} />
+          )}
+        </div>
+      </div>
+
+      {sheet === "instrument" ? (
+        <Dialog label="Pilih instrumen" title="Pilih instrumen" onClose={close}>
+          <div style={{ padding: "0 8px 12px", display: "grid", gap: 4 }}>
+            {items.map((v) => (
+              <InstrumentRow
+                key={v.symbol}
+                symbol={v.symbol}
+                name={v.active ? `${v.name}, aktif` : v.name}
+                price={v.price}
+                change={v.day.change}
+                tone={v.day.tone}
+                {...(v.day.spark.length > 1 ? { spark: v.day.spark } : {})}
+                selected={v.symbol === sym}
+                closed={v.closed}
+                onClick={() => {
+                  setSym(v.symbol);
+                  setFocus(null);
+                  close();
+                }}
+              />
+            ))}
+          </div>
+        </Dialog>
+      ) : null}
+      {sheet === "indicator" ? (
+        <Dialog label="Indikator" title="Indikator" max={460} onClose={close}>
+          <Indicators t={t} />
+        </Dialog>
+      ) : null}
+      {sheet === "calendar" ? (
+        <Dialog label="Kalender ekonomi" title="Kalender ekonomi" onClose={close}>
+          <div style={{ padding: "0 4px 12px" }}>
+            <Calendar />
+          </div>
+        </Dialog>
+      ) : null}
+      {sheet === "settings" ? (
+        <Dialog label="Pengaturan chart" title="Pengaturan chart" onClose={close}>
+          <div style={{ padding: "0 20px 16px" }}>
+            <ChartSettings t={t} />
+          </div>
+        </Dialog>
+      ) : null}
+      {sheet === "ticket" ? (
+        <Dialog label="Order baru" title="Order baru" onClose={close}>
+          <Ticket t={t} q={q} />
+        </Dialog>
+      ) : null}
+    </main>
+  );
+}
+
+type Side = "ai" | "pos" | "order" | "plan" | "bot" | "book";
+const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", plan: "Rencana", bot: "Bot", book: "Book" };
+
+/** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
+function Wide({ t, q }: { t: T; q: Quick }) {
+  const { screen, sym, setSym, focus, setFocus, full, setFull, say } = useUi();
+  const desktop = screen.layout === "desktop";
+  const port = !desktop && !screen.land;
+  const [draw, setDraw] = useState(desktop);
+  const [list, setList] = useState("pos");
+  const [picked, setSide] = useState<Side>(port ? "pos" : "ai");
+  const [extra, setExtra] = useState<Extra | null>(null);
+  const [panel, setPanel] = useState(true);
+  const account = useAccount().data;
+  const positions = usePositions();
+  const rows = usePositionViews();
+  const pending = usePending();
+  const mode = useMode();
+  const { prefs, sel } = t;
+  const crypto = isCrypto(sym);
+
+  const base: Side[] = desktop
+    ? full
+      ? ["ai", "pos", "order"]
+      : ["ai", "order", "plan", "bot"]
+    : port
+      ? ["pos", "order", "plan", "bot"]
+      : full
+        ? ["ai", "pos", "order"]
+        : ["ai", "pos", "order", "plan", "bot"];
+  const valid: Side[] = crypto ? [...base, "book"] : base;
+  const side = valid.includes(picked) ? picked : valid[0]!;
+  const view = sel ? "sel" : (extra ?? side);
+  const open = !full || panel || !!sel || !!extra;
+
+  const use = (k: string) => {
+    if (k === "draw") {
+      setDraw(!draw);
+      return t.setTool("cursor");
+    }
+    if (k === "fullscreen") {
+      setFull(!full);
+      return setPanel(true);
+    }
+    if (k === "ai") {
+      setPanel(!panel || !!extra || !!sel);
+      setExtra(null);
+      setFocus(null);
+      return setSide("ai");
+    }
+    if (k in EXTRA) {
+      setExtra(extra === k ? null : (k as Extra));
+      return setFocus(null);
+    }
+    t.toolbar[k as keyof T["toolbar"]]?.();
+  };
+  const closeSide = () => {
+    setFocus(null);
+    setExtra(null);
+  };
+
+  const h = screen.height;
+  const height = desktop
+    ? full
+      ? h - 128
+      : Math.max(320, 460 + Math.round((h - 900) * 0.7))
+    : port
+      ? Math.max(280, (full ? (open ? h - 678 : h - 204) : h - 720) - (draw ? 60 : 0))
+      : Math.max(260, full ? h - 140 : h - 204);
+
+  const symbols = <Segmented variant="quiet" size="s" label="Instrumen" options={SYMBOL_OPTIONS} value={sym} onChange={setSym} />;
+  const tag = mode ? <ModeTag mode={mode} /> : null;
+  const inline = full && (desktop || (!port && !open));
+
+  const closeHead = (title: string) => (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingLeft: 4 }}>
+      <h2 className="heading">{title}</h2>
+      <IconButton variant="ghost" icon="close" label="Tutup panel samping" onClick={closeSide} />
+    </div>
+  );
+  const scroll = (body: ReactNode) => <div className="nx-scroll ly-fill ly-col">{body}</div>;
+  const feed = <Feed order="newest-last" />;
+  const body = {
+    ai: <div className="ly-fill">{feed}</div>,
+    pos: scroll(
+      desktop ? (
+        <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
+      ) : (
+        <>
+          <Pending />
+          <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
+          <Head title="Riwayat hari ini" />
+          <Trades max={12} />
+        </>
+      ),
+    ),
+    order: scroll(<Ticket t={t} q={q} />),
+    plan: scroll(<Plan of={sym} />),
+    bot: scroll(<BotRows />),
+    book: scroll(<Book t={t} />),
+    indicator: (
+      <>
+        {closeHead(EXTRA.indicator)}
+        {scroll(<Indicators t={t} />)}
+      </>
+    ),
+    calendar: (
+      <>
+        {closeHead(EXTRA.calendar)}
+        {scroll(<Calendar />)}
+      </>
+    ),
+    settings: (
+      <>
+        {closeHead(EXTRA.settings)}
+        <div className="nx-card">
+          <ChartSettings t={t} />
+        </div>
+      </>
+    ),
+    sel: sel ? (
+      <>
+        {closeHead("Rencana order")}
+        {scroll(
+          <>
+            <section className="nx-card">
+              <OrderHead order={sel} large />
+              <Selected t={t} order={sel} large />
+            </section>
+            <p className="caption nx-muted" style={{ padding: "0 4px" }}>
+              {desktop ? "Tekan Esc atau tombol tutup untuk kembali ke tiket order." : "Tekan tombol tutup untuk kembali."}
+            </p>
+          </>,
+        )}
+      </>
+    ) : null,
+  }[view];
+  const aside = (
+    <>
+      <Quick t={t} q={q} />
+      {sel || extra ? null : (
+        <Segmented
+          variant="quiet"
+          size="s"
+          label="Isi panel kanan"
+          options={valid.map((v) => ({ value: v, label: SIDE[v] }))}
+          value={side}
+          onChange={setSide}
+        />
+      )}
+      {body}
+    </>
+  );
+
+  return (
+    <div className="ly-fill" style={{ display: "flex", flexDirection: port ? "column" : "row", gap: port ? 8 : 12 }}>
+      <div className="ly-col" style={{ flex: port ? "none" : 1 }}>
+        {full && port ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            {symbols}
+            {tag}
+          </div>
+        ) : null}
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {inline ? (
+            <>
+              {symbols}
+              {tag}
+            </>
+          ) : null}
+          <div className="nx-grow">
+            <ChartToolbar
+              timeframe={prefs.tf}
+              onTimeframe={(tf) => t.up({ tf: tf as TradingTimeframe })}
+              active={[
+                ...(draw ? ["draw"] : []),
+                ...(prefs.plan ? ["plan"] : []),
+                ...(full ? ["fullscreen"] : []),
+                ...(full && panel && view === "ai" ? ["ai"] : []),
+                ...(extra ? [extra] : []),
+              ]}
+              onTool={use}
+              indicatorCount={t.indicators}
+              aiPanel={full}
+            />
+          </div>
+        </div>
+        {draw && port ? t.tools("horizontal") : null}
+        <div style={{ display: "flex", gap: 8, minHeight: 0 }}>
+          {draw && !port ? t.tools("vertical") : null}
+          <div className="ly-chart">{t.view(height, true)}</div>
+        </div>
+        {desktop && !full ? (
+          <section aria-label="Order dan riwayat" className="ly-fill ly-col">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <Segmented
+                variant="quiet"
+                size="s"
+                label="Isi panel bawah"
+                options={[
+                  { value: "pos", label: "Posisi", count: rows.length },
+                  { value: "ord", label: "Order", ...count(pending.length) },
+                  { value: "his", label: "Riwayat" },
+                ]}
+                value={list}
+                onChange={setList}
+              />
+              <span className="label nx-num nx-muted" style={{ paddingRight: 8 }}>
+                Floating {cash(t.desk, account?.floatingPnl)}
+              </span>
+            </div>
+            <div className="nx-scroll ly-fill">
+              {list === "pos" ? (
+                <Load name="Posisi" of={positions}>
+                  {rows.length ? (
+                    <PositionTable
+                      rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}
+                      locked
+                      selected={focus}
+                      onSelect={(id) => {
+                        const p = rows.find((x) => x.id === id);
+                        if (!p) return;
+                        const again = focus === p.id;
+                        setSym(p.symbol);
+                        setFocus(again ? null : p.id);
+                        t.up({
+                          orders: true,
+                          ...(p.bot === "unknown" ? {} : { bots: ALL_BOTS.filter((b) => b === p.bot || prefs.bots.includes(b)) }),
+                        });
+                      }}
+                      onShare={() => say(NO_SHARE)}
+                    />
+                  ) : (
+                    NO_POSITION
+                  )}
+                </Load>
+              ) : list === "ord" ? (
+                <div style={{ display: "grid", gap: 4 }}>
+                  <Pending wide empty={NO_ORDER} />
+                </div>
+              ) : (
+                <Trades two />
+              )}
+            </div>
+          </section>
+        ) : null}
+      </div>
+      {!open ? null : port ? (
+        <div className="ly-fill" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+          <div style={{ minHeight: 0 }}>{feed}</div>
+          <aside aria-label="Panel order" className="ly-col" style={{ minHeight: 0 }}>
+            {aside}
+          </aside>
+        </div>
+      ) : (
+        <aside
+          aria-label="Panel order dan AI"
+          className={desktop ? "nx-dense ly-col" : "ly-col"}
+          style={{ width: desktop ? 352 : 344, flex: "none", minHeight: 0 }}
+        >
+          {full && !desktop ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="nx-grow">{symbols}</div>
+              {tag}
+            </div>
+          ) : null}
+          {aside}
+        </aside>
+      )}
+    </div>
+  );
+}

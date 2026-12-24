@@ -86,6 +86,7 @@ function Chart({
   macd,
   times = [],
   bars,
+  overlay,
 }: PriceChartProps) {
   const [box, w] = useWidth(720);
   const host = useRef<HTMLDivElement>(null);
@@ -846,6 +847,16 @@ function Chart({
           </div>
         ) : null}
         {left.map((t) => t.node({ top: t.ty, right: AXIS + 4 }))}
+        {overlay?.({
+          x: X,
+          y: Y,
+          at: (x) => end - 0.5 - (P - x) / step,
+          price: (y) => lo + ((H - y) / (H - top)) * (hi - lo),
+          width: W,
+          plot: P,
+          height: H,
+          top,
+        })}
       </div>
       {controls || footer ? (
         <div className="nx-chartfoot">

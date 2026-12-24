@@ -184,7 +184,7 @@ export function useInstruments(): InstrumentView[] {
 
 export interface ChartData {
   candles: Candle[];
-  query: Pick<UseQueryResult, "isPending" | "isError" | "error" | "refetch">;
+  query: Pick<UseQueryResult, "data" | "isError" | "error" | "dataUpdatedAt" | "refetch" | "isFetching">;
   /** Hanya untuk instrumen aktif. */
   full: Awaited<ReturnType<typeof tradingApi.candles>> | undefined;
   empty: string | null;

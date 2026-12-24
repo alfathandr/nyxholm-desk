@@ -286,6 +286,18 @@ export interface ChartLevel {
   price: number;
   swept?: boolean;
 }
+/** Skala chart untuk lapisan tambahan. `at` dan `price` adalah kebalikan `x` dan `y`. */
+export interface ChartGeometry {
+  x: (index: number) => number;
+  y: (price: number) => number;
+  at: (x: number) => number;
+  price: (y: number) => number;
+  /** Lebar sampai sumbu harga, lebar area candle, tinggi, dan batas atas di bawah legenda. */
+  width: number;
+  plot: number;
+  height: number;
+  top: number;
+}
 export interface PriceChartProps {
   candles: Candle[];
   height?: number;
@@ -316,6 +328,8 @@ export interface PriceChartProps {
   rsi?: (number | null)[];
   volume?: boolean;
   times?: string[];
+  /** Digambar di atas chart, misalnya alat gambar. */
+  overlay?: (g: ChartGeometry) => ReactNode;
 }
 export interface OrderLevelsProps {
   order: ChartOrder;

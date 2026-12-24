@@ -1,0 +1,218 @@
+"use client";
+
+import { QueryClientProvider } from "@tanstack/react-query";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Button, Icon, IconButton, InstrumentTabs, ModeTag, ProfileSwitcher, Wordmark } from "@/components/ui";
+import { cx } from "@/components/ui/base";
+import { BASE_PATH } from "@/lib/config";
+import { makeClient, useInstruments, useStatus } from "@/lib/desk/data";
+import { startLink } from "@/lib/desk/link";
+import { useCondition, useMode, useProfiles } from "@/lib/desk/views";
+import { logout } from "@/lib/session";
+import { Panels } from "./panels";
+import { UiProvider, useUi } from "./ui-state";
+
+const NAV = [
+  ["/", "Beranda", "home"],
+  ["/pasar", "Pasar", "market"],
+  ["/terminal", "Terminal", "terminal"],
+  ["/bot", "Bot", "bot"],
+  ["/ai", "AI", "chat"],
+] as const;
+
+export function DeskProvider({ children }: { children: ReactNode }) {
+  const [client] = useState(makeClient);
+  useEffect(() => startLink(client), [client]);
+  return (
+    <QueryClientProvider client={client}>
+      <UiProvider>
+        <Shell>{children}</Shell>
+      </UiProvider>
+    </QueryClientProvider>
+  );
+}
+
+function Nav({ rail }: { rail?: boolean }) {
+  const at = usePathname();
+  return (
+    <nav className={cx("nx-nav", rail ? "nx-nav-rail" : "nx-nav-bar ly-bar")} aria-label="Navigasi utama">
+      {NAV.map(([href, label, icon]) => {
+        const on = at === href;
+        return (
+          <Link
+            key={href}
+            href={href}
+            className={cx("nx-nav-item", on && "is-active")}
+            aria-current={on ? "page" : undefined}
+            aria-label={rail ? undefined : label}
+          >
+            <Icon name={icon} size={22} />
+            {rail || on ? <span className="nx-nav-label">{label}</span> : null}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function Profile({ hero }: { hero?: boolean }) {
+  const p = useProfiles();
+  const { say } = useUi();
+  if (!p) return <span />;
+  const leave = () => logout().catch(() => say("Gagal keluar. Sesi masih aktif, coba lagi."));
+  return <ProfileSwitcher profiles={p.list} value={p.value} locked onHero={!!hero} onLogout={() => void leave()} />;
+}
+export function Share({ variant = "solid" }: { variant?: "solid" | "hero" }) {
+  const { say } = useUi();
+  return <IconButton icon="share" label="Bagikan portfolio" variant={variant} onClick={() => say(NO_SHARE)} />;
+}
+export const NO_SHARE = "Berbagi gambar belum tersedia di versi ini.";
+export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
+  const { open } = useUi();
+  return <IconButton icon="bell" label="Notifikasi" variant={variant} onClick={() => open({ kind: "notif" })} />;
+}
+
+function Kill() {
+  const killed = !!useStatus().data?.haltActive;
+  return (
+    <div className="ly-kill">
+      <IconButton icon={killed ? "lock" : "halt"} label={killed ? "Buka kunci trading" : "Hentikan semua bot"} disabled />
+      <span className="caption">{killed ? "Terkunci" : "Stop bot"}</span>
+    </div>
+  );
+}
+
+/** Keadaan yang membuat angka di layar tidak bisa dipercaya sebagai harga sekarang. */
+function Alert() {
+  const { alert, reload } = useCondition();
+  if (!alert) return null;
+  return (
+    <div role="alert" className="label ly-alert">
+      <span>{alert}</span>
+      {reload ? (
+        <Button variant="neutral" size="s" onClick={() => location.reload()}>
+          Muat ulang
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI" };
+function Topbar() {
+  const at = usePathname();
+  const router = useRouter();
+  const items = useInstruments();
+  const { sym, setSym, screen } = useUi();
+  const tabs = useMemo(
+    () => items.map((i) => ({ symbol: i.symbol, price: i.price, change: i.day.change, tone: i.day.tone })),
+    [items],
+  );
+  /* Tab di Beranda adalah tautan ke Terminal. Pindah tanpa memuat ulang supaya sesi dan harga tetap hidup. */
+  const go = (e: MouseEvent) => {
+    if (at === "/terminal" || e.metaKey || e.ctrlKey || e.shiftKey || !(e.target as Element).closest("a.nx-itab")) return;
+    e.preventDefault();
+    router.push("/terminal");
+  };
+  return (
+    <header className="nx-topbar">
+      {TITLES[at] ? (
+        <h1 className="title" style={{ paddingLeft: 8 }}>
+          {TITLES[at]}
+        </h1>
+      ) : (
+        <>
+          <h1 className="nx-sr">{at === "/terminal" ? "Terminal" : "Beranda"}</h1>
+          <div style={{ display: "contents" }} onClickCapture={go}>
+            {at === "/terminal" ? (
+              <InstrumentTabs items={tabs} value={sym} onChange={setSym} />
+            ) : (
+              <InstrumentTabs items={tabs} href={`${BASE_PATH}/terminal`} onChange={setSym} />
+            )}
+          </div>
+        </>
+      )}
+      <span className="nx-grow" />
+      <Profile />
+      {screen.layout === "desktop" ? (
+        <>
+          <Share />
+          <Bell />
+        </>
+      ) : null}
+    </header>
+  );
+}
+
+function Shell({ children }: { children: ReactNode }) {
+  const { screen, dialogs, toast, full } = useUi();
+  const at = usePathname();
+  const bare = full && at === "/terminal";
+  const mobile = screen.layout === "mobile";
+  const tablet = screen.layout === "tablet";
+  return (
+    <div
+      id="layar"
+      className={cx("ly", mobile ? "is-mob" : tablet ? `is-tab ${screen.land ? "is-land" : "is-port"}` : "is-desk")}
+    >
+      <div className={mobile ? "ly-body" : "ly-frame"} inert={dialogs > 0}>
+        {mobile ? (
+          <>
+            <Alert />
+            {children}
+            {bare ? null : <Nav />}
+          </>
+        ) : (
+          <>
+            {bare ? null : (
+              <div className="nx-rail">
+                <div className="ly-logo">
+                  <Wordmark width={62} />
+                </div>
+                <Nav rail />
+                <div className="ly-rail-end">
+                  {tablet ? (
+                    <>
+                      <Share />
+                      <Bell />
+                    </>
+                  ) : null}
+                  <Kill />
+                </div>
+              </div>
+            )}
+            <main className="ly-main">
+              {bare ? null : <Topbar />}
+              <Alert />
+              {children}
+            </main>
+          </>
+        )}
+      </div>
+      <Panels />
+      {toast ? (
+        <div role="status" className="label ly-toast">
+          {toast}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Di mobile pemilih akun hanya ada di Beranda, jadi akun real diberi label di setiap layar lain. */
+export function LiveTag() {
+  return useMode() === "live" ? <ModeTag mode="live" /> : null;
+}
+export function MobileTitle({ title, side }: { title: string; side?: ReactNode }) {
+  return (
+    <div className="ly-title">
+      <h1 className="title">{title}</h1>
+      <span className="caption nx-num ly-side">
+        {side}
+        <LiveTag />
+      </span>
+    </div>
+  );
+}
