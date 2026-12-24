@@ -20,7 +20,7 @@ function Area({ sym, height, digits, volume }: { sym: Symbol4; height: number; d
   const candles = useMemo(() => chart.candles.slice(-BARS), [chart.candles]);
   const times = useMemo(() => timeLabels(candles, "M5"), [candles]);
   return (
-    <Load name="Chart" of={chart.query}>
+    <Load name="Chart" space={height} of={chart.query}>
       {candles.length ? (
         <PriceChart
           key={sym}

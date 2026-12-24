@@ -53,7 +53,7 @@ function Guard() {
   const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
   return (
-    <Load name="Batas risiko" of={[useLimits(), useAutopilot()]}>
+    <Load name="Batas risiko" space={256} of={[useLimits(), useAutopilot()]}>
       <RiskGuard items={items} killActive={killed} locked={!!lock || busy} {...(lock ? { note: lock } : {})} onKill={act.halt} />
     </Load>
   );
@@ -76,7 +76,7 @@ export function Bot() {
     return (
       <main className="ly-page">
         <MobileTitle title="Bot" side={activeText(views, killed)} />
-        <Load name="Bot" of={of}>
+        <Load name="Bot" space={956} of={of}>
           <Cards onPick={(bot) => open({ kind: "bot", bot })} audit />
         </Load>
         <Guard />
@@ -91,7 +91,7 @@ export function Bot() {
   };
   const list = (
     <>
-      <Load name="Bot" of={of}>
+      <Load name="Bot" space={480} of={of}>
         <div className="ly-two">
           <Cards picked={beside ? picked : undefined} onPick={pick} />
         </div>

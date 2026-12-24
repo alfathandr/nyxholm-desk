@@ -27,7 +27,7 @@ export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: b
     .filter((p) => !bots || (p.bot !== "manual" && p.bot !== "unknown"))
     .sort((a, b) => Number(b.symbol === first) - Number(a.symbol === first));
   return (
-    <Load name="Posisi" of={usePositions()}>
+    <Load name="Posisi" space={bots ? 142 : 198} of={usePositions()}>
       {rows.length ? (
         <Grid two={two}>
           {rows.map((view) => {
@@ -70,7 +70,7 @@ export function BotTiles() {
   const locked = useBotLock();
   const views = useBotViews();
   return (
-    <Load name="Bot" of={[useBots(), useAutopilot()]}>
+    <Load name="Bot" space={370} of={[useBots(), useAutopilot()]}>
       <div className="ly-two">
         {views.map((b) => (
           <BotTile

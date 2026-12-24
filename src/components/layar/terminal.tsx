@@ -136,7 +136,7 @@ function useTerminal() {
       ];
 
   const view = (height: number, wheelZoom: boolean) => (
-    <Load name="Chart" of={chart.query}>
+    <Load name="Chart" space={height} of={chart.query}>
       {candles.length ? (
         <PriceChart
           key={`${sym}-${prefs.tf}`}
@@ -875,7 +875,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
             </div>
             <div className="nx-scroll ly-fill">
               {list === "pos" ? (
-                <Load name="Posisi" of={positions}>
+                <Load name="Posisi" space={136} of={positions}>
                   {rows.length ? (
                     <PositionTable
                       rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}

@@ -96,7 +96,7 @@ export function Hud() {
   const { ai, live } = useLive();
   const { lock, switching, ...acts } = useAiActs();
   return (
-    <Load name="AI Autopilot" of={ai}>
+    <Load name="AI Autopilot" space={188} of={ai}>
       {ai.data && live ? (
         <AiHud
           state={live.state}
@@ -143,7 +143,7 @@ export function Plan({ of }: { of?: string }) {
   const active = useActiveSymbol();
   const plan = usePlan();
   return (
-    <Load name="Rencana AI" of={ai}>
+    <Load name="Rencana AI" space={246} of={ai}>
       {of && active && of !== active ? (
         <Empty>
           AI menganalisa {active}. Belum ada rencana untuk {of}.

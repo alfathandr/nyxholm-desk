@@ -54,7 +54,7 @@ function Performance() {
   const items = history.data?.items;
   const p = useMemo(() => performance(desk, items ?? [], range), [desk, items, range]);
   return (
-    <Load name="Performa" of={history}>
+    <Load name="Performa" space={276} of={history}>
       <PerformanceCard
         {...p}
         curve={p.curve.length > 1 ? p.curve : [0, 0]}
@@ -72,7 +72,7 @@ function Performance() {
 function LastDecisions() {
   const list = useDecisions();
   return (
-    <Load name="Keputusan" of={[useAutopilot(), useAudit()]}>
+    <Load name="Keputusan" space={128} of={[useAutopilot(), useAudit()]}>
       <div>
         {list.slice(0, 2).map((l) => (
           <DecisionLogItem key={l.id} {...l} actions={l.actions ?? []} defaultOpen={false} />
@@ -89,7 +89,7 @@ function Table() {
   const router = useRouter();
   const rows = usePositionViews();
   return (
-    <Load name="Posisi" of={usePositions()}>
+    <Load name="Posisi" space={136} of={usePositions()}>
       {rows.length ? (
         <PositionTable
           rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}

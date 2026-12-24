@@ -241,6 +241,13 @@ for (const [width, height] of [
     const tabs = page.locator(".nx-itabs");
     await expect(tabs.getByRole("button", { name: /EURUSD/ })).toBeVisible();
     await expect.poll(() => tabs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    /* Lebar huruf sedikit berbeda antar perangkat, jadi harus ada ruang sisa. */
+    const spare = await tabs.evaluate((e) => {
+      const bar = e.parentElement!.closest(".nx-topbar")!;
+      const gap = [...bar.children].find((x) => x.classList.contains("nx-grow"))!;
+      return gap.getBoundingClientRect().width;
+    });
+    expect(spare).toBeGreaterThanOrEqual(6);
     const [a, b] = [await tabs.boundingBox(), await page.locator(".nx-profile-btn").boundingBox()];
     expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x);
   });

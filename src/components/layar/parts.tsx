@@ -53,7 +53,18 @@ type Q = Pick<UseQueryResult, "data" | "isError" | "error" | "errorUpdateCount" 
  * Keadaan memuat dan gagal untuk satu panel. Bila data lama masih ada, datanya tetap tampil
  * bersama jam pengambilannya.
  */
-export function Load({ name, of, children }: { name: string; of: Q | Q[]; children: ReactNode }) {
+export function Load({
+  name,
+  of,
+  space,
+  children,
+}: {
+  name: string;
+  of: Q | Q[];
+  /** Perkiraan tinggi isinya, supaya bagian di bawahnya tidak bergeser setelah data datang. */
+  space?: number | undefined;
+  children: ReactNode;
+}) {
   const list = Array.isArray(of) ? of : [of];
   /* Percobaan ulang menghapus error dari query. Pesan terakhir disimpan supaya panel tidak berkedip ke "Memuat". */
   const reason = useRef<unknown>(null);
@@ -78,7 +89,7 @@ export function Load({ name, of, children }: { name: string; of: Q | Q[]; childr
     );
   if (missing)
     return (
-      <div role="status" className="caption ly-empty">
+      <div role="status" className="caption ly-empty" style={space ? { minHeight: space, alignContent: "center" } : undefined}>
         Memuat {name.toLowerCase()}
       </div>
     );
