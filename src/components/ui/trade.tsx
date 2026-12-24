@@ -138,7 +138,7 @@ export function OrderTicket({
         disabled={!!blockedReason}
         loading={busy}
         onClick={onSubmit}
-      >{`${side === "buy" ? "Buy" : "Sell"} ${lot.toFixed(2).replace(".", ",")} lot ${symbol}`}</Button>
+      >{`${side === "buy" ? "Buy" : "Sell"}${{ market: "", limit: " Limit", stop: " Stop" }[type]} ${lot.toFixed(2).replace(".", ",")} lot ${symbol}`}</Button>
     </section>
   );
 }

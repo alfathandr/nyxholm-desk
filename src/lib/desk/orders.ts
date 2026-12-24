@@ -208,9 +208,14 @@ const EXIT: Record<NonNullable<TradingHistoryItem["exitReason"]>, TradeRowProps[
 export interface TradeView extends Omit<TradeRowProps, "onShare"> {
   id: string;
 }
-export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] =>
-  closings(items).map((h) => {
-    const digits = digitsOf(d, h.instrument, h.entryPrice ?? h.exitPrice);
+export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] => {
+  /* Deal penutup Exness tidak membawa harga entry. Harganya ada di deal pembuka posisi yang sama. */
+  const entries = new Map(
+    items.flatMap((h) => (h.kind === "open" && h.positionId ? [[h.positionId, h.entryPrice] as const] : [])),
+  );
+  return closings(items).map((h) => {
+    const entry = h.entryPrice ?? entries.get(h.positionId ?? "");
+    const digits = digitsOf(d, h.instrument, entry ?? h.exitPrice);
     return {
       id: h.id,
       symbol: symbolOf(h.instrument) ?? (h.instrument as Symbol4),
@@ -218,7 +223,7 @@ export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] =>
       /* `side` pada deal penutup adalah sisi deal, bukan arah posisi. */
       side: h.direction ?? null,
       lot: lot(h.volume),
-      open: price(h.entryPrice, digits),
+      open: price(entry, digits),
       close: price(h.exitPrice, digits),
       exit: EXIT[h.exitReason ?? "UNKNOWN"] ?? "UNKNOWN",
       pnl: cash(d, h.netPnl),
@@ -226,6 +231,7 @@ export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] =>
       time: clock(h.timestamp),
     };
   });
+};
 
 /** R trade tertutup memakai SL awal, yang hanya ada pada trade bot Python. */
 export function tradeR(t: BotTrade | undefined): string {

@@ -110,7 +110,7 @@ for (const mode of ["demo_sim", "real"] as const) {
       await box.getByText("Limit", { exact: true }).click();
       await box.getByLabel("Harga entry", { exact: true }).fill("96000");
       await expect(box.getByLabel("Stop Loss", { exact: true })).toHaveValue("95.840,00");
-      await box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ }).click();
+      await box.getByRole("button", { name: /^Buy Limit 0,01 lot BTCUSD/ }).click();
       await expect(toast(page)).toHaveText("Buy Limit 0,01 lot BTCUSD dipasang.");
       expect(writes(mock).at(-1)).toMatchObject({
         path: "/trading/orders",
@@ -388,4 +388,31 @@ test("ganti profile: demo ke akun Exness, pindah akun, lalu kembali ke demo", as
   await ask.getByRole("button", { name: "Ganti profile" }).click();
   await expect(menu).toContainText("Demo Sim");
   expect(writes(mock).at(-1)!.body).toEqual({ mode: "demo_sim" });
+});
+
+test("izin pending dicabut saat tiket Limit terbuka: tombol terkunci, tidak berubah menjadi market", async ({ page, mock }) => {
+  mock.edit((s) => {
+    s.positions = [];
+    s.orders = [];
+    s.instrument = "BTCUSD";
+    s.price = 96420.5;
+  });
+  await open(page, "/terminal", PHONE);
+  await page.getByRole("button", { name: "Order lengkap" }).click();
+  const box = page.getByRole("dialog", { name: "Order baru" });
+  await box.getByText("Limit", { exact: true }).click();
+  await expect(box.getByRole("button", { name: /^Buy Limit 0,01 lot BTCUSD/ })).toBeEnabled();
+  await page.route("**/v1/trading/risk-limits", async (r) => {
+    const res = await r.fetch({ url: `${mock.url}/v1/trading/risk-limits` });
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), allowPendingOrders: false } });
+  });
+  /* Setelah tersambung lagi, semua data dimuat ulang termasuk batas risiko. */
+  mock.scenario("putus");
+  await expect(box.getByRole("button", { name: /^Buy Limit/ })).toBeDisabled();
+  mock.scenario("normal");
+  await expect(box.getByText("BTCUSD tidak menerima Limit dan Stop. Pilih Market.")).toBeVisible({ timeout: 20_000 });
+  await expect(box.getByRole("button", { name: /^Buy Limit/ })).toBeDisabled();
+  await box.getByText("Market", { exact: true }).click();
+  await expect(box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ })).toBeEnabled();
+  expect(writes(mock)).toHaveLength(0);
 });

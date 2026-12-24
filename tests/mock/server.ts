@@ -168,7 +168,7 @@ export async function startMock(port = 0): Promise<MockServer> {
     if (area === "trading") {
       if (is("GET", "status")) return status();
       if (is("GET", "account")) return account();
-      if (is("GET", "positions")) return { mode: s.mode, items: s.positions };
+      if (is("GET", "positions")) return { mode: s.mode, items: s.positions.map((x) => ({ ...x, mode: s.mode })) };
       if (is("GET", "orders")) return { mode: s.mode, items: s.orders };
       if (is("GET", "history"))
         return { mode: s.mode, items: sample.history().slice(0, Number(q.get("limit") ?? 50)), nextCursor: null };

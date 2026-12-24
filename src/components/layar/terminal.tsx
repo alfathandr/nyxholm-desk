@@ -326,8 +326,11 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   const { digits } = t.i;
   const [own, set] = useState<Draft>({ sym, side: "buy", type: "market" });
   /* XAUUSD menolak limit dan stop di engine. */
-  const pending = sym !== "XAUUSD" && limits?.allowPendingOrders !== false;
-  const v: Draft = own.sym === sym && (pending || own.type === "market") ? own : { sym, side: own.side, type: "market" };
+  const pending = sym !== "XAUUSD" && !!limits && limits.allowPendingOrders !== false;
+  const v: Draft = own.sym === sym ? own : { sym, side: own.side, type: "market" };
+  /* Izin bisa berubah saat tiket terbuka. Tiket Limit tidak boleh diam-diam menjadi market, jadi tombolnya dikunci. */
+  const refused = v.type !== "market" && !pending ? `${sym} tidak menerima Limit dan Stop. Pilih Market.` : null;
+  const blocked = q.blocked ?? refused;
   const up = (o: Partial<Draft>) => set({ ...v, ...o });
   const d = v.side === "buy" ? 1 : -1;
   const seen = v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid;
@@ -351,7 +354,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       symbol={sym}
       profile={profiles?.list.find((p) => p.id === profiles.value)?.name ?? "-"}
       mode={mode ?? "demo_sim"}
-      types={pending ? ["market", "limit", "stop"] : ["market"]}
+      types={pending || refused ? ["market", "limit", "stop"] : ["market"]}
       type={v.type}
       onType={(type) => fresh(v.side, type as Draft["type"])}
       side={v.side}
@@ -369,8 +372,9 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       target={cash(t.desk, at(tp))}
       rr={rr === null ? "-" : `1 : ${price(rr, 1)}`}
       busy={q.busy}
-      {...(q.blocked ? { blockedReason: q.blocked } : {})}
-      action={<Activate sym={sym} q={q} before={onDone} />}
+      {...(blocked ? { blockedReason: blocked } : {})}
+      /* Di samping chart, tombol yang sama sudah ada di atas tiket. */
+      action={onDone ? <Activate sym={sym} q={q} before={onDone} /> : null}
       onSubmit={() => void submit()}
     />
   );

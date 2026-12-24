@@ -53,6 +53,7 @@ const RULES: Record<string, string | ((rest: string) => string | null)> = {
   ENTRY_STOP_RISK_EXCEEDS_BUDGET: pair((a, b) => `Risiko ke Stop Loss ${a} melebihi sisa batas harian ${b}.`),
   INSUFFICIENT_FREE_MARGIN: pair((a, b) => `Margin tidak cukup. Butuh $${a}, tersedia $${b}.`),
   REQUOTE: "Harga berubah sebelum order terisi. Coba lagi dengan harga baru.",
+  MARKET_NO_QUOTES: "Exness belum punya harga untuk instrumen ini.",
   SYMBOL_NOT_MAPPED: "Instrumen ini tidak tersedia di akun Exness aktif.",
   SYMBOL_SPEC_MISSING: "Spesifikasi instrumen ini belum terbaca dari Exness.",
   ACCOUNT_CLOSE_ONLY: "Akun Exness hanya boleh menutup posisi.",
@@ -91,5 +92,6 @@ export function explain(e: unknown): string {
     return `Terlalu banyak aksi.${toNumber(e.retryAfter) ? ` Coba lagi dalam ${e.retryAfter} detik.` : " Tunggu sebentar."}`;
   const known = BY_CODE[e.code ?? ""] ?? ENGLISH.find(([r]) => r.test(e.message))?.[1];
   if (known) return known;
-  return explainText((e.details.length ? e.details : [e.message]).join("; ")) || `Permintaan gagal (HTTP ${e.status}).`;
+  const said = (e.details.length ? e.details : [e.message]).join("; ").replace(/^Trading engine rejected the request: /, "");
+  return explainText(said) || `Permintaan gagal (HTTP ${e.status}).`;
 }

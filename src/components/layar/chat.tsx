@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiFeedItem } from "@/components/ui/types";
+import { botsApi } from "@/lib/api/bots";
 import { CHAT_MAX_CHARS, streamChat, type ChatTurn } from "@/lib/api/chat";
 import { AccessExpiredError, NoAnswerError } from "@/lib/api/http";
 import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
@@ -62,16 +63,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   );
 
   const local = useCallback(
-    (cmd: string): string | null => {
+    async (cmd: string): Promise<string> => {
       const status = qc.getQueryData<TradingStatus>(keys.status);
       const ai = qc.getQueryData<TradingAutopilotState>(keys.autopilot);
-      const bots = qc.getQueryData<BotsOverview>(keys.bots)?.items;
       if (cmd === "/help") return COMMANDS.map((c) => `${c.cmd}: ${c.desc}`).join("\n");
       if (cmd === "/model")
         return ai?.aiHealth?.modelName
           ? `Model sekarang: ${ai.aiHealth.modelName}. Model diganti di Nyxholm.`
           : "Server belum menyebut model yang dipakai. Model diatur di Nyxholm.";
-      if (cmd !== "/status") return null;
+      /* Daftar bot tidak dimuat di semua layar. */
+      const bots = await qc
+        .ensureQueryData<BotsOverview>({ queryKey: keys.bots, queryFn: () => botsApi.overview() })
+        .then((b) => b.items)
+        .catch(() => undefined);
       if (!status) return "Status server belum dimuat.";
       return [
         `Akun: ${status.mode === "real" ? "Exness (Live)" : "Demo Simulator"}`,
@@ -94,11 +98,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setBusy(false);
         return put([]);
       }
-      const answer = local(text);
-      if (answer !== null) {
+      if (COMMANDS.some((c) => c.cmd === text)) {
         add("user", text, { local: true });
-        add("assistant", answer, { local: true });
-        return;
+        return void local(text).then((answer) => add("assistant", answer, { local: true }));
       }
       if (running.current) return;
       if (text.length > CHAT_MAX_CHARS) return say(`Pesan terlalu panjang. Maksimum ${CHAT_MAX_CHARS} karakter.`, true);

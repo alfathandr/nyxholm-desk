@@ -20,7 +20,8 @@ describe("Stepper", () => {
     const { onChange, type } = setup();
     type("4.480,50");
     type("4480.5");
-    expect(onChange.mock.calls).toEqual([[4480.5], [4480.5]]);
+    /* Berlaku saat diketik dan sekali lagi saat fokus pindah. */
+    expect(onChange.mock.calls).toEqual([[4480.5], [4480.5], [4480.5], [4480.5]]);
   });
   it("mengabaikan isian yang bukan angka dan membatasi rentang", () => {
     const { onChange, type } = setup();

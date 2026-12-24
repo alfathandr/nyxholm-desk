@@ -16,7 +16,7 @@ export const keys = {
   candles: (s: Symbol4, tf: TradingTimeframe) => ["candles", s, tf] as const,
   watch: (s: Symbol4, tf: TradingTimeframe) => ["watch", s, tf] as const,
   book: (s: Symbol4) => ["book", s] as const,
-  limits: ["limits"] as const,
+  limits: [...live, "limits"] as const,
   specs: ["specs"] as const,
   exposure: ["exposure"] as const,
   accounts: ["accounts"] as const,

@@ -36,7 +36,7 @@ const REUSE = 120_000;
 const HOLD = 800;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Penolakan pasti yang memakai status 502, jadi bukan jawaban yang hilang. */
-const DEFINITE = /^(broker_auth_error|account_|invalid_credentials)/;
+const DEFINITE = /^(broker_auth_error|trading_engine_rejected|account_|invalid_credentials)/;
 /** 500 datang setelah engine mulai bekerja, jadi hasilnya juga tidak diketahui. */
 const lost = (e: unknown) =>
   e instanceof ApiError && (e instanceof NoAnswerError || e.status === 500) && !DEFINITE.test(e.code ?? "");

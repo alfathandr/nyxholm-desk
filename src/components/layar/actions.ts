@@ -9,7 +9,7 @@ import { botsApi } from "@/lib/api/bots";
 import { AccessExpiredError, ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
 import type { BotRunMode, PythonBotId } from "@/lib/api/types/bots";
-import type { TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
+import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
 import { DEMO_ID, ENV_ID, type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, draftMode, submit, type Outcome } from "@/lib/desk/act";
 import { ownerOf, symbolOf } from "@/lib/desk/base";
@@ -35,6 +35,8 @@ const SIDE = { buy: "Buy", sell: "Sell" } as const;
 const KILLED = "Kill switch aktif. Buka kunci trading dulu.";
 const UNSURE = "Server tidak menjawab, jadi hasilnya belum pasti.";
 const REASON = "Dari Nyxholm Trading";
+/** Pemeriksaan tambahan setelah jawaban hilang. */
+const RECHECKS = 2;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const nameOf = (b: BotKey) => BOTS[b].name;
 /** Slot per hal yang diubah. Dua aksi pada hal yang sama tidak pernah berjalan bersamaan. */
@@ -74,10 +76,15 @@ export function useActions() {
       let found = false;
       const out: Outcome<R> = await submit(o.slot, o.sig ?? o.slot, o.send, async (r) => {
         await reload(o.all);
-        if (r.state === "unsure") found = !!o.seen?.();
+        /* Engine bisa masih memegang daftar lama sesaat setelah broker mengeksekusi, jadi diperiksa beberapa kali. */
+        for (let i = 0; r.state === "unsure" && o.seen && !(found = o.seen()) && i < RECHECKS; i++) {
+          await sleep(1200);
+          await reload(o.all);
+        }
         return found;
       });
       if (out.state === "ok") {
+        void sleep(1500).then(() => reload());
         const text = typeof o.done === "string" ? o.done : o.done(out.value);
         say(text, text.length > 80);
       } else if (out.state === "unsure") {
@@ -93,11 +100,12 @@ export function useActions() {
       return out.state === "ok" || found;
     }
     const positions = () => qc.getQueryData<TradingPositionsResponse>(keys.positions)?.items ?? [];
+    const pendings = () => qc.getQueryData<TradingOrdersResponse>(keys.orders)?.items ?? [];
     const status = () => qc.getQueryData<TradingStatus>(keys.status);
     const held = (id: string) => positions().find((p) => p.id === id);
 
     const order = (o: NewOrder) => {
-      const known = new Set(positions().map((p) => p.id));
+      const known = new Set([...positions(), ...pendings()].map((p) => p.id));
       const what = `${SIDE[o.side]}${o.type === "market" ? "" : o.type === "limit" ? " Limit" : " Stop"} ${lot(o.volume)} lot ${o.sym}`;
       const levels = { stopLoss: o.stopLoss, takeProfit: o.takeProfit };
       return act({
@@ -120,18 +128,18 @@ export function useActions() {
               ? `${what} terisi.`
               : `${what} dipasang.`,
         unsure: "Periksa daftar posisi dan order sebelum menekan lagi.",
-        ...(o.type === "market"
-          ? {
-              seen: () =>
-                positions().some(
-                  (p) =>
-                    !known.has(p.id) &&
-                    p.side === o.side &&
-                    symbolOf(p.instrument) === o.sym &&
-                    ["manual", "unknown"].includes(ownerOf(p)),
-                ),
-            }
-          : {}),
+        seen: () =>
+          o.type === "market"
+            ? positions().some(
+                (p) =>
+                  !known.has(p.id) &&
+                  p.side === o.side &&
+                  symbolOf(p.instrument) === o.sym &&
+                  ["manual", "unknown"].includes(ownerOf(p)),
+              )
+            : pendings().some(
+                (p) => !known.has(p.id) && p.orderType === o.type && p.side === o.side && symbolOf(p.instrument) === o.sym,
+              ),
       });
     };
 
@@ -160,6 +168,11 @@ export function useActions() {
           ),
         done: (a) => (a.status === "accepted" ? "Perubahan SL dan TP terkirim." : done),
         unsure: "Periksa SL dan TP di kartu posisi.",
+        seen: () => {
+          const now = held(p.id);
+          const same = (a?: string | null, b?: string | null) => (a && b ? Number(a) === Number(b) : !a && !b);
+          return !!now && same(now.stopLoss, stopLoss) && same(now.takeProfit, takeProfit);
+        },
       });
     const breakeven = (p: PositionView) => {
       const { openPrice, stopLoss, takeProfit, side } = p.raw;
@@ -175,6 +188,7 @@ export function useActions() {
         send: (key) => accepted(tradingApi.cancelOrder(id, key)),
         done: `Order ${sym} dibatalkan.`,
         unsure: "Periksa daftar order.",
+        seen: () => !pendings().some((o) => o.id === id),
       });
 
     const activate = (sym: Symbol4) => {
