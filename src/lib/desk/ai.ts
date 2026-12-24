@@ -137,9 +137,7 @@ export function aiSummary(a: TradingAutopilotState): string | undefined {
 /** Engine ikut mencatat setiap posisi yang ditutup, termasuk oleh Anda atau bot, di log ini. Itu bukan keputusan AI. */
 const isClosing = (l: TradingAutopilotLogItem) => l.providerLabel === "system" && l.status === "ok";
 export const newest = (a: TradingAutopilotState) =>
-  (a.recentLogs ?? [])
-    .filter((l) => !isClosing(l))
-    .sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt));
+  (a.recentLogs ?? []).filter((l) => !isClosing(l)).sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt));
 
 const KIND: Record<TradingAiPlanKind, string> = {
   pullback_bounce: "Pantulan",

@@ -9,8 +9,11 @@ import { cx } from "@/components/ui/base";
 import { BASE_PATH } from "@/lib/config";
 import { makeClient, useInstruments, useStatus } from "@/lib/desk/data";
 import { startLink } from "@/lib/desk/link";
-import { useCondition, useMode, useProfiles } from "@/lib/desk/views";
+import { resetActs, useBusy } from "@/lib/desk/act";
+import { useCondition, useLock, useMode, useProfiles } from "@/lib/desk/views";
 import { logout } from "@/lib/session";
+import { slots, useActions } from "./actions";
+import { ChatProvider } from "./chat";
 import { Panels } from "./panels";
 import { UiProvider, useUi } from "./ui-state";
 
@@ -24,11 +27,19 @@ const NAV = [
 
 export function DeskProvider({ children }: { children: ReactNode }) {
   const [client] = useState(makeClient);
-  useEffect(() => startLink(client), [client]);
+  useEffect(() => {
+    const stop = startLink(client);
+    return () => {
+      stop();
+      resetActs();
+    };
+  }, [client]);
   return (
     <QueryClientProvider client={client}>
       <UiProvider>
-        <Shell>{children}</Shell>
+        <ChatProvider>
+          <Shell>{children}</Shell>
+        </ChatProvider>
       </UiProvider>
     </QueryClientProvider>
   );
@@ -62,8 +73,24 @@ const UNKNOWN = { list: [{ id: "-", name: "Akun", detail: "Belum dimuat", connec
 export function Profile({ hero }: { hero?: boolean }) {
   const p = useProfiles() ?? UNKNOWN;
   const { say } = useUi();
+  const act = useActions();
+  const lock = useLock();
+  const busy = useBusy().has(slots.account);
+  const pick = (id: string) => {
+    const to = p.list.find((x) => x.id === id);
+    if (to && id !== p.value) act.pickProfile(to);
+  };
   const leave = () => logout().catch(() => say("Gagal keluar. Sesi masih aktif, coba lagi."));
-  return <ProfileSwitcher profiles={p.list} value={p.value} locked onHero={!!hero} onLogout={() => void leave()} />;
+  return (
+    <ProfileSwitcher
+      profiles={p.list}
+      value={p.value}
+      locked={!!lock || busy}
+      onChange={pick}
+      onHero={!!hero}
+      onLogout={() => void leave()}
+    />
+  );
 }
 export function Share({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const { say } = useUi();
@@ -76,10 +103,18 @@ export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
 }
 
 function Kill() {
+  const act = useActions();
+  const lock = useLock();
+  const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
   return (
     <div className="ly-kill">
-      <IconButton icon={killed ? "lock" : "halt"} label={killed ? "Buka kunci trading" : "Hentikan semua bot"} disabled />
+      <IconButton
+        icon={killed ? "lock" : "halt"}
+        label={killed ? "Buka kunci trading" : "Hentikan semua bot"}
+        onClick={act.halt}
+        disabled={!!lock || busy}
+      />
       <span className="caption">{killed ? "Terkunci" : "Stop bot"}</span>
     </div>
   );

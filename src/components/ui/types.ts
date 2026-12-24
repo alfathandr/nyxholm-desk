@@ -214,6 +214,8 @@ export interface BotSettingsProps {
   warning?: string;
   /** Alasan semua saklar terkunci. */
   locked?: string;
+  /** Satu perubahan sedang dikirim. */
+  busy?: boolean;
   onPause?: () => void;
   onAudit?: () => void;
   onClose?: () => void;
@@ -227,6 +229,8 @@ export interface ConfirmSheetProps {
   cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
+  /** Alasan tombol konfirmasi terkunci, misalnya sedang offline. */
+  blocked?: string;
   onConfirm?: () => void;
   onCancel?: () => void;
 }
@@ -389,6 +393,8 @@ export interface QuickOrderProps {
   onSell?: () => void;
   disabled?: boolean;
   note?: string;
+  /** Menggantikan catatan, misalnya untuk mengaktifkan instrumen yang sedang dilihat. */
+  action?: ReactNode;
 }
 export interface OrderTicketProps {
   symbol: Symbol4;
@@ -411,6 +417,7 @@ export interface OrderTicketProps {
   target: string;
   rr: string;
   blockedReason?: string;
+  action?: ReactNode;
   busy?: boolean;
   types?: ("market" | "limit" | "stop")[];
   onSubmit?: () => void;
@@ -436,6 +443,8 @@ export interface PositionCardProps {
   aiGuard?: boolean;
   readOnly?: boolean;
   locked?: boolean;
+  /** Hanya "SL ke entry" yang terkunci, misalnya saat harga basi. */
+  slLocked?: boolean;
   onEdit?: () => void;
   onBreakeven?: () => void;
   onClose?: () => void;
@@ -463,7 +472,8 @@ export interface PositionTableProps {
   onSelect?: (id: string | number) => void;
   selected?: string | number | null;
   readOnly?: boolean;
-  locked?: boolean;
+  /** Aksi terkunci untuk semua baris, atau hanya baris yang sedang diproses. */
+  locked?: boolean | ((id: string | number) => boolean);
 }
 export interface TradeRowProps {
   symbol: Symbol4;
@@ -649,6 +659,8 @@ export interface AiFeedProps {
   busy?: boolean;
   /** Saklar AI, scan, dan chat tidak bisa dipakai. */
   locked?: boolean;
+  /** Saklar AI sedang diproses server. Chat tetap bisa dipakai. */
+  switching?: boolean;
   prompts?: string[];
   commands?: { cmd: string; desc: string }[];
   header?: boolean;

@@ -14,7 +14,7 @@ const Side = ({ side }: { side: "buy" | "sell" }) => (
   <span className={cx("nx-side", side === "buy" ? "is-buy" : "is-sell")}>{side === "buy" ? "Buy" : "Sell"}</span>
 );
 
-export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabled, note }: QuickOrderProps) {
+export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
   return (
     <div className="nx-quick" role="group" aria-label="Order cepat">
       <button type="button" className="nx-order nx-order-sell" disabled={disabled} onClick={onSell}>
@@ -29,7 +29,11 @@ export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabl
         <span className="label">Buy</span>
         <span className="num-md nx-num">{ask}</span>
       </button>
-      {note ? <p className="caption nx-muted nx-quick-note">{note}</p> : null}
+      {action ? (
+        <div className="nx-quick-note">{action}</div>
+      ) : note ? (
+        <p className="caption nx-muted nx-num nx-quick-note">{note}</p>
+      ) : null}
     </div>
   );
 }
@@ -56,6 +60,7 @@ export function OrderTicket({
   rr,
   onSubmit,
   blockedReason,
+  action,
   busy,
   types = ["market", "limit", "stop"],
 }: OrderTicketProps) {
@@ -125,6 +130,7 @@ export function OrderTicket({
           <span>{blockedReason}</span>
         </p>
       ) : null}
+      {action}
       <Button
         size="l"
         block
@@ -162,6 +168,7 @@ export function PositionCard({
   onShare,
   readOnly,
   locked,
+  slLocked,
 }: PositionCardProps) {
   return (
     <article className="nx-card nx-pos">
@@ -215,7 +222,7 @@ export function PositionCard({
           <Button variant="neutral" onClick={onEdit} disabled={locked}>
             Atur SL/TP
           </Button>
-          <Button variant="neutral" onClick={onBreakeven} disabled={locked}>
+          <Button variant="neutral" onClick={onBreakeven} disabled={locked || slLocked}>
             SL ke entry
           </Button>
           <Button variant="sell-soft" onClick={onClose} disabled={locked}>
@@ -239,6 +246,7 @@ export function PositionTable({
   locked,
 }: PositionTableProps) {
   const modes = rows.some((p) => p.mode);
+  const off = typeof locked === "function" ? locked : () => !!locked;
   return (
     <div className="nx-tablewrap" tabIndex={0} role="region" aria-label="Posisi terbuka">
       <table className="nx-table">
@@ -306,14 +314,14 @@ export function PositionTable({
                       icon="draw"
                       label={`Atur SL/TP ${p.symbol}`}
                       onClick={() => onEdit(p.id)}
-                      disabled={locked}
+                      disabled={off(p.id)}
                     />
                     <IconButton
                       variant="ghost"
                       icon="close"
                       label={`Tutup posisi ${p.symbol}`}
                       onClick={() => onClose(p.id)}
-                      disabled={locked}
+                      disabled={off(p.id)}
                     />
                   </span>
                 </td>

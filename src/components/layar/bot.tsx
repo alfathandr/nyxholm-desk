@@ -4,8 +4,10 @@ import { useState } from "react";
 import { BotCard, RiskGuard } from "@/components/ui";
 import { BOTS } from "@/components/ui/base";
 import type { BotKey } from "@/lib/desk/account";
+import { useBusy } from "@/lib/desk/act";
 import { useAutopilot, useBots, useLimits, useStatus } from "@/lib/desk/data";
 import { activeText, useBotViews, useLock, useRisk } from "@/lib/desk/views";
+import { slots, useActions } from "./actions";
 import { Positions } from "./cards";
 import { AuditRows, Settings } from "./panels";
 import { Empty, Head, Load } from "./parts";
@@ -15,36 +17,44 @@ import { useUi } from "./ui-state";
 /** `picked` memberi garis pada kartu yang pengaturannya sedang tampil di samping. */
 function Cards({ picked, onPick, audit }: { picked?: BotKey | undefined; onPick: (b: BotKey) => void; audit?: boolean }) {
   const { open } = useUi();
+  const act = useActions();
+  const lock = useLock();
+  const busy = useBusy();
   const views = useBotViews();
-  return views.map(({ settings: _s, today: _t, month: _m, monthSince: _d, note: _n, ...b }) => (
-    <div
-      key={b.bot}
-      style={{
-        borderRadius: "var(--radius-xl)",
-        outline: picked === b.bot ? "1.5px solid var(--accent)" : "none",
-        outlineOffset: -1.5,
-        display: "grid",
-      }}
-    >
-      <BotCard
-        {...b}
-        locked
-        onSettings={() => onPick(b.bot)}
-        {...(b.bot === "ai_autopilot" ? {} : { onPause: noop })}
-        {...(audit ? { onAudit: () => open({ kind: "audit", bot: b.bot }) } : {})}
-      />
-    </div>
-  ));
+  return views.map((view) => {
+    const { settings: _s, today: _t, month: _m, monthSince: _d, note: _n, ...b } = view;
+    return (
+      <div
+        key={b.bot}
+        style={{
+          borderRadius: "var(--radius-xl)",
+          outline: picked === b.bot ? "1.5px solid var(--accent)" : "none",
+          outlineOffset: -1.5,
+          display: "grid",
+        }}
+      >
+        <BotCard
+          {...b}
+          locked={!!lock || busy.has(slots.bot(b.bot))}
+          onToggle={(on) => act.toggleBot(view, on)}
+          onSettings={() => onPick(b.bot)}
+          {...(b.bot === "ai_autopilot" ? {} : { onPause: () => act.pauseBot(view) })}
+          {...(audit ? { onAudit: () => open({ kind: "audit", bot: b.bot }) } : {})}
+        />
+      </div>
+    );
+  });
 }
-const noop = () => undefined;
 
 function Guard() {
   const items = useRisk();
   const lock = useLock();
+  const act = useActions();
+  const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
   return (
     <Load name="Batas risiko" of={[useLimits(), useAutopilot()]}>
-      <RiskGuard items={items} killActive={killed} locked note={lock} />
+      <RiskGuard items={items} killActive={killed} locked={!!lock || busy} {...(lock ? { note: lock } : {})} onKill={act.halt} />
     </Load>
   );
 }
@@ -95,7 +105,7 @@ export function Bot() {
       <div className="d-bot">
         <div className="nx-scroll ly-col">{list}</div>
         <div className="nx-scroll">
-          <Settings bot={picked} />
+          <Settings key={picked} bot={picked} />
         </div>
         <div className="nx-scroll ly-col">
           <Guard />
@@ -114,7 +124,7 @@ export function Bot() {
       </div>
       {beside ? (
         <div className="nx-scroll">
-          <Settings bot={picked} />
+          <Settings key={picked} bot={picked} />
         </div>
       ) : null}
     </div>

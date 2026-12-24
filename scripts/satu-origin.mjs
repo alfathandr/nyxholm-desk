@@ -1,8 +1,9 @@
 /**
  * Satu origin untuk test, dengan pembagian path seperti Traefik di produksi:
- *   /nyxtrade  aplikasi ini (hasil `pnpm build`)
  *   /v1        gateway
- *   sisanya    Nyxholm lama, atau 404 bila tidak dijalankan
+ *   sisanya    aplikasi ini (hasil `pnpm build`)
+ * Bila aplikasi di-build dengan NYXTRADE_BASE_PATH, hanya path itu yang ke aplikasi ini dan sisanya ke Nyxholm lama,
+ * atau 404 bila tidak dijalankan. Path-nya dibaca dari hasil build.
  * Header diteruskan apa adanya, termasuk Origin dan Host.
  *
  * Tanpa variabel, /v1 dijawab mock API. Untuk gateway asli, isi:
@@ -10,7 +11,7 @@
  *   NYX_LAMA_DIR     apps/web dari salinan repo lama yang sudah di-build, di luar clone
  */
 import { spawn } from "node:child_process";
-import { cp, rm } from "node:fs/promises";
+import { cp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,8 @@ const port = Number(process.env.PORT ?? 3100);
 const origin = `http://localhost:${port}`;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { NYX_GATEWAY_BIN: gatewayBin, NYX_LAMA_DIR: lamaDir } = process.env;
+const { basePath } = JSON.parse(await readFile(`${root}/.next/routes-manifest.json`, "utf8"));
+if (lamaDir && !basePath) throw new Error("Nyxholm lama butuh build dengan NYXTRADE_BASE_PATH=/nyxtrade.");
 const APP = 4501;
 const GATEWAY = 4480;
 const LAMA = 4482;
@@ -49,7 +52,7 @@ if (lamaDir)
 const under = (url, prefix) => url === prefix || url.startsWith(`${prefix}/`) || url.startsWith(`${prefix}?`);
 const target = (url) => {
   if (under(url, "/v1") || under(url, "/__e2e") || under(url, "/__mock")) return GATEWAY;
-  if (under(url, "/nyxtrade")) return APP;
+  if (!basePath || under(url, basePath)) return APP;
   return lamaDir ? LAMA : null;
 };
 
@@ -104,7 +107,7 @@ const ready = async (url) => {
   stop(1);
 };
 await Promise.all([
-  ready(`http://127.0.0.1:${APP}/nyxtrade`),
+  ready(`http://127.0.0.1:${APP}${basePath}/masuk`),
   ready(`http://127.0.0.1:${GATEWAY}/`),
   lamaDir && ready(`http://127.0.0.1:${LAMA}/login`),
 ]);

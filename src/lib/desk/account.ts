@@ -13,7 +13,7 @@ import type {
 } from "@/components/ui/types";
 import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
 import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
-import type { BotExposure, BotSummary } from "@/lib/api/types/bots";
+import type { BotExposure, BotRunMode, BotSummary } from "@/lib/api/types/bots";
 import type { DeskEvent } from "@/lib/api/types/market";
 import type {
   TradingAccount,
@@ -191,7 +191,9 @@ function botWarning(b: BotSummary): string | undefined {
   const need = size.lastRequiredRiskUsd;
   return `Lot minimum ${size.instrument} butuh risiko ${need === null ? "lebih besar" : usd(need, false)} per trade. Batas Anda ${usd(size.riskPerTradeUsd, false)}. Ubah batasnya di Nyxholm.`;
 }
-export function pythonBot(b: BotSummary): BotView {
+/** `draft`: mode yang sudah dipilih tetapi belum dikirim karena bot masih mati. */
+export function pythonBot(b: BotSummary, draft?: BotRunMode): BotView {
+  const mode = b.enabled ? b.executionMode : (draft ?? b.executionMode);
   const pnl = b.todayRealizedPnlUsd + b.todayFloatingPnlUsd;
   const instruments = b.activeInstruments.flatMap((s) => symbolOf(s) ?? []);
   const since = b.monthStartAtWib ? new Date(`${b.monthStartAtWib.slice(0, 10)}T00:00:00Z`) : null;
@@ -210,7 +212,7 @@ export function pythonBot(b: BotSummary): BotView {
     winRate: win,
     settings: {
       enabled: b.enabled,
-      mode: b.executionMode,
+      mode: mode === "off" ? "shadow" : mode,
       instruments,
       aiGuard: !!b.aiAutopilot?.enabled,
     },
@@ -220,7 +222,7 @@ export function pythonBot(b: BotSummary): BotView {
       { label: "Trade", value: String(b.todayTrades) },
       { label: "Win rate", value: win },
     ],
-    ...(b.executionMode === "off" ? {} : { mode: b.executionMode }),
+    ...(mode === "off" ? {} : { mode }),
     ...(b.status === "COOLDOWN" && b.cooldownUntil ? { statusDetail: `sampai ${clock(b.cooldownUntil)}` } : {}),
     ...(warning ? { warning } : {}),
     ...(b.monthRealizedPnlUsd === undefined

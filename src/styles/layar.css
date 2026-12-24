@@ -26,8 +26,8 @@
 .is-tab .ly-kill{margin-top:8px}
 .ly-alert{display:flex;flex:none;align-items:center;justify-content:center;gap:12px;min-height:44px;padding:4px 16px;border-radius:var(--radius-lg);background:var(--warn-soft);color:var(--warn);text-align:center}
 .is-mob>.ly-body>.ly-alert{margin:max(8px,env(safe-area-inset-top)) 12px 0}
-.ly-toast{position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:30;background:var(--text);color:var(--canvas);border-radius:var(--radius-lg);padding:14px 20px;box-shadow:var(--shadow-float);white-space:nowrap}
-.is-mob .ly-toast{top:max(16px,env(safe-area-inset-top));left:16px;right:16px;transform:none;padding:14px 16px;white-space:normal}
+.ly-toast{position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:30;background:var(--text);color:var(--canvas);border-radius:var(--radius-lg);padding:14px 20px;box-shadow:var(--shadow-float);width:max-content;max-width:min(560px,calc(100% - 48px));pointer-events:none}
+.is-mob .ly-toast{top:max(16px,env(safe-area-inset-top));left:16px;right:16px;transform:none;width:auto;max-width:none;padding:14px 16px}
 .ly-body{display:flex;flex-direction:column;height:100%}
 .ly-page{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding:max(16px,env(safe-area-inset-top)) 12px calc(104px + env(safe-area-inset-bottom))}
 .ly-page>*{flex-shrink:0}
@@ -81,3 +81,5 @@
 .nx-topbar .nx-itabs{overflow-x:auto;scrollbar-width:none}.nx-topbar .nx-itab{flex:none}
 @media(min-width:1200px) and (max-width:1399px){.nx-topbar .nx-itabs{gap:4px}.nx-topbar .nx-itab{padding:0 10px 0 8px;gap:7px}.nx-topbar .nx-itab-main{margin-right:0}}
 @media(max-width:833px){.is-port .nx-topbar .nx-itab{padding:0 12px}.is-port .nx-topbar .nx-itab .nx-mark{display:none}}
+/* Jawaban chat dan perintah lokal bisa beberapa baris. */
+.nx-bubble{white-space:pre-line;overflow-wrap:anywhere}

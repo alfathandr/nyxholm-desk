@@ -272,6 +272,7 @@ export function BotSettings({
   monthSince,
   warning,
   locked,
+  busy,
   onPause,
   onAudit,
   onClose,
@@ -281,6 +282,7 @@ export function BotSettings({
   const v = value as AiSettings & PythonBotSettings;
   const set = (k: string) => (next: unknown) => onChange({ ...value, [k]: next } as typeof value, k);
   const ins = v.instruments || [];
+  const off = !!locked || !!busy;
   return (
     <section className="nx-card nx-settings" aria-label={`Pengaturan ${b.name}`} style={{ "--bot": `var(--bot-${b.v})` }}>
       <header className="nx-bot-head">
@@ -302,7 +304,7 @@ export function BotSettings({
           label={`${value.enabled ? "Matikan" : "Nyalakan"} ${b.name}`}
           checked={value.enabled}
           onChange={set("enabled")}
-          disabled={!!locked}
+          disabled={off}
         />
         {onClose ? <IconButton icon="close" label="Tutup panel" onClick={onClose} /> : null}
       </header>
@@ -324,7 +326,7 @@ export function BotSettings({
             value={v.scanInterval}
             onChange={set("scanInterval")}
             hint="Dipakai saat tidak ada posisi. Rentang 10 sampai 3600."
-            disabled={!!locked}
+            disabled={off}
           />
           <Stepper
             label="Active Position Guard"
@@ -335,9 +337,9 @@ export function BotSettings({
             value={v.guardInterval}
             onChange={set("guardInterval")}
             hint="Dipakai saat ada posisi terbuka (scalping). Rentang 10 sampai 300."
-            disabled={!!locked}
+            disabled={off}
           />
-          <Button block loading={saving} disabled={!dirty || !!locked} onClick={onSave}>
+          <Button block loading={saving} disabled={!dirty || off} onClick={onSave}>
             Simpan interval
           </Button>
         </>
@@ -354,7 +356,7 @@ export function BotSettings({
               ]}
               value={v.mode}
               onChange={set("mode")}
-              disabled={!!locked}
+              disabled={off}
             />
             <span className={cx("caption", v.mode === "live" ? "nx-down" : "nx-muted")}>
               {
@@ -379,7 +381,7 @@ export function BotSettings({
                       hideLabel
                       label={`${b.name} di ${s}`}
                       checked={on}
-                      disabled={!!locked}
+                      disabled={off}
                       onChange={() =>
                         set("instruments")(on ? ins.filter((x) => x !== s) : ALL.filter((x) => x === s || ins.includes(x)))
                       }
@@ -405,7 +407,7 @@ export function BotSettings({
             }
             checked={v.aiGuard}
             onChange={set("aiGuard")}
-            disabled={!!locked}
+            disabled={off}
           />
         </>
       )}
@@ -421,7 +423,7 @@ export function BotSettings({
             <Button
               variant="neutral"
               icon={status === "PAUSED" ? "play" : "pause"}
-              disabled={!value.enabled || !!locked}
+              disabled={!value.enabled || off}
               onClick={onPause}
             >
               {status === "PAUSED" ? "Lanjut" : "Jeda"}
@@ -449,6 +451,7 @@ export function ConfirmSheet({
   onConfirm,
   onCancel,
   busy,
+  blocked,
 }: ConfirmSheetProps) {
   const [ok, setOk] = useState(!acknowledge);
   return (
@@ -472,11 +475,12 @@ export function ConfirmSheet({
           <span>{acknowledge}</span>
         </label>
       ) : null}
+      {blocked ? <p className="caption nx-muted">{blocked}</p> : null}
       <div className="nx-sheet-act">
         <Button size="l" variant="neutral" onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <Button size="l" variant={danger ? "danger" : "primary"} disabled={!ok} loading={busy} onClick={onConfirm}>
+        <Button size="l" variant={danger ? "danger" : "primary"} disabled={!ok || !!blocked} loading={busy} onClick={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

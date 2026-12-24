@@ -7,6 +7,8 @@ import { contractSize, moneyAt } from "@/lib/pnl";
 
 export const SYMBOLS: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"];
 export const SYMBOL_NAME: Record<Symbol4, string> = { XAUUSD: "Emas", BTCUSD: "Bitcoin", ETHUSD: "Ethereum", EURUSD: "Euro" };
+/** Jarak SL bawaan dalam harga, sama dengan desain. TP bawaan dua kalinya. */
+export const STOP: Record<Symbol4, number> = { XAUUSD: 8, BTCUSD: 160, ETHUSD: 8.8, EURUSD: 0.00048 };
 export const isCrypto = (s: Symbol4) => s === "BTCUSD" || s === "ETHUSD";
 /** Engine bisa mengirim akhiran broker, misalnya "XAUUSDm". */
 export function symbolOf(s: string | null | undefined): Symbol4 | null {

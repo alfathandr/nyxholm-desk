@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { BotId, Symbol4 } from "@/components/ui/types";
 import { ApiError } from "@/lib/api/http";
 import { clock } from "@/lib/format";
+import { useDraftModes } from "./act";
 import { aiBot, profiles, pythonBot, riskItems, type BotView } from "./account";
 import { accountMode, symbolOf } from "./base";
 import {
@@ -40,15 +41,18 @@ export function useNow(ms = 1000): number {
 export const reasonOf = (e: unknown): string =>
   e instanceof ApiError && e.message ? e.message : "Server Nyxholm tidak menjawab.";
 
-/** Semua aksi yang mengubah akun, order, atau bot belum dipasang di versi ini. */
-const READ_ONLY = "Aksi masih terkunci di versi ini.";
 const QUIET = 10_000;
 export interface Condition {
   /** Untuk pita peringatan. Null bila semua berjalan biasa. */
   alert: string | null;
   reload: boolean;
-  /** Alasan semua aksi terkunci. */
-  lock: string;
+  /** Alasan semua aksi dan chat terkunci: tidak ada jalan ke server. */
+  lock: string | null;
+  /**
+   * Alasan order baru dan perubahan SL/TP terkunci. Lebih ketat: harga di layar harus harga sekarang.
+   * Menutup posisi, membatalkan order, dan mematikan bot hanya memakai `lock`, karena mengurangi risiko.
+   */
+  orderLock: string | null;
 }
 export function useCondition(): Condition {
   const link = useLink();
@@ -65,7 +69,13 @@ export function useCondition(): Condition {
         : open && status && (status.quote?.isStale || (at > 0 && now - at > QUIET))
           ? `Harga basi.${at ? ` Terakhir ${clock(at, true)} WIB.` : ""}`
           : null;
-  return { alert: text, reload: link.accessExpired, lock: text ?? READ_ONLY };
+  const lock = !link.online || link.accessExpired ? text : null;
+  return {
+    alert: text,
+    reload: link.accessExpired,
+    lock,
+    orderLock: text ?? (!status || !link.synced ? "Menyambung ke harga langsung." : null),
+  };
 }
 export const useLock = () => useCondition().lock;
 
@@ -106,13 +116,14 @@ export function useBotViews(): BotView[] {
   const positions = usePositions().data?.items;
   const active = useActiveSymbol();
   const mode = useMode();
+  const drafts = useDraftModes();
   return useMemo(
     () =>
       [
         ...(ai ? [{ ...aiBot(desk, ai, history ?? [], positions ?? [], active), ...(mode ? { mode } : {}) }] : []),
-        ...(bots ?? []).map(pythonBot),
+        ...(bots ?? []).map((b) => pythonBot(b, drafts[b.botId])),
       ].sort((a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot)),
-    [desk, bots, ai, history, positions, active, mode],
+    [desk, bots, ai, history, positions, active, mode, drafts],
   );
 }
 export const activeText = (bots: BotView[], killed: boolean) =>

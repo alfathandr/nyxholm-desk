@@ -7,6 +7,7 @@
  * Skenario diganti dengan POST /__mock/scenario {"name": "..."}:
  *   normal, basi (harga berhenti), putus (WebSocket diputus), ditolak (risk guard menolak order),
  *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai),
+ *   batas (429, terlalu banyak aksi), requote (202 dengan isi penolakan broker),
  *   belum-masuk (cookie sesi tidak ada; login passkey dan perangkat lain berhasil).
  */
 import { randomUUID } from "node:crypto";
@@ -18,17 +19,29 @@ import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
-export const SCENARIOS = ["normal", "basi", "putus", "ditolak", "sesi-habis", "hilang", "belum-masuk"] as const;
+export const SCENARIOS = [
+  "normal",
+  "basi",
+  "putus",
+  "ditolak",
+  "sesi-habis",
+  "hilang",
+  "batas",
+  "requote",
+  "belum-masuk",
+] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 class Problem extends Error {
   /* Node hanya membuang tipe, jadi parameter property tidak bisa dipakai di sini. */
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, title: string) {
+  readonly retryAfter: number | undefined;
+  constructor(status: number, code: string, title: string, retryAfter?: number) {
     super(title);
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 type Body = Record<string, unknown>;
@@ -58,10 +71,14 @@ const fresh = () => ({
   calls: [] as Call[],
 });
 
+export type State = ReturnType<typeof fresh>;
+
 export interface MockServer {
   url: string;
   calls: () => Call[];
   scenario: (name: Scenario) => void;
+  /** Ubah keadaan server langsung, misalnya mode akun atau posisi awal. */
+  edit: (change: (s: State) => void) => void;
   reset: () => void;
   close: () => Promise<void>;
 }
@@ -95,8 +112,9 @@ export async function startMock(port = 0): Promise<MockServer> {
   const push = (m: TradingWsMessage) => sockets.forEach((w) => w.send(JSON.stringify(m)));
   const ack = (over: Body = {}) => ({ operationId: randomUUID(), status: "confirmed", mode: s.mode, ...over });
   const guard = () => {
-    if (s.halt) throw new Problem(423, "halt_active", "Kill switch aktif");
-    if (s.scenario === "ditolak") throw new Problem(422, "risk_guard_rejected", "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00");
+    if (s.halt) throw new Problem(422, "risk_guard_blocked", "HALT_ACTIVE:Kill switch");
+    if (s.scenario === "ditolak")
+      throw new Problem(422, "risk_guard_blocked", "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00; SPREAD_TOO_WIDE:0.42>0.35");
   };
   const bot = (id: string): BotSummary => {
     const b = s.bots.find((x) => x.botId === id);
@@ -276,7 +294,8 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("POST", "kill-switch")) {
         const done = { closedPositions: s.positions.length, cancelledOrders: s.orders.length };
         s = { ...s, positions: [], orders: [], halt: true };
-        s.autopilot = { ...s.autopilot, phase: "off", haltActive: true };
+        s.bots = s.bots.map((b) => ({ ...b, enabled: false, status: "OFF" }));
+        s.autopilot = { ...s.autopilot, phase: "off", haltActive: true, config: { ...s.autopilot.config, enabled: false } };
         return { autopilotState: "OFF", haltActive: true, ...done, errors: [], timestamp: new Date().toISOString() };
       }
       if (is("POST", "kill-switch/reset")) {
@@ -317,16 +336,16 @@ export async function startMock(port = 0): Promise<MockServer> {
           return bot(b.botId);
         };
         if (is("POST", "python-bots/*/start")) {
+          if (s.halt) throw new Problem(409, "kill_switch_active", "Kill switch is active");
           needLive(body["executionMode"], body);
           return set({ enabled: true, paused: false, executionMode: body["executionMode"] as BotRunMode, status: "SCANNING" });
         }
-        if (is("POST", "python-bots/*/stop")) return set({ enabled: false, executionMode: "off", status: "OFF" });
+        if (is("POST", "python-bots/*/stop")) return set({ enabled: false, paused: false, status: "OFF" });
         if (is("POST", "python-bots/*/pause")) return set({ paused: true, status: "PAUSED" });
         if (is("POST", "python-bots/*/resume")) return set({ paused: false, status: "SCANNING" });
         if (is("PUT", "python-bots/*/ai-autopilot"))
           return set({ aiAutopilot: { enabled: body["enabled"] === true, blockedBy: null, lastError: null } });
         if (is("PUT", "python-bots/*/instruments/*")) {
-          if (body["enabled"]) needLive(b.executionMode, body);
           const instruments = sample.SYMBOLS.filter((x) => (x === p[3] ? body["enabled"] : b.activeInstruments.includes(x)));
           set({ activeInstruments: instruments });
           return { instrument: p[3], enabled: body["enabled"], instruments, changed: true, tradableNow: true };
@@ -357,13 +376,20 @@ export async function startMock(port = 0): Promise<MockServer> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://mock");
     const method = req.method ?? "GET";
-    const json = (code: number, body: unknown) => {
-      res.writeHead(code, { "content-type": code >= 400 ? "application/problem+json" : "application/json" });
+    const json = (code: number, body: unknown, retryAfter?: number) => {
+      res.writeHead(code, {
+        "content-type": code >= 400 ? "application/problem+json" : "application/json",
+        ...(retryAfter ? { "retry-after": String(retryAfter) } : {}),
+      });
       res.end(JSON.stringify(body));
     };
     const fail = (e: unknown) => {
       const p = e instanceof Problem ? e : new Problem(500, "mock_error", String(e));
-      return { status: p.status, body: { type: "about:blank", title: p.message, status: p.status, code: p.code } };
+      return {
+        status: p.status,
+        retryAfter: p.retryAfter,
+        body: { type: "about:blank", title: p.message, status: p.status, code: p.code },
+      };
     };
     try {
       const body = await read(req);
@@ -375,6 +401,10 @@ export async function startMock(port = 0): Promise<MockServer> {
       const key = req.headers["idempotency-key"] as string | undefined;
       s.calls.push({ method, path, query: url.search, key, body });
       if (s.scenario === "sesi-habis") throw new Problem(401, "unauthorized", "Sesi berakhir");
+      if (s.scenario === "batas" && method !== "GET" && path !== "/trading/ws-ticket" && path !== "/trading/kill-switch")
+        throw new Problem(429, "trading_write_rate_limited", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik.", 42);
+      if (s.scenario === "requote" && method === "POST" && path === "/trading/positions")
+        return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
       if (path === "/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
 
       /* Kunci yang sama mendapat jawaban yang sama, tanpa mengulang aksinya. */
@@ -392,7 +422,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       json(answer.status, answer.body);
     } catch (e) {
       const f = fail(e);
-      json(f.status, f.body);
+      json(f.status, f.body, f.retryAfter);
     }
   });
 
@@ -436,6 +466,7 @@ export async function startMock(port = 0): Promise<MockServer> {
     url: `http://127.0.0.1:${address.port}`,
     calls: () => s.calls,
     scenario,
+    edit: (change) => change(s),
     reset,
     close: async () => {
       clearInterval(ticker);

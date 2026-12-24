@@ -7,16 +7,19 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY next.config.ts tsconfig.json ./
 COPY src ./src
-ENV NEXT_TELEMETRY_DISABLED=1
+# Kosong berarti aplikasi di root host. Lihat docs/deploy.md.
+ARG NYXTRADE_BASE_PATH=""
+ENV NEXT_TELEMETRY_DISABLED=1 NYXTRADE_BASE_PATH=$NYXTRADE_BASE_PATH
 RUN pnpm build
 
 FROM gcr.io/distroless/nodejs22-debian13:nonroot
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
+ARG NYXTRADE_BASE_PATH=""
+ENV NYXTRADE_BASE_PATH=$NYXTRADE_BASE_PATH NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 USER 65532:65532
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=5 \
-  CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/nyxtrade/masuk').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000'+(process.env.NYXTRADE_BASE_PATH||'')+'/masuk').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 CMD ["server.js"]

@@ -244,7 +244,12 @@ export function ChatComposer({
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
         />
-        <button type="submit" className="nx-send" aria-label="Kirim pesan" disabled={disabled || !value.trim() || streaming}>
+        <button
+          type="submit"
+          className="nx-send"
+          aria-label="Kirim pesan"
+          disabled={disabled || !value.trim() || (streaming && !commands.some((c) => c.cmd === value.trim()))}
+        >
           <Icon name="send" />
         </button>
       </form>
@@ -329,6 +334,7 @@ export function AiFeed({
   filters = true,
   placeholder,
   locked,
+  switching,
 }: AiFeedProps) {
   const [filter, setFilter] = useState<"all" | "decision" | "message">(defaultFilter),
     [draft, setDraft] = useState(""),
@@ -373,7 +379,9 @@ export function AiFeed({
   const newest = shown.length ? shown[shown.length - 1]!.id : null;
   return (
     <section className="nx-feed" aria-label="AI Autopilot dan chat">
-      {header && live ? <AiLive live={live} enabled={enabled} onToggle={onToggle} onScan={onScan} locked={locked} /> : null}
+      {header && live ? (
+        <AiLive live={live} enabled={enabled} onToggle={onToggle} onScan={onScan} locked={locked || switching} />
+      ) : null}
       {filters ? (
         <Segmented variant="quiet" size="s" label="Isi aliran AI" options={FILTERS} value={filter} onChange={setFilter} />
       ) : null}

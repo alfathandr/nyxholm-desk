@@ -314,11 +314,17 @@ export function Stepper({
   const [draft, setDraft] = useState<string | null>(null);
   const fmt = (n: number) => Number(n).toLocaleString("id-ID", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const clamp = (n: number) => Math.min(max, Math.max(min, Number(n.toFixed(6))));
+  /* Tanpa koma, titik dibaca sebagai desimal. */
+  const parse = (t: string) => parseFloat(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
+  /* Nilai yang sah langsung berlaku saat diketik, supaya angka turunannya terlihat sebelum tombol ditekan. */
+  const type = (t: string) => {
+    setDraft(t);
+    const n = parse(t);
+    if (n >= min && n <= max) onChange(clamp(n));
+  };
   const commit = () => {
     if (draft == null) return;
-    const n = parseFloat(
-      draft.includes(",") ? draft.replace(/\./g, "").replace(",", ".") : draft,
-    ); /* tanpa koma, titik dibaca sebagai desimal */
+    const n = parse(draft);
     if (Number.isFinite(n)) onChange(clamp(n));
     setDraft(null);
   };
@@ -342,7 +348,7 @@ export function Stepper({
           disabled={disabled}
           className="nx-num"
           value={draft ?? fmt(value)}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => type(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && commit()}
           aria-describedby={hint ? id + "h" : undefined}

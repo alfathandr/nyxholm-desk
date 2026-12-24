@@ -35,7 +35,9 @@ import {
   type ChartPrefs,
   type IndicatorId,
 } from "@/lib/desk/chart-prefs";
-import { cash, isCrypto, specOf, valueAt } from "@/lib/desk/base";
+import { fixed, shift } from "@/lib/decimal";
+import { useBusy } from "@/lib/desk/act";
+import { cash, isCrypto, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
 import {
   useAccount,
   useActivity,
@@ -46,14 +48,16 @@ import {
   useInstruments,
   useLimits,
   usePositions,
+  useStatus,
 } from "@/lib/desk/data";
 import type { DrawTool } from "@/lib/desk/drawings";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
 import { analysisOf, bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
-import { useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
+import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { price } from "@/lib/format";
 import { riskReward } from "@/lib/pnl";
+import { slots, useActions } from "./actions";
 import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
@@ -227,56 +231,121 @@ function useTerminal() {
 }
 type T = ReturnType<typeof useTerminal>;
 
-/* Jarak SL bawaan, sama dengan desain: SL di sisi rugi, TP dua kalinya. */
-const STOP: Record<Symbol4, number> = { XAUUSD: 8, BTCUSD: 160, ETHUSD: 8.8, EURUSD: 0.00048 };
-
+/** Order cepat: SL dan TP dihitung dari harga yang tampil, dan nilai yang tampil itulah yang dikirim. */
 function useQuick(t: T) {
   const { sym, active } = useUi();
-  const lock = useLock();
+  const { lock, orderLock } = useCondition();
+  const status = useStatus().data;
+  const busy = useBusy();
+  const act = useActions();
   const min = specOf(t.desk, sym)?.volumeMin ?? 0.01;
   const [picked, setLot] = useState<{ sym: Symbol4; lot: number } | null>(null);
   const lot = picked?.sym === sym ? picked.lot : min;
+  const { digits } = t.i;
+  /* String asli dari backend, hanya untuk instrumen aktif. */
+  const raw = t.i.active && status?.quote && symbolOf(status.quote.instrument) === sym ? status.quote : null;
+  const away = (from: string, k: number) => shift(from, fixed(k * STOP[sym], digits), digits);
+  const levels = raw && {
+    buy: { stopLoss: away(raw.ask, -1), takeProfit: away(raw.ask, 2) },
+    sell: { stopLoss: away(raw.bid, 1), takeProfit: away(raw.bid, -2) },
+  };
+  const blocked =
+    active && sym !== active
+      ? `Hanya dilihat. Instrumen aktif: ${active}.`
+      : (orderLock ??
+        (status?.haltActive
+          ? "Kill switch aktif. Buka kunci trading dulu."
+          : t.i.closed
+            ? "Pasar sedang tutup."
+            : levels
+              ? null
+              : "Menunggu harga dari server."));
   const q = t.i.quote;
-  const note = active && sym !== active ? `Hanya dilihat. Instrumen aktif: ${active}.` : lock;
   return {
     lot,
-    note,
     setLot: (v: number) => setLot({ sym, lot: v }),
-    bid: price(q?.bid, t.i.digits),
-    ask: price(q?.ask, t.i.digits),
+    bid: price(q?.bid, digits),
+    ask: price(q?.ask, digits),
+    raw,
+    away,
+    blocked,
+    busy: busy.has(slots.order),
+    note:
+      blocked ?? `SL Sell ${price(levels!.sell.stopLoss, digits)} · Buy ${price(levels!.buy.stopLoss, digits)} · TP 2x jarak SL`,
+    send: (side: "buy" | "sell") =>
+      levels && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...levels[side] }),
+    /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
+    activate: active && sym !== active ? { disabled: !!lock || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
 }
 type Quick = ReturnType<typeof useQuick>;
+const Activate = ({ sym, q, before }: { sym: Symbol4; q: Quick; before?: (() => void) | undefined }) =>
+  q.activate ? (
+    <Button
+      block
+      variant="neutral"
+      disabled={q.activate.disabled}
+      onClick={() => {
+        before?.();
+        q.activate!.run();
+      }}
+    >
+      Jadikan {sym} aktif
+    </Button>
+  ) : null;
 const Quick = ({ t, q }: { t: T; q: Quick }) => (
-  <QuickOrder bid={q.bid} ask={q.ask} spread={t.i.spread} lot={q.lot} onLot={q.setLot} disabled note={q.note} />
+  <QuickOrder
+    bid={q.bid}
+    ask={q.ask}
+    spread={t.i.spread}
+    lot={q.lot}
+    onLot={q.setLot}
+    onBuy={() => q.send("buy")}
+    onSell={() => q.send("sell")}
+    disabled={!!q.blocked || q.busy}
+    note={q.note}
+    action={q.activate ? <Activate sym={t.i.symbol} q={q} /> : null}
+  />
 );
 
-function Ticket({ t, q }: { t: T; q: Quick }) {
+/** Nilai yang belum disentuh mengikuti harga. Yang sudah diubah pengguna tetap. */
+interface Draft {
+  sym: Symbol4;
+  side: "buy" | "sell";
+  type: "market" | "limit" | "stop";
+  price?: string;
+  sl?: string;
+  tp?: string;
+}
+function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   const { sym } = useUi();
+  const act = useActions();
   const mode = useMode();
   const profiles = useProfiles();
   const limits = useLimits().data;
-  const last = t.i.last ?? 0;
-  const fresh = (side: "buy" | "sell") => {
-    const d = side === "buy" ? 1 : -1;
-    return {
-      sym,
-      side,
-      type: "market" as "market" | "limit" | "stop",
-      price: last,
-      sl: last - d * STOP[sym],
-      tp: last + d * 2 * STOP[sym],
-    };
-  };
-  const [own, set] = useState<ReturnType<typeof fresh> | null>(null);
-  const v = own?.sym === sym ? own : fresh(own?.side ?? "buy");
-  const up = (o: Partial<typeof v>) => set({ ...v, ...o });
-  const entry = v.type === "market" ? (v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid) : v.price;
-  const at = (p: number) => (entry ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
-  const [risk, target] = [at(v.sl), at(v.tp)];
-  const rr = entry ? riskReward(v.side, entry, v.sl, v.tp) : null;
+  const { digits } = t.i;
+  const [own, set] = useState<Draft>({ sym, side: "buy", type: "market" });
   /* XAUUSD menolak limit dan stop di engine. */
   const pending = sym !== "XAUUSD" && limits?.allowPendingOrders !== false;
+  const v: Draft = own.sym === sym && (pending || own.type === "market") ? own : { sym, side: own.side, type: "market" };
+  const up = (o: Partial<Draft>) => set({ ...v, ...o });
+  const d = v.side === "buy" ? 1 : -1;
+  const seen = v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid;
+  const now = (v.side === "buy" ? q.raw?.ask : q.raw?.bid) ?? fixed(seen ?? 0, digits);
+  /** Limit menunggu di harga yang lebih baik, stop di harga yang lebih buruk. */
+  const wait = (side: Draft["side"], type: Draft["type"]) => q.away(now, (side === "buy" ? 1 : -1) * (type === "stop" ? 1 : -1));
+  const entry = v.type === "market" ? now : (v.price ?? wait(v.side, v.type));
+  const sl = v.sl ?? q.away(entry, -d);
+  const tp = v.tp ?? q.away(entry, 2 * d);
+  const at = (p: string) => (seen ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
+  const rr = seen ? riskReward(v.side, Number(entry), Number(sl), Number(tp)) : null;
+  /* Harga tunggu dikunci saat dipilih, supaya tidak ikut bergerak dengan pasar. */
+  const fresh = (side: Draft["side"], type: Draft["type"]) =>
+    set({ sym, side, type, ...(type === "market" ? {} : { price: wait(side, type) }) });
+  const submit = async () => {
+    const order = { sym, side: v.side, type: v.type, volume: fixed(q.lot, 2), stopLoss: sl, takeProfit: tp };
+    if (await act.order(v.type === "market" ? order : { ...order, price: entry })) onDone?.();
+  };
   return (
     <OrderTicket
       symbol={sym}
@@ -284,49 +353,60 @@ function Ticket({ t, q }: { t: T; q: Quick }) {
       mode={mode ?? "demo_sim"}
       types={pending ? ["market", "limit", "stop"] : ["market"]}
       type={v.type}
-      onType={(type) => up({ type: type as typeof v.type })}
+      onType={(type) => fresh(v.side, type as Draft["type"])}
       side={v.side}
-      onSide={(side) => up({ ...fresh(side), type: v.type })}
-      price={v.price}
-      onPrice={(p) => up({ price: p })}
+      onSide={(side) => fresh(side, v.type)}
+      price={Number(entry)}
+      onPrice={(p) => up({ price: fixed(p, digits) })}
       lot={q.lot}
       onLot={q.setLot}
-      sl={v.sl}
-      onSl={(sl) => up({ sl })}
-      tp={v.tp}
-      onTp={(tp) => up({ tp })}
-      digits={t.i.digits}
-      risk={cash(t.desk, risk)}
-      target={cash(t.desk, target)}
+      sl={Number(sl)}
+      onSl={(n) => up({ sl: fixed(n, digits) })}
+      tp={Number(tp)}
+      onTp={(n) => up({ tp: fixed(n, digits) })}
+      digits={digits}
+      risk={cash(t.desk, at(sl))}
+      target={cash(t.desk, at(tp))}
       rr={rr === null ? "-" : `1 : ${price(rr, 1)}`}
-      blockedReason={q.note}
+      busy={q.busy}
+      {...(q.blocked ? { blockedReason: q.blocked } : {})}
+      action={<Activate sym={sym} q={q} before={onDone} />}
+      onSubmit={() => void submit()}
     />
   );
 }
 
 function Selected({ t, order, large }: { t: T; order: ChartOrder; large?: boolean }) {
-  const { say } = useUi();
   return (
     <>
       <OrderLevels order={order} digits={t.i.digits} />
-      {large ? <Actions say={say} /> : null}
+      {large ? <Actions order={order} /> : null}
     </>
   );
 }
-const Actions = ({ say }: { say: (t: string) => void }) => (
-  <div className="nx-pos-act has-share">
-    <Button variant="neutral" disabled>
-      Atur SL/TP
-    </Button>
-    <Button variant="neutral" disabled>
-      SL ke entry
-    </Button>
-    <Button variant="sell-soft" disabled>
-      Tutup
-    </Button>
-    <IconButton icon="share" label="Bagikan order" onClick={() => say(NO_SHARE)} />
-  </div>
-);
+function Actions({ order }: { order: ChartOrder }) {
+  const { say, open } = useUi();
+  const act = useActions();
+  const { lock, orderLock } = useCondition();
+  const busy = useBusy().has(slots.position(order.id));
+  /* Posisi virtual bot mode Shadow tidak ada di broker, jadi tidak punya aksi. */
+  const p = usePositionViews().find((x) => x.id === order.id);
+  const off = !p || !!lock || busy;
+  return (
+    <div className="nx-pos-act has-share">
+      <Button variant="neutral" disabled={off} onClick={() => open({ kind: "levels", id: order.id })}>
+        Atur SL/TP
+      </Button>
+      <Button variant="neutral" disabled={off || !!orderLock} onClick={() => p && act.breakeven(p)}>
+        SL ke entry
+      </Button>
+      <Button variant="sell-soft" disabled={off} onClick={() => open({ kind: "close", id: order.id })}>
+        Tutup
+      </Button>
+      <IconButton icon="share" label="Bagikan order" onClick={() => say(NO_SHARE)} />
+    </div>
+  );
+}
 const OrderHead = ({ order, large, end }: { order: ChartOrder; large?: boolean; end?: ReactNode }) => (
   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
     <BotBadge bot={order.bot} />
@@ -392,7 +472,7 @@ export function Terminal() {
 const count = (n: number | undefined) => (n ? { count: n } : {});
 
 function Mobile({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, setSym, setFocus, full, setFull, say } = useUi();
+  const { screen, sym, setSym, setFocus, full, setFull } = useUi();
   const [draw, setDraw] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useState("pos");
@@ -404,7 +484,8 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   useEffect(() => setMore(false), [sel?.id]);
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
   const extra = screen.height - 844;
-  const note = 22;
+  /* Tinggi catatan di bawah tombol, atau tombol "Jadikan aktif" yang lebih tinggi. */
+  const note = q.activate ? 52 : 22;
   const height = full ? Math.max(260, (sel ? (more ? 318 : 494) : 518) - (draw ? 60 : 0) + extra) : 380 - (sel ? 0 : note);
   const pad = full ? 182 + note : sel ? 292 : 258 + note;
   const crypto = isCrypto(sym);
@@ -515,7 +596,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
                 }
               />
               {more ? <Selected t={t} order={sel} /> : null}
-              <Actions say={say} />
+              <Actions order={sel} />
             </section>
           ) : (
             <Quick t={t} q={q} />
@@ -568,7 +649,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
       ) : null}
       {sheet === "ticket" ? (
         <Dialog label="Order baru" title="Order baru" onClose={close}>
-          <Ticket t={t} q={q} />
+          <Ticket t={t} q={q} onDone={close} />
         </Dialog>
       ) : null}
     </main>
@@ -580,7 +661,9 @@ const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", pl
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
 function Wide({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, setSym, focus, setFocus, full, setFull, say } = useUi();
+  const { screen, sym, setSym, focus, setFocus, full, setFull, say, open: show } = useUi();
+  const lock = useLock();
+  const busy = useBusy();
   const desktop = screen.layout === "desktop";
   const port = !desktop && !screen.land;
   const [draw, setDraw] = useState(desktop);
@@ -792,7 +875,9 @@ function Wide({ t, q }: { t: T; q: Quick }) {
                   {rows.length ? (
                     <PositionTable
                       rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}
-                      locked
+                      locked={(id) => !!lock || busy.has(slots.position(String(id)))}
+                      onEdit={(id) => show({ kind: "levels", id: String(id) })}
+                      onClose={(id) => show({ kind: "close", id: String(id) })}
                       selected={focus}
                       onSelect={(id) => {
                         const p = rows.find((x) => x.id === id);

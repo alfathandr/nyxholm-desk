@@ -33,7 +33,7 @@ describe("order", () => {
     mock.scenario("ditolak");
     const e = await tradingApi.openPosition(order, "niat-2").catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
-    expect(e).toMatchObject({ status: 422, message: "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00" });
+    expect(e).toMatchObject({ status: 422, message: "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00; SPREAD_TOO_WIDE:0.42>0.35" });
     expect((await tradingApi.positions()).items).toHaveLength(2);
   });
   it("jawaban yang hilang tidak dikirim ulang, dan posisinya terlihat setelah dimuat ulang", async () => {

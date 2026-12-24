@@ -277,6 +277,8 @@ export interface TradingOperationAck {
   positionId?: string | null;
   orderId?: string | null;
   message?: string | null;
+  /** Kode penolakan broker, misalnya "REQUOTE". */
+  reasonCode?: string | null;
 }
 
 export interface TradingHistoryItem {

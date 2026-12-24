@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { addPasskeyDevice, storageDump } from "../passkey";
+import { at, url } from "../base";
 
 /**
  * Aplikasi ini dan Nyxholm lama di satu origin, di depan gateway asli (mode e2e).
@@ -24,10 +25,10 @@ test.beforeEach(async ({ request }) => {
 });
 
 test("belum ada passkey: arahkan ke Nyxholm, lalu sesi dari sana langsung berlaku", async ({ page }) => {
-  await page.goto("/nyxtrade");
+  await page.goto(at());
   await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toBeVisible();
   await register(page);
-  await page.goto("/nyxtrade/masuk");
+  await page.goto(at("/masuk"));
   await expect(home(page)).toBeVisible();
 });
 
@@ -38,8 +39,8 @@ test("login passkey, umur sesi, muat ulang, dan token hanya di memori", async ({
     [false, 7],
   ] as const) {
     await context.clearCookies();
-    await page.goto("/nyxtrade");
-    await expect(page).toHaveURL(/\/nyxtrade\/masuk$/);
+    await page.goto(at());
+    await expect(page).toHaveURL(url("/masuk"));
     await expect(enter(page)).toBeEnabled();
     await page.getByRole("checkbox", { name: "Ingat perangkat ini" }).setChecked(keep);
     const answer = page.waitForResponse("**/v1/auth/passkey/login/finish");
@@ -67,7 +68,7 @@ test("passkey yang tidak dikenal ditolak, lalu dikunci setelah lima kali", async
   await context.clearCookies();
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await page.goto("/nyxtrade/masuk");
+  await page.goto(at("/masuk"));
   /* Tanda tangan dirusak di perjalanan, jadi gateway sendiri yang menolak. */
   await page.route("**/v1/auth/passkey/login/finish", async (r) => {
     const body = r.request().postDataJSON() as { credential: { response: { signature: string } } };
@@ -91,7 +92,7 @@ test("dua aplikasi dan dua tab dimuat ulang bersamaan tanpa kehilangan sesi", as
   test.setTimeout(120_000);
   await register(page);
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await Promise.all([a.goto("/nyxtrade"), b.goto("/nyxtrade")]);
+  await Promise.all([a.goto(at()), b.goto(at())]);
   await Promise.all([home(a), home(b)].map((h) => expect(h).toBeVisible()));
 
   const visited: string[] = [];
@@ -119,7 +120,7 @@ test("refresh bertabrakan dengan aplikasi lama: dicoba lagi, sesi tidak dicabut"
   const reloaded = page.reload();
   await first;
   await a.waitForTimeout(200);
-  await a.goto("/nyxtrade");
+  await a.goto(at());
   await expect(home(a)).toBeVisible();
   await reloaded;
   expect(statuses[0]).toBe(409);
@@ -131,7 +132,7 @@ test("refresh bertabrakan dengan aplikasi lama: dicoba lagi, sesi tidak dicabut"
 test("keluar berlaku untuk kedua aplikasi dan semua tab", async ({ page, context }) => {
   await register(page);
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await Promise.all([a.goto("/nyxtrade"), b.goto("/nyxtrade")]);
+  await Promise.all([a.goto(at()), b.goto(at())]);
   await expect(home(b)).toBeVisible();
   await a.locator(".nx-profile-btn").click();
   await a.getByRole("button", { name: "Keluar" }).click();
@@ -161,7 +162,7 @@ test("masuk dari perangkat lain: disetujui, ditolak, dan dibatalkan", async ({ p
   await register(page);
   const other = await browser.newContext({ baseURL: "http://localhost:3100", locale: "id-ID" });
   const pc = await other.newPage();
-  await pc.goto("/nyxtrade/masuk");
+  await pc.goto(at("/masuk"));
   const start = async () => {
     const answer = pc.waitForResponse("**/v1/auth/device/start");
     await pc.getByRole("button", { name: /Masuk dari perangkat lain|Buat kode baru/ }).click();

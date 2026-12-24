@@ -1,12 +1,28 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BotId, Symbol4 } from "@/components/ui/types";
+import type { BotId, ConfirmSheetProps, Symbol4 } from "@/components/ui/types";
 import type { BotKey } from "@/lib/desk/account";
 import { useActiveSymbol } from "@/lib/desk/data";
 import { useScreen, type Screen } from "@/lib/desk/layout";
 
-export type Panel = { kind: "bot"; bot: BotKey } | { kind: "audit"; bot: BotKey } | { kind: "notif" };
+/** `back`: dialog yang dibuka lagi setelah dialog ini selesai. */
+export interface Confirm extends Pick<
+  ConfirmSheetProps,
+  "title" | "body" | "facts" | "acknowledge" | "confirmLabel" | "cancelLabel" | "danger"
+> {
+  kind: "confirm";
+  run: () => Promise<unknown>;
+  back?: Panel | null;
+}
+export type Panel =
+  | { kind: "bot"; bot: BotKey }
+  | { kind: "audit"; bot: BotKey }
+  | { kind: "notif" }
+  | { kind: "close"; id: string }
+  | { kind: "levels"; id: string }
+  | { kind: "stop" }
+  | Confirm;
 interface UiState {
   screen: Screen;
   /** Instrumen yang sedang dilihat. Mengubahnya tidak mengganti instrumen aktif di server. */
@@ -16,8 +32,11 @@ interface UiState {
   panel: Panel | null;
   open: (p: Panel) => void;
   close: () => void;
+  /** Tutup dialog ini saja. Bila pengguna sudah membuka dialog lain, dialog itu tidak disentuh. */
+  leave: (p: Panel) => void;
   toast: string;
-  say: (text: string) => void;
+  /** `long` untuk penolakan dan peringatan, supaya sempat dibaca. */
+  say: (text: string, long?: boolean) => void;
   /** Dialog yang terbuka membuat isi di belakangnya tidak bisa disentuh. */
   dialogs: number;
   holdDialog: () => () => void;
@@ -52,12 +71,13 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const say = useCallback((text: string) => {
+  const say = useCallback((text: string, long?: boolean) => {
     clearTimeout(timer.current);
     setToast(text);
-    timer.current = setTimeout(() => setToast(""), 2600);
+    timer.current = setTimeout(() => setToast(""), long ? 8000 : 2600);
   }, []);
   const close = useCallback(() => setPanel(null), []);
+  const leave = useCallback((p: Panel) => setPanel((now) => (now === p ? (p.kind === "confirm" && p.back) || null : now)), []);
   const setSym = useCallback((s: Symbol4) => {
     setPicked(s);
     setFocus(null);
@@ -76,6 +96,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       panel,
       open: setPanel,
       close,
+      leave,
       toast,
       say,
       dialogs,
@@ -87,7 +108,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       logFilter,
       setLogFilter,
     }),
-    [screen, sym, active, setSym, panel, close, toast, say, dialogs, holdDialog, full, focus, logFilter],
+    [screen, sym, active, setSym, panel, close, leave, toast, say, dialogs, holdDialog, full, focus, logFilter],
   );
   return <Ui value={value}>{children}</Ui>;
 }

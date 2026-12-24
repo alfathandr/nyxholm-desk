@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { addPasskeyDevice, storageDump } from "./passkey";
+import { at, url } from "./base";
 
 /* Mock dipakai bersama semua test, jadi keadaan "belum masuk" dipasang per halaman lewat route. */
 const answer = (status: number, body: unknown) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -38,7 +39,7 @@ for (const [name, width, height] of SIZES)
     );
     await signedOut(page);
     await page.setViewportSize({ width, height });
-    await page.goto("/nyxtrade/masuk");
+    await page.goto(at("/masuk"));
     await expect(passkey(page)).toBeEnabled();
     await expect(page.getByText("4.482,15")).toBeVisible();
 
@@ -101,10 +102,10 @@ test("masuk dengan passkey, dan token tidak tersimpan di browser", async ({ page
     sent = r.request().postDataJSON() as Record<string, unknown>;
     return r.fulfill(answer(200, tokens()));
   });
-  await page.goto("/nyxtrade");
-  await expect(page).toHaveURL(/\/nyxtrade\/masuk$/);
+  await page.goto(at());
+  await expect(page).toHaveURL(url("/masuk"));
   await passkey(page).click();
-  await expect(page).toHaveURL(/\/nyxtrade$/);
+  await expect(page).toHaveURL(url());
   await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
   expect(sent["rememberDevice"]).toBe(true);
   expect(sent["credential"]).toMatchObject({ type: "public-key" });
@@ -113,7 +114,7 @@ test("masuk dengan passkey, dan token tidak tersimpan di browser", async ({ page
 
 test("pesan kesalahan login", async ({ page, context }) => {
   await signedOut(page);
-  await page.goto("/nyxtrade/masuk");
+  await page.goto(at("/masuk"));
   const say = async (status: number, body: unknown, text: string | RegExp, headers = {}) => {
     await page.route("**/v1/auth/passkey/login/begin", (r) => r.fulfill({ ...answer(status, body), headers }));
     await passkey(page).click();
@@ -136,14 +137,14 @@ test("pesan kesalahan login", async ({ page, context }) => {
 
 test("belum punya passkey diarahkan ke Nyxholm", async ({ page }) => {
   await signedOut(page, false);
-  await page.goto("/nyxtrade/masuk");
+  await page.goto(at("/masuk"));
   await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute("href", "/onboarding");
   await expect(passkey(page)).toHaveCount(0);
 });
 
 test("server tidak menjawab, lalu pulih", async ({ page }) => {
   await page.route("**/v1/auth/refresh", (r) => r.abort());
-  await page.goto("/nyxtrade");
+  await page.goto(at());
   await expect(page.locator("main").getByRole("alert")).toHaveText("Server Nyxholm tidak menjawab.");
   await page.unroute("**/v1/auth/refresh");
   await page.getByRole("button", { name: "Coba lagi" }).click();
@@ -154,7 +155,7 @@ test("sesi Cloudflare Access habis menawarkan muat ulang", async ({ page }) => {
   await page.route("**/v1/auth/refresh", (r) =>
     r.fulfill({ status: 302, headers: { location: "https://contoh.cloudflareaccess.com/login" } }),
   );
-  await page.goto("/nyxtrade");
+  await page.goto(at());
   await expect(page.locator("main").getByRole("alert")).toContainText("Sesi Cloudflare Access habis");
   await expect(page.getByRole("button", { name: "Muat ulang" })).toBeVisible();
 });
@@ -167,7 +168,7 @@ test("token diperbarui sebelum kedaluwarsa, dan gangguan sesaat tidak mengeluark
     return down ? r.abort() : r.fulfill(answer(200, tokens()));
   });
   await page.clock.install();
-  await page.goto("/nyxtrade");
+  await page.goto(at());
   await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
   const first = calls;
   await page.clock.fastForward("11:30");
@@ -179,14 +180,14 @@ test("token diperbarui sebelum kedaluwarsa, dan gangguan sesaat tidak mengeluark
   down = false;
   await page.clock.fastForward("00:06");
   await expect.poll(() => calls).toBe(first + 2);
-  await expect(page).toHaveURL(/\/nyxtrade$/);
+  await expect(page).toHaveURL(url());
 });
 
 for (const theme of ["dark", "light", "exness"])
   test(`axe, layar masuk di tema ${theme}`, async ({ page }) => {
     await signedOut(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/nyxtrade/masuk");
+    await page.goto(at("/masuk"));
     await page.evaluate((t) => (document.documentElement.dataset["theme"] = t), theme);
     const check = async () => {
       const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

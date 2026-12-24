@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 import { BotRow, BotTile, Button, EventRow, InstrumentMark, PositionCard, TradeRow } from "@/components/ui";
 import type { Symbol4 } from "@/components/ui/types";
 import { cx } from "@/components/ui/base";
-import { calendar } from "@/lib/desk/account";
+import { calendar, type BotKey } from "@/lib/desk/account";
+import { useBusy } from "@/lib/desk/act";
 import { useActiveSymbol, useAutopilot, useBots, useChart, useHistory, useOrders, usePositions } from "@/lib/desk/data";
-import { useBotViews, useNow, usePending, usePositionViews, useTrades } from "@/lib/desk/views";
+import { useBotViews, useCondition, useLock, useNow, usePending, usePositionViews, useTrades } from "@/lib/desk/views";
+import { slots, useActions } from "./actions";
 import { Empty, Load } from "./parts";
 import { NO_SHARE } from "./shell";
 import { useUi } from "./ui-state";
@@ -16,7 +18,10 @@ const Grid = ({ two, children }: { two?: boolean | undefined; children: ReactNod
   two ? <div className="ly-two">{children}</div> : children;
 
 export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: boolean; first?: Symbol4; empty: ReactNode }) {
-  const { say } = useUi();
+  const { say, open } = useUi();
+  const act = useActions();
+  const busy = useBusy();
+  const { lock, orderLock } = useCondition();
   const all = usePositionViews();
   const rows = all
     .filter((p) => !bots || (p.bot !== "manual" && p.bot !== "unknown"))
@@ -25,9 +30,25 @@ export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: b
     <Load name="Posisi" of={usePositions()}>
       {rows.length ? (
         <Grid two={two}>
-          {rows.map(({ id, raw: _raw, ...p }) => (
-            <PositionCard key={id} {...p} {...(bots ? { readOnly: true } : { locked: true, onShare: () => say(NO_SHARE) })} />
-          ))}
+          {rows.map((view) => {
+            const { id, raw: _raw, ...p } = view;
+            return (
+              <PositionCard
+                key={id}
+                {...p}
+                {...(bots
+                  ? { readOnly: true }
+                  : {
+                      locked: !!lock || busy.has(slots.position(id)),
+                      slLocked: !!orderLock,
+                      onEdit: () => open({ kind: "levels", id }),
+                      onBreakeven: () => act.breakeven(view),
+                      onClose: () => open({ kind: "close", id }),
+                      onShare: () => say(NO_SHARE),
+                    })}
+              />
+            );
+          })}
         </Grid>
       ) : (
         empty
@@ -36,8 +57,17 @@ export function Positions({ two, bots, first, empty }: { two?: boolean; bots?: b
   );
 }
 
+/** Saklar satu bot terkunci selama perubahannya belum dijawab server. */
+function useBotLock() {
+  const lock = useLock();
+  const busy = useBusy();
+  return (b: BotKey) => !!lock || busy.has(slots.bot(b));
+}
+
 export function BotTiles() {
   const { open } = useUi();
+  const act = useActions();
+  const locked = useBotLock();
   const views = useBotViews();
   return (
     <Load name="Bot" of={[useBots(), useAutopilot()]}>
@@ -54,7 +84,8 @@ export function BotTiles() {
             enabled={b.enabled}
             pnl={b.pnl}
             {...(b.tone ? { tone: b.tone } : {})}
-            locked
+            locked={locked(b.bot)}
+            onToggle={(on) => act.toggleBot(b, on)}
             onOpen={() => open({ kind: "bot", bot: b.bot })}
           />
         ))}
@@ -66,6 +97,8 @@ export function BotTiles() {
 /** Dengan `at`, hanya bot yang menyala di instrumen itu. */
 export function BotRows({ at }: { at?: Symbol4 }) {
   const { open } = useUi();
+  const act = useActions();
+  const locked = useBotLock();
   const views = useBotViews().filter((b) => !at || (b.enabled && b.instruments.includes(at)));
   return (
     <Load name="Bot" of={[useBots(), useAutopilot()]}>
@@ -81,7 +114,8 @@ export function BotRows({ at }: { at?: Symbol4 }) {
           enabled={b.enabled}
           pnl={b.pnl}
           {...(b.tone ? { tone: b.tone } : {})}
-          locked
+          locked={locked(b.bot)}
+          onToggle={(on) => act.toggleBot(b, on)}
           onOpen={() => open({ kind: "bot", bot: b.bot })}
         />
       ))}
@@ -115,6 +149,9 @@ export function Trades({ two, max }: { two?: boolean; max?: number }) {
 export function Pending({ wide, empty }: { wide?: boolean; empty?: ReactNode }) {
   const rows = usePending();
   const { screen } = useUi();
+  const act = useActions();
+  const lock = useLock();
+  const busy = useBusy();
   const mobile = screen.layout === "mobile";
   return (
     <Load name="Order" of={useOrders()}>
@@ -125,7 +162,13 @@ export function Pending({ wide, empty }: { wide?: boolean; empty?: ReactNode }) 
             <span className="num-md">{o.symbol}</span>
             <span className={cx(wide ? "body" : "caption", "nx-num nx-muted")}>{o.text}</span>
           </div>
-          <Button variant="neutral" {...(wide ? { size: "s" as const } : {})} disabled>
+          <Button
+            variant="neutral"
+            {...(wide ? { size: "s" as const } : {})}
+            disabled={!!lock}
+            loading={busy.has(slots.pending(o.id))}
+            onClick={() => void act.cancel(o.id, o.symbol)}
+          >
             Batalkan
           </Button>
         </div>

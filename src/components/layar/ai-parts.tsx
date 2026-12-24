@@ -16,7 +16,10 @@ import {
 } from "@/lib/desk/ai";
 import { digitsOf } from "@/lib/desk/base";
 import { useActiveSymbol, useAudit, useAutopilot, useDesk } from "@/lib/desk/data";
-import { useNow } from "@/lib/desk/views";
+import { useBusy } from "@/lib/desk/act";
+import { useLock, useNow } from "@/lib/desk/views";
+import { slots, useActions } from "./actions";
+import { COMMANDS, useChat } from "./chat";
 import { Empty, Load } from "./parts";
 import { useUi } from "./ui-state";
 
@@ -36,15 +39,28 @@ function useLive() {
   return { ai, live: ai.data && active ? liveState(ai.data, active, now) : null };
 }
 
-const CHAT_LOCK = "Chat dibuka di tahap berikutnya";
+/** Saklar AI, scan, dan chat. Chat berfungsi sama di akun demo dan real, sesuai aturan backend. */
+function useAiActs() {
+  const act = useActions();
+  const lock = useLock();
+  const busy = useBusy();
+  return {
+    lock,
+    switching: busy.has(slots.bot("ai_autopilot")),
+    onToggle: act.toggleAi,
+    onScan: act.scan,
+  };
+}
 /** Memperbarui dirinya tiap detik, jadi dipisah supaya chart tidak ikut digambar ulang. */
 export function Feed({
   drawer,
   ...rest
 }: Pick<AiFeedProps, "order" | "header" | "defaultFilter" | "prompts"> & { drawer?: boolean }) {
   const { ai, live } = useLive();
+  const { lock, switching, ...acts } = useAiActs();
+  const chat = useChat();
   const list = useDecisions();
-  const items = useMemo(() => [...list].reverse(), [list]);
+  const items = useMemo(() => [...list, ...chat.messages].sort((a, b) => a.at - b.at), [list, chat.messages]);
   if (!ai.data || !live)
     return drawer ? null : (
       <Load name="AI Autopilot" of={ai}>
@@ -56,10 +72,13 @@ export function Feed({
       items={items}
       live={live}
       enabled={aiEnabled(ai.data)}
-      onToggle={noop}
-      onScan={noop}
-      locked
-      placeholder={CHAT_LOCK}
+      {...acts}
+      onSend={chat.send}
+      busy={chat.busy}
+      commands={COMMANDS}
+      locked={!!lock}
+      switching={switching}
+      {...(lock ? { placeholder: lock } : {})}
       {...rest}
     />
   );
@@ -72,10 +91,10 @@ export function Feed({
     </AiDrawer>
   );
 }
-const noop = () => undefined;
 
 export function Hud() {
   const { ai, live } = useLive();
+  const { lock, switching, ...acts } = useAiActs();
   return (
     <Load name="AI Autopilot" of={ai}>
       {ai.data && live ? (
@@ -85,7 +104,8 @@ export function Hud() {
           cycle={ai.data.cyclesCount}
           summary={live.task || aiSummary(ai.data) || (live.state === "scheduled" ? live.note : "Belum ada keputusan hari ini.")}
           enabled={aiEnabled(ai.data)}
-          locked
+          locked={!!lock || switching}
+          {...acts}
         />
       ) : null}
     </Load>

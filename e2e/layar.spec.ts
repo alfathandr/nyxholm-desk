@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { at, url } from "./base";
 
 /* Mock dipakai bersama, jadi keadaan khusus dipasang per halaman lewat route. */
 const json = (status: number, body: unknown) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -22,7 +23,7 @@ const SIZES = [
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const open = async (page: Page, path: string, size: readonly [number, number] = [1440, 900]) => {
   await page.setViewportSize({ width: size[0], height: size[1] });
-  await page.goto(`/nyxtrade${path}`);
+  await page.goto(at(path));
 };
 /** Mengubah sebagian jawaban mock tanpa mengganti keadaan test lain. */
 const patch = (page: Page, path: string, change: (body: Record<string, unknown>) => void) =>
@@ -32,7 +33,7 @@ const patch = (page: Page, path: string, change: (body: Record<string, unknown>)
     change(body);
     await r.fulfill({ response: res, json: body });
   });
-/** Aksi tulis yang keluar dari halaman. Fase 3 tidak boleh mengirim satu pun. */
+/** Aksi tulis yang keluar dari halaman. */
 const writes = (page: Page) => {
   const list: string[] = [];
   page.on("request", (r) => {
@@ -98,7 +99,7 @@ test("pindah layar tidak memuat ulang halaman dan sambungan harga tetap satu", a
   await expect(title(page, "Beranda")).toBeVisible();
   for (const [path, name] of PAGES.slice(1)) {
     await page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/nyxtrade${path}$`));
+    await expect(page).toHaveURL(url(path));
     await expect(title(page, name)).toBeVisible();
   }
   await page.getByRole("link", { name: "Beranda" }).click();
@@ -199,29 +200,32 @@ for (const size of [SIZES[0], SIZES[5]])
     expect(errors).toEqual([]);
   });
 
-test("tidak ada aksi tulis yang bisa ditekan", async ({ page }) => {
+test("membuka layar dan dialog tidak mengirim aksi apa pun", async ({ page }) => {
   const sent = writes(page);
-  const seen = new Set<string>();
-  const LOCKED = /^(Sell|Buy|Atur SL|SL ke entry|Tutup$|Tutup posisi|Batalkan|Scan|Hentikan semua bot|Buka kunci|Kirim|Jeda)/;
   for (const size of [SIZES[0], SIZES[2], SIZES[5]])
     for (const [path, name] of PAGES) {
       await open(page, path, size);
       await expect(title(page, name)).toBeVisible();
       await expect(page.getByText("Memuat", { exact: false })).toHaveCount(0);
-      const found = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLButtonElement>("button")].map((b) => ({
-          name: (b.getAttribute("aria-label") ?? b.innerText).trim().replace(/\s+/g, " "),
-          role: b.getAttribute("role"),
-          off: b.disabled,
-        })),
-      );
-      for (const b of found)
-        if (LOCKED.test(b.name) || b.role === "switch") {
-          seen.add(b.name);
-          expect(b.off, `${path} ${size[0]} ${b.name}`).toBe(true);
-        }
     }
-  expect(seen.size).toBeGreaterThan(8);
+  await open(page, "/terminal", SIZES[0]);
+  for (const [button, label] of [
+    ["Atur SL/TP", "Atur SL dan TP"],
+    ["Tutup", "Tutup posisi"],
+  ] as const) {
+    await page.locator("article.nx-pos").first().getByRole("button", { name: button, exact: true }).click();
+    const box = page.getByRole("dialog", { name: label });
+    await expect(box).toBeVisible();
+    const r = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(r.violations.map((v) => `${label} ${v.id}`)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+  }
+  await open(page, "", SIZES[5]);
+  await page.getByRole("button", { name: "Hentikan semua bot" }).click();
+  const r = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(r.violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole("button", { name: "Batal" }).click();
   expect(sent).toEqual([]);
 });
 
@@ -233,7 +237,7 @@ for (const [width, height] of [
 ] as const)
   test(`bilah instrumen muat dan tidak tertutup pemilih akun, ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.goto("/nyxtrade/terminal");
+    await page.goto(at("/terminal"));
     const tabs = page.locator(".nx-itabs");
     await expect(tabs.getByRole("button", { name: /EURUSD/ })).toBeVisible();
     await expect.poll(() => tabs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
@@ -249,7 +253,8 @@ test("melihat instrumen lain tidak mengubah instrumen aktif", async ({ page }) =
     .first()
     .click();
   await expect(page.locator(".ly-chart")).toContainText("BTCUSD · M5");
-  await expect(page.getByText("Hanya dilihat. Instrumen aktif: XAUUSD.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Jadikan BTCUSD aktif" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Order cepat" }).getByRole("button", { name: /^Buy/ })).toBeDisabled();
   await expect(page.locator(".ly-chart")).not.toContainText("AI Buy");
   expect(sent).toEqual([]);
 });
@@ -355,11 +360,11 @@ test("notifikasi, log audit, dan keluar", async ({ page }) => {
   await page.getByRole("button", { name: "Notifikasi" }).click();
   await expect(page.getByRole("dialog", { name: "Notifikasi" })).toBeVisible();
   await page.getByRole("button", { name: "Tutup panel" }).click();
-  await page.goto("/nyxtrade/bot");
+  await page.goto(at("/bot"));
   await page.getByRole("button", { name: /audit/i }).nth(1).click();
   await expect(page.getByRole("dialog", { name: "Log audit MM Hunter" })).toContainText("Sweep Low Asia");
   await page.keyboard.press("Escape");
-  await page.goto("/nyxtrade");
+  await page.goto(at());
   await page.locator(".nx-profile-btn").click();
   await page.route("**/v1/auth/logout", (r) => r.fulfill({ status: 204 }));
   await page.route("**/v1/auth/refresh", (r) => r.fulfill(json(401, { code: "unauthenticated" })));

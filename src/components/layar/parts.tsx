@@ -36,6 +36,16 @@ export function Head({
   );
 }
 
+/** Judul dialog yang isinya kartu biasa, dengan tombol tutup. */
+export const CardHead = ({ title, close, label }: { title: string; close: () => void; label: string }) => {
+  const mobile = useUi().screen.layout === "mobile";
+  return (
+    <header className="nx-row" style={mobile ? { margin: "-8px -8px 4px 0" } : undefined}>
+      <h2 className="heading nx-grow">{title}</h2>
+      <IconButton variant="ghost" icon="close" label={label} onClick={close} />
+    </header>
+  );
+};
 export const Empty = ({ children }: { children: ReactNode }) => <div className="caption ly-empty">{children}</div>;
 
 type Q = Pick<UseQueryResult, "data" | "isError" | "error" | "errorUpdateCount" | "dataUpdatedAt" | "refetch" | "isFetching">;

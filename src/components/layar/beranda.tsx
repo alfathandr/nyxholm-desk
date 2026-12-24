@@ -5,7 +5,9 @@ import { BalanceHero, DecisionLogItem, InstrumentRow, PerformanceCard, PositionT
 import { useRouter } from "next/navigation";
 import { cumulative, heroView, performance, PERIODS, periodStart, trades, type Period } from "@/lib/desk/account";
 import { useAccount, useAudit, useAutopilot, useDesk, useHistory, useInstruments, usePositions } from "@/lib/desk/data";
-import { useBotViews, usePositionViews } from "@/lib/desk/views";
+import { useBusy } from "@/lib/desk/act";
+import { useBotViews, useLock, usePositionViews } from "@/lib/desk/views";
+import { slots } from "./actions";
 import { Hud, useDecisions } from "./ai-parts";
 import { BotTiles, Positions, Trades } from "./cards";
 import { Empty, Head, Load } from "./parts";
@@ -81,7 +83,9 @@ function LastDecisions() {
 }
 
 function Table() {
-  const { say, setSym, setFocus } = useUi();
+  const { say, open, setSym, setFocus } = useUi();
+  const lock = useLock();
+  const busy = useBusy();
   const router = useRouter();
   const rows = usePositionViews();
   return (
@@ -89,7 +93,9 @@ function Table() {
       {rows.length ? (
         <PositionTable
           rows={rows.map((p) => ({ ...p, r: p.r ?? "-" }))}
-          locked
+          locked={(id) => !!lock || busy.has(slots.position(String(id)))}
+          onEdit={(id) => open({ kind: "levels", id: String(id) })}
+          onClose={(id) => open({ kind: "close", id: String(id) })}
           onShare={() => say(NO_SHARE)}
           onSelect={(id) => {
             const p = rows.find((x) => x.id === id);
