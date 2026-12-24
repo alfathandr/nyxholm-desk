@@ -49,7 +49,7 @@ Compose harus memakai nama proyek dan direktori sendiri. Skrip deploy lama menja
 1. Saat dibuka: `POST /v1/auth/refresh`, lalu `GET /v1/auth/status`. Access token 15 menit disimpan di memori saja.
 2. Refresh berputar. Token lama ditoleransi 10 detik dan dijawab 409 `refresh_race`; setelah itu dianggap pencurian dan seluruh keluarga sesi dicabut. Karena itu:
    - refresh antar tab diserialkan dengan Web Locks;
-   - 409 `refresh_race` dicoba lagi sekali setelah jeda pendek, bukan dianggap logout;
+   - 409 `refresh_race` dicoba lagi sampai empat kali dengan total jeda 5 detik, di bawah toleransi 10 detik, bukan dianggap logout;
    - web lama langsung menganggap kasus itu sebagai anonim. Perilaku itu tidak ditiru, tetapi web lama tetap bisa menampilkan layar login sesaat bila dua aplikasi refresh bersamaan.
 3. Login: `POST /v1/auth/passkey/login/begin` dan `/finish` dengan `rememberDevice`. Sesi geser 7 hari, atau tetap 30 hari bila diingat.
 4. Login perangkat lain: `POST /v1/auth/device/start`, lalu `poll`. Persetujuan memakai halaman web lama `/login/approve?t=...` di origin yang sama.
