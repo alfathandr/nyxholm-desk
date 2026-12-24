@@ -1,0 +1,173 @@
+.center {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+.center :where(h1, p) {
+  margin: 0;
+}
+.text {
+  margin: 0;
+}
+
+/* Ukuran di bawah mengikuti docs/desain/ui: Masuk, TMasuk, TLMasuk, DMasuk. */
+.page {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.hero {
+  position: relative;
+  flex: none;
+  min-height: 372px;
+  padding: max(24px, env(safe-area-inset-top)) 24px 24px;
+  border-radius: 0 0 var(--radius-hero) var(--radius-hero);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--on-hero);
+  background:
+    radial-gradient(95% 130% at 100% 100%, var(--hero-gold) 0%, transparent 62%),
+    linear-gradient(140deg, var(--hero-teal) 0%, var(--hero-green) 68%);
+}
+.mark svg {
+  display: block;
+  width: 168px;
+  height: auto;
+}
+.curve {
+  position: absolute;
+  left: 0;
+  bottom: 108px;
+  width: 100%;
+  height: 104px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.prices {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  position: relative;
+}
+.price {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--hero-chip);
+  color: var(--on-hero-chip);
+}
+.side {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  padding: 24px 20px max(24px, env(safe-area-inset-bottom));
+}
+.form {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form :where(h1, p) {
+  margin: 0;
+}
+.note {
+  text-align: center;
+  color: var(--text-muted);
+}
+.line {
+  height: 1px;
+  background: var(--line);
+}
+.qr {
+  justify-self: center;
+  align-self: center;
+  width: 208px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: #fff;
+}
+.qr svg {
+  display: block;
+  width: 100%;
+}
+.code {
+  text-align: center;
+  letter-spacing: 0.12em;
+}
+
+@media (min-width: 768px) {
+  .hero {
+    min-height: calc(640 / 1194 * 100dvh);
+    min-height: round(calc(640 / 1194 * 100dvh), 1px);
+    padding: 48px;
+  }
+  .mark svg {
+    width: 280px;
+  }
+  .curve {
+    bottom: 144px;
+    height: 204px;
+    stroke-width: 4;
+  }
+  .prices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .side {
+    align-content: center;
+    padding: 32px;
+  }
+  .form h1 {
+    margin-bottom: 8px;
+  }
+}
+@media (min-width: 768px) and (orientation: landscape), (min-width: 1200px) {
+  .page {
+    flex-direction: row;
+  }
+  .hero {
+    width: calc(640 / 1194 * 100%);
+    min-height: 100dvh;
+    padding: 44px;
+    border-radius: 0 var(--radius-hero) var(--radius-hero) 0;
+  }
+  .mark svg {
+    width: 240px;
+  }
+  .curve {
+    bottom: 140px;
+    height: 264px;
+  }
+}
+@media (min-width: 1200px) {
+  .hero {
+    width: 58.333%;
+    padding: 56px;
+  }
+  .mark svg {
+    width: 300px;
+  }
+  .curve {
+    bottom: 152px;
+    height: 304px;
+  }
+}
+/* Ponsel yang diputar: ruang tegak tidak cukup untuk garis harga setinggi itu. */
+@media (min-width: 768px) and (max-height: 560px) {
+  .curve {
+    height: 25dvh;
+  }
+}
