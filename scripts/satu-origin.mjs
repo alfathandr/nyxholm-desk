@@ -39,6 +39,7 @@ process.on("SIGINT", () => stop(0));
 const standalone = `${root}/.next/standalone`;
 await rm(`${standalone}/.next/static`, { recursive: true, force: true });
 await cp(`${root}/.next/static`, `${standalone}/.next/static`, { recursive: true });
+await cp(`${root}/public`, `${standalone}/public`, { recursive: true });
 run(process.execPath, [`${standalone}/server.js`], { env: { PORT: String(APP), HOSTNAME: "127.0.0.1" } });
 
 if (gatewayBin) run(gatewayBin, [], { env: { NYX_E2E: "1", NYX_HTTP_ADDR: `127.0.0.1:${GATEWAY}`, NYX_APP_ORIGIN: origin } });
@@ -59,6 +60,9 @@ const target = (url) => {
 /* POST /__tunda?ms=1500 menahan jawaban refresh berikutnya: server sudah memutar cookie, browser belum menerimanya. */
 let hold = 0;
 
+/* Cookie `uji_versi` membuat service worker terlihat seperti dari build lain, hanya untuk browser yang mengirimnya. */
+const otherBuild = (req) => under(req.url, `${basePath}/sw.js`) && /uji_versi=([a-z0-9]+)/.exec(req.headers.cookie ?? "")?.[1];
+
 const server = http.createServer((req, res) => {
   if (under(req.url, "/__tunda")) {
     hold = Number(new URL(req.url, origin).searchParams.get("ms"));
@@ -66,9 +70,19 @@ const server = http.createServer((req, res) => {
   }
   const to = target(req.url);
   if (!to) return res.writeHead(404).end();
-  const up = http.request({ host: "127.0.0.1", port: to, method: req.method, path: req.url, headers: req.headers }, (r) => {
+  const up = http.request({ host: "127.0.0.1", port: to, method: req.method, path: req.url, headers: otherBuild(req) ? { cookie: "" } : req.headers }, (r) => {
     const wait = req.url === "/v1/auth/refresh" ? hold : 0;
     if (wait) hold = 0;
+    const build = otherBuild(req);
+    if (build) {
+      let body = "";
+      r.setEncoding("utf8").on("data", (c) => (body += c));
+      r.on("end", () => {
+        res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-cache" });
+        res.end(body.replace(/^const BUILD = .*;/, `const BUILD = "${build}";`));
+      });
+      return;
+    }
     setTimeout(() => {
       res.writeHead(r.statusCode, r.rawHeaders);
       r.pipe(res);

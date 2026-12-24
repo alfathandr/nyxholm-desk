@@ -23,6 +23,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/pwa/sw.js"],
+    languageOptions: {
+      globals: { BUILD: "readonly", self: "readonly", caches: "readonly", fetch: "readonly", URL: "readonly", Request: "readonly", Response: "readonly" },
+    },
+  },
+  {
     files: ["scripts/**/*.mjs"],
     languageOptions: {
       globals: { process: "readonly", console: "readonly", URL: "readonly", window: "readonly", document: "readonly", fetch: "readonly", setTimeout: "readonly" },

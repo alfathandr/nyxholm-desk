@@ -107,6 +107,7 @@ export interface ProfileSwitcherProps {
   value: string;
   onChange?: (id: string) => void;
   onManage?: () => void;
+  onInstall?: () => void;
   onLogout?: () => void;
   locked?: boolean;
   onHero?: boolean;

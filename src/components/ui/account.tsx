@@ -55,6 +55,7 @@ export function ProfileSwitcher({
   defaultOpen = false,
   onHero,
   onManage,
+  onInstall,
   onLogout,
   locked,
 }: ProfileSwitcherProps) {
@@ -113,6 +114,19 @@ export function ProfileSwitcher({
           {onManage ? (
             <Button variant="ghost" icon="settings" block onClick={onManage}>
               Kelola profile
+            </Button>
+          ) : null}
+          {onInstall ? (
+            <Button
+              variant="ghost"
+              icon="download"
+              block
+              onClick={() => {
+                setOpen(false);
+                onInstall();
+              }}
+            >
+              Pasang aplikasi
             </Button>
           ) : null}
           {onLogout ? (

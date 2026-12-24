@@ -8,8 +8,8 @@ Diperbarui: 24 Desember 2026.
 | 1 | Fondasi: kerangka, token, komponen, klien API, mock | Selesai |
 | 2 | Login dan sesi | Selesai |
 | 3 | Semua layar, baca saja | Selesai |
-| 4 | Aksi di akun `real` dan `demo_sim` | Selesai dikerjakan, menunggu konfirmasi dan daftar uji pemilik di `deploy.md` |
-| 5 | PWA | Belum mulai |
+| 4 | Aksi di akun `real` dan `demo_sim` | Selesai, daftar uji pemilik di `deploy.md` |
+| 5 | PWA | Selesai dikerjakan, menunggu konfirmasi dan daftar uji di `deploy.md` |
 | 6 | Tamu dan berbagi gambar | Tamu menunggu backend (K14). Berbagi gambar belum mulai |
 | 7 | Siap rilis | Belum mulai |
 
@@ -48,6 +48,11 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K16 | Dua tingkat kunci tombol | Membuka order dan "SL ke entry" terkunci saat offline, harga basi, atau sambungan putus. Menutup posisi, mengubah SL dan TP, membatalkan order, menghentikan bot, dan chat hanya terkunci saat offline atau sesi Access habis, karena menahannya menambah risiko |
 | K17 | Tidak ada pengulangan otomatis. Bila jawaban hilang, posisi dan order diperiksa sampai tiga kali. Tekan lagi dalam 2 menit memakai `Idempotency-Key` yang sama | Exness mengenali kunci yang sama. Simulator tidak, jadi pemeriksaan daftar tetap perlu |
 | K18 | Tiket Limit atau Stop tidak pernah berubah sendiri menjadi market | Ditemukan saat uji dengan engine asli: izin pending berubah saat tiket terbuka |
+| K19 | Versi baru menunggu tombol "Muat ulang" di pita atas. Tab lain tidak ikut dimuat ulang | Brief bagian 7. Muat ulang paksa bisa membuang isi tiket |
+| K20 | Saat offline yang muncul adalah halaman offline, bukan layar dengan data lama | Data akun tidak disimpan di perangkat. Layar yang sedang terbuka tetap menampilkan data terakhir dengan peringatan |
+| K21 | Ajakan memasang hanya ada di menu akun | Brief meminta ajakan yang tidak mengganggu, dan desain tidak punya layarnya |
+| K22 | Kembali ke depan setelah 5 detik atau lebih: tombol terkunci sampai sambungan dan data baru datang | Ponsel membekukan halaman di latar, dan socket bisa mati tanpa kabar |
+| K23 | Push, badge, dan wake lock tidak dipasang | Push menunggu KB-14. Badge dan wake lock tidak ada di desain |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -63,6 +68,7 @@ Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Serve
 - Login di host baru di balik Cloudflare Access sungguhan. Pengalihannya baru disimulasikan.
 - Passkey di perangkat fisik. Pengujian memakai authenticator virtual Chromium.
 - Kedua tahap KB-15.
+- PWA di perangkat sungguhan: pemasangan Android dan iOS, passkey dan Cloudflare Access di aplikasi yang terpasang, keyboard virtual, dan tarik untuk memuat ulang. Safe area baru disimulasikan di Chromium.
 
 ## Perintah
 
@@ -105,7 +111,12 @@ Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Ko
 
 `nyxtrade.gambar.{simbol}` untuk gambar di chart, `nyxtrade.chart` untuk pilihan indikator. Tidak ada data akun atau token.
 
-## Sisa kerja berikutnya (Fase 5)
+## Service worker
 
-1. Nama host dari pemilik, untuk `APP_HOST`. `start_url`, `scope`, dan `id` PWA adalah `/`.
-2. Manifest, ikon sesuai K12, service worker, halaman offline, dan banner pembaruan.
+Sumbernya `src/pwa/sw.js`, disajikan `src/app/sw.js/route.ts` dengan penanda build di baris pertama. Satu cache per versi, `nyxtrade-aset-{build}`, berisi `/_next/static`, ikon, font, dan `offline.html`. Halaman dan `/v1` tidak disimpan. Penanda bisa ditetapkan lewat `NYXTRADE_BUILD` saat build, selain itu dipakai waktu build.
+
+## Sisa kerja berikutnya (Fase 6)
+
+1. Berbagi gambar portfolio dan order.
+2. Halaman tamu menunggu backend (K14).
+3. Nama host dari pemilik, untuk `APP_HOST`.

@@ -190,7 +190,7 @@ button:disabled{cursor:not-allowed}
 .nx-cmds{display:grid;background:var(--surface-1);border-radius:var(--radius-lg);padding:4px;box-shadow:var(--shadow-float)}.nx-cmds button{display:flex;gap:12px;min-height:44px;align-items:center;padding:0 12px;border-radius:var(--radius-md)}.nx-cmds [aria-selected=true]{background:var(--surface-2)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 .nx-field>.nx-warn .nx-icon{display:inline-block;vertical-align:-2px}
-html{color-scheme:dark}html[data-theme="light"]{color-scheme:light}
+html{color-scheme:dark;overscroll-behavior:none}html[data-theme="light"]{color-scheme:light}
 .nx-bottile{gap:8px;padding:0 14px 8px}.nx-bottile-open{display:grid;gap:6px;justify-items:start;width:100%;min-width:0;border-radius:var(--radius-lg)}.nx-bottile-top{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:var(--touch);margin-bottom:-6px;color:var(--text-muted)}
 .nx-bottile-info{display:flex;align-items:center;gap:6px;min-height:18px;white-space:nowrap}.nx-bottile .nx-cardhead{gap:4px;flex-wrap:nowrap;border-top:1px solid var(--line);padding-top:4px}.nx-bottile .nx-pill{padding:4px 8px}
 @media(max-width:400px){.nx-bottile .nx-pill{padding:0;background:none}.nx-bottile .nx-pill>.nx-icon{display:none}}

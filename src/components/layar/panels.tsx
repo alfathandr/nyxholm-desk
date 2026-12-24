@@ -309,6 +309,21 @@ function Stop() {
   );
 }
 
+function InstallIos() {
+  const { close } = useUi();
+  return (
+    <section className="nx-card">
+      <CardHead title="Pasang aplikasi" close={close} label="Tutup panel" />
+      <ol className="body ly-steps">
+        <li>Tekan tombol Bagikan di browser.</li>
+        <li>Pilih Tambah ke Layar Utama (Add to Home Screen).</li>
+        <li>Tekan Tambah, lalu buka Nyxholm dari layar utama.</li>
+      </ol>
+      <p className="caption nx-muted">Anda perlu login sekali lagi, karena sesinya terpisah dari browser.</p>
+    </section>
+  );
+}
+
 export function Panels() {
   const { panel, close, leave } = useUi();
   if (!panel) return null;
@@ -317,6 +332,12 @@ export function Panels() {
       return (
         <Dialog label="Notifikasi" onClose={close}>
           <Notices />
+        </Dialog>
+      );
+    case "install":
+      return (
+        <Dialog label="Pasang aplikasi" onClose={close}>
+          <InstallIos />
         </Dialog>
       );
     case "bot":

@@ -22,6 +22,7 @@ export type Panel =
   | { kind: "close"; id: string }
   | { kind: "levels"; id: string }
   | { kind: "stop" }
+  | { kind: "install" }
   | Confirm;
 interface UiState {
   screen: Screen;

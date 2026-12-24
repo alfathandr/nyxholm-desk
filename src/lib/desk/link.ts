@@ -21,6 +21,8 @@ function set(next: Partial<Link>): void {
   state = { ...state, ...next };
   listeners.forEach((l) => l());
 }
+/** Pindah tab sebentar tidak perlu menyambung ulang. */
+const AWAY = 5000;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
@@ -76,17 +78,28 @@ export function startLink(qc: QueryClient): () => void {
 
   let stop = openSocket({ onMessage, onState });
   const online = () => {
-    set({ online: true });
+    set({ online: true, synced: false });
     stop();
     stop = openSocket({ onMessage, onState });
   };
   const offline = () => set({ online: false, synced: false });
+  /*
+   * Ponsel membekukan halaman di latar. Setelah kembali, harga dan posisi di layar sudah lama dan socket bisa mati
+   * tanpa kabar, jadi tombol dikunci saat itu juga sampai sambungan dan snapshot baru datang.
+   */
+  let hiddenAt = 0;
+  const visible = () => {
+    if (document.visibilityState === "hidden") hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt >= AWAY && state.online && !state.accessExpired) online();
+  };
   set({ ...START, online: navigator.onLine });
   window.addEventListener("online", online);
   window.addEventListener("offline", offline);
+  document.addEventListener("visibilitychange", visible);
   return () => {
     window.removeEventListener("online", online);
     window.removeEventListener("offline", offline);
+    document.removeEventListener("visibilitychange", visible);
     cancelAnimationFrame(frame);
     run++;
     stop();

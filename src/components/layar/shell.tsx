@@ -8,9 +8,10 @@ import { Button, Icon, IconButton, InstrumentTabs, ModeTag, ProfileSwitcher, Wor
 import { cx } from "@/components/ui/base";
 import { BASE_PATH } from "@/lib/config";
 import { makeClient, useInstruments, useStatus } from "@/lib/desk/data";
-import { startLink } from "@/lib/desk/link";
+import { startLink, useLink } from "@/lib/desk/link";
 import { resetActs, useBusy } from "@/lib/desk/act";
 import { useCondition, useLock, useMode, useProfiles } from "@/lib/desk/views";
+import { applyUpdate, install, postponeUpdate, usePwa } from "@/lib/pwa";
 import { logout } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { ChatProvider } from "./chat";
@@ -72,7 +73,8 @@ function Nav({ rail }: { rail?: boolean }) {
 const UNKNOWN = { list: [{ id: "-", name: "Akun", detail: "Belum dimuat", connection: "unknown" as const }], value: "-" };
 export function Profile({ hero }: { hero?: boolean }) {
   const p = useProfiles() ?? UNKNOWN;
-  const { say } = useUi();
+  const { say, open } = useUi();
+  const pwa = usePwa();
   const act = useActions();
   const lock = useLock();
   const busy = useBusy().has(slots.account);
@@ -88,6 +90,7 @@ export function Profile({ hero }: { hero?: boolean }) {
       locked={!!lock || busy}
       onChange={pick}
       onHero={!!hero}
+      {...(pwa.install ? { onInstall: () => (pwa.install === "ios" ? open({ kind: "install" }) : void install()) } : {})}
       onLogout={() => void leave()}
     />
   );
@@ -132,6 +135,25 @@ function Alert() {
           Muat ulang
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+function NewVersion() {
+  const { update } = usePwa();
+  const { online } = useLink();
+  const busy = useBusy().size > 0;
+  /* Muat ulang saat offline hanya membuka halaman offline. */
+  if (!update || !online) return null;
+  return (
+    <div role="status" className="label ly-alert is-info">
+      <span>Versi baru tersedia.</span>
+      <Button variant="neutral" size="s" onClick={postponeUpdate}>
+        Nanti
+      </Button>
+      <Button size="s" disabled={busy} onClick={applyUpdate}>
+        Muat ulang
+      </Button>
     </div>
   );
 }
@@ -197,6 +219,7 @@ function Shell({ children }: { children: ReactNode }) {
         {mobile ? (
           <>
             <Alert />
+            <NewVersion />
             {children}
             {bare ? null : <Nav />}
           </>
@@ -222,6 +245,7 @@ function Shell({ children }: { children: ReactNode }) {
             <main className="ly-main">
               {bare ? null : <Topbar />}
               <Alert />
+              <NewVersion />
               {children}
             </main>
           </>

@@ -1,6 +1,6 @@
 # Deploy
 
-Versi Fase 4. Semua langkah dijalankan pemilik di VPS. Tidak ada berkas, `.env`, atau container Nyxholm yang diubah.
+Versi Fase 5. Semua langkah dijalankan pemilik di VPS. Tidak ada berkas, `.env`, atau container Nyxholm yang diubah.
 
 ## Yang dipasang
 
@@ -22,6 +22,8 @@ Container berjalan sebagai uid 65532, filesystem baca saja, tanpa kapabilitas, t
 2. Zero Trust, Access, Applications: tambahkan host baru sebagai domain kedua di aplikasi Access milik `app.alfathandr.tech`. Jangan membuat aplikasi Access baru, karena gateway hanya menerima satu AUD.
 
 Setelah dua langkah ini halaman `/login` terbuka, tetapi login masih ditolak dengan pesan "Server Nyxholm belum menerima login dari alamat ini." sampai backend menerima host baru. Rinciannya di KB-15 (`kebutuhan-backend.md`).
+
+Bila aplikasi tidak bisa dipasang di Android atau ikonnya kosong, layanan pemasangan Chrome mungkin tertahan Access. Tambahkan policy Bypass hanya untuk `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, dan `/icon-maskable-512.png` di host baru. Isinya hanya nama aplikasi dan logo.
 
 ## Pemasangan pertama
 
@@ -114,3 +116,32 @@ Versi ini mengirim order sungguhan. Di akun `real`, Buy dan Sell cepat langsung 
 | 15 | Nyalakan satu bot di mode Live | Diminta konfirmasi dulu, dan status Live sama di Nyxholm lama |
 | 16 | "Stop bot", pilih "Hentikan bot saja" | Bot dijeda, AI Autopilot mati, posisi tetap terbuka |
 | 17 | "Stop bot", pilih "Tutup semua posisi" | Semua posisi tertutup, trading terkunci sampai "Buka kunci trading" ditekan |
+
+## Daftar uji PWA
+
+Nomor 21 sampai 26 butuh login, jadi menunggu KB-15.
+
+### Android, Chrome
+
+| No | Langkah | Hasil yang benar |
+|---|---|---|
+| 18 | Buka host baru, periksa tab dan layar login | Tidak ada pita ajakan memasang dari Chrome |
+| 19 | Menu Chrome, "Tambahkan ke layar utama", lalu pasang | Ikon tulisan Nyxholm putih di latar gelap, tidak terpotong |
+| 20 | Mode pesawat, buka dari ikon | Halaman "Anda sedang offline". "Coba lagi" berhasil setelah internet kembali |
+| 21 | Buka dari ikon, lalu masuk | Tanpa bilah alamat. Login Access dan passkey selesai di dalam aplikasi |
+| 22 | Menu akun, "Pasang aplikasi", di Chrome biasa | Dialog pemasangan Chrome muncul |
+| 23 | Tekan lama ikon | Pintasan Terminal, Bot, dan AI |
+| 24 | Terminal: isi lot, tarik layar ke bawah | Keyboard tidak menutupi kolom, halaman tidak memuat ulang |
+| 25 | Pindah ke aplikasi lain 1 menit, lalu kembali | Buy dan Sell terkunci sesaat, lalu terbuka dengan harga baru |
+| 26 | Pasang versi baru di VPS saat aplikasi terbuka, pindah aplikasi, lalu kembali | Pita "Versi baru tersedia". Isi tiket tidak hilang sampai "Muat ulang" ditekan |
+
+### iPhone dan iPad, Safari
+
+| No | Langkah | Hasil yang benar |
+|---|---|---|
+| 27 | Menu akun, "Pasang aplikasi" | Petunjuk menu Bagikan muncul |
+| 28 | Ikuti petunjuk, buka dari layar utama | Ikon benar, tanpa bilah Safari, diminta login sekali lagi |
+| 29 | Masuk dengan passkey di aplikasi yang terpasang | Berhasil, dan login Access tidak pindah ke Safari |
+| 30 | Periksa semua layar tegak dan mendatar | Tidak ada tombol di balik poni atau garis bawah |
+| 31 | Ketik di chat dan kolom lot | Layar tidak membesar sendiri, kolom terlihat di atas keyboard |
+| 32 | Ulangi nomor 20, 25, dan 26 | Sama |

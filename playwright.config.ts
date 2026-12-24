@@ -17,6 +17,8 @@ export default defineConfig({
     ? app
     : [{ command: "node scripts/galeri.mjs", url: "http://127.0.0.1:4400/galeri.html", reuseExistingServer: false }, app],
   use: {
+    /* Service worker membuat page.route tidak berlaku. Hanya e2e/pwa.spec.ts dan test gateway yang menyalakannya. */
+    serviceWorkers: gateway ? "allow" : "block",
     baseURL: "http://localhost:3100",
     reducedMotion: "reduce",
     locale: "id-ID",

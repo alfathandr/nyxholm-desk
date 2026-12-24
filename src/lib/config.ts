@@ -12,3 +12,6 @@ export const NYXHOLM = BASE_PATH ? "" : "https://app.alfathandr.tech";
 
 /** API Nyxholm berada di luar BASE_PATH, pada origin yang sama dengan halaman. */
 export const API = "/v1";
+
+/** Penanda build, dibuat di next.config.ts. Dipakai untuk mengenali versi baru. */
+export const BUILD = process.env.NYXTRADE_BUILD ?? "dev";
