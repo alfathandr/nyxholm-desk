@@ -1,0 +1,76 @@
+/* Nilai disalin dari docs/desain/ui/{Tamu,TTamu,DTamu}.dc.html. */
+.home {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+.head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 4px;
+}
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  margin: 0 auto;
+}
+.main > :where(h1, p) {
+  margin: 0;
+  padding: 4px;
+}
+.cards {
+  display: grid;
+  gap: 8px;
+}
+@media (min-width: 768px) and (min-height: 500px) {
+  .home {
+    padding: 12px 24px 24px;
+  }
+  .main {
+    max-width: 740px;
+    margin: auto;
+  }
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+@media (min-width: 1024px) and (min-height: 500px) {
+  .main {
+    max-width: 1120px;
+  }
+}
+.sheet {
+  width: 100%;
+  max-width: 100%;
+  max-height: 520px;
+  margin: auto 0 0;
+  padding: 0 8px calc(8px + env(safe-area-inset-bottom));
+  border: 0;
+  background: none;
+  color: var(--text);
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.62);
+}
+.box {
+  padding: 8px;
+  border-radius: var(--radius-hero);
+  background: var(--surface-1);
+}

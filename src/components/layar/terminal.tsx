@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   BotBadge,
   Button,
@@ -52,8 +52,8 @@ import {
   useStatus,
 } from "@/lib/desk/data";
 import type { DrawTool } from "@/lib/desk/drawings";
-import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
-import { analysisOf, bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
+import { layersOf } from "@/lib/desk/layers";
+import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { price } from "@/lib/format";
@@ -64,6 +64,7 @@ import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
 import { DrawLayer, useDrawings } from "./draw-layer";
 import { Dialog, Empty, Head, Load } from "./parts";
+import { useRoom } from "./room";
 import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
 
@@ -104,26 +105,7 @@ function useTerminal() {
   const sel = orders.find((o) => o.id === focus) ?? null;
   const markers = chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot));
   const times = useMemo(() => timeLabels(candles, prefs.tf), [candles, prefs.tf]);
-  const layers = useMemo(() => {
-    const a = analysisOf(full, candles);
-    const v = on.vwap ? vwap(candles) : null;
-    return {
-      emas: on.ema
-        ? [
-            { speed: "fast" as const, data: ema(candles, 20) },
-            { speed: "mid" as const, data: ema(candles, 50) },
-          ]
-        : [],
-      smas: on.sma ? [sma(candles, 50)] : [],
-      ...(on.bb ? { bands: bollinger(candles) } : {}),
-      ...(v ? { vwap: v } : {}),
-      ...(on.rsi ? { rsi: rsi(candles) } : {}),
-      ...(on.macd ? { macd: macd(candles) } : {}),
-      levels: [...(on.pivot ? a.pivots : []), ...(on.liq ? a.liquidity : []), ...(on.vp ? a.profile : [])],
-      patterns: on.pat ? a.patterns : [],
-      zones: on.fvg ? a.zones.map((z) => ({ ...z, label: `FVG ${prefs.tf}` })) : [],
-    };
-  }, [full, candles, on, prefs.tf]);
+  const layers = useMemo(() => layersOf(full, candles, on, prefs.tf), [full, candles, on, prefs.tf]);
   const volume = candles.some((c) => c.v);
   const lines: NonNullable<PriceChartProps["lines"]> = sel
     ? []
@@ -674,24 +656,6 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
 
 type Side = "ai" | "pos" | "order" | "plan" | "bot" | "book";
 const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", plan: "Rencana", bot: "Bot", book: "Book" };
-
-/** Bilah filter bot dan zoom di bawah chart, ditambah jarak dalam kartunya. */
-const CHART_REST = 56;
-/** Tinggi yang benar-benar tersisa untuk chart. Bilah alat bisa dua baris dan pita peringatan bisa muncul. */
-function useRoom(on: boolean, fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!on || !el) return setRoom(null);
-    const read = () => setRoom(Math.max(200, el.clientHeight - CHART_REST));
-    read();
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [on]);
-  return [ref, on ? (room ?? fallback) : fallback] as const;
-}
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
 function Wide({ t, q }: { t: T; q: Quick }) {

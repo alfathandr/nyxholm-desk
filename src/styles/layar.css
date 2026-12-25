@@ -21,6 +21,7 @@
 .ly-empty .nx-btn{margin-top:12px}
 .ly-stale{padding:0 4px;color:var(--warn)}
 .ly-pill{display:flex;flex:none;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:var(--radius-pill);background:var(--surface-2)}
+.ly a.nx-btn-primary{color:var(--on-accent)}
 .ly a.ly-go{background:var(--accent);color:var(--on-accent)}
 .ly-logo{height:52px;display:grid;place-items:center}
 .ly-rail-end{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:8px}

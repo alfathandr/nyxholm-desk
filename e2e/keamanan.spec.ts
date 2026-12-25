@@ -2,13 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
 import { ownServer } from "./server";
 
-const PAGES = ["/login", "/", "/pasar", "/terminal", "/bot", "/ai"];
+const PAGES = ["/login", "/", "/pasar", "/terminal", "/bot", "/ai", "/tamu", "/tamu/xauusd"];
 async function watch(page: Page) {
   const bad: string[] = [];
   await page.exposeFunction("langgar", (s: string) => void bad.push(s));
   await page.addInitScript(() =>
     document.addEventListener("securitypolicyviolation", (e) =>
-      (window as unknown as { langgar: (s: string) => void }).langgar(`${e.effectiveDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`),
+      (window as unknown as { langgar: (s: string) => void }).langgar(
+        `${e.effectiveDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`,
+      ),
     ),
   );
   return bad;
@@ -55,7 +57,10 @@ for (const size of [
     await page.goto(at("/"));
     await page.getByRole("button", { name: "Bagikan portfolio" }).click();
     await expect(page.locator(".nx-share img")).toBeVisible();
-    const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Simpan", exact: true }).click()]);
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Simpan", exact: true }).click(),
+    ]);
     expect(await file.failure()).toBeNull();
     expect(bad).toEqual([]);
     /* Pastikan pengawasnya bekerja: skrip sisipan memang ditolak. */

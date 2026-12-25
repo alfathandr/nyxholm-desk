@@ -21,9 +21,35 @@ Container berjalan sebagai uid 65532, filesystem baca saja, tanpa kapabilitas, t
 1. DNS: record `A` host baru ke IP VPS, status Proxied, sama seperti `app.alfathandr.tech`.
 2. Zero Trust, Access, Applications: tambahkan host baru sebagai domain kedua di aplikasi Access milik `app.alfathandr.tech`. Jangan membuat aplikasi Access baru, karena gateway hanya menerima satu AUD.
 
-Setelah dua langkah ini halaman `/login` terbuka, tetapi login masih ditolak dengan pesan "Server Nyxholm belum menerima login dari alamat ini." sampai backend menerima host baru. Rinciannya di KB-15 (`kebutuhan-backend.md`).
+Host baru harus ada di aplikasi Access yang sama. Tanda sudah benar: membuka host baru di jendela privat menampilkan halaman Cloudflare yang meminta email dan kode OTP, bukan langsung `/login`.
+
+Lalu isi `NYX_EXTRA_ORIGINS=https://<host baru>` di `.env` Nyxholm dan jalankan ulang gateway-nya.
+
+| Pesan di `/login` | Sebab |
+|---|---|
+| "Email Anda belum diverifikasi Cloudflare Access" | Host baru belum masuk aplikasi Access itu, atau dibuatkan aplikasi Access sendiri dengan AUD lain |
+| "Server Nyxholm belum menerima login dari alamat ini" | `NYX_EXTRA_ORIGINS` belum terisi, salah tulis, atau gateway belum dijalankan ulang |
+
+Passkey terikat ke `app.alfathandr.tech`. Di host baru, "Masuk dengan passkey" membuka layar persetujuan, dan "Setujui di perangkat ini" menyelesaikannya di tab Nyxholm. Passkey langsung di host baru butuh KB-15 tahap 2.
 
 Bila aplikasi tidak bisa dipasang di Android atau ikonnya kosong, layanan pemasangan Chrome mungkin tertahan Access. Tambahkan policy Bypass hanya untuk `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, dan `/icon-maskable-512.png` di host baru. Isinya hanya nama aplikasi dan logo.
+
+### Halaman tamu
+
+Halaman tamu hanya bisa dibuka umum setelah path ini dilewatkan dari Access. Sebelumnya, pengunjung tetap melihat halaman email dan OTP.
+
+Zero Trust, Access, Applications, buat satu aplikasi self-hosted baru khusus Bypass, misalnya bernama "Nyxholm Trading tamu". Isi empat alamat ini di host baru, lalu beri satu policy dengan Action `Bypass` dan Include `Everyone`:
+
+- `<host baru>/tamu`
+- `<host baru>/tamu/*`
+- `<host baru>/_next/static/*`
+- `<host baru>/v1/public/trading/*`
+
+Path yang lebih spesifik didahulukan Cloudflare, jadi aplikasi Access utama tidak perlu diubah dan host baru tetap ada di sana. Jangan menambahkan path lain, terutama `/`, `/login`, `/v1/*`, dan `/v1/trading/*`.
+
+Periksa di jendela privat: `https://<host baru>/tamu` langsung menampilkan halaman tamu, sedangkan `https://<host baru>/` tetap meminta email.
+
+Saklar chart publik di Nyxholm lama juga mematikan halaman tamu.
 
 ## GitHub
 

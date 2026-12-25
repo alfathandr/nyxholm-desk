@@ -49,7 +49,7 @@ Baca sebelum bekerja: `docs/status.md` (fase, keputusan, sisa kerja), `docs/inte
 ## Tamu
 
 - Tamu tidak boleh mengetahui jenis akun, saldo, ekuitas, margin, nama atau nomor akun, maupun mode akun. Penyaringan terjadi di server.
-- Rute tamu tidak memuat kode, token, atau data sesi pemilik, dan tidak memanggil `chat/stream`.
+- Rute tamu tidak memuat kode, token, atau data sesi pemilik, dan tidak memanggil `chat/stream` pemilik. Klien tamu hanya `src/lib/api/public.ts`, dan `src/components/tamu` tidak mengimpor `lib/session`, `lib/api/http`, atau `lib/desk/data`.
 
 ## Gaya UI
 

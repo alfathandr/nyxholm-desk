@@ -3,7 +3,6 @@ import type {
   BotCardProps,
   BotId,
   BotStatus,
-  EventRowProps,
   Mode,
   PerformanceCardProps,
   ProfileSwitcherProps,
@@ -17,7 +16,6 @@ import type { BotExposure, BotRunMode, BotSummary } from "@/lib/api/types/bots";
 import type { DeskEvent } from "@/lib/api/types/market";
 import type {
   TradingAccount,
-  TradingCalendarEvent,
   TradingDemoProfile,
   TradingHistoryItem,
   TradingMode,
@@ -330,27 +328,6 @@ export function profiles(
     connection: "unknown",
   };
   return { list: [real, ...list], value: real.id };
-}
-
-const shortDate = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
-export type CalendarView = EventRowProps & { id: string };
-export function calendar(events: TradingCalendarEvent[], now: number, max = 6): CalendarView[] {
-  const end = tradingDayStart(now) + DAY;
-  return events
-    .filter((e) => e.time * 1000 > now - 3_600_000)
-    .sort((a, b) => a.time - b.time)
-    .slice(0, max)
-    .map((e) => {
-      const at = e.time * 1000;
-      const left = Math.floor((at - now) / 1000);
-      return {
-        id: `${e.source}-${e.time}-${e.name}`,
-        time: clock(at),
-        title: e.name,
-        detail: at >= end ? `${e.source} · ${shortDate.format(at)}` : e.source,
-        eta: left <= 0 ? "Sudah rilis" : `${duration(left).split(" ").slice(0, 2).join(" ")} lagi`,
-      };
-    });
 }
 
 export interface NoticeView {

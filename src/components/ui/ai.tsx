@@ -335,6 +335,7 @@ export function AiFeed({
   placeholder,
   locked,
   switching,
+  readOnly,
 }: AiFeedProps) {
   const [filter, setFilter] = useState<"all" | "decision" | "message">(defaultFilter),
     [draft, setDraft] = useState(""),
@@ -420,22 +421,24 @@ export function AiFeed({
           </button>
         ) : null}
       </div>
-      <ChatComposer
-        value={draft}
-        onChange={setDraft}
-        onSend={(q) => {
-          if (!q.trim()) return;
-          stay.current = true;
-          if (filter === "decision") setFilter("all");
-          onSend(q);
-          setDraft("");
-        }}
-        prompts={prompts}
-        commands={commands}
-        streaming={busy}
-        disabled={locked}
-        {...(placeholder ? { placeholder } : {})}
-      />
+      {readOnly ? null : (
+        <ChatComposer
+          value={draft}
+          onChange={setDraft}
+          onSend={(q) => {
+            if (!q.trim()) return;
+            stay.current = true;
+            if (filter === "decision") setFilter("all");
+            onSend(q);
+            setDraft("");
+          }}
+          prompts={prompts}
+          commands={commands}
+          streaming={busy}
+          disabled={locked}
+          {...(placeholder ? { placeholder } : {})}
+        />
+      )}
     </section>
   );
 }

@@ -21,6 +21,15 @@ const HEAVY: Record<string, (b: { items: Row[]; accounts: Row[] }) => void> = {
       Object.assign(x, { todayRealizedPnlUsd: -13345.52, activeInstruments: ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"] }),
     ),
 };
+const heavyBoard = (page: Page) =>
+  page.route("**/v1/public/trading/board", async (r) => {
+    const res = await r.fetch().catch(() => null);
+    if (!res) return r.abort().catch(() => undefined);
+    const b = (await res.json()) as { positions: Row[]; trades: Row[] };
+    b.positions.forEach((p, i) => Object.assign(p, { volume: i ? "12.50" : "120.35", pnlUsd: i ? "-13345.52" : "108240.00" }));
+    b.trades.forEach((t, i) => Object.assign(t, { volume: "120.35", pnlUsd: i % 2 ? "-13345.52" : "108240.75" }));
+    await r.fulfill({ response: res, json: b });
+  });
 const heavy = async (page: Page) => {
   for (const [path, change] of Object.entries(HEAVY))
     await page.route(
@@ -96,7 +105,8 @@ for (const [w, h] of [
   test(`isi kartu tetap di dalam kartunya pada angka besar, ${w} px`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await heavy(page);
-    for (const path of ["", "/pasar", "/terminal", "/bot", "/ai"]) {
+    await heavyBoard(page);
+    for (const path of ["", "/pasar", "/terminal", "/bot", "/ai", "/tamu", "/tamu/btcusd"]) {
       await page.goto(at(path));
       await expect(page.locator(".nx-card, .nx-irow, .nx-feed").first()).toBeVisible();
       await expect(page.locator(".nx-sk")).toHaveCount(0);

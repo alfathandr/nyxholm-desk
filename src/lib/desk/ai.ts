@@ -1,6 +1,11 @@
 /** AI Autopilot dan keputusan bot: HUD, rencana, log, dan aliran. */
 import type { AiFeedDecision, AiLiveState, AiPlanCardProps, BotId, Symbol4 } from "@/components/ui/types";
-import type { TradingAiPlanKind, TradingAutopilotLogItem, TradingAutopilotState } from "@/lib/api/types/autopilot";
+import type {
+  TradingAiPlanKind,
+  TradingAiPlanVisual,
+  TradingAutopilotLogItem,
+  TradingAutopilotState,
+} from "@/lib/api/types/autopilot";
 import type { BotAuditItem } from "@/lib/api/types/bots";
 import { clock, price, toNumber } from "@/lib/format";
 import { riskReward } from "@/lib/pnl";
@@ -153,8 +158,11 @@ export interface PlanView extends AiPlanCardProps {
 export function planView(a: TradingAutopilotState, digits: number): PlanView | null {
   const log = newest(a).find((l) => l.planVisuals?.length);
   if (!log) return null;
-  const f = (v: number | undefined) => price(v, digits);
-  const rows = log.planVisuals!.map((p) => {
+  return { cycle: log.cycleNumber, madeAt: `${clock(log.createdAt)} WIB`, ...planRows(log.planVisuals!, digits) };
+}
+export function planRows(visuals: TradingAiPlanVisual[], digits: number): Pick<PlanView, "plans" | "entries"> {
+  const f = (v: number | null | undefined) => price(v, digits);
+  const rows = visuals.map((p) => {
     const zone = p.zoneLow != null && p.zoneHigh != null;
     const mid = zone ? (p.zoneLow! + p.zoneHigh!) / 2 : (p.trigger ?? null);
     const rr = riskReward(p.side, mid, p.sl, p.tp);
@@ -172,8 +180,6 @@ export function planView(a: TradingAutopilotState, digits: number): PlanView | n
     };
   });
   return {
-    cycle: log.cycleNumber,
-    madeAt: `${clock(log.createdAt)} WIB`,
     plans: rows.map((r) => r.view),
     entries: rows.flatMap((r) => (r.mid === null ? [] : [{ side: r.view.side, price: r.mid }])),
   };

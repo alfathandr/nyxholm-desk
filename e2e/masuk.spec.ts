@@ -43,7 +43,7 @@ for (const [name, width, height] of SIZES)
     await expect(passkey(page)).toBeEnabled();
     await expect(page.getByText("4.482,15")).toBeVisible();
 
-    /* Yang memang berbeda: instrumen lain tidak ada di chart publik, dan halaman tamu belum dibuat (Fase 6). */
+    /* Yang memang berbeda: instrumen lain tidak ada di chart publik. */
     const tame = (p: Page) =>
       p.evaluate(async () => {
         const css = document.createElement("style");
@@ -58,8 +58,6 @@ for (const [name, width, height] of SIZES)
         for (const e of all) {
           if (["BTCUSD", "ETHUSD", "EURUSD"].includes(own(e)))
             e.closest<HTMLElement>(".caption")!.parentElement!.style.visibility = "hidden";
-          if (own(e) === "Lihat sebagai tamu") (e.closest("a,button") as HTMLElement).style.visibility = "hidden";
-          if (/tamu belum tersedia|tanpa akun/.test(own(e))) e.style.visibility = "hidden";
         }
         await document.fonts.ready;
       });
@@ -138,7 +136,10 @@ test("pesan kesalahan login", async ({ page, context }) => {
 test("belum punya passkey diarahkan ke Nyxholm", async ({ page }) => {
   await signedOut(page, false);
   await page.goto(at("/login"));
-  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute("href", "https://app.alfathandr.tech/onboarding");
+  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute(
+    "href",
+    "https://app.alfathandr.tech/onboarding",
+  );
   await expect(passkey(page)).toHaveCount(0);
 });
 
@@ -158,6 +159,37 @@ test("sesi Cloudflare Access habis menawarkan muat ulang", async ({ page }) => {
   await page.goto(at());
   await expect(page.locator("main").getByRole("alert")).toContainText("Sesi Cloudflare Access habis");
   await expect(page.getByRole("button", { name: "Muat ulang" })).toBeVisible();
+});
+
+test("host yang belum masuk aplikasi Access dijelaskan", async ({ page }) => {
+  const denied = answer(401, { title: "Authentication required", code: "unauthenticated" });
+  for (const path of ["refresh", "status"]) await page.route(`**/v1/auth/${path}`, (r) => r.fulfill(denied));
+  await page.goto(at("/login"));
+  await expect(page.locator("main").getByRole("alert")).toContainText("belum diverifikasi Cloudflare Access");
+  await expect(passkey(page)).toHaveCount(0);
+});
+
+test("origin yang ditolak gateway langsung dijelaskan", async ({ page }) => {
+  await signedOut(page);
+  await page.route("**/v1/auth/refresh", (r) => r.fulfill(answer(403, { code: "cross_origin_denied" })));
+  await page.goto(at("/login"));
+  await expect(page.locator("main").getByRole("alert")).toHaveText("Server Nyxholm belum menerima login dari alamat ini.");
+});
+
+test("passkey milik alamat lain diteruskan ke persetujuan di Nyxholm", async ({ page }) => {
+  await signedOut(page);
+  await page.route("**/v1/auth/passkey/login/begin", (r) =>
+    r.fulfill(answer(200, { publicKey: { challenge: "AAAA", rpId: "nyxholm.invalid", timeout: 1000 } })),
+  );
+  let status: object = { status: "pending" };
+  await page.route("**/v1/auth/device/poll", (r) => r.fulfill(answer(200, status)));
+  await page.goto(at("/login"));
+  await passkey(page).click();
+  const link = page.getByRole("link", { name: "Setujui di perangkat ini" });
+  await expect(link).toHaveAttribute("href", /^https:\/\/app\.alfathandr\.tech\/login\/approve\?t=.+/);
+  await expect(link).toHaveAttribute("target", "_blank");
+  status = { status: "approved", ...tokens() };
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
 });
 
 test("token diperbarui sebelum kedaluwarsa, dan gangguan sesaat tidak mengeluarkan pengguna", async ({ page }) => {

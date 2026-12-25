@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui";
+import { Button, Icon } from "@/components/ui";
 import { approveUrl, authApi, type DeviceRequest } from "@/lib/api/auth";
 import { pollDevice } from "@/lib/session";
 import { loginMessage } from "./login-message";
@@ -101,7 +101,9 @@ export function DeviceLogin({ remember, onBack }: { remember: boolean; onBack: (
         </>
       ) : (
         <>
-          <p className="body">Pindai dengan perangkat yang sudah punya passkey, lalu pastikan kodenya sama.</p>
+          <p className="body">
+            Setujui dengan passkey di Nyxholm, di perangkat ini atau dengan memindai kode QR. Pastikan kodenya sama.
+          </p>
           <div className={styles["qr"]} aria-busy={!shown}>
             <svg viewBox={`0 0 ${shown?.qr.size ?? 1} ${shown?.qr.size ?? 1}`} role="img" aria-label="Kode QR untuk masuk">
               <path d={shown?.qr.d ?? ""} fill="#000" shapeRendering="crispEdges" />
@@ -113,6 +115,18 @@ export function DeviceLogin({ remember, onBack }: { remember: boolean; onBack: (
               ? `Tanpa kamera: buka ${approveUrl().replace(/^https?:\/\//, "")} lalu ketik kodenya. Berlaku ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`
               : "Menyiapkan kode"}
           </p>
+          {shown ? (
+            /* Tab ini tetap terbuka dan masuk sendiri setelah disetujui. */
+            <a
+              className="nx-btn nx-btn-primary nx-btn-l nx-block"
+              href={approveUrl(shown.device.approveKey)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Icon name="key" size={20} />
+              <span>Setujui di perangkat ini</span>
+            </a>
+          ) : null}
         </>
       )}
       <Button variant="neutral" block onClick={onBack}>

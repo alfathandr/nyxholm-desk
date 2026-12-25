@@ -10,7 +10,7 @@ Diperbarui: 25 Desember 2026.
 | 3 | Semua layar, baca saja | Selesai |
 | 4 | Aksi di akun `real` dan `demo_sim` | Selesai, daftar uji pemilik di `deploy.md` |
 | 5 | PWA | Selesai, daftar uji di `deploy.md` |
-| 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, daftar uji di `deploy.md`. Tamu menunggu backend (K14) |
+| 6 | Tamu dan berbagi gambar | Berbagi gambar selesai dikerjakan, daftar uji di `deploy.md`. Halaman tamu selesai dan berjalan terbatas sampai KB-1 (K14) |
 | 7 | Siap rilis | Selesai dikerjakan, menunggu konfirmasi dan pengaturan pemilik di `deploy.md` |
 
 ## Audit sebelum deploy
@@ -51,7 +51,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K11 | Buy dan Sell cepat langsung terkirim saat ditekan, juga di akun `real` | Keputusan pemilik. SL dan TP terlihat di bawah tombol sebelum ditekan |
 | K12 | Ikon PWA: tulisan "Nyxholm" putih di latar gelap bergradien, dari desain | Keputusan pemilik. Dikerjakan di Fase 5 |
 | K13 | "Stop bot" di rail dan "Hentikan semua bot" membuka dialog "Hentikan bot" berisi "Hentikan bot saja" dan "Tutup semua posisi" | Pemilik menyerahkan pilihan kata. Yang kedua menjalankan kill switch dan akibatnya ditulis di dialog |
-| K14 | Halaman tamu menunggu backend | Keputusan pemilik |
+| K14 | Halaman tamu dibangun sekarang di `/tamu`, dan backend disiapkan lewat `docs/prompt-backend-tamu.md`. Selama `board` belum ada, halaman memakai chart publik yang sudah ada | Keputusan pemilik |
 | K15 | Tombol Keluar ada di menu pemilih akun | Pemilik menyerahkan letaknya |
 | K16 | Dua tingkat kunci tombol | Membuka order dan "SL ke entry" terkunci saat offline, harga basi, atau sambungan putus. Menutup posisi, mengubah SL dan TP, membatalkan order, menghentikan bot, dan chat hanya terkunci saat offline atau sesi Access habis, karena menahannya menambah risiko |
 | K17 | Tidak ada pengulangan otomatis. Bila jawaban hilang, posisi dan order diperiksa sampai tiga kali. Tekan lagi dalam 2 menit memakai `Idempotency-Key` yang sama | Exness mengenali kunci yang sama. Simulator tidak, jadi pemeriksaan daftar tetap perlu |
@@ -71,7 +71,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 
 ## Penghalang
 
-Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Server Nyxholm belum menerima login dari alamat ini."
+Aplikasi sudah terpasang di `trade.alfathandr.tech` (25 Desember 2026). Login butuh host itu di aplikasi Cloudflare Access Nyxholm dan di `NYX_EXTRA_ORIGINS`. Arti tiap pesan ada di `deploy.md`.
 
 ## Belum diuji
 
@@ -147,4 +147,4 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 1. Pemilik: secret GitHub, `.env` di VPS, DNS dan Access untuk host baru, sesuai `deploy.md`. Kerjakan sebelum menggabungkan PR, karena push ke `main` langsung men-deploy.
 2. KB-15 di backend, supaya login di host baru diterima.
 3. Daftar uji pemilik di `deploy.md`.
-4. Halaman tamu setelah KB-1 (K14).
+4. Halaman tamu: pemilik membuka path Bypass (`docs/deploy.md`) dan backend mengerjakan `docs/prompt-backend-tamu.md`. Setelah itu uji di host sungguhan.
