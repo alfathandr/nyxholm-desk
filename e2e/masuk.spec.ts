@@ -160,6 +160,37 @@ test("sesi Cloudflare Access habis menawarkan muat ulang", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Muat ulang" })).toBeVisible();
 });
 
+test("host yang belum masuk aplikasi Access dijelaskan", async ({ page }) => {
+  const denied = answer(401, { title: "Authentication required", code: "unauthenticated" });
+  for (const path of ["refresh", "status"]) await page.route(`**/v1/auth/${path}`, (r) => r.fulfill(denied));
+  await page.goto(at("/login"));
+  await expect(page.locator("main").getByRole("alert")).toContainText("belum diverifikasi Cloudflare Access");
+  await expect(passkey(page)).toHaveCount(0);
+});
+
+test("origin yang ditolak gateway langsung dijelaskan", async ({ page }) => {
+  await signedOut(page);
+  await page.route("**/v1/auth/refresh", (r) => r.fulfill(answer(403, { code: "cross_origin_denied" })));
+  await page.goto(at("/login"));
+  await expect(page.locator("main").getByRole("alert")).toHaveText("Server Nyxholm belum menerima login dari alamat ini.");
+});
+
+test("passkey milik alamat lain diteruskan ke persetujuan di Nyxholm", async ({ page }) => {
+  await signedOut(page);
+  await page.route("**/v1/auth/passkey/login/begin", (r) =>
+    r.fulfill(answer(200, { publicKey: { challenge: "AAAA", rpId: "nyxholm.invalid", timeout: 1000 } })),
+  );
+  let status: object = { status: "pending" };
+  await page.route("**/v1/auth/device/poll", (r) => r.fulfill(answer(200, status)));
+  await page.goto(at("/login"));
+  await passkey(page).click();
+  const link = page.getByRole("link", { name: "Setujui di perangkat ini" });
+  await expect(link).toHaveAttribute("href", /^https:\/\/app\.alfathandr\.tech\/login\/approve\?t=.+/);
+  await expect(link).toHaveAttribute("target", "_blank");
+  status = { status: "approved", ...tokens() };
+  await expect(page.getByRole("heading", { name: "Beranda" })).toBeVisible();
+});
+
 test("token diperbarui sebelum kedaluwarsa, dan gangguan sesaat tidak mengeluarkan pengguna", async ({ page }) => {
   let calls = 0;
   let down = false;

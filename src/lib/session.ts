@@ -6,12 +6,15 @@ import { token } from "./api/token";
 /**
  * `unreachable`: server tidak menjawab saat aplikasi dibuka, jadi status login belum diketahui.
  * `access-expired`: Cloudflare Access meminta login ulang, hanya bisa lewat muat ulang halaman.
+ * `no-access`: gateway tidak menerima bukti login Cloudflare Access, jadi host ini belum masuk aplikasi Access Nyxholm.
  */
-export type SessionPhase = "loading" | "anonymous" | "authenticated" | "unreachable" | "access-expired";
+export type SessionPhase = "loading" | "anonymous" | "authenticated" | "unreachable" | "access-expired" | "no-access";
 export interface SessionState {
   phase: SessionPhase;
   /** false: akun Nyxholm belum punya passkey, dan pendaftarannya dilakukan di Nyxholm lama. */
   hasPasskey: boolean;
+  /** Gateway menolak origin ini, jadi semua cara masuk akan gagal. */
+  refused: boolean;
 }
 
 /**
@@ -23,7 +26,7 @@ const RACE_DELAYS = [300, 700, 1500, 2500];
 const RETRY_DELAY = 5000;
 const LOCK = "nyxtrade.session";
 
-let state: SessionState = { phase: "loading", hasPasskey: true };
+let state: SessionState = { phase: "loading", hasPasskey: true, refused: false };
 const listeners = new Set<() => void>();
 function set(next: Partial<SessionState>): void {
   state = { ...state, ...next };
@@ -53,7 +56,7 @@ function signIn(t: SessionTokens): void {
   const expiresAt = Date.parse(t.expiresAt);
   token.set(t.accessToken, expiresAt);
   plan(Math.max((expiresAt - Date.now()) * 0.8, 1000));
-  set({ phase: "authenticated", hasPasskey: true });
+  set({ phase: "authenticated", hasPasskey: true, refused: false });
 }
 
 function signOut(phase: SessionPhase = "anonymous"): void {
@@ -77,8 +80,13 @@ async function refreshOnce(): Promise<boolean> {
       }
       /* 403: gateway belum menerima origin ini. Layar login yang menjelaskannya, bukan "server tidak menjawab". */
       if (race || (e instanceof ApiError && (e.status === 401 || e.code === "cross_origin_denied"))) {
-        const status = await authApi.status().catch(() => null);
-        if (status) set({ hasPasskey: status.hasPasskey });
+        set({ refused: e instanceof ApiError && e.code === "cross_origin_denied" });
+        try {
+          set({ hasPasskey: (await authApi.status()).hasPasskey });
+        } catch (x) {
+          /* Status terbuka tanpa sesi. 401 di sini hanya datang dari pemeriksaan Access di gateway. */
+          if (x instanceof ApiError && x.status === 401) return (signOut("no-access"), false);
+        }
         return (signOut(), false);
       }
       /* Server tidak menjawab. Sesi yang sudah berjalan tidak dianggap berakhir, cukup dicoba lagi. */
@@ -164,5 +172,5 @@ const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
-const SERVER: SessionState = { phase: "loading", hasPasskey: true };
+const SERVER: SessionState = { phase: "loading", hasPasskey: true, refused: false };
 export const useSession = (): SessionState => useSyncExternalStore(subscribe, sessionState, () => SERVER);

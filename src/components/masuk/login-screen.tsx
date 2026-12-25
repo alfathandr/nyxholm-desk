@@ -7,13 +7,13 @@ import { Icon } from "@/components/ui";
 import { NYXHOLM } from "@/lib/config";
 import { loginWithPasskey, useSession } from "@/lib/session";
 import { DeviceLogin } from "./device-login";
-import { loginMessage } from "./login-message";
+import { loginMessage, REFUSED } from "./login-message";
 import { MarketHero } from "./market-hero";
-import { SessionProblem } from "./session-gate";
+import { isProblem, SessionProblem } from "./session-gate";
 import styles from "./masuk.module.css";
 
 export function LoginScreen() {
-  const { phase, hasPasskey } = useSession();
+  const { phase, hasPasskey, refused } = useSession();
   const router = useRouter();
   const [keep, setKeep] = useState(true);
   const [other, setOther] = useState(false);
@@ -31,13 +31,15 @@ export function LoginScreen() {
     try {
       await loginWithPasskey(keep);
     } catch (e) {
-      setError(loginMessage(e));
+      /* Passkey terikat ke alamat Nyxholm. Selama browser belum mengizinkannya di sini, persetujuannya dilakukan di sana. */
+      if (e instanceof Error && e.name === "SecurityError") setOther(true);
+      else setError(loginMessage(e));
       setBusy(false);
     }
   };
 
   const wait = busy || phase !== "anonymous";
-  const problem = phase === "unreachable" || phase === "access-expired" ? phase : null;
+  const problem = isProblem(phase) ? phase : null;
   return (
     <div className={styles["page"]}>
       <MarketHero />
@@ -74,9 +76,9 @@ export function LoginScreen() {
                     <Icon name="qr" size={18} />
                     <span>Masuk dari perangkat lain</span>
                   </button>
-                  {error ? (
+                  {error || (refused && !wait) ? (
                     <p role="alert" className="label nx-down">
-                      {error}
+                      {error ?? REFUSED}
                     </p>
                   ) : null}
                   <label className="nx-ack">

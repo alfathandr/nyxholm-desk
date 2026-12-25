@@ -78,6 +78,14 @@ describe("sesi", () => {
     expect(s.sessionState().phase).toBe("anonymous");
   });
 
+  it("401 juga di status berarti host belum masuk aplikasi Access", async () => {
+    answers["/auth/refresh"] = [denied];
+    answers["/auth/status"] = [denied];
+    const s = await load();
+    expect(await s.renew()).toBe(false);
+    expect(s.sessionState().phase).toBe("no-access");
+  });
+
   it("401 menghapus token dan membaca status passkey", async () => {
     answers["/auth/refresh"] = [good(), denied];
     answers["/auth/status"] = [json(200, { hasPasskey: false })];
@@ -86,7 +94,7 @@ describe("sesi", () => {
     expect(s.token.get()).toBeTruthy();
     await s.renew();
     expect(s.token.get()).toBeUndefined();
-    expect(s.sessionState()).toEqual({ phase: "anonymous", hasPasskey: false });
+    expect(s.sessionState()).toEqual({ phase: "anonymous", hasPasskey: false, refused: false });
   });
 
   it("memperbarui di 80% umur token, dan tidak keluar saat server tidak menjawab", async () => {

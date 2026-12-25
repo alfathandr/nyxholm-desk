@@ -1,5 +1,7 @@
 import { AccessExpiredError, ApiError, NoAnswerError } from "@/lib/api/http";
 
+export const REFUSED = "Server Nyxholm belum menerima login dari alamat ini.";
+
 /** Pesan kesalahan login dalam bahasa pengguna. Teks gateway untuk login hanya tersedia dalam bahasa Inggris. */
 export function loginMessage(e: unknown): string {
   if (e instanceof AccessExpiredError) return e.message;
@@ -11,7 +13,7 @@ export function loginMessage(e: unknown): string {
       return `Terlalu banyak percobaan. Coba lagi ${wait}.`;
     }
     if (e.code === "no_passkey") return "Belum ada passkey. Daftarkan dulu di Nyxholm.";
-    if (e.code === "cross_origin_denied") return "Server Nyxholm belum menerima login dari alamat ini.";
+    if (e.code === "cross_origin_denied") return REFUSED;
     if (e.status === 401) return "Passkey tidak dikenali.";
     return "Login gagal. Coba lagi.";
   }

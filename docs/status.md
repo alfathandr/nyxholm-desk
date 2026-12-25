@@ -71,7 +71,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 
 ## Penghalang
 
-Login di host baru ditolak gateway sampai KB-15 ada. Aplikasi menampilkan "Server Nyxholm belum menerima login dari alamat ini."
+Aplikasi sudah terpasang di `trade.alfathandr.tech` (25 Desember 2026). Login butuh host itu di aplikasi Cloudflare Access Nyxholm dan di `NYX_EXTRA_ORIGINS`. Arti tiap pesan ada di `deploy.md`.
 
 ## Belum diuji
 

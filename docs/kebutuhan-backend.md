@@ -125,4 +125,4 @@ Pemilik memilih host sendiri di root (24 Desember 2026). Selama ini belum ada, g
 - **Risiko**: sedang sampai tinggi, karena menyentuh pemeriksaan keamanan login. Daftar harus berisi origin persis, tanpa pola. Sesi kedua host terpisah karena cookie berlaku per host.
 - **Berkas**: `apps/gateway/internal/config/config.go:44`, `:146-174`, `apps/gateway/internal/middleware/middleware.go:138-168`, `apps/gateway/internal/httpapi/router.go:125`, `apps/gateway/internal/server/wiring.go:205`, `:498`, `apps/gateway/internal/auth/passkeys.go:66-70`.
 
-Kedua tahap disusun dari membaca kode dan belum pernah dijalankan.
+Tahap 1 sudah ada di gateway sejak 25 Desember 2026 (`NYX_EXTRA_ORIGINS`, PR 137 di repo Nyxholm). Tahap 2 belum ada, dan disusun dari membaca kode saja.
