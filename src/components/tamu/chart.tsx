@@ -156,7 +156,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
             {only ? null : (
               <ChartGuide
                 g={g}
-                on={on}
+                on={{ ...on, wall: on.wall && !!walls }}
                 open={prefs.guide ?? (!dense && g.plot >= 640)}
                 onOpen={(guide) => {
                   up({ guide });

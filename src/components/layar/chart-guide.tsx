@@ -137,7 +137,7 @@ export function ChartGuide({
       .filter(([, rows]) => rows.length)
       .map(([title, rows]) => (
         <section key={title} className={rows.length > 5 ? "is-long" : undefined} aria-label={title}>
-          <h4>{title}</h4>
+          <p>{title}</p>
           <ul>
             {rows.map(([mark, name, rate]) => (
               <li key={name}>

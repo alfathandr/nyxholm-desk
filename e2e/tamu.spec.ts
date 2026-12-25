@@ -22,7 +22,9 @@ const today = async (page: Page) => {
     const u = new URL(r.request().url());
     u.searchParams.delete("instrument");
     const res = await r.fetch({ url: u.href });
-    const json = await res.json();
+    /* Halaman bisa pindah saat jawaban masih dibaca. */
+    const json = await res.json().catch(() => null);
+    if (!json) return;
     delete json.recommendation;
     delete json.whaleWalls;
     await r.fulfill({ response: res, json }).catch(() => undefined);
@@ -123,7 +125,7 @@ test("server sekarang: hanya instrumen aktif, tanpa riwayat dan chat, tanpa angk
   await expect(page.getByRole("button", { name: "Rekomendasi Entry" })).toHaveCount(0);
   await expect(page.getByText("Rekomendasi Entry")).toHaveCount(0);
   await page.getByRole("button", { name: "Indikator", exact: true }).click();
-  await expect(page.getByText("VPVR")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Panel AI" }).getByText("VPVR")).toBeVisible();
   await expect(page.getByText("Whale Walls")).toHaveCount(0);
   await page.goto(at("/tamu/btcusd"));
   await expect(page.getByText("Chart BTCUSD belum dibuka untuk tamu.")).toBeVisible();

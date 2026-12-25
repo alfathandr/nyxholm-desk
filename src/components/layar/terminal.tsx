@@ -179,7 +179,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               {tf ? null : (
                 <ChartGuide
                   g={g}
-                  on={on}
+                  on={{ ...on, wall: on.wall && (sym === "BTCUSD" || sym === "ETHUSD") }}
                   open={prefs.guide ?? (!dense && g.plot >= 640)}
                   onOpen={(guide) => {
                     up({ guide });

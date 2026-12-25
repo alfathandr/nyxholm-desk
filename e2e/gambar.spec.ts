@@ -8,6 +8,12 @@ const open = async (page: Page, w = 1440, h = 900) => {
   await page.waitForTimeout(600);
   return (await page.locator(".nx-chart").first().boundingBox())!;
 };
+/** Legenda menutupi sebagian chart, jadi ditutup dulu sebelum menggambar di bawahnya. */
+const bare = async (page: Page) => {
+  const b = await open(page);
+  await page.getByRole("button", { name: "Sembunyikan legenda" }).click();
+  return b;
+};
 const drag = async (page: Page, x: number, y: number, dx: number, dy: number) => {
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -47,7 +53,7 @@ for (const [name, side, kind] of [
   ["Order block bearish", "Sell", "ob-bear"],
 ] as const)
   test(`${name}: kotak TP dan SL bisa ditarik, dipindah, dan dihapus`, async ({ page }) => {
-    const b = await open(page);
+    const b = await bare(page);
     await tool(page, name);
     await page.mouse.click(b.x + 250, b.y + 230);
     const plan = page.locator(`[data-drawing="${kind}"]`);
@@ -90,7 +96,7 @@ for (const [name, side, kind] of [
   });
 
 test("skala harga manual membuat chart bebas digeser, Auto mengembalikannya", async ({ page }) => {
-  const b = await open(page);
+  const b = await bare(page);
   const auto = page.getByRole("button", { name: "Skala harga otomatis" });
   await expect(auto).toHaveCount(0);
   await tool(page, "Garis horizontal");
@@ -314,6 +320,8 @@ test("legenda simbol bisa disembunyikan dan pilihannya diingat", async ({ page }
   expect(rates.every((r) => r >= 1 && r <= 5)).toBe(true);
   await expect(guide.getByRole("region", { name: "Pantulan" })).toContainText("VAH, VAL");
   await expect(guide).not.toContainText("Bollinger");
+  /* XAUUSD tidak punya data Whale Walls. */
+  await expect(guide).not.toContainText("Whale Walls");
   await page.getByRole("button", { name: "Sembunyikan legenda" }).click();
   await expect(guide).toHaveCount(0);
   await page.reload();
@@ -354,7 +362,7 @@ for (const [w, h] of [
         r.selectNodeContents(e);
         return { name: e.textContent!, box: r.getBoundingClientRect() };
       };
-      const all = [...root.querySelectorAll("h4, li span, li b")].map(text);
+      const all = [...root.querySelectorAll("section p, li span, li b")].map(text);
       const inner = root.getBoundingClientRect();
       const out = all.filter((a) => a.box.left < inner.left + 10 || a.box.right > inner.right - 10).map((a) => `tepi: ${a.name}`);
       all.forEach((a, i) =>
