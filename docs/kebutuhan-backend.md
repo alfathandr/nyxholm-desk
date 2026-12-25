@@ -4,7 +4,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 
 | Kode | Kebutuhan | Prioritas | Sementara ini |
 |---|---|---|---|
-| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Dikerjakan di PR 138 repo Nyxholm, belum di-merge. Sampai itu: hanya instrumen aktif dari chart publik |
+| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Selesai di PR 138 repo Nyxholm, sudah di-merge |
 | KB-2 | Instrumen dan jenis di log AI | Sedang | Label "Instrumen aktif", atau dibaca dari teks bila pasti |
 | KB-3 | Bias, keyakinan, tren, status dan masa berlaku rencana | Rendah | Disembunyikan |
 | KB-4 | Dampak, perkiraan, nilai sebelumnya di kalender | Rendah | Disembunyikan, filter dampak tidak ditampilkan |

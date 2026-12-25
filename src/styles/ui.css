@@ -132,6 +132,8 @@ button:disabled{cursor:not-allowed}
 .nx-fill-ok{background:var(--accent)}.nx-fill-warn{background:var(--warn)}.nx-fill-down{background:var(--down-fill)}
 
 .nx-chart{position:relative;width:100%;min-width:0;overflow:hidden;user-select:none;-webkit-user-select:none}.nx-chart svg{display:block}
+.nx-scale{position:absolute;touch-action:none}.nx-scale.is-price{top:0;cursor:ns-resize}.nx-scale.is-time{left:0;cursor:ew-resize}
+@media(pointer:coarse){.nx-scale.is-time::before{content:"";position:absolute;inset:-14px 0 -10px}}
 .nx-axis{font:500 11px/14px var(--font-sans);fill:var(--chart-axis);font-variant-numeric:tabular-nums}
 .nx-toolbar{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}.nx-tools{display:flex;overflow-x:auto;scrollbar-width:none;max-width:100%}
 .nx-toolbar .nx-seg-item{min-width:44px}

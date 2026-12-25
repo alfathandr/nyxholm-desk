@@ -36,6 +36,61 @@ test.describe("PriceChart", () => {
     await expect(tag).toBeVisible();
   });
 
+  test("geseran naik turun tidak memindahkan candle, dan skala harga serta waktu bisa ditarik", async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 1200 });
+    await page.goto(preview("PriceChart"));
+    const chart = page.locator(".nx-chartbox").first();
+    const box = (await chart.locator(".nx-chart").boundingBox())!;
+    /* Tepi atas dan bawah gambar candle di kanvas. */
+    const extent = () =>
+      chart.locator(".nx-chart").evaluate((el) => {
+        const c = [...el.querySelectorAll("canvas")].sort((a, b) => b.width * b.height - a.width * a.height)[0]!;
+        const all = [...el.querySelectorAll("canvas")].filter((q) => q.width === c.width && q.height === c.height);
+        let [lo, hi, right] = [1e9, -1, -1];
+        for (const q of all) {
+          const d = q.getContext("2d")!.getImageData(0, 0, q.width, q.height).data;
+          for (let i = 3; i < d.length; i += 4)
+            if (d[i]! > 200) {
+              const [x, y] = [((i - 3) / 4) % q.width, Math.floor((i - 3) / 4 / q.width)];
+              lo = Math.min(lo, y);
+              hi = Math.max(hi, y);
+              right = Math.max(right, x);
+            }
+        }
+        return { lo, hi, right: right / c.width };
+      });
+    const drag = async (x: number, y: number, dx: number, dy: number) => {
+      await page.mouse.move(box.x + x, box.y + y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + x + dx, box.y + y + dy, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+    };
+    await page.waitForTimeout(200);
+    const first = await extent();
+    expect(first.hi).toBeGreaterThan(first.lo);
+    await drag(200, 100, 0, 120);
+    expect(await extent()).toEqual(first);
+
+    const [axis, time] = [chart.locator(".nx-scale.is-price"), chart.locator(".nx-scale.is-time")];
+    const h = first.hi - first.lo;
+    await drag(box.width - 30, 100, 0, 100);
+    const wide = await extent();
+    expect(wide.hi - wide.lo).toBeLessThan(h * 0.8);
+    await axis.dblclick({ position: { x: 20, y: 60 } });
+    await expect.poll(extent).toEqual(first);
+
+    const t = (await time.boundingBox())!;
+    const fit = chart.getByRole("button", { name: "Tampilkan grafik utuh" });
+    await drag(200, t.y - box.y + 8, 200, 0);
+    await expect(fit).toHaveAttribute("aria-pressed", "false");
+    /* Melihat ke belakang: candle mengisi ruang volume per harga sampai tepi kanan. */
+    await drag(200, 150, 250, 0);
+    expect((await extent()).right).toBeGreaterThan(0.97);
+    await time.dblclick({ position: { x: 200, y: 8 } });
+    await expect(chart.getByRole("button", { name: "Ke harga terbaru" })).toBeHidden();
+  });
+
   test("roda mouse menggulir halaman, dan Ctrl memperbesar chart", async ({ page }) => {
     await page.setViewportSize({ width: 960, height: 500 });
     await page.goto(preview("PriceChart"));

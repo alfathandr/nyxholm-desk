@@ -8,7 +8,7 @@ import { analysisLines, auditDecisions, liveState, logDecision, newest, planView
 import { ownerOf, plain, symbolOf, type Desk } from "@/lib/desk/base";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
 import { analysisOf, candlesOf, dayStats, nearLevels, withPrice } from "@/lib/desk/market";
-import { chartMarkers, chartOrders, indexAt, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
+import { byDay, chartMarkers, chartOrders, indexAt, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
 import * as mock from "../mock/data";
 
 const desk: Desk = { specs: mock.specs(), account: mock.account() };
@@ -116,6 +116,18 @@ describe("posisi dan order", () => {
     const l = c([1, 2, 3]);
     expect([-1, 0, 59, 60, 999].map((t) => indexAt(l, t))).toEqual([-1, 0, 0, 1, 2]);
   });
+  it("riwayat terbaru di atas dan dipisah per hari WIB", () => {
+    const h = { ...mock.history()[0]!, kind: "close" as const };
+    const items = ["2026-12-24T16:59:00Z", "2026-12-25T02:00:00Z", "2026-12-24T17:01:00Z", "2026-12-20T03:00:00Z"].map(
+      (timestamp, i) => ({ ...h, id: `h${i}`, timestamp }),
+    );
+    const days = byDay(tradeViews(desk, items), Date.parse("2026-12-25T05:00:00Z"));
+    expect(days.map((d) => [d.day, d.rows.map((r) => r.id)])).toEqual([
+      ["Hari ini, Jumat 25 Desember 2026", ["h1", "h2"]],
+      ["Kemarin, Kamis 24 Desember 2026", ["h0"]],
+      ["Minggu 20 Desember 2026", ["h3"]],
+    ]);
+  });
   it("riwayat memakai arah posisi, bukan sisi deal penutup", () => {
     const t = tradeViews(desk, mock.history());
     expect(t[0]).toMatchObject({ side: "buy", exit: "TP", pnl: "+$27,00", bot: "ai_autopilot" });
@@ -189,6 +201,11 @@ describe("AI", () => {
     expect(kind({ actions: [{ action: "open_position" }] })).toBe("executed");
     expect(kind({ receipts: ["✅ Buy 0.02"] })).toBe("executed");
     expect(kind({ status: "error" })).toBe("error");
+    const router = logDecision(log({ actions: [], receipts: ["- 🧭 Router AI: role `trading`, model `rahasia-1`"] }));
+    expect([router.decision, router.actions]).toEqual(["hold", []]);
+    const failed = logDecision(log({ status: "error", analysis: "Siklus AI gagal: hermes:rahasia-1 HTTP 500" }));
+    expect(JSON.stringify(failed.lines)).not.toMatch(/hermes|rahasia/i);
+    expect(plain("Hermes Agent menolak permintaan (HTTP 500).")).toBe("Agent menolak permintaan (HTTP 500).");
     expect(kind({ providerLabel: "autopilot-guard" })).toBe("guard");
   });
   it("instrumen log hanya disebut bila pasti", () => {

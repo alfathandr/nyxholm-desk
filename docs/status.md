@@ -67,6 +67,10 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K27 | "Bagikan" memakai menu berbagi, lalu clipboard, lalu unduhan. "Simpan" selalu mengunduh | Mengikuti README `ShareSheet` di desain |
 | K28 | Push ke `main` men-deploy ke `~/docker-deployment/nyxholm-trading` lewat GitHub Actions, dengan pola workflow Nyxholm | Keputusan pemilik, 25 Desember 2026. Menggantikan rencana awal tanpa deploy otomatis |
 | K29 | Halaman dirender per permintaan | Nonce CSP harus baru setiap kali. Isinya tidak memuat data, dan semua layar dimuat di awal supaya pindah layar tetap bisa saat offline |
+| K30 | Candle naik, volume, dan volume per harga berwarna biru (`--chart-candle-up`), berbeda dari desain | Keputusan pemilik, 25 Desember 2026. Tombol Buy, PnL, dan garis TP tetap hijau |
+| K31 | Nama model dan penyedia AI tidak ditampilkan di aplikasi ini: judul layar AI, perintah `/model`, catatan router di log, dan pesan galat siklus | Keputusan pemilik, 25 Desember 2026. Jawaban chat yang menyebut modelnya sendiri tidak disaring, selain nama Hermes |
+| K32 | Chart: candle hanya bergeser kiri kanan. Skala harga dan skala waktu ditarik untuk mengubah rentang, dua ketukan mengembalikannya. Candle lama terlihat di belakang label dan di depan volume per harga | Keputusan pemilik, 25 Desember 2026 |
+| K33 | Riwayat: terbaru di atas, dipisah per hari WIB. Cuplikan dua trade di Beranda tanpa judul hari | Keputusan pemilik, 25 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -144,7 +148,6 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 
 ## Sisa kerja
 
-1. Pemilik: secret GitHub, `.env` di VPS, DNS dan Access untuk host baru, sesuai `deploy.md`. Kerjakan sebelum menggabungkan PR, karena push ke `main` langsung men-deploy.
-2. KB-15 di backend, supaya login di host baru diterima.
-3. Daftar uji pemilik di `deploy.md`.
-4. Halaman tamu: pemilik membuka path Bypass (`docs/deploy.md`) dan me-merge PR 138 di repo Nyxholm. Halaman sudah diuji dengan gateway dan engine dari commit `9a59bc2` dalam mode `demo_sim` lokal dengan harga buatan. Setelah itu uji di host sungguhan.
+1. Selesai: deploy, DNS, Access, dan login di host produksi berhasil pada 25 Desember 2026.
+2. Daftar uji pemilik di `deploy.md`.
+3. Halaman tamu: PR 138 di repo Nyxholm sudah di-merge dan `/tamu` sudah terbuka untuk umum. Halaman sudah diuji dengan gateway dan engine dari commit `9a59bc2` dalam mode `demo_sim` lokal dengan harga buatan. Isinya di host sungguhan belum diuji.

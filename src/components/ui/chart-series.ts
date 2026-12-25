@@ -124,7 +124,7 @@ export class CandleSeriesView implements ICustomSeriesPaneView<UTCTimestamp, Can
       ...customSeriesDefaultOptions,
       mode: "candles",
       volume: true,
-      up: "#2ccf80",
+      up: "#5aa2ff",
       down: "#ff5f6c",
       hollow: "#0f1211",
       accent: "#2bf080",

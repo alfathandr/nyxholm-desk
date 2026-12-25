@@ -54,6 +54,7 @@
 .ly-chart{flex:1;min-width:0;background:var(--surface-1);border-radius:var(--radius-xl);padding:8px 4px 4px 8px}
 .is-mob .ly-chart{padding:8px 4px 4px}
 .ly-near{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:var(--radius-lg);background:var(--surface-2)}
+.ly-day{display:grid;gap:8px;min-width:0}.ly-day+.ly-day{margin-top:8px}.ly-day>h3{margin:0;padding:4px 4px 0;font-weight:600}
 .ly-order{display:flex;align-items:center;gap:12px;background:var(--surface-1);border-radius:var(--radius-lg);padding:8px 12px}
 .nx-quick-note{grid-column:1/-1;text-align:center;margin:0}
 .nx-profile-opt:disabled{opacity:.6}

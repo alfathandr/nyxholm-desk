@@ -20,7 +20,6 @@ import { useUi } from "./ui-state";
 export const COMMANDS = [
   { cmd: "/new", desc: "Mulai chat baru" },
   { cmd: "/status", desc: "Status engine dan bot" },
-  { cmd: "/model", desc: "Model AI yang dipakai" },
   { cmd: "/help", desc: "Daftar perintah" },
 ];
 /** `local`: jawaban aplikasi ini sendiri, tidak ikut dikirim ke agent sebagai riwayat. */
@@ -67,10 +66,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const status = qc.getQueryData<TradingStatus>(keys.status);
       const ai = qc.getQueryData<TradingAutopilotState>(keys.autopilot);
       if (cmd === "/help") return COMMANDS.map((c) => `${c.cmd}: ${c.desc}`).join("\n");
-      if (cmd === "/model")
-        return ai?.aiHealth?.modelName
-          ? `Model sekarang: ${ai.aiHealth.modelName}. Model diganti di Nyxholm.`
-          : "Server belum menyebut model yang dipakai. Model diatur di Nyxholm.";
+      if (cmd === "/model") return "Model AI tidak ditampilkan di aplikasi ini. Pengaturannya ada di Nyxholm.";
       /* Daftar bot tidak dimuat di semua layar. */
       const bots = await qc
         .ensureQueryData<BotsOverview>({ queryKey: keys.bots, queryFn: () => botsApi.overview() })
@@ -98,7 +94,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setBusy(false);
         return put([]);
       }
-      if (COMMANDS.some((c) => c.cmd === text)) {
+      if (text === "/model" || COMMANDS.some((c) => c.cmd === text)) {
         add("user", text, { local: true });
         return void local(text).then((answer) => add("assistant", answer, { local: true }));
       }

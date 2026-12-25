@@ -23,6 +23,12 @@ export function analysisLines(analysis: string): Line[] {
   return rows.length ? rows : text ? [{ label: "Analisa", text }] : [];
 }
 
+/** Pesan galat siklus memuat nama penyedia dan model, jadi isinya tidak ditampilkan. */
+const logLines = (log: TradingAutopilotLogItem): Line[] =>
+  log.status === "error"
+    ? [{ label: "Keputusan", text: "Siklus AI gagal. Rinciannya ada di Nyxholm." }]
+    : analysisLines(log.analysis);
+
 /** Log AI tidak membawa instrumen. Dipakai hanya bila aksinya atau teksnya menyebut tepat satu. */
 export function logSymbol(log: TradingAutopilotLogItem): Symbol4 | undefined {
   for (const a of log.actions ?? []) {
@@ -41,7 +47,8 @@ const secondsClock = (iso: string) => clock(iso, true);
 export type Decision = Omit<AiFeedDecision, "id"> & { id: string; at: number };
 export function logDecision(log: TradingAutopilotLogItem): Decision {
   const guard = log.providerLabel === GUARD;
-  const receipts = (log.receipts ?? []).map(plain).filter(Boolean);
+  /* Catatan router menyebut model yang dipakai dan bukan aksi, jadi tidak ditampilkan dan tidak dihitung. */
+  const receipts = (log.receipts ?? []).map(plain).filter((r) => r && !/^Router AI:/i.test(r));
   const acted = receipts.length > 0 || (log.actions ?? []).some((a) => !idle(a));
   const symbol = logSymbol(log);
   const bid = toNumber(log.priceBid);
@@ -54,7 +61,7 @@ export function logDecision(log: TradingAutopilotLogItem): Decision {
     guard,
     decision:
       log.status === "error" ? "error" : log.status === "skipped" ? "skipped" : guard ? "guard" : acted ? "executed" : "hold",
-    lines: analysisLines(log.analysis),
+    lines: logLines(log),
     actions: receipts,
     ...(symbol ? { symbol } : {}),
     ...(guard ? {} : { cycle: log.cycleNumber }),
@@ -136,7 +143,7 @@ export function liveState(a: TradingAutopilotState, active: Symbol4, now: number
 /** Kalimat keputusan terakhir, untuk HUD dan bilah ringkas. */
 export function aiSummary(a: TradingAutopilotState): string | undefined {
   const last = newest(a).find((l) => l.providerLabel !== GUARD);
-  const lines = last ? analysisLines(last.analysis) : [];
+  const lines = last ? logLines(last) : [];
   return (lines.find((l) => l.label === "Keputusan")?.text ?? plain(a.lastSummary)) || undefined;
 }
 /** Engine ikut mencatat setiap posisi yang ditutup, termasuk oleh Anda atau bot, di log ini. Itu bukan keputusan AI. */

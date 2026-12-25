@@ -62,6 +62,20 @@ export function clock(t: Instant | null | undefined, seconds = false): string {
   const d = new Date(t);
   return Number.isNaN(d.getTime()) ? EMPTY : clockFmt.format(d).slice(0, seconds ? 8 : 5);
 }
+const dateFmt = new Intl.DateTimeFormat("id-ID", {
+  timeZone: WIB,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+/** Hari dan tanggal WIB: "Hari ini, Jumat 25 Desember 2026". */
+export function dayName(t: number, now: number): string {
+  if (Number.isNaN(t)) return "Tanggal tidak diketahui";
+  const f = (x: number) => dateFmt.format(x).replace(",", "");
+  const near = f(t) === f(now) ? "Hari ini, " : f(t) === f(now - 86_400_000) ? "Kemarin, " : "";
+  return near + f(t);
+}
 export function duration(seconds: Numeric): string {
   const s = toNumber(seconds);
   if (s === null || s < 0) return EMPTY;
