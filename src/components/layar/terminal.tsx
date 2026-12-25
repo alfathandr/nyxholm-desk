@@ -29,6 +29,7 @@ import {
   DEFAULTS,
   INDICATORS,
   loadPrefs,
+  saveGuide,
   savePrefs,
   SERIES,
   SERIES_NAME,
@@ -64,6 +65,7 @@ import { Monitor } from "./monitor";
 import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
+import { ChartGuide } from "./chart-guide";
 import { useChartTools } from "./chart-tools";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
@@ -160,20 +162,33 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          overlay={(g) =>
-            draw.layer(g, {
-              candles,
-              step: SECONDS[prefs.tf],
-              digits: i.digits,
-              lot: lot(size),
-              money: (side, entry, exit) => {
-                const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
-                return v === null ? null : cash(desk, v);
-              },
-              signal: prefs.hint && hint?.state === "open" ? hint : null,
-              note: prefs.hint ? signalNote(hint, signal.isError) : null,
-            })
-          }
+          overlay={(g) => (
+            <>
+              {draw.layer(g, {
+                candles,
+                step: SECONDS[prefs.tf],
+                digits: i.digits,
+                lot: lot(size),
+                money: (side, entry, exit) => {
+                  const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
+                  return v === null ? null : cash(desk, v);
+                },
+                signal: prefs.hint && hint?.state === "open" ? hint : null,
+                note: prefs.hint ? signalNote(hint, signal.isError) : null,
+              })}
+              {tf ? null : (
+                <ChartGuide
+                  g={g}
+                  patterns={on.pat}
+                  open={prefs.guide ?? !dense}
+                  onOpen={(guide) => {
+                    up({ guide });
+                    saveGuide(guide);
+                  }}
+                />
+              )}
+            </>
+          )}
         />
       ) : (
         <div style={{ height, display: "grid", placeItems: "center" }}>

@@ -4,6 +4,7 @@ import { useId, useState, useRef, useLayoutEffect, type KeyboardEvent, type RefO
 import {
   IconAlignLeft2,
   IconBulb,
+  IconHelpCircle,
   IconHome,
   IconList,
   IconChartCandleFilled,
@@ -175,6 +176,7 @@ const ICONS: Record<string, TablerIcon> = {
 };
 /** Ikon yang tidak ada di desain. */
 const EXTRA: Record<string, TablerIcon> = {
+  info: IconHelpCircle,
   hint: IconBulb,
   frvp: IconAlignLeft2,
   multi: IconLayoutBoard,

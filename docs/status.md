@@ -80,6 +80,9 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K40 | Fixed Range Volume Profile sebagai alat gambar: 24 tingkat harga, value area 70%, POC, VAH, dan VAL | Keputusan pemilik, 25 Desember 2026 |
 | K41 | Chart tamu memakai alat gambar, layar pantau, dan indikator yang sama dengan chart pemilik. Uang di gambar tamu dihitung dari 0,01 lot kontrak standar dalam USD, tidak terkait akun pemilik | Keputusan pemilik, 25 Desember 2026 |
 | K42 | Tombol "Simpan gambar" tidak tampil di ponsel dan chart tamu, supaya semua tombol lain muat dengan ukuran 44 px | Fungsinya memang belum ada |
+| K43 | Pola candle: Sweep dan Tweezer dari server (instrumen aktif), Engulfing dan Hammer atau Shooting Star dihitung di browser, hanya di dekat level penting, FVG, atau ujung 20 candle terakhir, dan tidak di M1. Huruf berarti menunggu, "Sweep Buy" dan sejenisnya berarti candle berikutnya sudah tutup dan mengonfirmasi, huruf pudar berarti gagal. Warna Buy dan Sell mengikuti warna candle naik dan turun. Sweep memakai aturan konfirmasi `confirmationCandle` bot, pola lain harus tutup melewati ujung candle polanya. Hanya informasi, tidak mengirim order | Keputusan pemilik, 25 Desember 2026 |
+| K44 | Legenda simbol di kanan atas chart, bisa disembunyikan dan pilihannya diingat. Di ponsel tertutup sejak awal. Tidak ada di layar pantau | Keputusan pemilik, 25 Desember 2026 |
+| K45 | Level, garis order, dan garis AI di luar rentang harga yang terlihat tidak ditampilkan, dan muncul di harganya sendiri saat chart diperkecil | Keputusan pemilik, 25 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang

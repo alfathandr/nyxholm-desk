@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChartGuide } from "@/components/layar/chart-guide";
 import { useChartTools } from "@/components/layar/chart-tools";
 import { MonitorFrame, type UsePane } from "@/components/layar/monitor-frame";
 import { useRoom } from "@/components/layar/room";
@@ -21,6 +22,7 @@ import {
   DEFAULTS,
   INDICATORS,
   loadPrefs,
+  saveGuide,
   savePrefs,
   SERIES,
   SERIES_NAME,
@@ -140,17 +142,30 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
             {...(board.data?.limited ? {} : { history: prefs.history, onHistory: (history: boolean) => up({ history }) })}
           />
         }
-        overlay={(g) =>
-          draw.layer(g, {
-            candles,
-            step: SECONDS[tf],
-            digits,
-            lot: lot(GUEST_LOT),
-            money: (side, entry, exit) => guestMoney(sym, side, entry, exit),
-            signal: prefs.hint && hint?.state === "open" ? hint : null,
-            note: prefs.hint && sent !== undefined ? signalNote(hint, false) : null,
-          })
-        }
+        overlay={(g) => (
+          <>
+            {draw.layer(g, {
+              candles,
+              step: SECONDS[tf],
+              digits,
+              lot: lot(GUEST_LOT),
+              money: (side, entry, exit) => guestMoney(sym, side, entry, exit),
+              signal: prefs.hint && hint?.state === "open" ? hint : null,
+              note: prefs.hint && sent !== undefined ? signalNote(hint, false) : null,
+            })}
+            {only ? null : (
+              <ChartGuide
+                g={g}
+                patterns={on.pat}
+                open={prefs.guide ?? !dense}
+                onOpen={(guide) => {
+                  up({ guide });
+                  saveGuide(guide, "tamu.");
+                }}
+              />
+            )}
+          </>
+        )}
       />
     ) : query.data || query.isError ? (
       <div style={{ height, display: "grid", placeItems: "center" }}>

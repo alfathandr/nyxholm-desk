@@ -19,7 +19,7 @@ describe("chart", () => {
     expect(orderLevels({ ...o, slKind: "sl_be" }).map((l) => l.head)).toEqual(["TP", "SL (BE)"]);
     expect(orderLevels({ ...o, plan: [{ kind: "be", price: 11, done: true }] }).at(-1)).toMatchObject({ head: "BE", done: true });
   });
-  it("menggabungkan level yang berdekatan dan mengumpulkan yang di luar layar", () => {
+  it("menggabungkan level yang berdekatan dan melepas yang di luar layar", () => {
     const L = (kind: ChartLevel["kind"], label: string, price: number): ChartLevel => ({ kind, label, price });
     const g = groupLevels(
       [L("pivot", "R2", 52), L("vah", "VAH", 50), L("poc", "POC", 80), L("liquidity", "PDH", -20)],
@@ -28,8 +28,13 @@ describe("chart", () => {
       100,
       20,
     );
-    expect(g.map((x) => x.text)).toEqual(["PDH", "VAH, R2", "POC"]);
-    expect(g[0]!.arrow).toBe("\u2191");
+    expect(g.map((x) => x.text)).toEqual(["VAH, R2", "POC"]);
+  });
+  it("beberapa EQH punya kunci sendiri, dan nama yang sama ditulis sekali", () => {
+    const eqh = (price: number): ChartLevel => ({ kind: "liquidity", label: "EQH", price });
+    const g = groupLevels([eqh(10), eqh(12), eqh(40), eqh(70), eqh(70), eqh(170)], (p) => p, 0, 100, 20);
+    expect(g.map((x) => x.text)).toEqual(["EQH", "EQH", "EQH"]);
+    expect(new Set(g.map((x) => x.key)).size).toBe(3);
   });
   it("menyingkat daftar yang tidak muat", () => expect(shortList(["Asia High", "PDH", "R1"], 14)).toBe("Asia High +2"));
   it("label tidak bertumpuk dan tetap di dalam batas", () => {
