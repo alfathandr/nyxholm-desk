@@ -210,3 +210,18 @@ test("tombol di halaman login membuka halaman tamu", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Pilih instrumen" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Masuk" })).toHaveAttribute("href", at("/login"));
 });
+
+test("instrumen tanpa data harga: kartu tetap rapi, tanpa angka karangan dan tanpa error", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.route("**/v1/public/trading/board", async (r) => {
+    const res = await r.fetch();
+    const board = await res.json();
+    for (const [n, i] of board.instruments.entries()) Object.assign(i, { spark: n ? [] : [1], changePct: null, price: null });
+    await r.fulfill({ response: res, json: board });
+  });
+  await page.goto(at("/tamu"));
+  await expect(page.locator(".nx-market")).toHaveCount(4);
+  await expect(page.locator(".nx-market .num-lg").first()).toHaveText("-");
+  expect(errors).toEqual([]);
+});

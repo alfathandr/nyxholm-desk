@@ -530,6 +530,15 @@ function Chart({
       }
       return { m, ex, label, x, y, dy };
     });
+  /* Nama zona mengalah pada penanda, namanya, dan label order. Isi zonanya tetap digambar. */
+  const zoneFree = (x: number, y: number, label = "") => {
+    const end = x + label.length * 6.4;
+    return (
+      !named.some((q) => q.x + q.half > x && q.x - q.half < end && Math.abs(q.y - y) < 13) &&
+      !marks.some((q) => q.x + 8 > x && q.x - 8 < end && Math.abs(q.y - y + 4) < 13) &&
+      !left.some((q) => end > (pills.get(q.key) ?? W) && Math.abs(q.ty - y + 4) < 18)
+    );
+  };
   const layer: CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
   const clip: CSSProperties = { overflow: "hidden" };
   const macdMax = macd ? Math.max(...[...macd.line, ...macd.signal, ...macd.hist].map((v) => Math.abs(v ?? 0))) || 1 : 1;
@@ -571,9 +580,11 @@ function Chart({
                     height={Math.max(2, Y(z.bottom) - Y(z.top))}
                     fill="var(--chart-zone)"
                   />
-                  <text x={zx + 6} y={Y(z.bottom) - 4} className="nx-axis">
-                    {z.label}
-                  </text>
+                  {zoneFree(zx + 6, Y(z.bottom) - 4, z.label) ? (
+                    <text x={zx + 6} y={Y(z.bottom) - 4} className="nx-axis">
+                      {z.label}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}
