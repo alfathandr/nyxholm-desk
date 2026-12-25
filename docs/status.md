@@ -75,6 +75,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K35 | Penggaris dan order block menghitung uang dalam mata uang akun dengan lot order cepat yang sedang terpasang. Order block adalah gambar rencana, tidak mengirim order | Keputusan pemilik, 25 Desember 2026 |
 | K36 | Target rencana keluar yang sudah kena tidak ditampilkan. SL yang berlaku (SL, BE, SL+, trailing) tetap terlihat | Keputusan pemilik, 25 Desember 2026 |
 | K37 | Layar pantau di Terminal desktop: dua sampai empat instrumen dengan lima susunan. Hanya melihat, instrumen aktif tidak berubah | Keputusan pemilik, 25 Desember 2026 |
+| K38 | Teks di dalam chart 10 px di ponsel (`dense`), lebih kecil dari desain, supaya candle mendapat ruang lebih | Keputusan pemilik, 25 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang

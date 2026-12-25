@@ -54,6 +54,8 @@ export function useDrawings(sym: Symbol4) {
 }
 
 const REACH = 14;
+/** Perkiraan lebar satu huruf label. */
+const CHAR = 5;
 const NAME: Record<Drawing["tool"], string> = {
   hline: "Garis horizontal",
   trendline: "Garis tren",
@@ -175,9 +177,9 @@ export function DrawLayer({
     b: { ...d.b, p: round(d.b.p) },
     ...(isPlan(d) ? { sl: round(d.sl), tp: round(d.tp) } : {}),
   });
-  /** Order block dari satu tekanan memakai seperdelapan tinggi chart sebagai SL dan seperlima lebarnya. */
+  /** Order block dari satu tekanan memakai seperdelapan tinggi chart sebagai SL dan seperempat lebarnya, cukup untuk labelnya. */
   const plan = (kind: Plan["tool"], a: Point, b: Point): Omit<Plan, "id"> => {
-    const wide = Math.max(8, Math.round((g.at(g.plot) - g.at(0)) * 0.2));
+    const wide = Math.max(8, Math.ceil(g.at(Math.max(130, g.plot * 0.25)) - g.at(0)));
     const from = indexOfTime(candles, a.t, step);
     const to = a.t === b.t ? { t: timeOfIndex(candles, from + wide, step), p: b.p } : b;
     return tidy({ id: "", ...planOf(kind, a, to, Math.abs(g.price(g.top) - g.price(g.height)) / 8) }) as Plan;
@@ -243,22 +245,17 @@ export function DrawLayer({
 
   const x = (p: Point) => g.x(indexOfTime(candles, p.t, step));
   const f = (v: number) => price(v, digits);
-  const note = (text: string, nx: number, ny: number, fill = "var(--text)", anchor: "start" | "middle" = "start") => {
-    const wide = text.length * 6.4;
-    const left = anchor === "middle" ? nx - wide / 2 : nx;
-    const shiftX = Math.max(4 - left, Math.min(0, g.width - 4 - left - wide));
-    return (
-      <text
-        x={nx + shiftX}
-        y={Math.min(g.height - 5, Math.max(g.top + 12, ny))}
-        textAnchor={anchor}
-        className="nx-axis nx-mklabel"
-        style={{ fill, pointerEvents: "none" }}
-      >
-        {text}
-      </text>
-    );
-  };
+  /** Teks rata kiri, digeser secukupnya supaya tidak keluar dari chart. */
+  const note = (text: string, nx: number, ny: number, fill = "var(--text)") => (
+    <text
+      x={Math.max(4, Math.min(nx, g.width - 4 - text.length * CHAR))}
+      y={Math.min(g.height - 5, Math.max(g.top + 12, ny))}
+      className="nx-axis nx-note"
+      style={{ fill, pointerEvents: "none" }}
+    >
+      {text}
+    </text>
+  );
   const planShape = (d: Omit<Plan, "id">): ReactNode => {
     const side = d.tool === "ob-bull" ? "buy" : "sell";
     const [l, r] = [x(d.a), Math.max(x(d.a) + 8, x(d.b))];
@@ -278,22 +275,20 @@ export function DrawLayer({
     const line = (head: string, p: number) => [head, f(p), money(side, d.a.p, p)].filter(Boolean).join(" · ");
     const outside = (y: number) => (y < entry ? y - 6 : y + 15);
     const rr = riskReward(side, d.a.p, d.sl, d.tp);
+    const head = `${side === "buy" ? "Buy" : "Sell"} ${f(d.a.p)}`;
+    const ratio = rr === null ? null : `1 : ${price(rr, 1)}`;
+    /* Label entry tidak boleh keluar dari kotaknya, jadi dipilih yang terpanjang yang masih muat. */
+    const label = [[head, `${lot} lot`, ratio], [head, ratio], [head]]
+      .map((v) => v.filter(Boolean).join(" · "))
+      .find((v) => v.length * CHAR + 10 <= r - l);
     return (
       <>
         {zone(tp, "var(--up)")}
         {zone(sl, "var(--down)")}
         <line x1={l} x2={r} y1={entry} y2={entry} stroke="var(--text)" strokeWidth="1.5" />
-        {note(line("TP", d.tp), (l + r) / 2, outside(tp), "var(--up)", "middle")}
-        {note(line("SL", d.sl), (l + r) / 2, outside(sl), "var(--down)", "middle")}
-        {Math.abs(tp - entry) > 22
-          ? note(
-              `${side === "buy" ? "Buy" : "Sell"} ${f(d.a.p)} · ${lot} lot${rr === null ? "" : ` · 1 : ${price(rr, 1)}`}`,
-              (l + r) / 2,
-              tp < entry ? entry - 6 : entry + 15,
-              "var(--text)",
-              "middle",
-            )
-          : null}
+        {note(line("TP", d.tp), l + 8, outside(tp), "var(--up)")}
+        {note(line("SL", d.sl), l + 8, outside(sl), "var(--down)")}
+        {Math.abs(tp - entry) > 22 && label ? note(label, l + 8, tp < entry ? entry - 6 : entry + 15) : null}
       </>
     );
   };
@@ -305,7 +300,7 @@ export function DrawLayer({
     const bars = Math.round((b.t - a.t) / step);
     const turn = (Math.atan2(yb - ya, xb - xa) * 180) / Math.PI;
     const top = diff >= 0;
-    const mid = (xa + xb) / 2;
+    const left = Math.min(xa, xb) + 6;
     return (
       <>
         <rect
@@ -321,17 +316,15 @@ export function DrawLayer({
         <path d="M0 0L-10 -5L-10 5Z" fill={color} transform={`translate(${xb} ${yb}) rotate(${turn})`} />
         {note(
           gain ? `${gain} · ${side === "buy" ? "Buy" : "Sell"} ${lot} lot` : `${side === "buy" ? "Buy" : "Sell"} ${lot} lot`,
-          mid,
+          left,
           Math.max(top ? yb - 24 : 0, top ? g.top + 12 : Math.min(yb + 16, g.height - 21)),
           color,
-          "middle",
         )}
         {note(
           `${diff > 0 ? "+" : diff < 0 ? "-" : ""}${f(Math.abs(diff))} · ${percent((diff / a.p) * 100)} · ${Math.abs(bars)} candle`,
-          mid,
+          left,
           Math.max(top ? yb - 8 : 0, top ? g.top + 28 : Math.min(yb + 32, g.height - 5)),
           "var(--text)",
-          "middle",
         )}
       </>
     );

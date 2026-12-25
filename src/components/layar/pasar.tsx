@@ -8,7 +8,7 @@ import { useChart, useInstruments } from "@/lib/desk/data";
 import { lastPriceAt } from "@/lib/desk/link";
 import { analysisOf, nearLevels, timeLabels, type InstrumentView } from "@/lib/desk/market";
 import { useBotViews, useNow } from "@/lib/desk/views";
-import { UI_ZOOM } from "@/lib/desk/layout";
+import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { clock } from "@/lib/format";
 import { Hud } from "./ai-parts";
 import { BotRows, Calendar } from "./cards";
@@ -20,6 +20,7 @@ const BARS = 84;
 function Area({ sym, height, digits, volume }: { sym: Symbol4; height: number; digits: number; volume?: boolean }) {
   const chart = useChart(sym, "M5", 120);
   const candles = useMemo(() => chart.candles.slice(-BARS), [chart.candles]);
+  const dense = useScreen().layout === "mobile";
   const times = useMemo(() => timeLabels(candles, "M5"), [candles]);
   return (
     <Load name="Chart" as="chart" space={height} of={chart.query}>
@@ -28,6 +29,7 @@ function Area({ sym, height, digits, volume }: { sym: Symbol4; height: number; d
           key={sym}
           candles={candles}
           height={Math.round(height * UI_ZOOM)}
+          dense={dense}
           digits={digits}
           series="area"
           bars={BARS}

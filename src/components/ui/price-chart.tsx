@@ -39,7 +39,6 @@ import {
 import { CandleSeriesView, type CandleOptions, type CandlePoint } from "./chart-series";
 import type { Candle, PriceChartProps } from "./types";
 
-const AXIS = 66;
 const SUB = 64;
 const TIME = 20;
 const HIT_LINE = 12;
@@ -99,6 +98,7 @@ function Chart({
   controls = true,
   footer,
   wheelZoom,
+  dense,
   volume = true,
   vpvr,
   levels = [],
@@ -132,7 +132,8 @@ function Chart({
 
   /* Ukuran */
   const rsiH = (rsi ? SUB : 0) + (macd ? SUB : 0);
-  const W = Math.max(120, w - AXIS);
+  const axisW = dense ? 56 : 66;
+  const W = Math.max(120, w - axisW);
   const H = height - rsiH - TIME;
   const N = candles.length;
   const so = orders.find((o) => o.id === sel) || null;
@@ -613,13 +614,13 @@ function Chart({
   /* Chart pendek tidak memuat semua label. Label order tetap, label level terjauh dari harga dilepas lebih dulu. */
   const shownTags = tags.filter((t) => inside(t.y));
   const must = new Set(orders.map((o) => "o" + o.id));
-  while (shownTags.reduce((n, t) => n + (t.h || 20) + 1, 0) > H - top - 4) {
+  while (shownTags.reduce((n, t) => n + (t.h || (dense ? 17 : 20)) + 1, 0) > H - top - 4) {
     const spare = shownTags.filter((t) => !must.has(t.key) && !lv.some((l) => l.key === t.key));
     if (!spare.length) break;
     const far = spare.reduce((p, q) => (Math.abs(q.y - Y(last.c)) > Math.abs(p.y - Y(last.c)) ? q : p));
     shownTags.splice(shownTags.indexOf(far), 1);
   }
-  const left = stack(shownTags, top + 9, H - 9, 21);
+  const left = stack(shownTags, top + 9, H - 9, dense ? 18 : 21);
 
   /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
      Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
@@ -662,7 +663,7 @@ function Chart({
   const rsiY = (v: number) => H + TIME + 4 + (1 - v / 100) * (SUB - 8);
 
   return (
-    <div className="nx-chartbox">
+    <div className={cx("nx-chartbox", dense && "is-dense")}>
       <div
         ref={box}
         className="nx-chart"
@@ -889,9 +890,9 @@ function Chart({
           </svg>
           {right.map((t, i) => (
             <g key={i}>
-              {t.soft ? null : <rect x={W + 2} y={t.ty - 9} width={AXIS - 4} height="18" rx="6" fill={t.col} />}
+              {t.soft ? null : <rect x={W + 2} y={t.ty - 9} width={axisW - 4} height="18" rx="6" fill={t.col} />}
               <text
-                x={W + AXIS / 2}
+                x={W + axisW / 2}
                 y={t.ty + 4}
                 textAnchor="middle"
                 className="nx-axis"
@@ -944,13 +945,13 @@ function Chart({
               <rect
                 x={W + 2}
                 y={hover.y - 9}
-                width={AXIS - 4}
+                width={axisW - 4}
                 height="18"
                 rx="6"
                 fill="var(--surface-3)"
                 stroke="var(--line-strong)"
               />
-              <text x={W + AXIS / 2} y={hover.y + 4} textAnchor="middle" className="nx-axis" style={{ fill: "var(--text)" }}>
+              <text x={W + axisW / 2} y={hover.y + 4} textAnchor="middle" className="nx-axis" style={{ fill: "var(--text)" }}>
                 {nf(lo + ((H - hover.y) / (H - top)) * (hi - lo), digits)}
               </text>
               {stamp(hc) && hover.i < N ? (
@@ -1025,20 +1026,20 @@ function Chart({
             </span>
           </div>
         ) : null}
-        <div className="nx-scale is-price" style={{ left: W, width: AXIS, height: H }} {...scaler("price")} />
+        <div className="nx-scale is-price" style={{ left: W, width: axisW, height: H }} {...scaler("price")} />
         <div className="nx-scale is-time" style={{ top: H, width: W, height: TIME }} {...scaler("time")} />
         {manual ? (
           <button
             type="button"
             className="nx-scale-auto"
-            style={{ left: W + 2, top: H + 1, width: AXIS - 4 }}
+            style={{ left: W + 2, top: H + 1, width: axisW - 4 }}
             aria-label="Skala harga otomatis"
             onClick={() => setManual(null)}
           >
             Auto
           </button>
         ) : null}
-        {left.map((t) => t.node({ top: t.ty, right: AXIS + 4 }))}
+        {left.map((t) => t.node({ top: t.ty, right: axisW + 4 }))}
         {overlay?.({
           x: X,
           y: Y,

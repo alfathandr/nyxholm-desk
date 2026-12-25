@@ -57,7 +57,7 @@ import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/mar
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { lot, price } from "@/lib/format";
-import { UI_ZOOM } from "@/lib/desk/layout";
+import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
 import { slots, useActions } from "./actions";
 import { Monitor } from "./monitor";
@@ -132,6 +132,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           .map((o) => ({ kind: "pending" as const, price: o.price!, label: o.text.split(" ").slice(0, 2).join(" ") })),
       ];
 
+  const dense = useScreen().layout === "mobile";
   const view = (height: number, wheelZoom: boolean) => (
     <Load name="Chart" as="chart" space={height} of={chart.query}>
       {candles.length ? (
@@ -142,6 +143,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           digits={i.digits}
           series={prefs.series}
           wheelZoom={wheelZoom}
+          dense={dense}
           times={times}
           legend={{ symbol: sym, timeframe: prefs.tf, spread: i.spread }}
           {...layers}

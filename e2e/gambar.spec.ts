@@ -185,3 +185,14 @@ test("pantau beberapa instrumen: susunan, tukar letak, dan tersimpan", async ({ 
   expect(await order()).toEqual(kept);
   expect(writes.filter((w) => !w.includes("ws-ticket"))).toEqual([]);
 });
+
+test("label order block tidak keluar dari kotak yang sempit", async ({ page }) => {
+  const b = await open(page, 390, 844);
+  await page.getByRole("button", { name: "Alat gambar" }).click();
+  await page.getByRole("button", { name: "Order block bullish" }).click();
+  await page.mouse.click(b.x + 60, b.y + 170);
+  const plan = page.locator('[data-drawing="ob-bull"]');
+  const entry = (await plan.locator("text", { hasText: "Buy" }).boundingBox())!;
+  const right = (await plan.locator('[data-grip="right"] circle').last().boundingBox())!;
+  expect(entry.x + entry.width).toBeLessThan(right.x + right.width);
+});

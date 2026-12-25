@@ -59,6 +59,7 @@ function useGuest(sym: Symbol4) {
   const orders = prefs.orders ? drawn.orders.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
   const layers = useMemo(() => layersOf(data, candles, on, tf), [data, candles, on, tf]);
+  const dense = useScreen().layout === "mobile";
   const times = useMemo(() => timeLabels(candles, tf), [candles, tf]);
   const plan = useMemo(() => {
     const a = data?.activity;
@@ -85,6 +86,7 @@ function useGuest(sym: Symbol4) {
         digits={digits}
         series={prefs.series}
         wheelZoom={wheelZoom}
+        dense={dense}
         times={times}
         legend={{ symbol: sym, timeframe: tf, spread }}
         {...layers}
