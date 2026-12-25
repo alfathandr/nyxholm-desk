@@ -38,7 +38,7 @@ const writes = (page: Page) => {
   const list: string[] = [];
   page.on("request", (r) => {
     const path = new URL(r.url()).pathname;
-    if (path.startsWith("/v1/trading") && r.method() !== "GET" && path !== "/v1/trading/ws-ticket")
+    if (path.startsWith("/v1/trading") && r.method() !== "GET" && !/\/(ws-ticket|mm_hunter\/backtest)$/.test(path))
       list.push(`${r.method()} ${path}`);
   });
   return list;

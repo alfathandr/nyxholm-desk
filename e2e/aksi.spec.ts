@@ -19,9 +19,11 @@ const open = async (page: Page, path: string, size: readonly [number, number] = 
 const quick = (page: Page, side: "Buy" | "Sell") =>
   page.getByRole("group", { name: "Order cepat" }).getByRole("button", { name: new RegExp(`^${side}`) });
 const toast = (page: Page) => page.locator(".ly-toast");
-/** Semua permintaan yang mengubah keadaan, tanpa tiket WebSocket dan sesi. */
+/** Semua permintaan yang mengubah keadaan, tanpa tiket WebSocket, sesi, dan hitungan rekomendasi yang hanya membaca. */
 const writes = (m: MockServer) =>
-  m.calls().filter((c) => c.method !== "GET" && c.path.startsWith("/trading") && c.path !== "/trading/ws-ticket");
+  m
+    .calls()
+    .filter((c) => c.method !== "GET" && c.path.startsWith("/trading") && !/\/(ws-ticket|mm_hunter\/backtest)$/.test(c.path));
 const num = (s: string) => Number(s.replaceAll(".", "").replace(",", "."));
 
 for (const mode of ["demo_sim", "real"] as const) {
