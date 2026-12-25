@@ -84,9 +84,9 @@ func TestRouterAcceptsConfiguredExtraOrigins(t *testing.T) {
 }
 
 func TestPanicBecomesGeneric500(t *testing.T) {
-	h := testRouter(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("secret=abc") }))
+	h := testRouter(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("secret=rahasia") }))
 	w := serve(h, http.MethodGet, "/v1/x", nil)
-	if w.Code != 500 || strings.Contains(w.Body.String(), "abc") {
+	if w.Code != 500 || strings.Contains(w.Body.String(), "rahasia") {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }

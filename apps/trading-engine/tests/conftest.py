@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
+import time_machine
 
 from app import instruments
+
+# A Wednesday morning with every market open. Leverage, sessions and market hours depend on the
+# clock, so tests that read the real time failed near the daily break and on weekends.
+OPEN_MARKET = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def open_market_clock() -> Iterator[None]:
+    """Start every test at the same market hour; time keeps running from there."""
+    with time_machine.travel(OPEN_MARKET, tick=True):
+        yield
 
 
 @pytest.fixture

@@ -577,6 +577,8 @@ async def test_pro_close_requote_retries_with_widening_deviation() -> None:
             return httpx.Response(200, json={"positions": [
                 {"position_id": "77", "instrument": "XAUUSD", "direction": "buy"}
             ]})
+        if "/operations/" in request.url.path:
+            return httpx.Response(200, json={"operation_id": "op-close", "status": "accepted"})
         assert request.method == "DELETE"
         deletes.append(request)
         if len(deletes) < 3:
