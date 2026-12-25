@@ -90,5 +90,5 @@ export function signalNote(s: Signal | null | undefined, failed: boolean): strin
 }
 
 /** Tepi kanan kotak: satu candle setelah candle terakhir, dan tidak pernah lebih sempit dari delapan candle. */
-export const signalEnd = (s: Signal, candles: Candle[], step: number): number =>
-  timeOfIndex(candles, Math.max(candles.length, indexOfTime(candles, s.at, step) + 8), step);
+export const signalEnd = (at: number, candles: Candle[], step: number): number =>
+  timeOfIndex(candles, Math.max(candles.length, indexOfTime(candles, at, step) + 8), step);

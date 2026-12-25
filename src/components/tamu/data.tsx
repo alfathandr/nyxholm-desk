@@ -8,6 +8,7 @@ import { AccessExpiredError, ApiError } from "@/lib/api/errors";
 import { publicApi } from "@/lib/api/public";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { BASE_PATH } from "@/lib/config";
+import { GuestAlerts } from "./alerts";
 import { isClosed, loadBoard } from "@/lib/tamu";
 
 const POLL = 5000;
@@ -15,11 +16,17 @@ const retry = (n: number, e: Error) => n < 2 && !(e instanceof ApiError && e.sta
 
 export function GuestData({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry, refetchInterval: POLL } } }));
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      {children}
+      <GuestAlerts />
+    </QueryClientProvider>
+  );
 }
 export const useBoard = () => useQuery({ queryKey: ["tamu", "papan"], queryFn: ({ signal }) => loadBoard(signal) });
-export const useGuestChart = (instrument: Symbol4 | undefined, timeframe: TradingTimeframe) =>
+export const useGuestChart = (instrument: Symbol4 | undefined, timeframe: TradingTimeframe, background = false) =>
   useQuery({
+    refetchIntervalInBackground: background,
     queryKey: ["tamu", "chart", instrument, timeframe],
     queryFn: ({ signal }) => publicApi.chart({ instrument: instrument!, timeframe, count: 300 }, signal),
     enabled: !!instrument,

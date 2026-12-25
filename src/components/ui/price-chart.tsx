@@ -112,6 +112,7 @@ function Chart({
   macd,
   times = [],
   bars,
+  fit = [],
   overlay,
 }: PriceChartProps) {
   const [box, w] = useWidth(720);
@@ -176,6 +177,7 @@ function Chart({
     ...lines.map((l) => l.price),
     ...lv.map((l) => l.price),
     ...(so ? [so.entry] : []),
+    ...fit,
   ];
   let lo = Math.min(...all);
   let hi = Math.max(...all);
@@ -682,6 +684,8 @@ function Chart({
   /* Nama zona mengalah pada penanda, namanya, dan label order. Isi zonanya tetap digambar. */
   const zoneFree = (x: number, y: number, label = "") => {
     const end = x + label.length * 6.4;
+    /* Kiri atas dipakai keterangan rekomendasi. */
+    if (overlay && y < top + 40 && x < W * 0.6) return false;
     return (
       !named.some((q) => q.x + q.half > x && q.x - q.half < end && Math.abs(q.y - y) < 13) &&
       !marks.some((q) => q.x + 8 > x && q.x - 8 < end && Math.abs(q.y - y + 4) < 13) &&
@@ -1085,6 +1089,7 @@ function Chart({
           plot: P,
           height: H,
           top,
+          patterns: so ? [] : shapes,
         })}
       </div>
       {controls || footer ? (

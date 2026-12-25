@@ -22,6 +22,7 @@ import {
   type Point,
   type Space,
 } from "@/lib/desk/drawings";
+import type { ShownSetup } from "./setups";
 import { HINT_NAME, signalEnd, type Signal } from "@/lib/desk/signal";
 import { percent, price } from "@/lib/format";
 import { riskReward } from "@/lib/pnl";
@@ -106,7 +107,8 @@ export function DrawLayer({
   /** Lot yang sedang dipasang, sudah berupa teks. */
   lot: string;
   /** Rekomendasi entry yang masih berjalan, dan keterangan saat tidak ada. */
-  signal?: Signal | null;
+  /** Rekomendasi entry, atau setup dari pola candle yang ditekan. */
+  signal?: Signal | ShownSetup | null;
   note?: string | null;
   /** Untung atau rugi dalam mata uang akun dengan lot itu. Null bila server belum mengirim datanya. */
   money: (side: "buy" | "sell", entry: number, exit: number) => string | null;
@@ -315,22 +317,34 @@ export function DrawLayer({
    * Rekomendasi memakai kotak yang sama dengan order block, tepinya putus-putus. Labelnya di kiri kotak, karena di kanan
    * ada nama level dan harga.
    */
-  const signalShape = (s: Signal): ReactNode => {
+  const signalShape = (s: Signal | ShownSetup): ReactNode => {
+    const setup = "be" in s ? s : null;
     const { l, r, entry, sl, tp, boxes } = zones(
-      { a: { t: s.at, p: s.entry }, b: { t: signalEnd(s, candles, step), p: s.entry }, sl: s.sl, tp: s.tp },
+      {
+        a: { t: s.at, p: s.entry },
+        b: { t: setup?.end ? Math.max(setup.end, s.at + 8 * step) : signalEnd(s.at, candles, step), p: s.entry },
+        sl: s.sl,
+        tp: s.tp,
+      },
       "5 3",
     );
     if (r < 0 || l > g.width) return null;
     const rr = s.tp === null ? null : riskReward(s.side, s.entry, s.sl, s.tp);
     const act = `${s.side === "buy" ? "Buy" : "Sell"} ${f(s.entry)}`;
-    const name = [`${HINT_NAME} · ${act}${rr === null ? "" : ` · 1 : ${price(rr, 1)}`}`, `Rekomendasi ${act}`, act];
+    const ratio = rr === null ? "" : ` · 1 : ${price(rr, 1)}`;
+    const name = setup
+      ? [`${setup.name} ${f(s.entry)}${ratio}`, act]
+      : [`${HINT_NAME} · ${act}${ratio}`, `Rekomendasi ${act}`, act];
+    const be = setup ? g.y(setup.be) : null;
     /* Label tidak saling menimpa saat jaraknya sempit. */
     const apart = (y: number) => (y < entry ? Math.min(y, entry - 15) : Math.max(y, entry + 15));
-    const beside = (text: string[], y: number, fill?: string) => {
-      const fit = text.find((v) => v.length * 6 + 12 <= l);
+    /* Label SL dari pola berada di kiri penanda dan nama polanya. */
+    const left = setup ? Math.min(l, x({ t: setup.from, p: 0 }) - 32) : l;
+    const beside = (text: string[], y: number, fill?: string, l0 = l) => {
+      const fit = text.find((v) => v.length * 6 + 12 <= l0);
       const at = Math.min(g.height - 5, Math.max(g.top + 12, y + 4));
       return fit ? (
-        <text x={l - 6} y={at} textAnchor="end" className="nx-axis nx-drawnote" style={{ fill: fill ?? "var(--text)" }}>
+        <text x={l0 - 6} y={at} textAnchor="end" className="nx-axis nx-drawnote" style={{ fill: fill ?? "var(--text)" }}>
           {fit}
         </text>
       ) : (
@@ -342,11 +356,20 @@ export function DrawLayer({
       return [...(cash ? [`${head} · ${f(p)} · ${cash}`] : []), `${head} · ${f(p)}`];
     };
     return (
-      <g data-signal={s.side}>
+      <g {...(setup ? { "data-setup": s.side } : { "data-signal": s.side })}>
         {boxes}
+        {setup && be !== null ? (
+          <>
+            <line x1={l} x2={r} y1={be} y2={be} stroke="var(--info)" strokeWidth="1.5" strokeDasharray="4 3" />
+            {/* Label BE mengalah bila jaraknya ke entry atau TP terlalu sempit. */}
+            {Math.abs(be - entry) >= 15 && (tp === null || Math.abs(apart(tp) - be) >= 15)
+              ? beside([`BE · ${f(setup.be)}`], be, "var(--info)")
+              : null}
+          </>
+        ) : null}
         {beside(name, entry)}
         {tp === null || s.tp === null ? null : beside(line("TP", s.tp), apart(tp), "var(--up)")}
-        {beside(line("SL", s.sl), apart(sl), "var(--down)")}
+        {beside(line("SL", s.sl), apart(sl), "var(--down)", left)}
       </g>
     );
   };
@@ -462,16 +485,32 @@ export function DrawLayer({
       );
     if (d.tool === "trendline")
       return <line x1={xa} y1={ya} x2={xb} y2={yb} stroke="var(--info)" strokeWidth="1.8" strokeLinecap="round" />;
-    if (d.tool === "fib")
+    if (d.tool === "fib") {
+      const taken: number[] = [];
       return FIB.map((q) => {
         const p = d.b.p + (d.a.p - d.b.p) * q;
+        const y = g.y(p);
+        /* Level di luar layar muncul di harganya sendiri saat chart digeser atau diperkecil. */
+        if (p <= 0 || y < g.top + 14 || y > g.height - 2) return null;
+        const free = taken.every((v) => Math.abs(v - y) >= 12);
+        if (free) taken.push(y);
         return (
-          <g key={q}>
-            <line x1={l} x2={Math.max(r, l + 40)} y1={g.y(p)} y2={g.y(p)} stroke="var(--warn)" strokeWidth="1.2" opacity=".85" />
-            {note(`${price(q, q % 1 ? 3 : 0)} ${f(p)}`, l, g.y(p) - 3, "var(--warn)")}
+          <g key={q} data-fib={q}>
+            <line
+              x1={l}
+              x2={Math.max(r, l + 40)}
+              y1={y}
+              y2={y}
+              stroke="var(--warn)"
+              strokeWidth={q === 1 ? 2 : 1.2}
+              strokeDasharray={q > 1 ? "5 3" : undefined}
+              opacity=".85"
+            />
+            {free ? note(`${price(q, q % 1 ? 3 : 0)} · ${f(p)}`, l + 10, y - 3, "var(--warn)") : null}
           </g>
         );
       });
+    }
     return (
       <rect
         x={l}

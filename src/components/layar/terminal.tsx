@@ -60,6 +60,7 @@ import { useCondition, useLock, useMode, usePending, usePositionViews, useProfil
 import { lot, price } from "@/lib/format";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
+import { AlertSettings } from "./alerts";
 import { slots, useActions } from "./actions";
 import { Monitor } from "./monitor";
 import { SYMBOL_OPTIONS } from "./ai";
@@ -69,6 +70,7 @@ import { ChartGuide } from "./chart-guide";
 import { useChartTools } from "./chart-tools";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
+import { useSetups } from "./setups";
 import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
 
@@ -105,6 +107,9 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const found = signal.data?.signal;
   const hint = useMemo(() => found && settle(found, candles, i.quote), [found, candles, i.quote]);
   const { on } = prefs;
+  const spread = i.quote ? Math.max(0, i.quote.ask - i.quote.bid) : 0;
+  const dense = useScreen().layout === "mobile";
+  const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits });
 
   const all = useMemo(
     () => chartOrders(desk, sym, positions ?? [], activity, candles),
@@ -129,7 +134,6 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           .map((o) => ({ kind: "pending" as const, price: o.price!, label: o.text.split(" ").slice(0, 2).join(" ") })),
       ];
 
-  const dense = useScreen().layout === "mobile";
   const view = (height: number, wheelZoom: boolean) => (
     <Load name="Chart" as="chart" space={height} of={chart.query}>
       {candles.length ? (
@@ -149,7 +153,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           walls={on.wall ? wallsOf(i.active ? book.data : undefined) : []}
           lines={lines}
           orders={orders}
-          markers={markers}
+          markers={setups.shown ? [] : markers}
           focus={sel?.id ?? null}
           onFocus={setFocus}
           footer={
@@ -162,6 +166,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
+          fit={setups.fit}
           overlay={(g) => (
             <>
               {draw.layer(g, {
@@ -173,10 +178,11 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
                   const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
                   return v === null ? null : cash(desk, v);
                 },
-                signal: prefs.hint && hint?.state === "open" ? hint : null,
-                note: prefs.hint ? signalNote(hint, signal.isError) : null,
+                signal: setups.shown ?? (prefs.hint && hint?.state === "open" ? hint : null),
+                note: prefs.hint && !setups.shown ? signalNote(hint, signal.isError) : null,
               })}
-              {tf ? null : (
+              {setups.layer(g)}
+              {tf || setups.shown ? null : (
                 <ChartGuide
                   g={g}
                   on={{ ...on, wall: on.wall && (sym === "BTCUSD" || sym === "ETHUSD") }}
@@ -451,6 +457,7 @@ const ChartSettings = ({ t }: { t: T }) => (
       checked={t.prefs.hint}
       onChange={(hint) => t.up({ hint })}
     />
+    <AlertSettings sound="Pola candle dan posisi yang terbuka atau ditutup" />
   </>
 );
 

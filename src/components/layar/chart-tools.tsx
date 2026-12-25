@@ -5,6 +5,7 @@ import { DrawingTools } from "@/components/ui/chart";
 import type { Candle, ChartGeometry, Symbol4 } from "@/components/ui/types";
 import type { DrawTool, Space } from "@/lib/desk/drawings";
 import type { Signal } from "@/lib/desk/signal";
+import type { ShownSetup } from "./setups";
 import { DrawLayer, useDrawings } from "./draw-layer";
 
 type Tool = DrawTool | "cursor";
@@ -53,7 +54,7 @@ export function useChartTools(
       digits: number;
       lot: string;
       money: (side: "buy" | "sell", entry: number, exit: number) => string | null;
-      signal: Signal | null;
+      signal: Signal | ShownSetup | null;
       note: string | null;
     },
   ) => (

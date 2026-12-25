@@ -84,6 +84,10 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K44 | Legenda simbol di kanan atas chart, bisa disembunyikan dan pilihannya diingat. Di ponsel tertutup sejak awal. Tidak ada di layar pantau | Keputusan pemilik, 25 Desember 2026 |
 | K45 | Level, garis order, dan garis AI di luar rentang harga yang terlihat tidak ditampilkan, dan muncul di harganya sendiri saat chart diperkecil | Keputusan pemilik, 25 Desember 2026 |
 | K46 | Legenda memberi angka 1 sampai 5 pada setiap baris dan, di bawah garis pemisah, memuat level dan indikator yang sedang menyala, dikelompokkan menurut dampaknya: berbalik atau jebol, pantulan, penarik harga, arah tren. Angkanya penilaian umum, bukan hitungan dari data pasar. Tertutup sejak awal di ponsel dan di chart yang lebarnya di bawah 640 px | Permintaan pemilik, 25 Desember 2026 |
+| K47 | Pola candle bisa ditekan. Selama menunggu konfirmasi muncul lonceng, dan setelah terkonfirmasi muncul kotak entry, SL, BE, dan TP. Kotaknya hanya gambar, tidak mengirim order. SL di balik ujung pola dan likuiditas yang menempel di sana, TP di depan level kuat pertama yang jaraknya 1,5 sampai 4 kali jarak SL. Tanpa level seperti itu TP dua kali jarak SL, dan keterangannya mengatakan itu. Ini aturan frontend di `lib/desk/setup.ts`, bukan angka dari server | Permintaan pemilik, 26 Desember 2026 |
+| K48 | Tiga suara notifikasi dibuat di browser: Open Order, Loss, Take Profit. Dipakai untuk pola, Rekomendasi Entry, dan posisi yang terbuka atau kena BE, SL+, TP, SL. Rekomendasi Entry dan posisi menyala sejak awal untuk pemilik. Notifikasi hanya berjalan selama aplikasi terbuka, push tetap menunggu KB-14 | Permintaan pemilik, 26 Desember 2026 |
+| K49 | Notifikasi tamu mati sejak awal, disimpan di perangkat tamu itu, dan tidak dikirim ke server, jadi hanya yang menyalakan yang menerimanya. Isinya pola candle dan Rekomendasi Entry (setelah KB-16), tanpa posisi pemilik | Permintaan pemilik, 26 Desember 2026 |
+| K50 | Fibonacci menampilkan 1 di titik awal tarikan, 0,786 sampai 0 ke arah tarikan, dan perpanjangan 1,272 sampai 4,236 ke arah sebaliknya, garisnya putus-putus | Permintaan pemilik, 26 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -104,6 +108,8 @@ Aplikasi sudah terpasang di `trade.alfathandr.tech` (25 Desember 2026). Login bu
 - Workflow deploy ke VPS. `ci.yml` sudah berjalan di GitHub, dan `deploy.sh` diuji di Docker lokal: pasang, tag tidak ada, versi tidak sehat, dan kembali otomatis. Langkah SSH dan GHCR baru berjalan setelah PR digabung.
 - Alat gambar, penggaris, geser skala, dan layar pantau di layar sentuh sungguhan dan dengan harga akun Live. Pengujiannya memakai data mock di Chromium.
 - Rekomendasi Entry dengan setelan MM Hunter yang tersimpan di server. Hitungannya sudah diuji di engine asli dengan candle buatan, dan tampilannya dengan data mock.
+- Keuntungan setup dari pola candle. Aturan SL dan TP dihitung pada 300 candle M5 dan M15 BTCUSD dan XAUUSD dari produksi: 36 setup, hasilnya hampir impas (+0,4R). Sampelnya kecil dan levelnya level hari itu, jadi ini bukan bukti strategi yang menguntungkan.
+- Suara notifikasi di ponsel sungguhan, termasuk iPhone dalam mode senyap dan aplikasi di latar belakang.
 - PWA di perangkat sungguhan: pemasangan Android dan iOS, passkey dan Cloudflare Access di aplikasi yang terpasang, keyboard virtual, dan tarik untuk memuat ulang. Safe area baru disimulasikan di Chromium.
 
 ## Perintah

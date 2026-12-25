@@ -15,7 +15,7 @@ export interface Place {
   zones: { from: number; top: number; bottom: number }[];
 }
 /** Jumlah candle terakhir yang diperiksa. */
-const LOOKBACK = 60;
+export const LOOKBACK = 60;
 const SWING = 20;
 const NEAR = 0.3;
 
@@ -27,10 +27,10 @@ const atr = (c: Candle[], i: number, n = 14) => {
 };
 
 /** Hammer, Shooting Star, dan Engulfing di dekat level penting. Bentuknya sama dengan definisi di server. */
-export function shapesOf(c: Candle[], place: Place): Found[] {
+export function shapesOf(c: Candle[], place: Place, back = LOOKBACK): Found[] {
   const out: Found[] = [];
   /* Candle terakhir masih berjalan. */
-  for (let i = Math.max(SWING, c.length - 1 - LOOKBACK); i < c.length - 1; i++) {
+  for (let i = Math.max(SWING, c.length - 1 - back); i < c.length - 1; i++) {
     const [p, q] = [c[i - 1]!, c[i]!];
     const range = q.h - q.l;
     const unit = atr(c, i);
