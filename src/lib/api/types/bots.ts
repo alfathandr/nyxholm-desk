@@ -1,0 +1,236 @@
+/** Kontrak tiga bot Python, disalin dari klien web Nyxholm. */
+
+export type PythonBotId = "mm_hunter" | "hyper_scalper" | "trend_runner";
+
+export type BotId = "ai_autopilot" | PythonBotId | "manual";
+
+export type BotExecutionMode = "off" | "shadow" | "demo_sim" | "live";
+
+export type BotRunMode = Exclude<BotExecutionMode, "off">;
+
+export type BotStatus = "OFF" | "SCANNING" | "IN_POSITION" | "COOLDOWN" | "PAUSED" | "DAY_HALTED" | "ERROR";
+
+export interface BotSizingWarning {
+  instrument: string;
+  /** blocked: sinyal ditolak 24 jam terakhir; tight: SL maks < ATR M5; ok: aman/belum diketahui. */
+  level: "ok" | "tight" | "blocked";
+  minLot: number;
+  minLotRiskPerPriceUnitUsd: number;
+  riskPerTradeUsd: number;
+  maxSlDistance: number;
+  atrM5: number | null;
+  /** Bagian sinyal 24 jam yang dipotong ke lot minimum atau ditolak karena ukuran lot. */
+  signals24h?: number;
+  atMinLotPct24h?: number | null;
+  rejectedLotPct24h?: number | null;
+  blockedSignals24h: number;
+  lastRequiredRiskUsd: number | null;
+  lastBlockedAt: string | null;
+}
+
+export interface BotAiAutopilot {
+  enabled: boolean;
+  blockedBy: string | null;
+  lastError: string | null;
+  /** Posisi terbuka yang sedang dipantau. Tidak ada = backend lama. */
+  watching?: number;
+  lastReviewAt?: string | null;
+  /** Alasan AI belum meninjau sekarang (harga belum masuk, model jeda, ...). */
+  waiting?: string | null;
+  /** SL+ otomatis Autopilot ikut berjalan di posisi bot ini. */
+  autoSlPlus?: boolean;
+}
+
+export interface BotSummary {
+  botId: PythonBotId;
+  botName: string;
+  botEngine?: string;
+  strategyVersion?: string;
+  enabled: boolean;
+  executionMode: BotExecutionMode;
+  status: BotStatus;
+  paused: boolean;
+  activeInstruments: string[];
+  openPositionsCount: number;
+  todayRealizedPnlUsd: number;
+  todayFloatingPnlUsd: number;
+  todayTrades: number;
+  /** Bulan berjalan (WIB). Opsional agar respons lama tanpa field ini tetap terbaca. */
+  monthRealizedPnlUsd?: number;
+  monthTrades?: number;
+  monthStartAt?: string;
+  monthStartAtWib?: string;
+  /** Instrumen yang benar-benar dieksekusi bot non-shadow saat ini. Tidak ada = backend lama. */
+  executableInstruments?: string[];
+  /** Alasan per instrumen yang tidak bisa dieksekusi (kunci = simbol). */
+  nonExecutableReasons?: Record<string, string>;
+  winRateToday: number | null;
+  consecutiveLosses: number;
+  cooldownUntil: string | null;
+  dailyHalted: boolean;
+  configRevision: number;
+  lastCycleAt: string | null;
+  lastSignalSummary: string | null;
+  lastError: string | null;
+  sizingWarnings?: BotSizingWarning[];
+  /** AI Autopilot menjaga posisi bot ini. Tidak ada = backend lama (toggle disembunyikan). */
+  aiAutopilot?: BotAiAutopilot;
+  /** Order berstatus UNKNOWN yang menahan instrumennya. */
+  orderHolds?: BotOrderHold[];
+}
+
+export interface BotOrderHold {
+  clientOrderId: string;
+  instrument: string;
+  side: string;
+  ageSeconds: number;
+  reason: string;
+  suspectedPositions: { positionId: string; volume: number; openPrice: number }[];
+}
+
+export interface BotsOverview {
+  engineMode: string;
+  activeInstrument: string;
+  killSwitchActive: boolean;
+  coordination?: Record<string, unknown>;
+  items: BotSummary[];
+}
+
+export interface BotInstrumentToggleResult {
+  instrument: string;
+  enabled: boolean;
+  /** Daftar instrumen aktif setelah perubahan. */
+  instruments: string[];
+  changed: boolean;
+  tradableNow: boolean;
+  note?: string;
+}
+
+export interface BotAuditItem {
+  id: string;
+  botId: string;
+  botName: string;
+  instrument: string | null;
+  eventType: string;
+  mode: string | null;
+  skipReason: string | null;
+  message: string | null;
+  payload: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export type BotMarkerKind = "entry" | "exit" | "partial" | "pyramid" | "sltp";
+
+export interface BotChartMarker {
+  id: string;
+  botId: string;
+  botName: string;
+  kind: BotMarkerKind;
+  side: "buy" | "sell";
+  price: string;
+  time: string;
+  label?: string | null;
+  shadow: boolean;
+  positionId?: string | null;
+  entryReason?: string | null;
+  spreadAtEntry?: number | null;
+  regimeSnapshot?: Record<string, unknown> | null;
+  configRevision?: number | null;
+  pyramidLayer?: number | null;
+}
+
+/** Satu titik harga tempat aturan otomatis bertindak (docs/python-bots.md 4.7). */
+export interface ExitLevel {
+  kind: "partial" | "partial_skipped" | "be" | "sl_plus" | "trail" | "runner";
+  price: number;
+  newStopLoss: number | null;
+  closeVolume: number | null;
+  done: boolean;
+  /** Bergantung ATR, candle atau swing: titiknya masih bisa bergeser. */
+  estimated: boolean;
+}
+
+export interface BotChartPosition {
+  positionId: string;
+  botId: string;
+  botName: string;
+  shortName?: string | null;
+  side: "buy" | "sell";
+  volume: string;
+  openPrice: string;
+  stopLoss: string | null;
+  takeProfit: string | null;
+  slState: "initial" | "be_plus" | "trailing";
+  pyramidLayer: number | null;
+  floatingPnlUsd: number | null;
+  rMultiple: number | null;
+  shadow: boolean;
+  entryReason?: string | null;
+  regimeSnapshot?: Record<string, unknown> | null;
+  openedAt?: string | null;
+  holdSeconds?: number | null;
+  configRevision?: number | null;
+  spreadAtEntry?: number | null;
+  /** null = data pasar belum siap; [] = tidak ada aturan BE/SL+/partial yang aktif. */
+  exitPlan?: ExitLevel[] | null;
+  /** Dilengkapi web dari posisi broker yang sama (mata uang akun), bukan dari engine bot. */
+  swap?: string | null;
+  commission?: string | null;
+}
+
+export interface BotChartActivity {
+  instrument: string;
+  /** Titik otomatis posisi yang dikelola AI Autopilot, per position id. */
+  exitPlans?: Record<string, ExitLevel[]> | null;
+  markers: BotChartMarker[];
+  positions: BotChartPosition[];
+}
+
+export interface WatchChartBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface WatchChartResponse {
+  instrument: string;
+  timeframe: string;
+  active: boolean;
+  available: boolean;
+  reason: string | null;
+  bars: WatchChartBar[];
+  quote: { bid: number; ask: number; at: number } | null;
+}
+
+/** Trade tertutup bot Python, dengan SL awal sehingga R bisa dihitung. */
+export interface BotTrade {
+  id: string;
+  positionId: string;
+  botId: PythonBotId;
+  botName: string;
+  instrument: string;
+  mode: BotRunMode;
+  side: "buy" | "sell";
+  volume: number;
+  entryPrice: number;
+  exitPrice: number | null;
+  initialSl: number;
+  finalSl: number | null;
+  initialTp: number | null;
+  finalTp: number | null;
+  slState: string | null;
+  durationSeconds: number | null;
+  netPnlUsd: number;
+  contractSize: number;
+  exitReason: string;
+  openedAt: string;
+  closedAt: string;
+}
+
+export interface BotExposure {
+  items: { instrument: string; totalLots: number; netLots: number; riskToSlUsd: number; unprotectedPositions: number }[];
+  /** Null berarti tanpa batas. */
+  limits: { maxCombinedInstrumentRiskUsd: number | null; maxTotalOpenPositionsAllBots: number | null };
+}

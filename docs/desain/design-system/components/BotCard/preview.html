@@ -1,0 +1,10 @@
+<!-- @dsCard group="Bot" height=346 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>{const[a,b]=S(true),[c,d]=S(true);return h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(320px,1fr))",gap:12,alignItems:"start"}},h(N.BotCard,{bot:"ai_autopilot",status:a?"SCANNING":"OFF",statusDetail:a?"00:42":null,enabled:a,onToggle:b,pnl:"+$96,40",tone:"up",open:1,trades:5,winRate:"80%",instruments:["XAUUSD"],onSettings(){},onAudit(){}}),h(N.BotCard,{bot:"hyper_scalper",mode:"live",status:c?"COOLDOWN":"OFF",statusDetail:c?"04:12":null,aiGuard:true,enabled:c,onToggle:d,pnl:"-$12,80",tone:"down",open:0,trades:7,winRate:"43%",instruments:["XAUUSD","BTCUSD"],warning:"Lot minimum XAUUSD butuh risiko $1,41 per trade. Batas Anda $0,50.",onSettings(){},onPause(){},onAudit(){}}))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

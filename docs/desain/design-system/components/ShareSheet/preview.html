@@ -1,0 +1,23 @@
+<!-- @dsCard group="Trading" height=668 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:420px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const walk=(n,s,v,d)=>{let x=s,q=7;const r=()=>(q=(q*16807)%2147483647)/2147483647;return Array.from({length:n},(_,i)=>{const o=x,c=o+(r()-0.5+d(i))*v,h=Math.max(o,c)+r()*v*.5,l=Math.min(o,c)-r()*v*.5;x=c;return{o,c,h,l,v:20+r()*80}})};
+const ema=(a,n)=>{const k=2/(n+1);let e=a[0].c;return a.map(c=>e=c.c*k+e*(1-k))};
+const candles=walk(84,4468,3.4,i=>i<26?-.13:i<44?.3:i<56?-.12:.17);
+const shift=4482.15-candles[83].c;candles.forEach(c=>["o","c","h","l"].forEach(k=>c[k]+=shift));
+const last=4482.15;
+const curve=[0,12,8,26,21,40,33,30,48,62,55,71,66,90,84,102,97,118,131,126,149,143,162,184];
+const profiles=[{id:"r",name:"Exness Raw",detail:"USD · 1:500",mode:"live",connection:"ok"},{id:"s",name:"Exness Standard",detail:"USD · 1:200",mode:"live",connection:"failed"},{id:"d",name:"Demo Simulator",detail:"USD · saldo awal $10.000",mode:"demo_sim",connection:"ok"}];
+const sp={xau:[4,5,3,6,5,8,7,9,8,11],btc:[9,8,9,7,6,7,5,4,5,3],eth:[3,4,4,6,5,7,6,8,7,8],eur:[5,5,6,5,5,4,5,5,6,5]};
+
+const seq=(n,a,b,m)=>{let q=9;const r=()=>(q=(q*16807)%2147483647)/2147483647;return Array.from({length:n},(_,i)=>a+(b-a)*i/(n-1)+(i&&i<n-1?(r()-.5)*m:0))};
+const pf={title:"PnL hari ini",period:"Hari ini",date:"24 Des 2026",mode:"live",pct:"+1,49%",pnl:"+$184,20",balance:"$12.568,58",tone:"up",curve,stats:[{label:"Trade",value:"20"},{label:"Win rate",value:"65%"},{label:"Profit factor",value:"2,1"}],bots:[{bot:"ai_autopilot",pct:"+0,78%",pnl:"+$96,40",tone:"up"},{bot:"mm_hunter",pct:"+0,49%",pnl:"+$61,20",tone:"up"},{bot:"hyper_scalper",pct:"-0,10%",pnl:"-$12,80",tone:"down"},{bot:"trend_runner",pct:"+0,32%",pnl:"+$39,40",tone:"up"}]};
+const win={symbol:"XAUUSD",side:"buy",bot:"mm_hunter",mode:"live",status:"Berjalan",date:"24 Des 2026, 15:21 WIB",duration:"12 mnt",lot:"0,02",r:"+0,41R",pct:"+0,07%",pnl:"+$6,40",tone:"up",entry:"4.478,95",price:"4.482,15",priceLabel:"Harga kini",sl:"4.471,20",tp:"4.498,00",rr:"1 : 2,5",line:[...seq(18,4462,4478.95,6),...seq(12,4478.95,4482.15,3).slice(1)],entryAt:17};
+const loss={...win,side:"sell",bot:"hyper_scalper",status:"Ditutup di SL",date:"24 Des 2026, 13:51 WIB",duration:"9 mnt",lot:"0,01",r:"-1,00R",pct:"-0,09%",pnl:"-$4,10",tone:"down",entry:"4.470,10",price:"4.474,20",priceLabel:"Harga tutup",sl:"4.474,20",tp:"4.464,00",rr:"1 : 1,5",line:[...seq(18,4474,4470.1,3),...seq(16,4470.1,4474.2,3).slice(1)],entryAt:17};
+const App=()=>h(N.ShareSheet,{periods:[{value:"today",label:"Hari ini",data:pf}],onClose:()=>{}});
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

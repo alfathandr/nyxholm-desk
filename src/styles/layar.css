@@ -1,0 +1,103 @@
+/* Tata letak layar. Nilai grid disalin dari docs/desain/ui/D*.dc.html dan T*.dc.html. */
+.ly{position:fixed;inset:0;overflow:hidden;background:var(--canvas);color:var(--text);font-family:var(--font-sans)}
+.ly a{color:var(--text);text-decoration:none}.ly a.nx-nav-item:not(.is-active){color:var(--text-muted)}
+@media(hover:hover){.ly a:hover{color:var(--accent)}}
+.ly-frame{display:flex;gap:12px;height:100%;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));container-type:inline-size}
+.ly-col{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ly-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.ly-fill{flex:1;min-height:0}
+.ly-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+/* Kartu posisi butuh sekitar 290 px. Di bawah itu disusun satu kolom, dan tidak pernah lebih dari dua. */
+.ly-two.is-cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(290px,calc(50% - 4px))),1fr))}
+.ly-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ly-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;min-height:28px;padding:0 4px}
+.ly-head-48{min-height:48px}
+.is-tab .ly-head{min-height:44px}
+.ly-more{display:inline-flex;align-items:center;gap:4px;min-height:var(--control-dense);margin:-4px 0}
+.is-tab .ly-more{min-height:44px;margin:0}
+.is-mob .ly-head{min-height:0;padding:12px 4px 0}
+.is-mob .ly-more{min-height:44px;margin:-12px 0}
+.ly-empty{background:var(--surface-1);border-radius:var(--radius-xl);padding:24px 16px;text-align:center;color:var(--text-muted)}
+.ly-empty .nx-btn{margin-top:12px}
+.ly-stale{padding:0 4px;color:var(--warn)}
+.ly-pill{display:flex;flex:none;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:var(--radius-pill);background:var(--surface-2)}
+.ly a.ly-go{background:var(--accent);color:var(--on-accent)}
+.ly-logo{height:52px;display:grid;place-items:center}
+.ly-rail-end{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:8px}
+.ly-kill{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--down)}
+.is-tab .ly-kill{margin-top:8px}
+.ly-alert{display:flex;flex:none;align-items:center;justify-content:center;gap:12px;min-height:44px;padding:4px 16px;border-radius:var(--radius-lg);background:var(--warn-soft);color:var(--warn);text-align:center}
+.is-mob>.ly-body>.ly-alert{margin:max(8px,env(safe-area-inset-top)) 12px 0}
+.ly-alert.is-info{background:var(--info-soft);color:var(--info);gap:8px}.ly-alert.is-info>span{margin-right:4px}
+.is-mob>.ly-body>.ly-alert~.ly-alert{margin-top:8px}
+.ly-steps{margin:0;padding-left:20px;display:grid;gap:8px}
+.ly-toast{position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:30;background:var(--text);color:var(--canvas);border-radius:var(--radius-lg);padding:14px 20px;box-shadow:var(--shadow-float);width:max-content;max-width:min(560px,calc(100% - 48px));pointer-events:none}
+.is-mob .ly-toast{top:max(16px,env(safe-area-inset-top));left:16px;right:16px;transform:none;width:auto;max-width:none;padding:14px 16px}
+.ly-body{display:flex;flex-direction:column;height:100%;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.ly-page{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding:max(16px,env(safe-area-inset-top)) 12px calc(104px + env(safe-area-inset-bottom))}
+.ly-page>*{flex-shrink:0}
+.ly-page.is-home{padding-top:max(12px,env(safe-area-inset-top))}
+
+.ly-title{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 4px 8px}
+.ly-side{display:inline-flex;align-items:center;gap:8px;color:var(--text-muted)}
+.ly-bar{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:3}
+.ly .nx-nav-bar{background:var(--surface-2)}
+.ly-sheet{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:flex-end;outline:none}
+.ly-scrim{position:absolute;inset:0;width:100%;background:rgba(0,0,0,.62)}
+.ly-sheet-box{position:relative;max-height:calc(100% - 54px);overflow-y:auto;padding:0 max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));scrollbar-width:none}
+.ly-sheet-card{margin:0;border-radius:var(--radius-hero);background:var(--surface-1);overflow:clip}
+.ly-sheet-title{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:8px 8px 4px 20px;background:var(--surface-1)}
+.ly-row{padding:10px 0;border-top:1px solid var(--line)}
+.ly-audit{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+.is-mob .ly-audit{grid-template-columns:52px minmax(0,1fr)}
+.ly-chart{flex:1;min-width:0;background:var(--surface-1);border-radius:var(--radius-xl);padding:8px 4px 4px 8px}
+.is-mob .ly-chart{padding:8px 4px 4px}
+.ly-near{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:var(--radius-lg);background:var(--surface-2)}
+.ly-order{display:flex;align-items:center;gap:12px;background:var(--surface-1);border-radius:var(--radius-lg);padding:8px 12px}
+.nx-quick-note{grid-column:1/-1;text-align:center;margin:0}
+.nx-profile-opt:disabled{opacity:.6}
+
+.d-home,.d-pasar,.d-bot,.d-ai{display:grid;gap:12px;flex:1;min-height:0}
+.d-home{grid-template-columns:minmax(0,1fr) 432px}.d-pasar{grid-template-columns:336px minmax(0,1fr) 348px}.d-bot{grid-template-columns:minmax(0,1fr) 360px 288px}.d-ai{grid-template-columns:360px minmax(0,1fr) 428px}
+@container (max-width:1380px){.d-home{grid-template-columns:minmax(0,1fr) 388px}.d-pasar{grid-template-columns:280px minmax(0,1fr) 300px}.d-bot{grid-template-columns:minmax(0,1fr) 360px;overflow-y:auto;scrollbar-width:thin}.d-bot>*{overflow:visible}.d-bot{grid-auto-rows:max-content;align-content:start}.d-pasar .nx-irow-spark{display:none}.d-pasar .nx-irow{grid-template-columns:44px minmax(0,1fr) auto}.d-bot>:last-child{grid-column:1/-1}.d-ai{grid-template-columns:320px minmax(0,1fr) 380px}}
+
+.is-port .nx-itab>.num-md{display:none}.is-port .nx-itab-main{margin-right:0}.is-port .nx-itabs{gap:4px}.is-port .nx-itab{padding:0 7px;gap:6px}.is-port .nx-topbar{gap:6px}.is-port .nx-topbar .nx-profile-btn{padding:4px 12px}
+.t-home,.t-pasar,.t-bot,.t-ai{display:grid;gap:12px;flex:1;min-height:0}
+.is-land .t-home{grid-template-columns:minmax(0,1fr) 404px}.is-land .t-pasar{grid-template-columns:340px minmax(0,1fr)}.is-land .t-bot{grid-template-columns:minmax(0,1fr) 340px}.t-ai{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.is-land .t-ai{grid-template-columns:minmax(0,1fr) 420px}
+.is-port .t-one{display:flex;flex-direction:column;gap:12px;overflow-y:auto;scrollbar-width:none}.is-port .t-one>.nx-scroll{overflow:visible;flex:none}
+.is-port .t-home>.nx-scroll{display:contents!important}.is-port .t-home>.nx-scroll>*{order:1}.is-port .t-home .t-late{order:3}.is-port .t-home>.nx-scroll:last-child>*{order:2}.is-port .t-home{gap:8px}
+.is-port .t-home>.nx-scroll>*{flex-shrink:0}
+.is-port .t-list{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}.is-port .t-list>.t-wide{grid-column:1/-1}
+.ly-ai .ly-title{padding-bottom:12px}
+.ly-ai{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:max(12px,env(safe-area-inset-top))}
+.ly-ai-feed{padding:0 12px calc(84px + env(safe-area-inset-bottom))}
+.ly .ly-ai-tab{padding-top:0}
+.ly-term{position:relative;flex:1;min-height:0;overflow:hidden}
+.ly-term-scroll{height:100%;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding:max(12px,env(safe-area-inset-top)) 8px 0}
+.ly-term-scroll>*{flex-shrink:0}
+.ly-pick{display:flex;align-items:center;gap:10px;min-height:48px;flex:1;min-width:0}
+.ly-fade{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--canvas) 28px)}
+.ly-dock{position:absolute;inset:0;z-index:4;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:0 8px}
+.ly-dock-card{pointer-events:auto;border-radius:var(--radius-xl);box-shadow:var(--shadow-float)}
+/* Ponsel mendatar: layarnya terlalu pendek untuk panel melayang di atas chart, jadi panel pindah ke kolom kanan. */
+@media(max-height:499px) and (min-width:560px){.ly-term{--side:min(320px,46vw)}.ly-term .ly-fade{display:none}.ly-term-scroll{padding-right:calc(var(--side) + 8px);padding-bottom:calc(92px + env(safe-area-inset-bottom))!important}.ly-dock{left:auto;width:var(--side)}.ly-dock-card{min-height:0;overflow-y:auto;scrollbar-width:none}}
+/* Label Demo Sim lebih lebar dari Live, dan harga backend bisa dua desimal: kolom PnL jangan tertutup tombol. */
+@container(max-width:920px){.ly .nx-table th,.ly .nx-table td{padding-left:5px;padding-right:5px}}
+.is-land .nx-itabs{gap:4px}.is-land .nx-topbar{gap:8px}.is-land .nx-itab{padding-left:8px;padding-right:10px}
+.ly .nx-tablewrap:is([data-fit="1"],[data-fit="2"]) :is(th,td){padding-left:5px;padding-right:5px}
+.nx-tablewrap:is([data-fit="2"],[data-fit="3"],[data-fit="4"]) .is-extra{display:none}
+.ly .nx-tablewrap:is([data-fit="3"],[data-fit="4"]) :is(th,td){padding-left:3px;padding-right:3px;font-size:12px}.ly .nx-tablewrap:is([data-fit="3"],[data-fit="4"]) .nx-delta{font-size:12px}
+.nx-tablewrap[data-fit="4"] :is(th,td):last-child{position:static}
+/* Di 1024 px harga di bilah instrumen disembunyikan supaya keempat instrumen terlihat. Harganya ada di layar. */
+@media(max-width:1150px){.is-land .nx-itab>.num-md{display:none}.is-land .nx-itab-main{margin-right:0}}
+/* Bilah instrumen: muat di lebar sempit, dan bisa digeser bila nama akun panjang. Tidak pernah tertutup pemilih akun. */
+.nx-topbar .nx-itabs{overflow-x:auto;scrollbar-width:none}.nx-topbar .nx-itab{flex:none}
+@media(min-width:1200px) and (max-width:1399px){.nx-topbar .nx-profile-btn{max-width:260px}.nx-topbar .nx-itabs{gap:4px}.nx-topbar .nx-itab{padding:0 10px 0 8px;gap:7px}.nx-topbar .nx-itab-main{margin-right:0}}
+@media(max-width:833px){.is-port .nx-topbar .nx-itab{padding:0 12px}.is-port .nx-topbar .nx-itab .nx-mark{display:none}}
+/* Jawaban chat dan perintah lokal bisa beberapa baris. */
+.nx-bubble{white-space:pre-line;overflow-wrap:anywhere}
+/* Pita peringatan sudah melewati poni, jadi isi di bawahnya tidak perlu jarak itu lagi. */
+.ly-alert~.ly-page,.ly-alert~.ly-ai,.ly-alert~.ly-term .ly-term-scroll{padding-top:12px}
+/* Nama akun: di ponsel boleh dua baris, supaya akun yang dipakai tetap terbaca. */
+.nx-profile-opt .nx-profile-text>*{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:430px){.nx-profile-btn.on-hero{gap:6px;padding:4px 10px 4px 14px}.nx-profile-btn.on-hero .label{font-size:13px;line-height:16px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.is-mob .nx-live .caption{white-space:normal}}

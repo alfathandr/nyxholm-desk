@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Pilih instrumen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script src="data.js"></script>
+<script src="guest.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+
+</style>
+</helmet>
+<div style="position: relative; width: 834px; height: 1194px; box-sizing: border-box; overflow: hidden; background: var(--canvas); color: var(--text); font-family: var(--font-sans)">
+<div style="height: 100%; box-sizing: border-box; overflow-y: auto; scrollbar-width: none; padding: 12px 24px 24px; display: flex; flex-direction: column; gap: 12px">
+<header style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 4px">
+<x-import component-from-global-scope="NyxTrade.Wordmark" width="{{84}}"></x-import>
+<span style="flex: 1"></span>
+<span class="nx-pill nx-pill-idle"><x-import component-from-global-scope="NyxTrade.Icon" name="eye" size="{{14}}"></x-import>Mode tamu</span>
+<a class="nx-btn nx-btn-primary nx-btn-m" href="{{go.login}}">Masuk</a>
+</header>
+<main style="width: 100%; max-width: 740px; margin: auto; display: flex; flex-direction: column; gap: 12px">
+<h1 class="title" style="margin: 0; padding: 4px">Pilih instrumen</h1>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{cards}}" as="i" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.MarketCard" symbol="{{i.symbol}}" name="{{i.name}}" price="{{i.price}}" change="{{i.change}}" tone="{{i.tone}}" spark="{{i.spark}}" status="{{i.status}}" status-tone="{{i.statusTone}}" note="{{i.note}}" href="{{i.href}}" on-click="{{i.pick}}"></x-import>
+</sc-for>
+</div>
+<p class="caption" style="margin: 0; padding: 4px; color: var(--text-muted)">Analisa di halaman ini bukan saran investasi.</p>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":834,"height":1194}}'>
+class Component extends DCLogic {
+  renderVals() { const G = window.NyxGuest; return { go: G.go("t"), cards: G.cards("t") }; }
+}
+</script>
+</body>
+</html>

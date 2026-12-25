@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Terminal tablet</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script src="data.js"></script>
+<script src="desk.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+.is-port .nx-itab>.num-md{display:none}.is-port .nx-itab-main{margin-right:0}.is-port .nx-itabs{gap:4px}.is-port .nx-itab{padding:0 9px 0 8px;gap:7px}.is-port .nx-topbar{gap:6px}.is-port .nx-topbar .nx-profile-btn{padding:4px 12px}
+.t-home,.t-pasar,.t-bot,.t-ai{display:grid;gap:12px;flex:1;min-height:0}
+.is-land .t-home{grid-template-columns:minmax(0,1fr) 404px}.is-land .t-pasar{grid-template-columns:340px minmax(0,1fr)}.is-land .t-bot{grid-template-columns:minmax(0,1fr) 340px}.t-ai{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.is-land .t-ai{grid-template-columns:minmax(0,1fr) 420px}
+.is-port .t-one{display:flex;flex-direction:column;gap:12px;overflow-y:auto;scrollbar-width:none}.is-port .t-one>.nx-scroll{overflow:visible;flex:none}
+.is-port .t-home>.nx-scroll{display:contents!important}.is-port .t-home>.nx-scroll>*{order:1}.is-port .t-home .t-late{order:3}.is-port .t-home>.nx-scroll:last-child>*{order:2}.is-port .t-home{gap:8px}
+.t-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.is-port .t-list{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}.is-port .t-list>.t-wide{grid-column:1/-1}
+</style>
+</helmet>
+<div class="{{dir}}" style="position: relative; width: {{W}}; height: {{H}}; box-sizing: border-box; overflow: hidden; padding: 12px; display: flex; gap: 12px; background: var(--canvas); color: var(--text); font-family: var(--font-sans)">
+<div class="nx-rail" style="display: {{chrome}}">
+<div style="height: 52px; display: grid; place-items: center"><x-import component-from-global-scope="NyxTrade.Wordmark" width="{{62}}"></x-import></div>
+<nav class="nx-nav nx-nav-rail" aria-label="Navigasi utama">
+<a class="nx-nav-item" href="{{go.Beranda}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="home" size="{{22}}"></x-import><span class="nx-nav-label">Beranda</span></a>
+<a class="nx-nav-item" href="{{go.Pasar}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="market" size="{{22}}"></x-import><span class="nx-nav-label">Pasar</span></a>
+<a class="nx-nav-item is-active" href="{{go.Terminal}}" onClick="{{leave}}" aria-current="page"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{22}}"></x-import><span class="nx-nav-label">Terminal</span></a>
+<a class="nx-nav-item" href="{{go.Bot}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="bot" size="{{22}}"></x-import><span class="nx-nav-label">Bot</span></a>
+<a class="nx-nav-item" href="{{go.AI}}" onClick="{{leave}}"><x-import component-from-global-scope="NyxTrade.Icon" name="chat" size="{{22}}"></x-import><span class="nx-nav-label">AI</span></a>
+</nav>
+<div style="margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px"><x-import component-from-global-scope="NyxTrade.IconButton" icon="share" label="Bagikan portfolio" on-click="{{sharePortfolio}}"></x-import><x-import component-from-global-scope="NyxTrade.IconButton" icon="bell" label="Notifikasi" on-click="{{openNotif}}"></x-import><div style="display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 8px; color: var(--down)"><x-import component-from-global-scope="NyxTrade.IconButton" icon="{{killIcon}}" label="{{killLabel}}" on-click="{{kill}}"></x-import><span class="caption">{{killText}}</span></div></div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<header class="nx-topbar" style="display: {{chrome}}">
+<x-import component-from-global-scope="NyxTrade.InstrumentTabs" items="{{tabs}}" value="{{sym}}" on-change="{{setSym}}"></x-import>
+<span style="flex: 1"></span>
+<x-import component-from-global-scope="NyxTrade.ProfileSwitcher" profiles="{{profiles}}" value="{{profile}}" on-change="{{setProfile}}"></x-import>
+</header>
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: {{flow}}; gap: {{gap}}">
+<div style="flex: {{grow}}; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<sc-if value="{{symRow}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 12px"><x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Instrumen" options="{{symOptions}}" value="{{sym}}" on-change="{{setSym}}"></x-import><x-import component-from-global-scope="NyxTrade.ModeTag" mode="{{ticket.mode}}"></x-import></div>
+</sc-if>
+<div style="display: flex; align-items: center; gap: 12px">
+<sc-if value="{{symInline}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Instrumen" options="{{symOptions}}" value="{{sym}}" on-change="{{setSym}}"></x-import><x-import component-from-global-scope="NyxTrade.ModeTag" mode="{{ticket.mode}}"></x-import>
+</sc-if>
+<div style="flex: 1; min-width: 0"><x-import component-from-global-scope="NyxTrade.ChartToolbar" timeframe="{{tf}}" on-timeframe="{{setTf}}" active="{{activeTools}}" on-tool="{{tool}}" indicator-count="{{indCount}}" ai-panel="{{full}}"></x-import></div>
+</div>
+<sc-if value="{{drawPort}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="NyxTrade.DrawingTools" layout="horizontal" tool="{{drawTool}}" on-tool="{{setDrawTool}}" magnet="{{magnet}}" on-magnet="{{toggleMagnet}}" on-undo="{{drawNote}}" on-redo="{{drawNote}}" on-clear="{{drawNote}}"></x-import>
+</sc-if>
+<div style="display: flex; gap: 8px; min-height: 0">
+<sc-if value="{{drawLand}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="NyxTrade.DrawingTools" layout="vertical" tool="{{drawTool}}" on-tool="{{setDrawTool}}" magnet="{{magnet}}" on-magnet="{{toggleMagnet}}" on-undo="{{drawNote}}" on-redo="{{drawNote}}" on-clear="{{drawNote}}"></x-import>
+</sc-if>
+<div style="flex: 1; min-width: 0; background: var(--surface-1); border-radius: var(--radius-xl); padding: 8px 4px 4px 8px">
+<x-import component-from-global-scope="NyxTrade.PriceChart" candles="{{chart.candles}}" height="{{chart.height}}" digits="{{chart.digits}}" times="{{chart.times}}" legend="{{chart.legend}}" emas="{{chart.emas}}" smas="{{chart.smas}}" bands="{{chart.bands}}" vwap="{{chart.vwap}}" volume="{{chart.volume}}" vpvr="{{chart.vpvr}}" levels="{{chart.levels}}" patterns="{{chart.patterns}}" zones="{{chart.zones}}" walls="{{chart.walls}}" rsi="{{chart.rsi}}" macd="{{chart.macd}}" lines="{{chart.lines}}" orders="{{chart.orders}}" markers="{{chart.markers}}" footer="{{chart.footer}}" series="{{series}}" wheel-zoom="{{yes}}" focus="{{focus}}" on-focus="{{setFocus}}"></x-import>
+</div>
+</div>
+</div>
+<sc-if value="{{sideLand}}" hint-placeholder-val="{{false}}">
+<aside aria-label="Panel AI dan order" style="width: 344px; flex: none; min-height: 0; display: flex; flex-direction: column; gap: 8px">
+<sc-if value="{{full}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 12px"><div style="flex: 1"><x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Instrumen" options="{{symOptions}}" value="{{sym}}" on-change="{{setSym}}"></x-import></div><x-import component-from-global-scope="NyxTrade.ModeTag" mode="{{ticket.mode}}"></x-import></div>
+</sc-if>
+<x-import component-from-global-scope="NyxTrade.QuickOrder" bid="{{bid}}" ask="{{ask}}" spread="{{spread}}" lot="{{lot}}" on-lot="{{setLot}}" on-buy="{{buy}}" on-sell="{{sell}}"></x-import>
+<sc-if value="{{sTabs}}" hint-placeholder-val="{{true}}">
+<x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Isi panel kanan" options="{{sides}}" value="{{side}}" on-change="{{setSide}}"></x-import>
+</sc-if>
+<sc-if value="{{sOrder}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.OrderTicket" symbol="{{sym}}" profile="{{profileName}}" mode="{{ticket.mode}}" types="{{ticket.types}}" type="{{ticket.type}}" on-type="{{ticket.setType}}" side="{{ticket.side}}" on-side="{{ticket.setSide}}" price="{{ticket.price}}" on-price="{{ticket.setPrice}}" lot="{{lot}}" on-lot="{{setLot}}" sl="{{ticket.sl}}" on-sl="{{ticket.setSl}}" tp="{{ticket.tp}}" on-tp="{{ticket.setTp}}" digits="{{chart.digits}}" risk="{{ticket.risk}}" target="{{ticket.target}}" rr="{{ticket.rr}}" blocked-reason="{{ticket.blocked}}" on-submit="{{ticket.submit}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sAi}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0">{{aiFeed}}</div>
+</sc-if>
+<sc-if value="{{sPlan}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.AiPlanCard" cycle="{{248}}" valid-for="18 mnt" plans="{{hud.plans}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sPos}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{pending}}" as="o" hint-placeholder-count="1">
+<div style="display: flex; align-items: center; gap: 12px; background: var(--surface-1); border-radius: var(--radius-lg); padding: 8px 12px"><x-import component-from-global-scope="NyxTrade.InstrumentMark" symbol="{{o.symbol}}" size="{{36}}"></x-import><div style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="num-md">{{o.symbol}}</span><span class="caption nx-num" style="color: var(--text-muted)">{{o.text}}</span></div><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{o.cancel}}">Batalkan</x-import></div>
+</sc-for><sc-for list="{{cards}}" as="p" hint-placeholder-count="2">
+<x-import component-from-global-scope="NyxTrade.PositionCard" symbol="{{p.symbol}}" bot="{{p.bot}}" mode="{{p.mode}}" side="{{p.side}}" lot="{{p.lot}}" entry="{{p.entry}}" current="{{p.current}}" sl="{{p.sl}}" tp="{{p.tp}}" pnl="{{p.pnl}}" tone="{{p.tone}}" r="{{p.r}}" age="{{p.age}}" progress="{{p.progress}}" entry-at="{{p.entryAt}}" ai-guard="{{p.aiGuard}}" sl-label="{{p.slLabel}}" on-edit="{{p.edit}}" on-breakeven="{{p.be}}" on-close="{{p.close}}" on-share="{{p.share}}"></x-import>
+</sc-for><sc-if value="{{noRows}}" hint-placeholder-val="{{false}}">
+<div class="caption" style="background: var(--surface-1); border-radius: var(--radius-xl); padding: 24px 16px; text-align: center; color: var(--text-muted)">Tidak ada posisi terbuka.<div style="display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px"><h2 class="heading" style="margin: 0">Riwayat hari ini</h2></div><sc-for list="{{history}}" as="t" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.TradeRow" symbol="{{t.symbol}}" bot="{{t.bot}}" side="{{t.side}}" lot="{{t.lot}}" open="{{t.open}}" close="{{t.close}}" exit="{{t.exit}}" pnl="{{t.pnl}}" tone="{{t.tone}}" time="{{t.time}}" on-share="{{t.share}}"></x-import>
+</sc-for></div>
+</sc-if></div>
+</sc-if>
+<sc-if value="{{sBot}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{bots}}" as="b" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.BotRow" bot="{{b.id}}" mode="{{b.mode}}" instruments="{{b.instruments}}" ai-guard="{{b.aiGuard}}" note="{{b.note}}" status="{{b.status}}" enabled="{{b.enabled}}" pnl="{{b.pnl}}" tone="{{b.tone}}" on-toggle="{{b.toggle}}" on-open="{{b.settings}}"></x-import>
+</sc-for></div>
+</sc-if>
+<sc-if value="{{sBook}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.OrderBook" asks="{{book.asks}}" bids="{{book.bids}}" spread="5,0" buy-pressure="{{42}}" note="Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness."></x-import></div>
+</sc-if>
+<sc-if value="{{sIndicator}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Indikator</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.IndicatorList" items="{{indicators}}" on-toggle="{{toggleInd}}" on-edit="{{indNote}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sCalendar}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Kalender ekonomi</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{events}}" as="e" hint-placeholder-count="3">
+<x-import component-from-global-scope="NyxTrade.EventRow" time="{{e.time}}" currency="{{e.currency}}" title="{{e.title}}" impact="{{e.impact}}" forecast="{{e.forecast}}" previous="{{e.previous}}" eta="{{e.eta}}"></x-import>
+</sc-for></div>
+</sc-if>
+<sc-if value="{{sSettings}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Pengaturan chart</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-card"><x-import component-from-global-scope="NyxTrade.Switch" label="Tampilkan order di chart" hint="Garis entry dengan nama bot" checked="{{showOrders}}" on-change="{{setShowOrders}}"></x-import><x-import component-from-global-scope="NyxTrade.Switch" label="Tampilkan riwayat order" hint="Penanda order yang sudah ditutup" checked="{{his}}" on-change="{{setHis}}"></x-import><x-import component-from-global-scope="NyxTrade.Switch" label="Rencana AI di chart" hint="Garis titik kuning" checked="{{showPlan}}" on-change="{{setPlan}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sSel}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Rencana order</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-card">
+<div style="display: flex; align-items: center; gap: 8px"><x-import component-from-global-scope="NyxTrade.BotBadge" bot="{{sel.bot}}"></x-import><x-import component-from-global-scope="NyxTrade.ModeTag" mode="{{sel.mode}}"></x-import><span class="num-sm nx-num" style="flex: 1; color: var(--text-muted)">{{sel.r}}</span><x-import component-from-global-scope="NyxTrade.Delta" value="{{sel.pnl}}" tone="{{sel.tone}}" size="lg" icon="{{no}}"></x-import></div>
+<x-import component-from-global-scope="NyxTrade.OrderLevels" order="{{sel.order}}" digits="{{chart.digits}}"></x-import>
+<div class="nx-pos-act has-share"><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{sel.edit}}">Atur SL/TP</x-import><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{sel.be}}">SL ke entry</x-import><x-import component-from-global-scope="NyxTrade.Button" variant="sell-soft" on-click="{{sel.close}}">Tutup</x-import><x-import component-from-global-scope="NyxTrade.IconButton" icon="share" label="Bagikan order" on-click="{{sel.share}}"></x-import></div>
+</div>
+<p class="caption" style="margin: 0; padding: 0 4px; color: var(--text-muted)">Tekan tombol tutup untuk kembali.</p>
+</sc-if>
+
+</aside>
+</sc-if>
+<sc-if value="{{sidePort}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div style="min-height: 0">{{aiFeed}}</div>
+<aside aria-label="Panel order" style="min-height: 0; display: flex; flex-direction: column; gap: 8px">
+<x-import component-from-global-scope="NyxTrade.QuickOrder" bid="{{bid}}" ask="{{ask}}" spread="{{spread}}" lot="{{lot}}" on-lot="{{setLot}}" on-buy="{{buy}}" on-sell="{{sell}}"></x-import>
+<sc-if value="{{sTabs}}" hint-placeholder-val="{{true}}">
+<x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Isi panel kanan" options="{{sides}}" value="{{side}}" on-change="{{setSide}}"></x-import>
+</sc-if>
+<sc-if value="{{sOrder}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.OrderTicket" symbol="{{sym}}" profile="{{profileName}}" mode="{{ticket.mode}}" types="{{ticket.types}}" type="{{ticket.type}}" on-type="{{ticket.setType}}" side="{{ticket.side}}" on-side="{{ticket.setSide}}" price="{{ticket.price}}" on-price="{{ticket.setPrice}}" lot="{{lot}}" on-lot="{{setLot}}" sl="{{ticket.sl}}" on-sl="{{ticket.setSl}}" tp="{{ticket.tp}}" on-tp="{{ticket.setTp}}" digits="{{chart.digits}}" risk="{{ticket.risk}}" target="{{ticket.target}}" rr="{{ticket.rr}}" blocked-reason="{{ticket.blocked}}" on-submit="{{ticket.submit}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sAi}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0">{{aiFeed}}</div>
+</sc-if>
+<sc-if value="{{sPlan}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.AiPlanCard" cycle="{{248}}" valid-for="18 mnt" plans="{{hud.plans}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sPos}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{pending}}" as="o" hint-placeholder-count="1">
+<div style="display: flex; align-items: center; gap: 12px; background: var(--surface-1); border-radius: var(--radius-lg); padding: 8px 12px"><x-import component-from-global-scope="NyxTrade.InstrumentMark" symbol="{{o.symbol}}" size="{{36}}"></x-import><div style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="num-md">{{o.symbol}}</span><span class="caption nx-num" style="color: var(--text-muted)">{{o.text}}</span></div><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{o.cancel}}">Batalkan</x-import></div>
+</sc-for><sc-for list="{{cards}}" as="p" hint-placeholder-count="2">
+<x-import component-from-global-scope="NyxTrade.PositionCard" symbol="{{p.symbol}}" bot="{{p.bot}}" mode="{{p.mode}}" side="{{p.side}}" lot="{{p.lot}}" entry="{{p.entry}}" current="{{p.current}}" sl="{{p.sl}}" tp="{{p.tp}}" pnl="{{p.pnl}}" tone="{{p.tone}}" r="{{p.r}}" age="{{p.age}}" progress="{{p.progress}}" entry-at="{{p.entryAt}}" ai-guard="{{p.aiGuard}}" sl-label="{{p.slLabel}}" on-edit="{{p.edit}}" on-breakeven="{{p.be}}" on-close="{{p.close}}" on-share="{{p.share}}"></x-import>
+</sc-for><sc-if value="{{noRows}}" hint-placeholder-val="{{false}}">
+<div class="caption" style="background: var(--surface-1); border-radius: var(--radius-xl); padding: 24px 16px; text-align: center; color: var(--text-muted)">Tidak ada posisi terbuka.<div style="display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 4px"><h2 class="heading" style="margin: 0">Riwayat hari ini</h2></div><sc-for list="{{history}}" as="t" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.TradeRow" symbol="{{t.symbol}}" bot="{{t.bot}}" side="{{t.side}}" lot="{{t.lot}}" open="{{t.open}}" close="{{t.close}}" exit="{{t.exit}}" pnl="{{t.pnl}}" tone="{{t.tone}}" time="{{t.time}}" on-share="{{t.share}}"></x-import>
+</sc-for></div>
+</sc-if></div>
+</sc-if>
+<sc-if value="{{sBot}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{bots}}" as="b" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.BotRow" bot="{{b.id}}" mode="{{b.mode}}" instruments="{{b.instruments}}" ai-guard="{{b.aiGuard}}" note="{{b.note}}" status="{{b.status}}" enabled="{{b.enabled}}" pnl="{{b.pnl}}" tone="{{b.tone}}" on-toggle="{{b.toggle}}" on-open="{{b.settings}}"></x-import>
+</sc-for></div>
+</sc-if>
+<sc-if value="{{sBook}}" hint-placeholder-val="{{false}}">
+<div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.OrderBook" asks="{{book.asks}}" bids="{{book.bids}}" spread="5,0" buy-pressure="{{42}}" note="Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness."></x-import></div>
+</sc-if>
+<sc-if value="{{sIndicator}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Indikator</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-scroll" style="flex: 1"><x-import component-from-global-scope="NyxTrade.IndicatorList" items="{{indicators}}" on-toggle="{{toggleInd}}" on-edit="{{indNote}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sCalendar}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Kalender ekonomi</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-scroll" style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><sc-for list="{{events}}" as="e" hint-placeholder-count="3">
+<x-import component-from-global-scope="NyxTrade.EventRow" time="{{e.time}}" currency="{{e.currency}}" title="{{e.title}}" impact="{{e.impact}}" forecast="{{e.forecast}}" previous="{{e.previous}}" eta="{{e.eta}}"></x-import>
+</sc-for></div>
+</sc-if>
+<sc-if value="{{sSettings}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Pengaturan chart</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-card"><x-import component-from-global-scope="NyxTrade.Switch" label="Tampilkan order di chart" hint="Garis entry dengan nama bot" checked="{{showOrders}}" on-change="{{setShowOrders}}"></x-import><x-import component-from-global-scope="NyxTrade.Switch" label="Tampilkan riwayat order" hint="Penanda order yang sudah ditutup" checked="{{his}}" on-change="{{setHis}}"></x-import><x-import component-from-global-scope="NyxTrade.Switch" label="Rencana AI di chart" hint="Garis titik kuning" checked="{{showPlan}}" on-change="{{setPlan}}"></x-import></div>
+</sc-if>
+<sc-if value="{{sSel}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; justify-content: space-between; padding-left: 4px"><h2 class="heading" style="margin: 0">Rencana order</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup panel samping" on-click="{{closeSide}}"></x-import></div><div class="nx-card">
+<div style="display: flex; align-items: center; gap: 8px"><x-import component-from-global-scope="NyxTrade.BotBadge" bot="{{sel.bot}}"></x-import><x-import component-from-global-scope="NyxTrade.ModeTag" mode="{{sel.mode}}"></x-import><span class="num-sm nx-num" style="flex: 1; color: var(--text-muted)">{{sel.r}}</span><x-import component-from-global-scope="NyxTrade.Delta" value="{{sel.pnl}}" tone="{{sel.tone}}" size="lg" icon="{{no}}"></x-import></div>
+<x-import component-from-global-scope="NyxTrade.OrderLevels" order="{{sel.order}}" digits="{{chart.digits}}"></x-import>
+<div class="nx-pos-act has-share"><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{sel.edit}}">Atur SL/TP</x-import><x-import component-from-global-scope="NyxTrade.Button" variant="neutral" on-click="{{sel.be}}">SL ke entry</x-import><x-import component-from-global-scope="NyxTrade.Button" variant="sell-soft" on-click="{{sel.close}}">Tutup</x-import><x-import component-from-global-scope="NyxTrade.IconButton" icon="share" label="Bagikan order" on-click="{{sel.share}}"></x-import></div>
+</div>
+<p class="caption" style="margin: 0; padding: 0 4px; color: var(--text-muted)">Tekan tombol tutup untuk kembali.</p>
+</sc-if>
+
+</aside>
+</div>
+</sc-if>
+</div>
+</div>
+{{dialog}}
+<sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+<div role="status" class="label" style="position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 30; background: var(--text); color: var(--canvas); border-radius: var(--radius-lg); padding: 14px 20px; box-shadow: var(--shadow-float); white-space: nowrap">{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"land":{"editor":"boolean","default":false},"$preview":{"width":834,"height":1194}}'>
+class Component extends DCLogic {
+  state = window.NyxDesk.init({ tf: "M5", series: "candles", full: false, draw: false, drawTool: "cursor", magnet: true, plan: true, orders: true, his: true, ind: window.NyxDemo.indicators, filter: ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"], focus: null, list: "pos", side: "ai", aiPanel: true, extra: null, lot: 0.02, t: null });
+  componentWillUnmount() { window.NyxDesk.stop(this); }
+  fresh(side, sym = this.state.sym) { const i = window.NyxDemo.spec[sym], u = Math.abs(i.k), d = side === "buy" ? 1 : -1; return { sym, side, type: "market", price: i.last, sl: i.last - d * 8 * u, tp: i.last + d * 16 * u }; }
+  add(k, side, sl, tp) {
+    const D = window.NyxDemo, s = this.state, i = D.spec[s.sym], d = side === "buy" ? 1 : -1, u = Math.abs(i.k), e = i.last + d * i.half, a = sl ?? e - d * 8 * u;
+    const p = { id: "m" + s.n, symbol: s.sym, bot: "manual", mode: k.demo ? "demo_sim" : "live", side, size: s.lot, entry: e, at: 83, sl: a, tp: tp ?? e + d * 16 * u, risk: Math.abs(e - a) || u, age: "baru saja", aiGuard: false, plan: [] };
+    this.setState((q) => ({ pos: [p, ...q.pos], n: q.n + 1, list: "pos" }));
+    k.say(`${side === "buy" ? "Buy" : "Sell"} ${D.nf(s.lot)} lot ${s.sym} di ${D.nf(e, i.digits)}.`);
+  }
+  renderVals() {
+    const D = window.NyxDemo, N = window.NyxTrade, h = React.createElement, s = this.state, set = (o) => this.setState(o), k = window.NyxDesk.kit(this), sym = s.sym, i = D.spec[sym], u = Math.abs(i.k), d = i.k < 0 ? -1 : 1, crypto = sym === "BTCUSD" || sym === "ETHUSD";
+    const on = Object.fromEntries(s.ind.map((q) => [q.id, q.on])), st = i.study, here = s.pos.filter((p) => p.symbol === sym).map((p) => ({ ...p, mode: k.modeOf(p.mode) })), shown = s.orders ? here.filter((p) => s.filter.includes(p.bot)) : [], fp = shown.find((p) => p.id === s.focus), focus = fp ? fp.id : null, fc = fp && D.card(fp);
+    const levels = D.levels(sym).filter((l) => (l.kind === "pivot" ? on.pivot : l.kind === "liquidity" || l.kind === "session" ? on.liq : on.vp));
+    const hist = s.his ? [{ at: 26, side: "buy", bot: "trend_runner" }, { at: 40, side: "buy", bot: "trend_runner", kind: "exit", pnl: "+$18,40" }, { at: 46, side: "sell", bot: "hyper_scalper" }, { at: 50, side: "sell", bot: "hyper_scalper", kind: "exit", pnl: "+$2,10" }] : [];
+    const chart = {
+      candles: i.candles, digits: i.digits, times: D.times, height: k.land ? (s.full ? 694 : 630) : (s.full ? (s.aiPanel || s.extra || fp ? 516 : 990) : 474) - (s.draw ? 60 : 0), legend: { symbol: sym, timeframe: s.tf, spread: i.spread, trend: i.trend },
+      emas: on.ema ? st.emas : [], smas: on.sma ? st.sma : [], bands: on.bb ? st.bands : null, vwap: on.vwap ? st.vwap : null, volume: on.vol, vpvr: on.vpvr, levels, patterns: on.pat ? D.patterns(sym) : [], rsi: on.rsi ? st.rsi : null, macd: on.macd ? st.macd : null,
+      zones: on.fvg ? [{ from: 62, top: i.last + Math.max(-13.15 * i.k, -15.65 * i.k), bottom: i.last + Math.min(-13.15 * i.k, -15.65 * i.k), label: "FVG M5" }] : [],
+      walls: on.wall && crypto ? [{ side: "sell", price: i.last + 5.5 * u, size: 4.2, label: "$4,2 jt" }, { side: "buy", price: i.last - 9 * u, size: 2.6, label: "$2,6 jt" }] : [],
+      lines: fp ? [] : [...(s.plan ? [{ kind: "ai", price: i.last + 9.85 * i.k, label: d > 0 ? "AI Sell" : "AI Buy" }] : []), ...s.pend.filter((o) => o.symbol === sym).map((o) => ({ kind: "pending", price: o.price, label: `${o.side === "buy" ? "Buy" : "Sell"} ${o.type}` }))],
+      orders: shown.map(D.order), markers: [...shown.map((p) => ({ at: p.at, side: p.side, bot: p.bot, orderId: p.id })), ...hist.filter((m) => s.filter.includes(m.bot))],
+      footer: h(N.ChartBotFilter, { compact: true, value: s.filter, onChange: (filter) => set({ filter }), counts: here.reduce((a, p) => ({ ...a, [p.bot]: (a[p.bot] || 0) + 1 }), {}), history: s.his, onHistory: (his) => set({ his }) })
+    };
+    const T = s.t && s.t.sym === sym ? s.t : this.fresh("buy", sym), up = (o) => set({ t: { ...T, ...o } }), td = T.side === "buy" ? 1 : -1, e = T.type === "market" ? i.last + td * i.half : T.price, m = (p) => (p - e) * td * s.lot * i.contract, r = m(T.sl), g = m(T.tp);
+    const ticket = { ...T, mode: k.demo ? "demo_sim" : "live", types: sym === "XAUUSD" ? ["market"] : ["market", "limit", "stop"], setType: (type) => up({ type }), setPrice: (price) => up({ price }), setSl: (sl) => up({ sl }), setTp: (tp) => up({ tp }), setSide: (side) => { const f = this.fresh(side, sym); up({ side, sl: f.sl, tp: f.tp }); }, risk: D.usd(r), target: D.usd(g), rr: r < 0 && g > 0 ? `1 : ${D.nf(g / -r)}` : "-", blocked: r >= 0 ? "Stop Loss harus berada di sisi rugi. Geser melewati harga entry." : g <= 0 ? "Take Profit harus berada di sisi untung. Geser melewati harga entry." : null,
+      submit: () => { if (T.type === "market") return this.add(k, T.side, T.sl, T.tp); set({ side: "pos", list: "ord", n: s.n + 1, pend: [{ id: s.n, symbol: sym, side: T.side, type: T.type, price: T.price, lot: s.lot }, ...s.pend] }); k.say(`Order ${T.type} ${sym} terpasang di ${D.nf(T.price, i.digits)}.`); } };
+    const kinds = ["candles", "hollow", "bars", "line", "area"], label = { candles: "Candles", hollow: "Hollow", bars: "Bars", line: "Line", area: "Area" }, valid = [...(k.land ? ["ai"] : []), "pos", "order", ...(s.full && k.land ? [] : ["plan", "bot"]), ...(crypto ? ["book"] : [])], side = valid.includes(s.side) ? s.side : valid[0], view = fp ? "sel" : s.extra || side, open = (x) => set({ extra: s.extra === x ? null : x, focus: null, aiPanel: true });
+    const tool = (t) => ({ indicator: () => open("indicator"), calendar: () => open("calendar"), settings: () => open("settings"), style: () => { const n = kinds[(kinds.indexOf(s.series) + 1) % 5]; set({ series: n }); k.say(`Tipe chart: ${label[n]}.`); }, draw: () => set({ draw: !s.draw }), plan: () => set({ plan: !s.plan }), save: () => k.say("Layout chart tersimpan."), camera: () => k.say("Gambar chart tersimpan."), fullscreen: () => set({ full: !s.full, aiPanel: true }), ai: () => set({ aiPanel: !s.aiPanel || !!s.extra || !!fp, extra: null, focus: null, side: "ai" }) }[t]());
+    const open1 = !s.full || s.aiPanel || !!fp;
+    return { ...k, yes: true, no: false, normal: !s.full, full: s.full, sideOpen: open1, sideLand: k.land && open1, sidePort: !k.land && open1, flow: k.land ? "row" : "column", gap: k.land ? "12px" : "8px", grow: k.land ? "1" : "none", symRow: !k.land && s.full, symInline: k.land && s.full && !open1, drawPort: !k.land && s.draw, drawLand: k.land && s.draw, symOptions: D.ALL.map((v) => ({ value: v, label: v.slice(0, 3) })), aiFeed: k.feed({ key: "feed", prompts: s.msgs.length ? [] : k.prompts }), cards: k.rows.map((p) => ({ ...p, edit: () => k.edit(p.id), be: () => k.be(p.id), close: () => k.close(p.id), share: () => k.shareOrder(p.id) })), tf: s.tf, setTf: (tf) => set({ tf }), series: s.series, activeTools: [s.draw && "draw", s.plan && "plan", s.full && "fullscreen", s.full && s.aiPanel && view === "ai" && "ai", s.extra].filter(Boolean), tool, indCount: s.ind.filter((q) => q.on).length,
+      draw: s.draw, drawTool: s.drawTool, setDrawTool: (drawTool) => set({ drawTool }), magnet: s.magnet, toggleMagnet: () => set({ magnet: !s.magnet }), drawNote: () => k.say("Belum ada gambar di chart ini."),
+      chart, focus, setFocus: (f) => set({ focus: f }), pickRow: (id) => { const p = k.find(id); set({ sym: p.symbol, focus: s.focus === id ? null : id, orders: true, filter: s.filter.includes(p.bot) ? s.filter : [...s.filter, p.bot] }); },
+      list: s.list, setList: (list) => set({ list }), lists: [{ value: "pos", label: "Posisi", count: s.pos.length }, { value: "ord", label: "Order", count: s.pend.length || null }, { value: "his", label: "Riwayat" }], lPos: s.list === "pos" && s.pos.length > 0, lOrd: s.list === "ord", lHis: s.list === "his",
+      emptyText: s.list === "ord" && !s.pend.length ? "Tidak ada order limit atau stop yang menunggu." : s.list === "pos" && !s.pos.length ? "Tidak ada posisi terbuka. Buka dari tombol Buy atau Sell." : "",
+      pending: s.pend.map((o) => ({ symbol: o.symbol, text: `${o.side === "buy" ? "Buy" : "Sell"} ${o.type} ${D.nf(o.lot)} lot di ${D.nf(o.price, D.spec[o.symbol].digits)}`, cancel: () => { set({ pend: s.pend.filter((x) => x.id !== o.id) }); k.say(`Order ${o.symbol} dibatalkan.`); } })),
+      history: D.history.map((t) => ({ ...t, share: () => set({ sheet: { kind: "share", data: D.shareTrade(t, k.demo ? "demo_sim" : null) } }) })),
+      bid: D.nf(i.last - i.half, i.digits), ask: D.nf(i.last + i.half, i.digits), spread: i.spread, lot: s.lot, setLot: (lot) => set({ lot }), buy: () => this.add(k, "buy"), sell: () => this.add(k, "sell"),
+      side, setSide: (v) => set({ side: v }), sides: valid.map((v) => ({ value: v, label: { ai: "AI", order: "Order", plan: "Rencana", bot: "Bot", pos: "Posisi", book: "Book" }[v] })), closeSide: () => set({ focus: null, extra: null }),
+      sTabs: !fp && !s.extra, sOrder: view === "order", sAi: view === "ai", sPlan: view === "plan", sPos: view === "pos", sBot: view === "bot", sBook: view === "book", sIndicator: view === "indicator", sCalendar: view === "calendar", sSettings: view === "settings", sSel: view === "sel",
+      ticket, hud: k.aiOf(sym), book: D.book(), indicators: s.ind, toggleInd: (id) => set({ ind: s.ind.map((q) => (q.id === id ? { ...q, on: !q.on } : q)) }), indNote: () => k.say("Periode indikator diatur di Nyxholm."), events: D.events,
+      showOrders: s.orders, setShowOrders: (orders) => set({ orders }), his: s.his, setHis: (his) => set({ his }), showPlan: s.plan, setPlan: (plan) => set({ plan }),
+      sel: fp ? { bot: fp.bot, mode: fp.mode, r: fc.r, pnl: fc.pnl, tone: fc.tone, order: D.order(fp), edit: () => k.edit(fp.id), be: () => k.be(fp.id), close: () => k.close(fp.id), share: () => k.shareOrder(fp.id) } : null };
+  }
+}
+</script>
+</body>
+</html>

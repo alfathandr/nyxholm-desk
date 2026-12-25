@@ -1,0 +1,10 @@
+<!-- @dsCard group="Bot" height=486 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:440px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>h(N.ConfirmSheet,{title:"Jalankan Trend Runner di mode live?",body:"Bot akan mengirim order ke akun Exness tanpa bertanya lagi.",facts:[{label:"Profile",value:"Exness Raw"},{label:"Instrumen",value:"XAUUSD, BTCUSD"},{label:"Risiko per trade",value:"$5,00"},{label:"Batas rugi harian",value:"$50,00"}],acknowledge:"Saya paham order ini memakai uang sungguhan.",confirmLabel:"Jalankan live",cancelLabel:"Tetap Demo Sim"});
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

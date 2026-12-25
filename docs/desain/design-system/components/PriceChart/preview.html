@@ -1,0 +1,32 @@
+<!-- @dsCard group="Chart" height=1088 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const walk=(n,s,v,d)=>{let x=s,q=7;const r=()=>(q=(q*16807)%2147483647)/2147483647;return Array.from({length:n},(_,i)=>{const o=x,c=o+(r()-0.5+d(i))*v,h=Math.max(o,c)+r()*v*.5,l=Math.min(o,c)-r()*v*.5;x=c;return{o,c,h,l,v:20+r()*80}})};
+const ema=(a,n)=>{const k=2/(n+1);let e=a[0].c;return a.map(c=>e=c.c*k+e*(1-k))};
+const candles=walk(84,4468,3.4,i=>i<26?-.13:i<44?.3:i<56?-.12:.17);
+const shift=4482.15-candles[83].c;candles.forEach(c=>["o","c","h","l"].forEach(k=>c[k]+=shift));
+const last=4482.15;
+const curve=[0,12,8,26,21,40,33,30,48,62,55,71,66,90,84,102,97,118,131,126,149,143,162,184];
+const profiles=[{id:"r",name:"Exness Raw",detail:"USD · 1:500",mode:"live",connection:"ok"},{id:"s",name:"Exness Standard",detail:"USD · 1:200",mode:"live",connection:"failed"},{id:"d",name:"Demo Simulator",detail:"USD · saldo awal $10.000",mode:"demo_sim",connection:"ok"}];
+const sp={xau:[4,5,3,6,5,8,7,9,8,11],btc:[9,8,9,7,6,7,5,4,5,3],eth:[3,4,4,6,5,7,6,8,7,8],eur:[5,5,6,5,5,4,5,5,6,5]};
+
+const at=p=>{for(let i=candles.length-1;i>20;i--)if(candles[i].l<=p&&candles[i].h>=p)return i;return 60};
+const ORD=[{id:"a",bot:"mm_hunter",side:"buy",lot:"0,02",mode:"live",entry:4461.4,at:at(4461.4),pnl:"+$41,50",tone:"up",r:"+2,6R",sl:4470.9,slKind:"sl_plus",slMoney:"+$19,00",tp:4498,tpMoney:"+$73,20",plan:[{kind:"be",price:4466.2,locks:"+$0,20",done:true},{kind:"trail",price:4477.4,locks:"+$19,00",done:true},{kind:"sl_plus",price:4488,locks:"+$33,20"}]},{id:"b",bot:"ai_autopilot",side:"buy",lot:"0,01",mode:"live",entry:4474.2,at:at(4474.2),pnl:"+$7,95",tone:"up",r:"+1,0R",sl:4466.2,slMoney:"-$8,00",tp:4494.2,tpMoney:"+$20,00",plan:[{kind:"be",price:4484.6,locks:"+$0,10"},{kind:"trail",price:4489,locks:"+$6,00",estimated:true}]}];
+const MK=[{at:ORD[0].at,side:"buy",bot:"mm_hunter",orderId:"a"},{at:ORD[1].at,side:"buy",bot:"ai_autopilot",orderId:"b"}];
+const HIS=[{at:46,side:"sell",bot:"hyper_scalper"},{at:50,side:"sell",bot:"hyper_scalper",kind:"exit",pnl:"+$2,10"},{at:26,side:"buy",bot:"trend_runner"},{at:40,side:"buy",bot:"trend_runner",kind:"exit",pnl:"+$18,40"}];
+const rsi=(()=>{let g=1,l=1;return candles.map((c,i)=>{const d=i?c.c-candles[i-1].c:0;g=(g*13+Math.max(d,0))/14;l=(l*13+Math.max(-d,0))/14;return 100*g/(g+l)})})();
+const LV=[["poc","POC",4476.2],["vah","VAH",4480.1],["val","VAL",4463.8],["ppoc","pPOC",4457.5],["liquidity","EQH",4487.4],["liquidity","EQL",4465.3,1],["liquidity","PDH",4490.6],["liquidity","PDL",4436.2],["session","Asia High",4459.9,1],["session","Asia Low",4433.8],["session","London High",4478.6],["session","London Low",4449.1],["pivot","P",4458.2],["pivot","R1",4472.6],["pivot","R2",4481],["pivot","R3",4494.6],["pivot","S1",4443.8],["pivot","S2",4435.4]].map(([kind,label,price,s])=>({kind,label,price,swept:!!s}));
+const PT=[{at:59,side:"buy",label:"Sweep Low"},{at:73,side:"sell",label:"Tweezer Top"}];
+const sma=(n)=>candles.map((_,i)=>i<n-1?null:candles.slice(i-n+1,i+1).reduce((s,c)=>s+c.c,0)/n);
+const bb=(()=>{const m=sma(20),sd=m.map((v,i)=>v==null?null:Math.sqrt(candles.slice(i-19,i+1).reduce((s,c)=>s+(c.c-v)**2,0)/20));return{mid:m,upper:m.map((v,i)=>v==null?null:v+2*sd[i]),lower:m.map((v,i)=>v==null?null:v-2*sd[i])}})();
+const vw=(()=>{let a=0,b=0;return candles.map(c=>{a+=(c.h+c.l+c.c)/3*c.v;b+=c.v;return a/b})})();
+const mc=(()=>{const f=ema(candles,12),s=ema(candles,26),l=f.map((v,i)=>v-s[i]);let e=l[0];const g=l.map(v=>e=v*.2+e*.8);return{line:l,signal:g,hist:l.map((v,i)=>v-g[i])}})();
+const TR={label:"Bullish kuat",tone:"up"};
+const E=[{speed:"fast",data:ema(candles,20)},{speed:"mid",data:ema(candles,50)}],T=["10:00","11:00","12:00","13:00","14:00","15:00"];
+const App=()=>h("div",{className:"c",style:{padding:8}},h(N.PriceChart,{candles,height:460,emas:E,times:T,vpvr:true,levels:LV,patterns:PT,legend:{symbol:"XAUUSD",timeframe:"M5",spread:"0,18",trend:TR},zones:[{from:62,top:4469,bottom:4466.5,label:"FVG M5"}],orders:ORD,markers:[...MK,...HIS]}),h("div",{style:{height:24}}),h(N.PriceChart,{candles:candles.map(c=>({o:c.o*20+6780,h:c.h*20+6780,l:c.l*20+6780,c:c.c*20+6780,v:c.v})),height:460,digits:1,times:T,vpvr:true,legend:{symbol:"BTCUSD",timeframe:"M5",spread:"12,40",trend:TR},smas:[sma(50).map(v=>v==null?null:v*20+6780)],vwap:vw.map(v=>v*20+6780),bands:{upper:bb.upper.map(v=>v==null?null:v*20+6780),mid:bb.mid.map(v=>v==null?null:v*20+6780),lower:bb.lower.map(v=>v==null?null:v*20+6780)},macd:mc,rsi,walls:[{side:"sell",price:96320,size:4.2,label:"$4,2 jt"},{side:"buy",price:96020,size:2.6,label:"$2,6 jt"}],events:[{at:78,label:"Initial Jobless Claims"}]}));
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

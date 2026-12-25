@@ -1,0 +1,10 @@
+<!-- @dsCard group="Chart" height=180 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:480px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>h("div",{className:"s",style:{gap:8}},h(N.EventRow,{time:"20:30",currency:"USD",title:"Initial Jobless Claims",impact:"Tinggi",forecast:"224 rb",previous:"219 rb",eta:"5 jam lagi"}),h(N.EventRow,{time:"22:00",currency:"USD",title:"Penjualan rumah baru",impact:"Sedang",forecast:"710 rb",previous:"698 rb",eta:"7 jam lagi"}));
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

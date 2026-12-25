@@ -1,0 +1,484 @@
+/**
+ * Mock API Nyxholm untuk test dan pengembangan UI. Tidak pernah ikut build aplikasi.
+ *
+ *   pnpm mock                                     http://127.0.0.1:4401
+ *   NYX_GATEWAY_URL=http://127.0.0.1:4401 pnpm dev
+ *
+ * Skenario diganti dengan POST /__mock/scenario {"name": "..."}:
+ *   normal, basi (harga berhenti), putus (WebSocket diputus), ditolak (risk guard menolak order),
+ *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai),
+ *   batas (429, terlalu banyak aksi), requote (202 dengan isi penolakan broker),
+ *   belum-masuk (cookie sesi tidak ada; login passkey dan perangkat lain berhasil).
+ */
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer, type WebSocket } from "ws";
+import * as sample from "./data.ts";
+import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
+import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
+import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
+
+export const SCENARIOS = [
+  "normal",
+  "basi",
+  "putus",
+  "ditolak",
+  "sesi-habis",
+  "hilang",
+  "batas",
+  "requote",
+  "belum-masuk",
+] as const;
+export type Scenario = (typeof SCENARIOS)[number];
+
+class Problem extends Error {
+  /* Node hanya membuang tipe, jadi parameter property tidak bisa dipakai di sini. */
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfter: number | undefined;
+  constructor(status: number, code: string, title: string, retryAfter?: number) {
+    super(title);
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+type Body = Record<string, unknown>;
+interface Call {
+  method: string;
+  path: string;
+  query: string;
+  key: string | undefined;
+  body: Body;
+}
+
+const fresh = () => ({
+  scenario: "normal" as Scenario,
+  mode: "demo_sim" as TradingMode,
+  instrument: "XAUUSD" as sample.Sym,
+  halt: false,
+  price: sample.MARKET.XAUUSD.last,
+  observedAt: Date.now(),
+  positions: sample.positions(),
+  orders: sample.orders(),
+  history: sample.history(),
+  bots: sample.bots(),
+  autopilot: sample.autopilot(),
+  accounts: sample.accounts(),
+  polls: 0,
+  tickets: new Set<string>(),
+  answers: new Map<string, { status: number; body: unknown }>(),
+  calls: [] as Call[],
+});
+
+export type State = ReturnType<typeof fresh>;
+
+export interface MockServer {
+  url: string;
+  calls: () => Call[];
+  scenario: (name: Scenario) => void;
+  /** Ubah keadaan server langsung, misalnya mode akun atau posisi awal. */
+  edit: (change: (s: State) => void) => void;
+  reset: () => void;
+  close: () => Promise<void>;
+}
+
+export async function startMock(port = 0): Promise<MockServer> {
+  let s = fresh();
+  const sockets = new Set<WebSocket>();
+  const wss = new WebSocketServer({ noServer: true });
+
+  const maxAge = sample.riskLimits().maxQuoteAgeMs;
+  const quote = () => sample.quote(s.instrument, s.price, s.observedAt, maxAge);
+  const account = () => ({ ...sample.account(), mode: s.mode, openPositionsCount: s.positions.length });
+  const status = (): TradingStatus => ({
+    mode: s.mode,
+    instrument: s.instrument,
+    supportedInstruments: [...sample.SYMBOLS],
+    exnessConnected: true,
+    marketFeedSource: "simulated_fallback",
+    realAccountConfigured: true,
+    autopilotPhase: s.autopilot.phase,
+    haltActive: s.halt,
+    haltReason: s.halt ? "Kill switch" : null,
+    quote: quote(),
+    marketHours: {
+      instrument: s.instrument,
+      isOpen: true,
+      is24x7: s.instrument !== "XAUUSD" && s.instrument !== "EURUSD",
+      status: "open",
+    },
+  });
+  const push = (m: TradingWsMessage) => sockets.forEach((w) => w.send(JSON.stringify(m)));
+  const ack = (over: Body = {}) => ({ operationId: randomUUID(), status: "confirmed", mode: s.mode, ...over });
+  const guard = () => {
+    if (s.halt) throw new Problem(422, "risk_guard_blocked", "HALT_ACTIVE:Kill switch");
+    if (s.scenario === "ditolak")
+      throw new Problem(422, "risk_guard_blocked", "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00; SPREAD_TOO_WIDE:0.42>0.35");
+  };
+  const bot = (id: string): BotSummary => {
+    const b = s.bots.find((x) => x.botId === id);
+    if (!b) throw new Problem(404, "bot_not_found", "Bot tidak ditemukan");
+    return b;
+  };
+  const needLive = (mode: unknown, body: Body) => {
+    if (mode === "live" && body["confirmLive"] !== true)
+      throw new Problem(409, "live_confirmation_required", "Mode live membutuhkan konfirmasi");
+  };
+
+  function route(method: string, path: string, q: URLSearchParams, body: Body): unknown {
+    const [, area = "", ...p] = path.split("/");
+    const is = (m: string, pattern: string) => {
+      const want = pattern.split("/");
+      return method === m && want.length === p.length && want.every((w, i) => w === "*" || w === p[i]);
+    };
+    if (area === "auth") {
+      const out = s.scenario === "belum-masuk";
+      const tokens = () => ({ accessToken: randomUUID(), expiresAt: new Date(Date.now() + 600_000).toISOString() });
+      const enter = () => (scenario("normal"), tokens());
+      if (is("POST", "refresh")) {
+        if (out) throw new Problem(401, "unauthenticated", "Authentication required");
+        return tokens();
+      }
+      if (is("GET", "status"))
+        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: !out, vaultInitialized: true };
+      if (is("POST", "passkey/login/begin"))
+        return { publicKey: { challenge: randomUUID().replaceAll("-", ""), rpId: "localhost", userVerification: "required" } };
+      if (is("POST", "passkey/login/finish")) return enter();
+      if (is("POST", "logout")) return scenario("belum-masuk");
+      if (is("POST", "device/start")) {
+        s.polls = 0;
+        return {
+          requestId: randomUUID(),
+          pollKey: randomUUID(),
+          approveKey: "kunci-contoh",
+          userCode: "7KQM-X4RT",
+          deviceSummary: "Chrome, Linux",
+          expiresAt: new Date(Date.now() + 180_000).toISOString(),
+        };
+      }
+      /* Disetujui pada pertanyaan ketiga. */
+      if (is("POST", "device/poll")) return ++s.polls < 3 ? { status: "pending" } : { status: "approved", ...enter() };
+      if (is("POST", "device/reject")) return { ok: true };
+    }
+    if (area === "public" && is("GET", "trading/chart")) {
+      const { instrument, items } = sample.candles(s.instrument, "M5", 300);
+      return { instrument, timeframe: "M5", items, quote: status().quote };
+    }
+    if (area === "trading") {
+      if (is("GET", "status")) return status();
+      if (is("GET", "account")) return account();
+      if (is("GET", "positions")) return { mode: s.mode, items: s.positions.map((x) => ({ ...x, mode: s.mode })) };
+      if (is("GET", "orders")) return { mode: s.mode, items: s.orders };
+      if (is("GET", "history"))
+        return { mode: s.mode, items: s.history.slice(0, Number(q.get("limit") ?? 50)).map((h) => ({ ...h, mode: s.mode })), nextCursor: null };
+      if (is("GET", "candles"))
+        return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
+      if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };
+      if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
+      if (is("GET", "events")) return { events: sample.events(), nextCursor: "" };
+      if (is("GET", "demo/profile")) return sample.demoProfile();
+      if (is("GET", "orderbook")) return sample.orderBook(s.instrument);
+      if (is("GET", "python-bots/coordination/exposure")) return sample.exposure();
+      if (is("GET", "autopilot/state")) return s.autopilot;
+      if (is("GET", "python-bots"))
+        return { engineMode: s.mode, activeInstrument: s.instrument, killSwitchActive: s.halt, items: s.bots };
+      if (is("GET", "python-bots/instruments/specs")) return { accountProfile: "raw_spread", items: sample.specs() };
+      if (is("GET", "python-bots/trades"))
+        return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
+      if (is("GET", "python-bots/audit")) {
+        const id = q.get("botId");
+        return { items: sample.audit().filter((a) => !id || a.botId === id) };
+      }
+      if (is("GET", "python-bots/chart-activity") || is("GET", "python-bots/watch-chart")) {
+        const sym = q.get("instrument");
+        if (!sample.isSym(sym)) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");
+        if (p[1] === "chart-activity") return sample.chartActivity(sym, s.positions);
+        const timeframe = (q.get("timeframe") ?? "M5") as TradingTimeframe;
+        const { half, last } = sample.MARKET[sym];
+        return {
+          instrument: sym,
+          timeframe,
+          active: sym === s.instrument,
+          available: true,
+          reason: null,
+          bars: sample
+            .bars(sym, timeframe, Number(q.get("count") ?? 120))
+            .map(({ time, open, high, low, close }) => ({ time, open, high, low, close })),
+          quote: { bid: last - half, ask: last + half, at: Date.now() / 1000 },
+        };
+      }
+
+      if (is("POST", "ws-ticket")) {
+        if (s.scenario === "putus") throw new Problem(502, "trading_unavailable", "Trading engine is unavailable");
+        const ticket = randomUUID();
+        s.tickets.add(ticket);
+        return { ticket, expiresAt: new Date(Date.now() + 30_000).toISOString() };
+      }
+      if (is("PUT", "mode")) {
+        s.mode = body["mode"] as TradingMode;
+        s.autopilot = { ...s.autopilot, phase: "off", config: { ...s.autopilot.config, enabled: false } };
+        return status();
+      }
+      if (is("PUT", "instrument")) {
+        if (!sample.isSym(body["instrument"])) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");
+        if (s.positions.length || s.orders.length)
+          throw new Problem(409, "instrument_switch_blocked", "Masih ada posisi atau pending order terbuka");
+        s.instrument = body["instrument"];
+        s.price = sample.MARKET[s.instrument].last;
+        return status();
+      }
+      if (is("POST", "positions")) {
+        guard();
+        if (typeof body["stopLoss"] !== "string" || !body["stopLoss"])
+          throw new Problem(422, "stop_loss_required", "Stop Loss wajib diisi");
+        const id = String(6000 + s.calls.length);
+        const pos: TradingPosition = {
+          ...sample.positions()[0]!,
+          id,
+          mode: s.mode,
+          instrument: s.instrument,
+          side: body["side"] as "buy" | "sell",
+          volume: String(body["volume"]),
+          openPrice: body["side"] === "buy" ? quote().ask : quote().bid,
+          currentPrice: body["side"] === "buy" ? quote().bid : quote().ask,
+          stopLoss: body["stopLoss"],
+          takeProfit: (body["takeProfit"] as string | undefined) ?? null,
+          floatingPnl: "0.00",
+          sltpOrderId: `sltp-${id}`,
+          openedAt: new Date().toISOString(),
+          origin: "MANUAL",
+          botId: "manual",
+          botName: "Manual",
+        };
+        s.positions = [...s.positions, pos];
+        return ack({ positionId: id });
+      }
+      if (is("DELETE", "positions/*")) {
+        if (!s.positions.some((x) => x.id === p[1])) throw new Problem(404, "position_not_found", "Posisi tidak ditemukan");
+        s.positions = s.positions.filter((x) => x.id !== p[1]);
+        return ack({ positionId: p[1] });
+      }
+      if (is("POST", "orders")) {
+        guard();
+        if (body["orderType"] !== "sltp" && s.instrument === "XAUUSD")
+          throw new Problem(422, "pending_orders_disabled", "Pending order tidak diizinkan untuk XAUUSD");
+        const id = String(8000 + s.calls.length);
+        if (body["orderType"] === "sltp")
+          s.positions = s.positions.map((x) =>
+            x.id === body["positionId"]
+              ? {
+                  ...x,
+                  stopLoss: body["stopLoss"] as string,
+                  takeProfit: (body["takeProfit"] as string) ?? null,
+                  sltpOrderId: id,
+                }
+              : x,
+          );
+        else
+          s.orders = [
+            ...s.orders,
+            { ...sample.orders()[0]!, ...body, id, instrument: s.instrument, createdAt: new Date().toISOString() },
+          ];
+        return ack({ orderId: id });
+      }
+      if (is("PATCH", "orders/*")) {
+        s.positions = s.positions.map((x) => (x.sltpOrderId === p[1] ? { ...x, ...body } : x));
+        s.orders = s.orders.map((x) => (x.id === p[1] ? { ...x, ...body } : x));
+        return ack({ orderId: p[1] });
+      }
+      if (is("DELETE", "orders/*")) {
+        s.orders = s.orders.filter((x) => x.id !== p[1]);
+        return ack({ orderId: p[1] });
+      }
+      if (is("POST", "kill-switch")) {
+        const done = { closedPositions: s.positions.length, cancelledOrders: s.orders.length };
+        s = { ...s, positions: [], orders: [], halt: true };
+        s.bots = s.bots.map((b) => ({ ...b, enabled: false, status: "OFF" }));
+        s.autopilot = { ...s.autopilot, phase: "off", haltActive: true, config: { ...s.autopilot.config, enabled: false } };
+        return { autopilotState: "OFF", haltActive: true, ...done, errors: [], timestamp: new Date().toISOString() };
+      }
+      if (is("POST", "kill-switch/reset")) {
+        const wasActive = s.halt;
+        s.halt = false;
+        s.autopilot = { ...s.autopilot, haltActive: false };
+        return { haltActive: false, wasActive, timestamp: new Date().toISOString() };
+      }
+      if (
+        is("POST", "autopilot/start") ||
+        is("POST", "autopilot/stop") ||
+        is("POST", "autopilot/run-now") ||
+        is("PUT", "autopilot/config")
+      ) {
+        const on = p[1] === "start" ? true : p[1] === "stop" ? false : s.autopilot.config.enabled;
+        s.autopilot = {
+          ...s.autopilot,
+          phase: on ? "active" : "off",
+          running: p[1] === "run-now",
+          currentActivity: p[1] === "run-now" ? "Membaca candle dan posisi" : null,
+          config: { ...s.autopilot.config, ...body, enabled: on },
+        };
+        push({ type: "autopilot_state", autopilot: s.autopilot });
+        return s.autopilot;
+      }
+      if (is("POST", "accounts/*/activate")) {
+        s.accounts = s.accounts.map((a) => ({ ...a, isActive: a.id === p[1] }));
+        return s.accounts.find((a) => a.id === p[1]);
+      }
+      if (is("POST", "python-bots/pause-all")) {
+        s.bots = s.bots.map((b) => (b.enabled ? { ...b, paused: true, status: "PAUSED" } : b));
+        return { paused: s.bots.map((b) => b.botId) };
+      }
+      if (p[0] === "python-bots" && p[1] && method !== "GET") {
+        const b = bot(p[1]);
+        const set = (over: Partial<BotSummary>) => {
+          s.bots = s.bots.map((x) => (x.botId === b.botId ? { ...x, ...over } : x));
+          return bot(b.botId);
+        };
+        if (is("POST", "python-bots/*/start")) {
+          if (s.halt) throw new Problem(409, "kill_switch_active", "Kill switch is active");
+          needLive(body["executionMode"], body);
+          return set({ enabled: true, paused: false, executionMode: body["executionMode"] as BotRunMode, status: "SCANNING" });
+        }
+        if (is("POST", "python-bots/*/stop")) return set({ enabled: false, paused: false, status: "OFF" });
+        if (is("POST", "python-bots/*/pause")) return set({ paused: true, status: "PAUSED" });
+        if (is("POST", "python-bots/*/resume")) return set({ paused: false, status: "SCANNING" });
+        if (is("PUT", "python-bots/*/ai-autopilot"))
+          return set({ aiAutopilot: { enabled: body["enabled"] === true, blockedBy: null, lastError: null } });
+        if (is("PUT", "python-bots/*/instruments/*")) {
+          const instruments = sample.SYMBOLS.filter((x) => (x === p[3] ? body["enabled"] : b.activeInstruments.includes(x)));
+          set({ activeInstruments: instruments });
+          return { instrument: p[3], enabled: body["enabled"], instruments, changed: true, tradableNow: true };
+        }
+      }
+    }
+    throw new Problem(404, "not_found", `Mock belum punya ${method} ${path}`);
+  }
+
+  function chat(res: ServerResponse, message: string) {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    const words = `Jawaban contoh dari mock untuk: ${message}`.split(/(?<= )/);
+    const timer = setInterval(() => {
+      const w = words.shift();
+      if (w !== undefined) return void res.write(`data: ${JSON.stringify({ delta: w })}\n\n`);
+      clearInterval(timer);
+      res.end("data: [DONE]\n\n");
+    }, 15);
+    res.on("close", () => clearInterval(timer));
+  }
+
+  async function read(req: IncomingMessage): Promise<Body> {
+    let raw = "";
+    for await (const c of req) raw += String(c);
+    return raw ? (JSON.parse(raw) as Body) : {};
+  }
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://mock");
+    const method = req.method ?? "GET";
+    const json = (code: number, body: unknown, retryAfter?: number) => {
+      res.writeHead(code, {
+        "content-type": code >= 400 ? "application/problem+json" : "application/json",
+        ...(retryAfter ? { "retry-after": String(retryAfter) } : {}),
+      });
+      res.end(JSON.stringify(body));
+    };
+    const fail = (e: unknown) => {
+      const p = e instanceof Problem ? e : new Problem(500, "mock_error", String(e));
+      return {
+        status: p.status,
+        retryAfter: p.retryAfter,
+        body: { type: "about:blank", title: p.message, status: p.status, code: p.code },
+      };
+    };
+    try {
+      const body = await read(req);
+      if (url.pathname === "/__mock/scenario") return (scenario(body["name"] as Scenario), json(200, { name: s.scenario }));
+      if (url.pathname === "/__mock/reset") return (reset(), json(200, {}));
+      if (url.pathname === "/__mock/calls") return json(200, s.calls);
+      if (!url.pathname.startsWith("/v1/")) return json(404, fail(new Problem(404, "not_found", "Bukan path API")).body);
+      const path = url.pathname.slice(3);
+      const key = req.headers["idempotency-key"] as string | undefined;
+      s.calls.push({ method, path, query: url.search, key, body });
+      if (s.scenario === "sesi-habis") throw new Problem(401, "unauthorized", "Sesi berakhir");
+      if (s.scenario === "batas" && method !== "GET" && path !== "/trading/ws-ticket" && path !== "/trading/kill-switch")
+        throw new Problem(429, "trading_write_rate_limited", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik.", 42);
+      if (s.scenario === "requote" && method === "POST" && path === "/trading/positions")
+        return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
+      if (path === "/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
+
+      /* Kunci yang sama mendapat jawaban yang sama, tanpa mengulang aksinya. */
+      const memo = key && method !== "GET" ? `${method} ${path} ${key}` : null;
+      let answer = memo ? s.answers.get(memo) : undefined;
+      if (!answer) {
+        try {
+          answer = { status: 200, body: route(method, path, url.searchParams, body) };
+        } catch (e) {
+          answer = fail(e);
+        }
+        if (memo) s.answers.set(memo, answer);
+      }
+      if (s.scenario === "hilang" && method !== "GET" && path !== "/trading/ws-ticket") return void req.socket.destroy();
+      json(answer.status, answer.body);
+    } catch (e) {
+      const f = fail(e);
+      json(f.status, f.body, f.retryAfter);
+    }
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://mock");
+    if (url.pathname !== "/v1/trading/ws" || !s.tickets.delete(url.searchParams.get("ticket") ?? "")) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (w) => {
+      sockets.add(w);
+      w.on("close", () => sockets.delete(w));
+      w.send(JSON.stringify({ type: "status", status: status() } satisfies TradingWsMessage));
+    });
+  });
+
+  let n = 0;
+  const ticker = setInterval(() => {
+    if (s.scenario === "basi" || s.scenario === "putus") return;
+    const m = sample.MARKET[s.instrument];
+    s.price = m.last + Math.sin(n++ / 3) * m.k * 0.4;
+    s.observedAt = Date.now();
+    push({ type: "tick", quote: quote(), account: account() });
+  }, 500);
+
+  function scenario(name: Scenario) {
+    if (!SCENARIOS.includes(name)) throw new Problem(422, "unknown_scenario", `Skenario tidak dikenal: ${String(name)}`);
+    s.scenario = name;
+    if (name === "basi") s.observedAt = Date.now() - 60_000;
+    if (name === "putus" || name === "sesi-habis") sockets.forEach((w) => w.terminate());
+  }
+  function reset() {
+    sockets.forEach((w) => w.terminate());
+    s = fresh();
+  }
+
+  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Mock gagal dijalankan");
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    calls: () => s.calls,
+    scenario,
+    edit: (change) => change(s),
+    reset,
+    close: async () => {
+      clearInterval(ticker);
+      sockets.forEach((w) => w.terminate());
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    },
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const mock = await startMock(Number(process.env["PORT"] ?? 4401));
+  console.log(`Mock API: ${mock.url}`);
+}

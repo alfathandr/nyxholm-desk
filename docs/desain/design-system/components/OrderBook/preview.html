@@ -1,0 +1,10 @@
+<!-- @dsCard group="Trading" height=563 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:380px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const k=(p,d)=>{let t=0;return[.8,1.4,.6,4.9,1.1,2.2].map((s,i)=>{t+=s;return{price:(p+d*(i+1)*2.5).toLocaleString("id-ID",{minimumFractionDigits:1}),size:s.toLocaleString("id-ID",{minimumFractionDigits:1}),total:+t.toFixed(1),wall:s>4}})};const App=()=>h(N.OrderBook,{asks:k(96420,1).reverse(),bids:k(96420,-1),spread:"5,0",buyPressure:58,note:"Data referensi dari bursa kripto, harga bisa berbeda tipis dari Exness."});
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

@@ -1,0 +1,80 @@
+name: ci
+
+# Pemeriksaan untuk pull request, dan syarat sebelum deploy (dipanggil deploy.yml). Tidak memakai rahasia apa pun.
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  periksa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        bagian: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm build
+      - run: pnpm e2e --trace off --shard=${{ matrix.bagian }}/3
+
+  # Hanya di pull request: memastikan image bisa dibangun dan sehat. Saat deploy, image dibangun oleh deploy.yml.
+  image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t nyxholm-trading-web:uji .
+      - name: Jalankan seperti di produksi
+        run: |
+          docker run -d --name uji --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m nyxholm-trading-web:uji
+          for _ in $(seq 1 30); do
+            st="$(docker inspect -f '{{.State.Health.Status}}' uji)"
+            [ "$st" = healthy ] && break
+            sleep 2
+          done
+          docker logs uji
+          [ "$st" = healthy ] && [ "$(docker inspect -f '{{.Config.User}}' uji)" = 65532:65532 ]

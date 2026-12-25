@@ -1,0 +1,10 @@
+<!-- @dsCard group="AI" height=450 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:440px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>h("div",null,h(N.DecisionLogItem,{symbol:"XAUUSD",time:"15:21:04",cycle:248,decision:"executed",lines:[{label:"Kondisi pasar",text:"M5 bullish, harga di atas VWAP. RSI 61."},{label:"Status posisi",text:"Buy 0,02 lot berjalan +0,41R."},{label:"Keputusan",text:"Geser SL ke 4.471,20 karena low yang lebih tinggi sudah terbentuk."}],actions:["SL digeser 4.468,00 ke 4.471,20"]}),h(N.DecisionLogItem,{bot:"trend_runner",symbol:"BTCUSD",time:"15:20:41",decision:"skipped",defaultOpen:false}),h(N.DecisionLogItem,{bot:"hyper_scalper",symbol:"XAUUSD",time:"15:19:58",decision:"hold",defaultOpen:false}));
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

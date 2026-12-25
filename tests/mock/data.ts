@@ -1,0 +1,676 @@
+/** Data contoh untuk mock API. Angkanya mengikuti contoh di docs/desain/ui/data.js. Tidak dipakai aplikasi. */
+import type { ExnessAccount } from "../../src/lib/api/types/accounts.ts";
+import type { TradingAutopilotState } from "../../src/lib/api/types/autopilot.ts";
+import type {
+  BotAuditItem,
+  BotChartActivity,
+  BotExposure,
+  BotSummary,
+  BotTrade,
+  PythonBotId,
+} from "../../src/lib/api/types/bots.ts";
+import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
+import type {
+  TradingAccount,
+  TradingCandlesWithStructures,
+  TradingDemoProfile,
+  TradingHistoryItem,
+  TradingOrder,
+  TradingPosition,
+  TradingQuote,
+  TradingRiskLimits,
+  TradingTimeframe,
+} from "../../src/lib/api/types/trading.ts";
+
+export const SYMBOLS = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"] as const;
+export type Sym = (typeof SYMBOLS)[number];
+export const isSym = (s: unknown): s is Sym => (SYMBOLS as readonly unknown[]).includes(s);
+
+export const MARKET: Record<Sym, { last: number; digits: number; half: number; k: number; flip: boolean; contract: number }> = {
+  XAUUSD: { last: 4482.15, digits: 2, half: 0.09, k: 1, flip: false, contract: 100 },
+  BTCUSD: { last: 96420.5, digits: 2, half: 6.2, k: 20, flip: true, contract: 1 },
+  ETHUSD: { last: 3150.22, digits: 2, half: 0.52, k: 1.1, flip: false, contract: 1 },
+  EURUSD: { last: 1.08425, digits: 5, half: 0.00004, k: 0.00006, flip: false, contract: 100000 },
+};
+const SECONDS: Record<TradingTimeframe, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400 };
+const NAMES = {
+  ai_autopilot: "AI Autopilot",
+  mm_hunter: "MM Hunter",
+  hyper_scalper: "Hyper Scalper",
+  trend_runner: "Trend Runner",
+  manual: "Manual",
+} as const;
+type Bot = keyof typeof NAMES;
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const ago = (min: number) => iso(Date.now() - min * 60_000);
+
+/** Jalan acak dengan benih tetap, jadi bentuk grafiknya selalu sama. Hanya waktunya yang mengikuti jam sekarang. */
+export function bars(sym: Sym, tf: TradingTimeframe, count: number) {
+  const m = MARKET[sym];
+  const scale = m.k * Math.sqrt(SECONDS[tf] / 300);
+  let seed = 7;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let x = 0;
+  const raw = Array.from({ length: count }, (_, i) => {
+    const p = i / count;
+    const drift = p < 0.3 ? -0.05 : p < 0.55 ? 0.14 : p < 0.7 ? -0.07 : 0.1;
+    const o = x;
+    const c = o + (r() - 0.5 + drift) * 3.4;
+    const h = Math.max(o, c) + r() * 1.7;
+    const l = Math.min(o, c) - r() * 1.7;
+    x = c;
+    return { o, c, h, l, v: Math.round(200 + r() * 800) };
+  });
+  const s = m.flip ? -scale : scale;
+  const at = (v: number) => m.last + (v - x) * s;
+  const now = Math.floor(Date.now() / 1000 / SECONDS[tf]) * SECONDS[tf];
+  return raw.map((b, i) => ({
+    time: now - (count - 1 - i) * SECONDS[tf],
+    open: at(b.o),
+    close: at(b.c),
+    high: Math.max(at(b.h), at(b.l)),
+    low: Math.min(at(b.h), at(b.l)),
+    volume: b.v,
+  }));
+}
+
+export function candles(sym: Sym, tf: TradingTimeframe, count: number): TradingCandlesWithStructures {
+  const { last, digits, k } = MARKET[sym];
+  const f = (d: number) => (last + d * k).toFixed(digits);
+  const n = (d: number) => Number(f(d));
+  const list = bars(sym, tf, count);
+  const time = (back: number) => list[Math.max(0, list.length - back)]!.time;
+  const level = (kind: string, side: "bsl" | "ssl", d: number, label: string, swept = false) =>
+    ({
+      kind,
+      side,
+      price: n(d),
+      zoneLow: n(d - 0.4),
+      zoneHigh: n(d + 0.4),
+      status: swept ? "swept_rejected" : "untested",
+      label,
+    }) as const;
+  return {
+    instrument: sym,
+    timeframe: tf,
+    source: "simulated_fallback",
+    items: list.map((b) => ({
+      time: b.time,
+      open: b.open.toFixed(digits),
+      high: b.high.toFixed(digits),
+      low: b.low.toFixed(digits),
+      close: b.close.toFixed(digits),
+      volume: String(b.volume),
+    })),
+    dailyPivot: {
+      sourceDay: iso(Date.now() - 86_400_000).slice(0, 10),
+      p: f(-23.95),
+      r1: f(-9.55),
+      r2: f(-1.15),
+      r3: f(12.35),
+      s1: f(-38.45),
+      s2: f(-46.55),
+      s3: f(-60.95),
+    },
+    economicCalendar: {
+      status: "fresh",
+      events: [
+        { source: "BLS", name: "Consumer Price Index", time: Math.floor(Date.now() / 1000) + 5 * 3600 },
+        { source: "Fed", name: "FOMC Minutes", time: Math.floor(Date.now() / 1000) + 29 * 3600 },
+      ],
+    },
+    structures: {
+      fvgs: [{ side: "bullish", low: n(-15.65), high: n(-13.15), midpoint: n(-14.4), formedAt: time(22), status: "fresh" }],
+      liquidityZones: [
+        level("eqh", "bsl", 5.25, "EQH"),
+        level("eql", "ssl", -16.85, "EQL", true),
+        level("pdh", "bsl", 8.45, "PDH"),
+        level("pdl", "ssl", -45.95, "PDL"),
+        level("asia_high", "bsl", -22.25, "Asia High", true),
+        level("london_low", "ssl", -33.05, "London Low"),
+      ],
+      patternMarkers: [
+        { time: time(24), price: n(-24), kind: "bullish_sweep", side: "buy", label: "Sweep Low" },
+        { time: time(10), price: n(-7), kind: "tweezer_top", side: "sell", label: "Tweezer Top" },
+      ],
+      volumeProfile: {
+        poc: n(-5.95),
+        vah: n(-2.05),
+        val: n(-18.35),
+        prevDayPoc: n(-24.65),
+        prevDayPocNaked: true,
+        pricePosition: "above_vah",
+        distanceFromPocUsd: 5.95 * k,
+        valueAreaWidthUsd: 16.3 * k,
+        pocVolumeSharePct: 8.4,
+        sourceDay: iso(Date.now()).slice(0, 10),
+      },
+    },
+  };
+}
+
+export function quote(sym: Sym, price: number, observedAt: number, maxAgeMs: number): TradingQuote {
+  const { digits, half, contract } = MARKET[sym];
+  const age = Date.now() - observedAt;
+  const spread = (half * 2).toFixed(digits);
+  return {
+    instrument: sym,
+    bid: (price - half).toFixed(digits),
+    ask: (price + half).toFixed(digits),
+    spreadUsd: spread,
+    spreadPrice: spread,
+    spreadCostUsd: (half * 2 * contract * 0.01).toFixed(4),
+    spreadCostLot: "0.01",
+    spreadPoints: (half * 2 * 10 ** digits).toFixed(0),
+    sourceTimestamp: iso(observedAt),
+    observedAt: iso(observedAt),
+    ageMs: age,
+    isStale: age > maxAgeMs,
+  };
+}
+
+export const account = (): TradingAccount => ({
+  mode: "demo_sim",
+  accountType: "raw_spread",
+  currency: "USD",
+  accountUnitsPerUsd: "1",
+  contractSize: "100",
+  leverage: 500,
+  balance: "10173.72",
+  equity: "10184.20",
+  usedMargin: "19.85",
+  freeMargin: "10164.35",
+  marginLevelPct: "51305.79",
+  floatingPnl: "10.48",
+  realizedPnlToday: "173.72",
+  dailyDrawdownPct: "0.13",
+  dailyProfitPct: "1.84",
+  marginCallLevelPct: "30",
+  stopOutLevelPct: "0",
+  openPositionsCount: 2,
+  revision: 1,
+  updatedAt: iso(Date.now()),
+});
+
+export const positions = (): TradingPosition[] => [
+  {
+    id: "5001",
+    mode: "demo_sim",
+    instrument: "XAUUSD",
+    side: "buy",
+    volume: "0.02",
+    openPrice: "4478.95",
+    currentPrice: "4482.06",
+    stopLoss: "4471.20",
+    takeProfit: "4498.00",
+    floatingPnl: "6.40",
+    commission: "-0.14",
+    swap: "0.00",
+    usedMargin: "17.92",
+    sltpOrderId: "sltp-5001",
+    openedAt: ago(12),
+    origin: null,
+    botId: "mm_hunter",
+    botName: NAMES.mm_hunter,
+  },
+  {
+    id: "5002",
+    mode: "demo_sim",
+    instrument: "BTCUSD",
+    side: "sell",
+    volume: "0.01",
+    openPrice: "96828.50",
+    currentPrice: "96420.50",
+    stopLoss: "96828.50",
+    takeProfit: "95200.00",
+    floatingPnl: "4.08",
+    commission: "-0.04",
+    swap: "0.00",
+    usedMargin: "1.93",
+    sltpOrderId: "sltp-5002",
+    openedAt: ago(60),
+    origin: null,
+    botId: "trend_runner",
+    botName: NAMES.trend_runner,
+  },
+];
+export const orders = (): TradingOrder[] => [
+  {
+    id: "7001",
+    mode: "demo_sim",
+    instrument: "BTCUSD",
+    orderType: "limit",
+    state: "placed",
+    side: "sell",
+    volume: "0.01",
+    price: "97400.00",
+    stopLoss: "97900.00",
+    takeProfit: "95800.00",
+    createdAt: ago(35),
+  },
+];
+
+type Closed = [
+  sym: Sym,
+  bot: Bot,
+  side: "buy" | "sell",
+  lot: string,
+  entry: string,
+  exit: string,
+  reason: TradingHistoryItem["exitReason"],
+  pnl: string,
+  min: number,
+];
+const CLOSED: Closed[] = [
+  ["XAUUSD", "ai_autopilot", "buy", "0.02", "4461.30", "4474.80", "TP_HIT", "27.00", 73],
+  ["XAUUSD", "hyper_scalper", "sell", "0.01", "4470.10", "4474.20", "SL_HIT", "-4.10", 90],
+  ["BTCUSD", "trend_runner", "sell", "0.01", "97240.00", "96905.00", "SL_PLUS_HIT", "3.35", 235],
+  ["XAUUSD", "mm_hunter", "buy", "0.02", "4442.60", "4442.70", "BE_HIT", "0.20", 307],
+];
+export const history = (): TradingHistoryItem[] =>
+  CLOSED.map(([instrument, bot, side, volume, entryPrice, exitPrice, exitReason, netPnl, min], i) => ({
+    id: `h${i + 1}`,
+    mode: "demo_sim",
+    kind: exitReason === "TP_HIT" ? "tp" : "sl",
+    positionId: `49${i}0`,
+    instrument,
+    side: side === "buy" ? "sell" : "buy",
+    direction: side,
+    volume,
+    entryPrice,
+    exitPrice,
+    commission: "0.00",
+    swap: "0.00",
+    netPnl,
+    exitReason: exitReason ?? null,
+    timestamp: ago(min),
+    positionOrigin: bot === "ai_autopilot" ? "AI_AUTOPILOT" : null,
+    botId: bot,
+    botName: NAMES[bot],
+  }));
+
+export const botTrades = (): BotTrade[] =>
+  CLOSED.flatMap(([instrument, bot, side, lot, entry, exit, reason, pnl, min], i) => {
+    if (bot === "ai_autopilot" || bot === "manual") return [];
+    const e = Number(entry);
+    const sl = { XAUUSD: side === "buy" ? e - 7.8 : e + 4.1, BTCUSD: e + 510, ETHUSD: e, EURUSD: e }[instrument];
+    return [
+      {
+        id: `bt${i}`,
+        positionId: `49${i}0`,
+        botId: bot,
+        botName: NAMES[bot],
+        instrument,
+        mode: "demo_sim" as const,
+        side,
+        volume: Number(lot),
+        entryPrice: e,
+        exitPrice: Number(exit),
+        initialSl: sl,
+        finalSl: Number(exit),
+        initialTp: null,
+        finalTp: null,
+        slState: null,
+        durationSeconds: 1260 + i * 600,
+        netPnlUsd: Number(pnl),
+        contractSize: MARKET[instrument].contract,
+        exitReason: reason ?? "UNKNOWN",
+        openedAt: ago(min + 21 + i * 10),
+        closedAt: ago(min),
+      },
+    ];
+  });
+
+const bot = (id: PythonBotId, over: Partial<BotSummary>): BotSummary => ({
+  botId: id,
+  botName: NAMES[id],
+  enabled: true,
+  executionMode: "demo_sim",
+  status: "SCANNING",
+  paused: false,
+  activeInstruments: ["XAUUSD"],
+  openPositionsCount: 0,
+  todayRealizedPnlUsd: 0,
+  todayFloatingPnlUsd: 0,
+  todayTrades: 0,
+  monthRealizedPnlUsd: 0,
+  monthTrades: 0,
+  monthStartAtWib: `${iso(Date.now()).slice(0, 7)}-01 00:00:00 WIB`,
+  winRateToday: null,
+  consecutiveLosses: 0,
+  cooldownUntil: null,
+  dailyHalted: false,
+  configRevision: 3,
+  lastCycleAt: ago(0),
+  lastSignalSummary: null,
+  lastError: null,
+  aiAutopilot: { enabled: false, blockedBy: null, lastError: null, watching: 0 },
+  ...over,
+});
+export const bots = (): BotSummary[] => [
+  bot("mm_hunter", {
+    status: "IN_POSITION",
+    openPositionsCount: 1,
+    todayRealizedPnlUsd: 54.8,
+    todayFloatingPnlUsd: 6.4,
+    todayTrades: 6,
+    winRateToday: 0.67,
+    monthRealizedPnlUsd: 412.35,
+    monthTrades: 58,
+  }),
+  bot("hyper_scalper", {
+    enabled: false,
+    executionMode: "off",
+    status: "OFF",
+    activeInstruments: ["XAUUSD", "BTCUSD"],
+    todayRealizedPnlUsd: -12.8,
+    todayTrades: 7,
+    winRateToday: 0.43,
+    monthRealizedPnlUsd: 88.2,
+    monthTrades: 132,
+  }),
+  bot("trend_runner", {
+    status: "IN_POSITION",
+    activeInstruments: ["BTCUSD", "ETHUSD"],
+    openPositionsCount: 1,
+    todayRealizedPnlUsd: 35.32,
+    todayFloatingPnlUsd: 4.08,
+    todayTrades: 2,
+    winRateToday: 1,
+    monthRealizedPnlUsd: 205.7,
+    monthTrades: 19,
+    aiAutopilot: { enabled: true, blockedBy: null, lastError: null, watching: 1 },
+  }),
+];
+
+export function chartActivity(sym: Sym, open: TradingPosition[]): BotChartActivity {
+  const plan = {
+    XAUUSD: [
+      { kind: "be" as const, price: 4486.7, newStopLoss: 4479, closeVolume: null, done: false, estimated: false },
+      { kind: "trail" as const, price: 4490.6, newStopLoss: 4484.8, closeVolume: null, done: false, estimated: true },
+    ],
+    BTCUSD: [
+      { kind: "be" as const, price: 96420.6, newStopLoss: 96828.5, closeVolume: null, done: true, estimated: false },
+      { kind: "partial" as const, price: 96010, newStopLoss: null, closeVolume: 0.005, done: false, estimated: false },
+    ],
+    ETHUSD: [],
+    EURUSD: [],
+  }[sym];
+  const mine = open.filter((p) => p.instrument === sym && p.botId && p.botId !== "manual" && p.botId !== "ai_autopilot");
+  return {
+    instrument: sym,
+    exitPlans: {},
+    markers: mine.map((p) => ({
+      id: `m${p.id}`,
+      botId: p.botId!,
+      botName: p.botName!,
+      kind: "entry",
+      side: p.side,
+      price: p.openPrice,
+      time: p.openedAt,
+      shadow: false,
+      positionId: p.id,
+    })),
+    positions: mine.map((p) => ({
+      positionId: p.id,
+      botId: p.botId!,
+      botName: p.botName!,
+      side: p.side,
+      volume: p.volume,
+      openPrice: p.openPrice,
+      stopLoss: p.stopLoss ?? null,
+      takeProfit: p.takeProfit ?? null,
+      slState: p.stopLoss === p.openPrice ? "be_plus" : "initial",
+      pyramidLayer: null,
+      floatingPnlUsd: Number(p.floatingPnl),
+      rMultiple: sym === "XAUUSD" ? 0.41 : 0.8,
+      shadow: false,
+      openedAt: p.openedAt,
+      exitPlan: plan,
+    })),
+  };
+}
+
+export const autopilot = (): TradingAutopilotState => ({
+  config: {
+    enabled: true,
+    intervalSeconds: 60,
+    activePositionIntervalSeconds: 15,
+    alignToCandleClose: false,
+    allowOpenPosition: true,
+    allowModifySltp: true,
+    allowClosePosition: true,
+    allowPendingOrders: false,
+    strategyPrompt: "",
+  },
+  phase: "active",
+  dailyLossUsd: "12.80",
+  dailyLossLimitReached: false,
+  running: false,
+  haltActive: false,
+  activeGuardMode: false,
+  effectiveIntervalSeconds: 60,
+  currentActivity: null,
+  cyclesCount: 248,
+  actionsExecutedCount: 5,
+  lastCycleAt: ago(0.5),
+  nextCycleAt: iso(Date.now() + 30_000),
+  lastStatus: "ok",
+  lastSummary: "Tunggu uji ulang 4.478 sebelum entry.",
+  lastError: null,
+  aiHealth: { status: "ok", engineType: "hermes", modelName: "Hermes", checkedAt: ago(0.5) },
+  recentLogs: [
+    {
+      id: "c248",
+      cycleNumber: 248,
+      mode: "demo_sim",
+      providerLabel: "Hermes",
+      status: "ok",
+      priceBid: "4482.06",
+      priceAsk: "4482.24",
+      analysis:
+        "Kondisi pasar: M5 bullish, harga di atas EMA 20 dan POC 4.476,20.\nStatus posisi: Tidak ada posisi AI di XAUUSD. MM Hunter memegang Buy 0,02 lot.\nKeputusan: Tunggu uji ulang 4.478 sebelum entry. R:R di harga sekarang hanya 1,1.",
+      actions: [],
+      receipts: [],
+      planVisuals: [
+        { side: "buy", priority: "primary", kind: "pullback_bounce", zoneLow: 4477.2, zoneHigh: 4478.6, sl: 4471.2, tp: 4494.2 },
+        { side: "sell", priority: "alternative", kind: "sweep_reversal", trigger: 4487.4, sl: 4492, tp: 4476.2 },
+      ],
+      createdAt: ago(0.5),
+    },
+  ],
+});
+
+export const specs = (): InstrumentSpec[] =>
+  SYMBOLS.map((instrument) => {
+    const { digits, contract } = MARKET[instrument];
+    const crypto = instrument === "BTCUSD" || instrument === "ETHUSD";
+    return {
+      instrument,
+      displayName: { XAUUSD: "Gold", BTCUSD: "Bitcoin", ETHUSD: "Ethereum", EURUSD: "Euro" }[instrument],
+      digits,
+      tickSize: Number((10 ** -digits).toFixed(digits)),
+      contractSize: contract,
+      centContractSize: contract / 100,
+      volumeMin: instrument === "ETHUSD" ? 0.1 : 0.01,
+      volumeMax: instrument === "ETHUSD" ? 2000 : 200,
+      volumeStep: 0.01,
+      maxLotDefault: instrument === "ETHUSD" ? 0.1 : 0.01,
+      marketHours: { isOpen: true, is24x7: crypto, reason: null },
+    };
+  });
+
+export const riskLimits = (): TradingRiskLimits => ({
+  requireStopLoss: true,
+  maxLotPerTrade: "0.10",
+  maxOpenPositions: 3,
+  maxTotalPositions: 3,
+  maxDailyLossUsd: "50.00",
+  maxQuoteAgeMs: 5000,
+  allowPendingOrders: true,
+  activeInstrument: "XAUUSD",
+});
+
+const exness = (id: string, alias: string, over: Partial<ExnessAccount>): ExnessAccount => ({
+  id,
+  alias,
+  platform: "exness_api",
+  accountIdMasked: "****1234",
+  serverLabel: "Exness-Real",
+  mode: "real",
+  accountType: "raw_spread",
+  detectedAccountType: "raw_spread",
+  currency: "USD",
+  leverage: 500,
+  discoveryBaseUrl: "",
+  enabled: true,
+  isActive: false,
+  hasSecrets: true,
+  lastTestAt: 1766540000,
+  lastTestStatus: "ok",
+  lastTestMessage: "",
+  specSyncedAt: 1766540000,
+  createdAt: 1766000000,
+  updatedAt: 1766540000,
+  ...over,
+});
+export const accounts = (): ExnessAccount[] => [
+  exness("acc-raw", "Exness Raw", { isActive: true }),
+  exness("acc-std", "Exness Standard", {
+    accountType: "standard",
+    leverage: 200,
+    lastTestStatus: "failed",
+    lastTestMessage: "Koneksi ditolak",
+  }),
+];
+
+export const demoProfile = (): TradingDemoProfile => ({
+  initialBalance: "10000.00",
+  accountType: "raw_spread",
+  currency: "USD",
+  accountUnitsPerUsd: "1",
+  leverage: 500,
+  contractSize: "100",
+  commissionPerLotSide: "3.50",
+  swapFree: true,
+  swapLongPerLot: "0",
+  swapShortPerLot: "0",
+  marginCallLevelPct: "30",
+  stopOutLevelPct: "0",
+  revision: 1,
+  updatedAt: ago(600),
+});
+
+export const exposure = (): BotExposure => ({
+  items: [
+    { instrument: "XAUUSD", totalLots: 0.02, netLots: 0.02, riskToSlUsd: 15.5, unprotectedPositions: 0 },
+    { instrument: "BTCUSD", totalLots: 0.01, netLots: -0.01, riskToSlUsd: 0, unprotectedPositions: 0 },
+  ],
+  limits: { maxCombinedInstrumentRiskUsd: 20, maxTotalOpenPositionsAllBots: 4 },
+});
+
+const AUDIT: [min: number, bot: PythonBotId, sym: Sym | null, event: string, reason: string | null, text: string][] = [
+  [12, "mm_hunter", "XAUUSD", "SIGNAL_EXECUTED", null, "Sweep Low Asia ditolak, Buy 0,02 lot di 4478.95"],
+  [28, "trend_runner", "BTCUSD", "SIGNAL_SKIPPED", "Spread di atas batas", "Breakout dilewati"],
+  [61, "trend_runner", "BTCUSD", "SIGNAL_EXECUTED", null, "Breakout struktur, Sell 0,01 lot di 96828.50"],
+  [95, "hyper_scalper", null, "LIFECYCLE", null, "Bot dihentikan"],
+  [140, "mm_hunter", "XAUUSD", "SIGNAL_SKIPPED", "R:R di bawah batas", "Mean reversion dilewati"],
+];
+export const audit = (): BotAuditItem[] =>
+  AUDIT.map(([min, botId, instrument, eventType, skipReason, message], i) => ({
+    id: `a${i}`,
+    botId,
+    botName: NAMES[botId],
+    instrument,
+    eventType,
+    mode: "demo_sim",
+    skipReason,
+    message,
+    payload: null,
+    createdAt: ago(min),
+  }));
+
+const EVENTS: [min: number, sym: Sym, text: string][] = [
+  [3, "BTCUSD", "SL BTCUSD milik Trend Runner dipindah ke titik impas."],
+  [12, "XAUUSD", "🟢 **MM Hunter** Buy 0,02 lot XAUUSD di 4.478,95."],
+  [73, "XAUUSD", "TP XAUUSD tersentuh, hasil +$27,00."],
+];
+export const events = (): DeskEvent[] =>
+  EVENTS.map(([min, instrument, renderedMessage], i) => ({
+    id: `e${i}`,
+    ts: ago(min),
+    tsWib: `${iso(Date.now() - min * 60_000 + 7 * 3_600_000)
+      .slice(0, 19)
+      .replace("T", " ")} WIB`,
+    instrument,
+    category: "trade",
+    event: "position",
+    severity: "info",
+    renderedMessage,
+    createdAt: Date.now() - min * 60_000,
+  }));
+
+export function orderBook(sym: Sym): TradingOrderBookResponse {
+  const base = {
+    instrument: sym,
+    timestamp: iso(Date.now()),
+    exnessBasis: null,
+    topBidWall: null,
+    topAskWall: null,
+    imbalancePct: 0,
+    error: null,
+  };
+  if (sym !== "BTCUSD" && sym !== "ETHUSD")
+    return {
+      ...base,
+      supported: false,
+      source: null,
+      sourceSymbol: null,
+      midPrice: null,
+      spread: null,
+      bidVolumeTotal: "0",
+      askVolumeTotal: "0",
+      bids: [],
+      asks: [],
+    };
+  const { last, k } = MARKET[sym];
+  const side = (d: 1 | -1) => {
+    let total = 0;
+    return Array.from({ length: 20 }, (_, i) => {
+      const size = i === 3 ? 8.4 : 0.6 + ((i * 7) % 5) * 0.4;
+      total += size;
+      return {
+        price: (last + d * (0.5 + i) * k * 0.2).toFixed(2),
+        size: size.toFixed(4),
+        total: total.toFixed(4),
+        notionalUsd: (size * last).toFixed(2),
+        depthPct: (total / 58) * 100,
+        isWall: i === 3,
+      };
+    });
+  };
+  const wall = (s: "bid" | "ask", d: number, notional: string) => ({
+    side: s,
+    price: (last + d * k).toFixed(2),
+    exchangePrice: (last + d * k).toFixed(2),
+    zoneLow: (last + (d - 0.2) * k).toFixed(2),
+    zoneHigh: (last + (d + 0.2) * k).toFixed(2),
+    size: "30",
+    notionalUsd: notional,
+    strengthRatio: 6,
+  });
+  return {
+    ...base,
+    supported: true,
+    source: "binance",
+    sourceSymbol: `${sym}T`,
+    midPrice: last.toFixed(2),
+    spread: (k * 0.2).toFixed(2),
+    bidVolumeTotal: "58.0000",
+    askVolumeTotal: "42.0000",
+    whaleWalls: [wall("ask", 5.5, "4200000"), wall("bid", -9, "2600000")],
+    bids: side(-1),
+    asks: side(1),
+  };
+}

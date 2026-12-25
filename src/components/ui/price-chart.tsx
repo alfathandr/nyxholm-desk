@@ -1,0 +1,923 @@
+"use client";
+
+import {
+  createChart,
+  CrosshairMode,
+  type IChartApi,
+  type ISeriesApi,
+  type LogicalRange,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { BOTS, cx, Icon, IconButton, useWidth } from "./base";
+import { botVar, glyph, groupLevels, LEVEL, LINE, nf, orderLevels, SHORT, stack, STOP, volumeByPrice } from "./chart-math";
+import { CandleSeriesView, type CandleOptions, type CandlePoint } from "./chart-series";
+import type { Candle, PriceChartProps } from "./types";
+
+const AXIS = 66;
+const SUB = 64;
+const TIME = 20;
+const HIT_LINE = 12;
+const HIT_MARK = 16;
+
+type View = { n: number; end: number };
+type CandleSeries = Omit<ISeriesApi<"Custom", UTCTimestamp, CandlePoint>, "applyOptions"> & {
+  applyOptions(o: Partial<CandleOptions>): void;
+};
+
+const timeOf = (c: Candle, i: number) => (c.t ?? i * 60) as UTCTimestamp;
+const point = (c: Candle, i: number): CandlePoint => ({ time: timeOf(c, i), o: c.o, h: c.h, l: c.l, c: c.c, v: c.v ?? 0 });
+const same = (a: Candle | undefined, b: Candle | undefined) =>
+  a === b || (!!a && !!b && a.t === b.t && a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v);
+
+/** lightweight-charts menggambar di kanvas, jadi token CSS dibaca dari elemen dan diperbarui saat tema berganti. */
+function palette(el: HTMLElement) {
+  const css = getComputedStyle(el);
+  const v = (n: string) => css.getPropertyValue(n).trim();
+  return {
+    up: v("--chart-candle-up"),
+    down: v("--chart-candle-down"),
+    hollow: v("--surface-1"),
+    accent: v("--accent"),
+  };
+}
+
+/**
+ * Chart harga. Geser untuk melihat ke belakang, cubit atau tombol + dan - untuk memperbesar.
+ * Order tampil sebagai satu garis bernama. Menekannya membuka blok TP, blok SL, dan semua garis pemicu.
+ * Semua label berada di ruang kosong di kanan candle terakhir, jadi tidak pernah menutupi candle.
+ *
+ * Candle, volume, geser, dan perbesaran ditangani lightweight-charts. Lapisan lain digambar SVG di bawah
+ * dan di atas kanvasnya, memakai skala yang sama persis.
+ */
+export function PriceChart(props: PriceChartProps) {
+  if (!props.candles.length) return <div className="nx-chartbox" style={{ height: props.height ?? 360 }} />;
+  return <Chart {...props} />;
+}
+
+function Chart({
+  candles,
+  height = 360,
+  digits = 2,
+  style: styleProp,
+  series: mode = styleProp || "candles",
+  emas = [],
+  lines = [],
+  zones = [],
+  markers = [],
+  orders = [],
+  focus,
+  onFocus,
+  legend,
+  controls = true,
+  footer,
+  wheelZoom,
+  volume = true,
+  vpvr,
+  levels = [],
+  patterns = [],
+  walls = [],
+  events = [],
+  smas = [],
+  vwap,
+  bands,
+  rsi,
+  macd,
+  times = [],
+  bars,
+  overlay,
+}: PriceChartProps) {
+  const [box, w] = useWidth(720);
+  const host = useRef<HTMLDivElement>(null);
+  const api = useRef<{ chart: IChartApi; series: CandleSeries } | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  const sel = focus === undefined ? own : focus;
+  const pick = (id: string | null) => {
+    const n = id === sel ? null : id;
+    setOwn(n);
+    onFocus?.(n);
+  };
+  const [tip, setTip] = useState<string | null>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
+
+  /* Ukuran */
+  const rsiH = (rsi ? SUB : 0) + (macd ? SUB : 0);
+  const W = Math.max(120, w - AXIS);
+  const H = height - rsiH - TIME;
+  const N = candles.length;
+  const so = orders.find((o) => o.id === sel) || null;
+  const lv = so ? orderLevels(so) : [];
+  const chars = Math.max(
+    0,
+    ...lines.map((l) => (l.label || "").length),
+    ...(so
+      ? [
+          `${SHORT[so.bot]} ${so.pnl}`.length + 2,
+          ...lv.map((l) => (l.done ? l.head.length + 2 : `${l.head} ${l.money || ""}`.length)),
+        ]
+      : orders.map((o) => `${SHORT[o.bot]} ${o.pnl}`.length + 2)),
+  );
+  const zone =
+    chars || vpvr || levels.length ? Math.min(W * 0.38, Math.max(vpvr || levels.length ? 92 : 60, chars * 6.5 + 20)) : W * 0.02;
+  const P = Math.round(W - zone);
+
+  /* Jendela candle yang terlihat */
+  const base = Math.min(N, bars || Math.max(1, Math.floor(P / 7)));
+  const n = Math.min(N, view ? view.n : base);
+  const end = view ? Math.min(N, Math.max(n, view.end)) : N;
+  const off = Math.max(0, Math.round(end - n));
+  const last1 = Math.min(N, Math.round(end));
+  const shown = candles.slice(off, last1);
+  const zoom = (k: number, at = 1) => {
+    setTip(null);
+    const nn = Math.min(N, Math.max(Math.min(12, N), n * k));
+    const e = end - (n - nn) * (1 - at);
+    setView({ n: nn, end: Math.min(N, Math.max(nn, e)) });
+  };
+
+  /* Skala harga */
+  const all = [
+    ...shown.flatMap((c) => [c.h, c.l]),
+    ...lines.map((l) => l.price),
+    ...lv.map((l) => l.price),
+    ...(so ? [so.entry] : []),
+  ];
+  let lo = Math.min(...all);
+  let hi = Math.max(...all);
+  const pad = (hi - lo) * 0.09 || Math.abs(hi) * 0.0005 || 1;
+  lo -= pad;
+  hi += pad;
+  const top = legend ? 44 : 0;
+  const step = P / n;
+  const X = (i: number) => P - (end - i - 0.5) * step;
+  const Y = (v: number) => H - ((v - lo) / (hi - lo)) * (H - top);
+  const bw = Math.max(1.5, step * 0.64);
+
+  /* Mesin chart */
+  const latest = useRef({ applying: false, view: { n, end } });
+  useLayoutEffect(() => {
+    const el = host.current!;
+    const chart = createChart(el, {
+      width: el.clientWidth || 100,
+      height: el.clientHeight || 100,
+      layout: { background: { color: "transparent" }, attributionLogo: false },
+      grid: { vertLines: { visible: false }, horzLines: { visible: false } },
+      leftPriceScale: { visible: false },
+      rightPriceScale: { visible: false, borderVisible: false },
+      timeScale: {
+        visible: false,
+        borderVisible: false,
+        fixLeftEdge: true,
+        fixRightEdge: true,
+        minBarSpacing: 0.1,
+        shiftVisibleRangeOnNewBar: false,
+        lockVisibleTimeRangeOnResize: true,
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { visible: false, labelVisible: false },
+        horzLine: { visible: false, labelVisible: false },
+      },
+      handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    });
+    const s = chart.addCustomSeries<CandlePoint, CandleOptions>(
+      new CandleSeriesView() as never,
+      palette(el) as never,
+    ) as unknown as CandleSeries;
+    api.current = { chart, series: s };
+    const onRange = (r: LogicalRange | null) => {
+      if (!r || latest.current.applying) return;
+      const next = { n: r.to - r.from + 1, end: r.to + 1 };
+      const cur = latest.current.view;
+      if (Math.abs(next.n - cur.n) < 0.01 && Math.abs(next.end - cur.end) < 0.01) return;
+      flushSync(() => {
+        setTip(null);
+        setView(next);
+      });
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    chart.subscribeCrosshairMove((m) => {
+      setHover(m.point && m.logical != null ? { i: Math.round(m.logical), x: m.point.x, y: m.point.y } : null);
+    });
+    const theme = new MutationObserver(() => s.applyOptions(palette(el)));
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      theme.disconnect();
+      api.current = null;
+      chart.remove();
+    };
+  }, []);
+
+  const fed = useRef<{ owner: CandleSeries; list: Candle[] } | null>(null);
+  useLayoutEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const old = fed.current?.owner === a.series ? fed.current.list : null;
+    fed.current = { owner: a.series, list: candles };
+    latest.current.applying = true;
+    const grew = old ? candles.length - old.length : -1;
+    const tail = old && (grew === 0 || grew === 1) && old.every((c, i) => i === old.length - 1 || same(c, candles[i]));
+    if (
+      old &&
+      tail &&
+      old.length &&
+      timeOf(old[old.length - 1]!, old.length - 1) === timeOf(candles[old.length - 1]!, old.length - 1)
+    ) {
+      for (let i = old.length - 1; i < candles.length; i++) if (!same(old[i], candles[i])) a.series.update(point(candles[i]!, i));
+    } else a.series.setData(candles.map(point));
+    latest.current.applying = false;
+    /* Data bertambah: tetap di candle terbaru, atau tetap di candle yang sedang dilihat. */
+    if (!old?.length || !candles.length) return;
+    const lastT = timeOf(old[old.length - 1]!, old.length - 1);
+    const at = candles.findIndex((c, i) => timeOf(c, i) === lastT);
+    if (at < 0) setView(null);
+    else if (at !== old.length - 1 || candles.length !== old.length)
+      setView((v) => v && { ...v, end: v.end >= old.length - 0.01 ? candles.length : v.end + at - (old.length - 1) });
+  }, [candles]);
+
+  useLayoutEffect(() => {
+    api.current?.series.applyOptions({ mode, volume });
+  }, [mode, volume]);
+
+  useLayoutEffect(() => {
+    const a = api.current;
+    if (!a || P <= 0 || H <= 0) return;
+    latest.current = { applying: true, view: { n, end } };
+    /* Skala lightweight-charts berakhir satu piksel sebelum tepi. Kanvasnya dibuat satu piksel lebih tinggi
+       dan digeser satu piksel ke kanan supaya posisinya sama persis dengan X dan Y di atas. */
+    a.chart.resize(P, H + 1);
+    a.chart.timeScale().setVisibleLogicalRange({ from: end - n, to: end - 1 });
+    const scale = a.series.priceScale();
+    scale.applyOptions({ scaleMargins: { top: top / (H + 1), bottom: 0 } });
+    scale.setVisibleRange({ from: lo, to: hi });
+    latest.current.applying = false;
+  }, [P, H, n, end, N, lo, hi, top]);
+
+  /* Roda mouse: selalu di layar penuh, dengan Ctrl di tempat lain supaya halaman tetap bisa digulir. */
+  const wheel = useRef(zoom);
+  useEffect(() => {
+    wheel.current = zoom;
+  });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const on = (e: WheelEvent) => {
+      if (!wheelZoom && !e.ctrlKey) return;
+      e.preventDefault();
+      wheel.current(e.deltaY > 0 ? 1.12 : 0.89, 0.9);
+    };
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, [box, wheelZoom]);
+
+  /* Pilih order: penanda dulu, lalu garis entry terdekat. Tekan ruang kosong atau Esc untuk menutup. */
+  const markY = (m: (typeof markers)[number]) => {
+    const c = candles[m.at]!;
+    return (m.side === "buy") !== (m.kind === "exit") ? Y(c.l) + 13 : Y(c.h) - 13;
+  };
+  const hit = (x: number, y: number): string | null => {
+    for (const m of markers)
+      if (m.orderId && m.at >= off && m.at < last1 && Math.hypot(X(m.at) - x, markY(m) - y) <= HIT_MARK) return m.orderId;
+    let best: string | null = null;
+    let d = HIT_LINE;
+    for (const o of orders) {
+      const q = Math.abs(Y(o.entry) - y);
+      if (q <= d) {
+        d = q;
+        best = o.id;
+      }
+    }
+    return best;
+  };
+  const press = (x: number, y: number) => {
+    setTip(null);
+    const id = hit(x, y);
+    if (id) pick(id);
+    else if (so) pick(sel);
+  };
+  const pressRef = useRef(press);
+  useEffect(() => {
+    pressRef.current = press;
+  });
+  useEffect(() => {
+    const chart = api.current?.chart;
+    if (!chart) return;
+    const on = (m: { point?: { x: number; y: number } | undefined }) => {
+      if (m.point) pressRef.current(m.point.x, m.point.y);
+    };
+    chart.subscribeClick(on);
+    return () => chart.unsubscribeClick(on);
+  }, []);
+  const close = useCallback(() => {
+    setOwn(null);
+    onFocus?.(null);
+  }, [onFocus]);
+  useEffect(() => {
+    if (!sel) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [sel, close]);
+
+  /* Turunan untuk lapisan */
+  const last = candles[N - 1]!;
+  const lastCol = last.c >= last.o ? "var(--chart-candle-up)" : "var(--chart-candle-down)";
+  const tickN = Math.max(5, Math.round(H / 70));
+  const ticks = Array.from({ length: tickN }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / tickN);
+  /* Satu candle di luar tepi ikut digambar supaya garis tidak terputus saat digeser setengah candle. */
+  const seen = (i: number) => i >= off - 1 && i <= last1;
+  const pathBy = (a: (number | null)[], y: (v: number) => number) => {
+    let d = "";
+    a.forEach((v, i) => {
+      if (v != null && seen(i)) d += `${d ? "L" : "M"}${X(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    });
+    return d;
+  };
+  const lineP = (a: (number | null)[]) => pathBy(a, Y);
+  const right = stack(
+    [
+      ...lines.map((l) => ({ price: l.price, col: `var(${LINE[l.kind][0]})`, soft: false })),
+      ...(so
+        ? [
+            { price: so.entry, col: botVar(so.bot), soft: false },
+            ...lv.filter((l) => !l.done).map((l) => ({ price: l.price, col: `var(${l.v})`, soft: !l.main })),
+          ]
+        : orders.map((o) => ({ price: o.entry, col: botVar(o.bot), soft: false }))),
+      { price: last.c, col: lastCol, soft: false },
+    ]
+      .map((t) => ({ ...t, y: Y(t.price) }))
+      .filter((t) => t.y > -4 && t.y < H + 4),
+    top + 9,
+    H - 9,
+    19,
+  );
+  const groups = so ? [] : groupLevels(levels, Y, top, H, Math.floor((zone - 24) / 6.1));
+  const vp = vpvr ? volumeByPrice(shown) : [];
+  const vw = (zone - 4) * 0.95;
+  const wallMax = Math.max(1, ...walls.map((q) => q.size));
+  const inside = (y: number) => y >= top - 2 && y <= H;
+  const x0 = so ? Math.max(0, Math.min(X(so.at) - step / 2, P - 20)) : 0;
+  const hc = hover ? candles[Math.min(N - 1, Math.max(0, hover.i))] : undefined;
+  const lc = hc || last;
+  const chg = lc.c - lc.o;
+  const block = (price: number, v: string) => (
+    <rect
+      x={x0}
+      width={W - x0}
+      y={Math.min(Y(price), Y(so!.entry))}
+      height={Math.abs(Y(price) - Y(so!.entry))}
+      fill={`var(${v})`}
+      fillOpacity=".16"
+      stroke={`var(${v})`}
+      strokeOpacity=".55"
+      strokeDasharray={so!.mode === "shadow" ? "4 3" : undefined}
+    />
+  );
+
+  /* Label di ruang kosong kanan */
+  type Tag = { key: string; y: number; h: number; node: (st: CSSProperties) => ReactNode };
+  const orderTag = (o: (typeof orders)[number]): Tag => ({
+    key: "o" + o.id,
+    y: Y(o.entry),
+    h: 24,
+    node: (st) => {
+      const on = o.id === sel;
+      return (
+        <button
+          key={"o" + o.id}
+          type="button"
+          className={cx("nx-otag nx-num", on && "is-on")}
+          style={{ ...st, "--bot": botVar(o.bot) }}
+          aria-pressed={on}
+          aria-label={`${SHORT[o.bot]} ${o.pnl}, ${on ? "tutup" : "buka"} rencana order ${BOTS[o.bot].name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            pick(o.id);
+          }}
+        >
+          <svg width="11" height="11" viewBox="-8 -8 16 16" aria-hidden>
+            <path d={glyph(o.bot, 6, o.side === "sell")} fill="var(--bot)" />
+          </svg>
+          <span>{SHORT[o.bot]}</span>
+          <b className={`nx-${o.tone}`}>{o.pnl}</b>
+        </button>
+      );
+    },
+  });
+  const tags: Tag[] = [
+    ...lines
+      .filter((l) => l.label)
+      .map((l, i) => ({
+        key: "l" + i,
+        h: 18,
+        y: Y(l.price),
+        node: (st: CSSProperties) => (
+          <span key={"l" + i} className="nx-ltag nx-num" style={{ ...st, color: `var(${LINE[l.kind][0]})` }}>
+            {l.label}
+          </span>
+        ),
+      })),
+    ...(so
+      ? [
+          orderTag(so),
+          ...lv.map((l) => ({
+            key: l.key,
+            h: 20,
+            y: Y(l.price),
+            node: (st: CSSProperties) => (
+              <span key={l.key} className={cx("nx-ltag nx-num", l.done ? "is-done" : `nx-${l.tone}`)} style={st}>
+                {l.done ? <Icon name="check" size={12} label="Sudah terlewati" /> : null}
+                <span>{l.head}</span>
+                {l.money && !l.done ? <b>{l.money}</b> : null}
+              </span>
+            ),
+          })),
+        ]
+      : [
+          ...orders.map(orderTag),
+          ...walls.map((l, i) => ({
+            key: "w" + i,
+            h: 16,
+            y: Y(l.price),
+            node: (st: CSSProperties) => (
+              <span
+                key={"w" + i}
+                className={`nx-ltag nx-num nx-${l.side === "buy" ? "up" : "down"}`}
+                style={{ ...st, height: 16 }}
+              >
+                Wall {l.label}
+              </span>
+            ),
+          })),
+          ...groups.map((g) => ({
+            key: "g" + g.key,
+            h: 16,
+            y: g.y,
+            node: (st: CSSProperties) => {
+              const on = tip === g.key;
+              return (
+                <button
+                  key={"g" + g.key}
+                  type="button"
+                  className={cx("nx-lv nx-num", on && "is-on", g.swept && "is-swept")}
+                  style={{ ...st, color: `var(${g.v})`, maxWidth: on ? undefined : zone - 2 }}
+                  aria-expanded={on}
+                  aria-label={`${on ? "" : `${g.arrow ? g.arrow + " " : ""}${g.text}: `}${g.items
+                    .map((q) => `${q.label} ${nf(q.price, digits)}${q.swept ? " swept" : ""}`)
+                    .join(" ")}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTip(on ? null : g.key);
+                  }}
+                >
+                  {on ? (
+                    g.items.map((q) => (
+                      <span key={q.label}>
+                        <b>{q.label}</b> {nf(q.price, digits)}
+                        {q.swept ? " swept" : ""}
+                      </span>
+                    ))
+                  ) : (
+                    <span>
+                      {g.arrow ? g.arrow + " " : ""}
+                      {g.text}
+                    </span>
+                  )}
+                </button>
+              );
+            },
+          })),
+        ]),
+  ];
+  /* Chart pendek tidak memuat semua label. Label order tetap, label level terjauh dari harga dilepas lebih dulu. */
+  const shownTags = tags.filter((t) => inside(t.y));
+  const must = new Set(orders.map((o) => "o" + o.id));
+  while (shownTags.reduce((n, t) => n + (t.h || 20) + 1, 0) > H - top - 4) {
+    const spare = shownTags.filter((t) => !must.has(t.key) && !lv.some((l) => l.key === t.key));
+    if (!spare.length) break;
+    const far = spare.reduce((p, q) => (Math.abs(q.y - Y(last.c)) > Math.abs(p.y - Y(last.c)) ? q : p));
+    shownTags.splice(shownTags.indexOf(far), 1);
+  }
+  const left = stack(shownTags, top + 9, H - 9, 21);
+
+  /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
+     Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
+  const named: { x: number; y: number; half: number }[] = [];
+  /* Label order di kanan bisa menjorok ke dalam chart. Lebarnya diperkirakan dari jumlah hurufnya. */
+  const pills = new Map(orders.map((o) => ["o" + o.id, W - (`${SHORT[o.bot]} ${o.pnl}`.length * 6.6 + 40)]));
+  const marks = markers
+    .filter((m) => m.at >= off && m.at < last1)
+    .map((m) => {
+      const ex = m.kind === "exit";
+      const away = (m.side === "buy") !== ex ? 1 : -1;
+      const side = !ex && step > 11 ? (m.side === "buy" ? " Buy" : " Sell") : "";
+      let label = step > 4.5 && !so && (!ex || step > 11) ? `${ex ? m.pnl : SHORT[m.bot]}${side}` : null;
+      const [x, y] = [X(m.at), markY(m)];
+      let dy = away > 0 ? 19 : -11;
+      if (label) {
+        const half = label.length * 3.4;
+        const taken = () =>
+          named.some((q) => Math.abs(q.x - x) < q.half + half && Math.abs(q.y - y - dy) < 13) ||
+          left.some((q) => x + half > (pills.get(q.key) ?? W) && Math.abs(q.ty - y - dy + 4) < 20);
+        for (let k = 0; k < 4 && taken(); k++) dy += away * 13;
+        if (taken()) label = null;
+        else named.push({ x, y: y + dy, half });
+      }
+      return { m, ex, label, x, y, dy };
+    });
+  const layer: CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
+  const clip: CSSProperties = { overflow: "hidden" };
+  const macdMax = macd ? Math.max(...[...macd.line, ...macd.signal, ...macd.hist].map((v) => Math.abs(v ?? 0))) || 1 : 1;
+  const macdY = (q: number) => H + TIME + (rsi ? SUB : 0) + SUB / 2 - (q / macdMax) * (SUB / 2 - 5);
+  const rsiY = (v: number) => H + TIME + 4 + (1 - v / 100) * (SUB - 8);
+
+  return (
+    <div className="nx-chartbox">
+      <div
+        ref={box}
+        className="nx-chart"
+        style={{
+          height,
+          touchAction: wheelZoom ? "none" : "pan-y",
+          cursor: hover && hit(hover.x, hover.y) ? "pointer" : undefined,
+        }}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const x = e.clientX - r.left;
+          const y = e.clientY - r.top;
+          if (x > P && y <= H) press(x, y);
+        }}
+      >
+        <svg width={w} height={height} style={layer} aria-hidden>
+          {ticks.map((t, i) => (
+            <line key={i} x1="0" x2={W} y1={Y(t)} y2={Y(t)} stroke="var(--chart-grid)" />
+          ))}
+          <svg width={W} height={H} style={clip}>
+            {so && so.tp != null ? block(so.tp, "--chart-tp") : null}
+            {so && so.sl != null ? block(so.sl, STOP[so.slKind || "sl"][2]) : null}
+            {zones.map((z, i) => {
+              const zx = Math.max(0, X(Math.max(off, z.from)));
+              return (
+                <g key={i} opacity={so ? 0.4 : 1}>
+                  <rect
+                    x={zx}
+                    width={Math.max(0, W - zx)}
+                    y={Y(z.top)}
+                    height={Math.max(2, Y(z.bottom) - Y(z.top))}
+                    fill="var(--chart-zone)"
+                  />
+                  <text x={zx + 6} y={Y(z.bottom) - 4} className="nx-axis">
+                    {z.label}
+                  </text>
+                </g>
+              );
+            })}
+            {vp.map((q, i) => {
+              const y = Y(q.hi) + 0.5;
+              const hh = Math.max(1, Y(q.lo) - Y(q.hi) - 1);
+              const ww = q.t * vw;
+              const uw = (ww * q.up) / (q.up + q.dn || 1);
+              return (
+                <g key={i} opacity={(q.va ? 0.42 : 0.2) * (so ? 0.35 : 1)}>
+                  <rect x={W - ww} width={Math.max(0, ww - uw)} y={y} height={hh} fill="var(--chart-candle-down)" />
+                  <rect x={W - uw} width={uw} y={y} height={hh} fill="var(--chart-candle-up)" />
+                </g>
+              );
+            })}
+            {walls
+              .filter((q) => inside(Y(q.price)))
+              .map((q, i) => {
+                const ww = zone * (0.35 + 0.6 * (q.size / wallMax));
+                return (
+                  <rect
+                    key={i}
+                    x={W - ww}
+                    width={ww}
+                    y={Y(q.price) - 4}
+                    height="8"
+                    rx="2"
+                    fill={`var(--${q.side === "buy" ? "up" : "down"}-fill)`}
+                    opacity={so ? 0.2 : 0.5}
+                  />
+                );
+              })}
+            {levels
+              .filter((l) => inside(Y(l.price)))
+              .map((l, i) => {
+                const [v, d, sw] = LEVEL[l.kind];
+                return (
+                  <line
+                    key={i}
+                    x1="0"
+                    x2={W}
+                    y1={Y(l.price)}
+                    y2={Y(l.price)}
+                    stroke={`var(${v})`}
+                    strokeDasharray={d}
+                    strokeWidth={sw}
+                    opacity={so ? 0.12 : l.swept ? 0.2 : l.kind === "poc" ? 0.65 : 0.4}
+                  />
+                );
+              })}
+            {bands ? (
+              <g>
+                <path
+                  d={`${lineP(bands.upper)}${lineP(bands.lower)
+                    .split(/(?=[ML])/)
+                    .reverse()
+                    .map((q) => "L" + q.slice(1))
+                    .join("")}Z`}
+                  fill="var(--chart-ema-mid)"
+                  opacity=".07"
+                />
+                {[bands.upper, bands.mid, bands.lower].map((q, i) => (
+                  <path
+                    key={i}
+                    d={lineP(q)}
+                    fill="none"
+                    stroke="var(--chart-ema-mid)"
+                    strokeWidth="1"
+                    strokeDasharray={i === 1 ? "3 3" : undefined}
+                    opacity=".8"
+                  />
+                ))}
+              </g>
+            ) : null}
+          </svg>
+        </svg>
+
+        <div style={{ position: "absolute", left: 0, top: 0, width: P + 1, height: H, overflow: "hidden" }}>
+          <div ref={host} style={{ position: "absolute", left: 1, top: 0, width: P, height: H + 1 }} />
+        </div>
+
+        <svg
+          width={w}
+          height={height}
+          viewBox={`0 0 ${w} ${height}`}
+          role="img"
+          aria-label={`Chart harga, terakhir ${nf(last.c, digits)}`}
+          style={layer}
+        >
+          {ticks.map((t, i) =>
+            right.every((q) => Math.abs(q.ty - Y(t)) > 16) ? (
+              <text key={i} x={W + 8} y={Y(t) + 4} className="nx-axis">
+                {nf(t, digits)}
+              </text>
+            ) : null,
+          )}
+          <svg width={W} height={H} style={clip}>
+            {smas.map((d, i) => (
+              <path key={i} d={lineP(d)} fill="none" stroke="var(--text)" strokeWidth="1.3" strokeDasharray="6 3" opacity=".7" />
+            ))}
+            {vwap ? <path d={lineP(vwap)} fill="none" stroke="var(--bot-scalper)" strokeWidth="1.6" /> : null}
+            {emas.map((e, i) => (
+              <path key={i} d={lineP(e.data)} fill="none" stroke={`var(--chart-ema-${e.speed})`} strokeWidth="1.5" />
+            ))}
+            <line x1="0" x2={W} y1={Y(last.c)} y2={Y(last.c)} stroke={lastCol} strokeDasharray="1 3" />
+            {lines.map((l, i) => (
+              <line
+                key={i}
+                x1="0"
+                x2={W}
+                y1={Y(l.price)}
+                y2={Y(l.price)}
+                stroke={`var(${LINE[l.kind][0]})`}
+                strokeDasharray={LINE[l.kind][1]}
+                strokeWidth="1.3"
+              />
+            ))}
+            {lv.map((l) => (
+              <line
+                key={l.key}
+                x1={x0}
+                x2={W}
+                y1={Y(l.price)}
+                y2={Y(l.price)}
+                stroke={`var(${l.v})`}
+                strokeWidth={l.main ? 1.8 : 1.3}
+                strokeDasharray={l.main ? "6 4" : "2 4"}
+                opacity={l.done ? 0.55 : 1}
+              />
+            ))}
+            {orders.map((o) => (
+              <line
+                key={o.id}
+                x1={Math.max(0, X(o.at))}
+                x2={W}
+                y1={Y(o.entry)}
+                y2={Y(o.entry)}
+                opacity={so && o.id !== sel ? 0.25 : 1}
+                stroke={botVar(o.bot)}
+                strokeWidth={o.id === sel ? 2.2 : 1.4}
+                strokeDasharray={o.mode === "shadow" ? "4 3" : undefined}
+              />
+            ))}
+            {marks.map(({ m, ex, label, x, y, dy }, i) => (
+              <g key={i} transform={`translate(${x} ${y})`} opacity={so && m.orderId !== sel ? 0.3 : 1}>
+                <path
+                  d={glyph(m.bot, 6, m.side === "sell")}
+                  fill={ex ? "var(--surface-1)" : botVar(m.bot)}
+                  stroke={ex ? botVar(m.bot) : "var(--surface-1)"}
+                  strokeWidth={ex ? 2 : 1}
+                  strokeLinejoin="round"
+                />
+                {label ? (
+                  <text y={dy} textAnchor="middle" className="nx-axis nx-mklabel" style={{ fill: botVar(m.bot) }}>
+                    {label}
+                  </text>
+                ) : null}
+              </g>
+            ))}
+            {patterns
+              .filter((q) => q.at >= off && q.at < last1)
+              .map((q, i) => {
+                const c = candles[q.at]!;
+                const b = q.side === "buy";
+                const y = b ? Y(c.l) + 12 : Y(c.h) - 12;
+                const col = `var(--${b ? "up" : "down"})`;
+                return (
+                  <g key={i} opacity={so ? 0.2 : 1}>
+                    <circle cx={X(q.at)} cy={y} r="7" fill="var(--surface-3)" stroke={col} />
+                    <text
+                      x={X(q.at)}
+                      y={y + 3.5}
+                      textAnchor="middle"
+                      className="nx-axis"
+                      style={{ fontSize: 10, fontWeight: 700, fill: col }}
+                    >
+                      {q.label[0]}
+                    </text>
+                  </g>
+                );
+              })}
+            {hc && hover && !so ? (
+              <g stroke="var(--text-muted)" strokeDasharray="3 3">
+                <line x1={X(hover.i)} x2={X(hover.i)} y1={top} y2={H} />
+                <line x1="0" x2={W} y1={hover.y} y2={hover.y} />
+              </g>
+            ) : null}
+          </svg>
+          {right.map((t, i) => (
+            <g key={i}>
+              {t.soft ? null : <rect x={W + 2} y={t.ty - 9} width={AXIS - 4} height="18" rx="6" fill={t.col} />}
+              <text
+                x={W + AXIS / 2}
+                y={t.ty + 4}
+                textAnchor="middle"
+                className="nx-axis"
+                style={{ fill: t.soft ? t.col : "var(--canvas)", fontWeight: 700 }}
+              >
+                {nf(t.price, digits)}
+              </text>
+            </g>
+          ))}
+          {times.map((t, i) => {
+            const at = Math.round(((i + 0.5) / times.length) * N);
+            return at >= off && at < last1 ? (
+              <text key={i} x={Math.min(W - 18, Math.max(18, X(at)))} y={H + 15} textAnchor="middle" className="nx-axis">
+                {t}
+              </text>
+            ) : null;
+          })}
+          {events.map((q, i) => {
+            const x = Math.min(W - 10, Math.max(10, X(q.at)));
+            return (
+              <g key={i}>
+                <line x1={x} x2={x} y1={top} y2={H} stroke="var(--warn)" strokeDasharray="1 5" opacity=".6" />
+                <circle cx={x} cy={H} r="6" fill="var(--warn)" />
+                <text
+                  x={x}
+                  y={H + 3.5}
+                  textAnchor="middle"
+                  className="nx-axis"
+                  style={{ fontSize: 10, fontWeight: 700, fill: "var(--canvas)" }}
+                >
+                  !
+                </text>
+              </g>
+            );
+          })}
+          {macd ? (
+            <g>
+              {macd.hist.map((q, i) =>
+                q === null || i < off || i >= last1 ? null : (
+                  <rect
+                    key={i}
+                    x={X(i) - bw / 2}
+                    width={bw}
+                    y={Math.min(macdY(0), macdY(q))}
+                    height={Math.max(0.5, Math.abs(macdY(q) - macdY(0)))}
+                    fill={q >= 0 ? "var(--chart-candle-up)" : "var(--chart-candle-down)"}
+                    opacity=".45"
+                  />
+                ),
+              )}
+              <path d={pathBy(macd.line, macdY)} fill="none" stroke="var(--info)" strokeWidth="1.5" />
+              <path d={pathBy(macd.signal, macdY)} fill="none" stroke="var(--warn)" strokeWidth="1.3" />
+              <text x={W + 8} y={macdY(0) + 4} className="nx-axis">
+                MACD
+              </text>
+            </g>
+          ) : null}
+          {rsi ? (
+            <g>
+              {[70, 30].map((v) => (
+                <line key={v} x1="0" x2={W} y1={rsiY(v)} y2={rsiY(v)} stroke="var(--line-strong)" strokeDasharray="2 4" />
+              ))}
+              <path d={pathBy(rsi, rsiY)} fill="none" stroke="var(--chart-ema-slow)" strokeWidth="1.5" />
+              <text x={W + 8} y={rsiY(50) + 4} className="nx-axis">
+                RSI {Math.round(rsi[last1 - 1] ?? 0)}
+              </text>
+            </g>
+          ) : null}
+        </svg>
+
+        {legend ? (
+          <div className="nx-legend caption nx-num">
+            <span>
+              <b>{legend.symbol}</b> · {legend.timeframe}
+              {legend.spread ? <span className="nx-muted"> · Spread {legend.spread}</span> : null}
+              {legend.trend ? <span className={`nx-trend nx-${legend.trend.tone}`}>{legend.trend.label}</span> : null}
+            </span>
+            <span className="nx-legend-ohlc">
+              {(
+                [
+                  ["O", lc.o],
+                  ["H", lc.h],
+                  ["L", lc.l],
+                  ["C", lc.c],
+                ] as const
+              ).map(([k, v]) => (
+                <span key={k}>
+                  <span className="nx-muted">{k}</span> {nf(v, digits)}
+                </span>
+              ))}
+              <span className={chg >= 0 ? "nx-up" : "nx-down"}>
+                {chg >= 0 ? "+" : "-"}
+                {nf(Math.abs(chg), digits)}
+              </span>
+            </span>
+          </div>
+        ) : null}
+        {left.map((t) => t.node({ top: t.ty, right: AXIS + 4 }))}
+        {overlay?.({
+          x: X,
+          y: Y,
+          at: (x) => end - 0.5 - (P - x) / step,
+          price: (y) => lo + ((H - y) / (H - top)) * (hi - lo),
+          width: W,
+          plot: P,
+          height: H,
+          top,
+        })}
+      </div>
+      {controls || footer ? (
+        <div className="nx-chartfoot">
+          <div className="nx-grow">
+            {footer || (
+              <span className="caption nx-muted nx-num">
+                {so ? (
+                  <>
+                    <b className="nx-text">{BOTS[so.bot].name}</b> {so.side === "buy" ? "Buy" : "Sell"} {so.lot}
+                    {so.r ? ` · ${so.r}` : ""}
+                  </>
+                ) : orders.length ? (
+                  `${orders.length} order terbuka. Tekan untuk melihat SL dan TP.`
+                ) : null}
+              </span>
+            )}
+          </div>
+          {controls ? (
+            <div className="nx-zoom" role="group" aria-label="Perbesaran chart">
+              {end < N - 0.5 ? (
+                <IconButton
+                  variant="ghost"
+                  icon="latest"
+                  label="Ke harga terbaru"
+                  onClick={() => setView((v) => v && { ...v, end: N })}
+                />
+              ) : null}
+              <IconButton variant="ghost" icon="minus" label="Perkecil" disabled={n >= N} onClick={() => zoom(1.35)} />
+              <IconButton
+                variant="ghost"
+                icon="fit"
+                label="Tampilkan grafik utuh"
+                active={n >= N}
+                onClick={() => {
+                  setTip(null);
+                  setView(n >= N ? null : { n: N, end: N });
+                }}
+              />
+              <IconButton variant="ghost" icon="plus" label="Perbesar" disabled={n <= 12} onClick={() => zoom(0.74)} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,137 @@
+name: deploy
+
+# Pola yang sama dengan workflow deploy Nyxholm. Push ke main: pemeriksaan -> build image -> push ke GHCR
+# (tag sha-<commit> dan latest) -> deploy ke VPS lewat scripts/deploy.sh (healthcheck + rollback otomatis) -> health check
+# URL publik (opsional, variable HEALTH_URL).
+# Manual (Run workflow): kosongkan "sha" untuk commit terbaru, atau isi SHA lama untuk kembali ke versi itu.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA commit lengkap (40 karakter) untuk kembali ke versi itu. Kosongkan untuk commit terbaru"
+        required: false
+        type: string
+
+# Satu deploy pada satu waktu; yang baru menunggu yang sedang berjalan.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/alfathandr/nyxholm-trading-web
+
+jobs:
+  # 1. Lint, typecheck, unit, dan e2e. Dilewati saat kembali ke versi lama, yang sudah lolos sebelumnya.
+  ci:
+    if: ${{ !inputs.sha }}
+    uses: ./.github/workflows/ci.yml
+
+  # 2. Build image. Image versi lama yang masih ada di GHCR dipakai lagi tanpa build.
+  build:
+    needs: ci
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - name: Periksa SHA
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SHA harus 40 karakter, misalnya dari halaman commit"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cari image yang sudah ada
+        id: ada
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:sha-$SHA" >/dev/null 2>&1; then echo "ya=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.ada.outputs.ya != '1'
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ env.SHA }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  # 3. Deploy ke VPS
+  deploy:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production # secret VPS_* disimpan di environment ini, atau di secret repository
+      url: ${{ vars.APP_URL }}
+    env:
+      DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || 'docker-deployment/nyxholm-trading' }}
+      HOST: ${{ secrets.VPS_HOST }}
+      USER_: ${{ secrets.VPS_USER }}
+      PORT: ${{ vars.VPS_PORT || '22' }}
+      SHA: ${{ inputs.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - name: Siapkan SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          for n in HOST USER_ SSH_KEY KNOWN_HOSTS; do
+            [ -n "${!n}" ] || { echo "::error::Secret VPS_* belum lengkap ($n kosong). Lihat docs/deploy.md bagian GitHub."; exit 1; }
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Salin berkas deploy
+        run: |
+          OPT=(-i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${OPT[@]}" -p "$PORT" "$USER_@$HOST" "mkdir -p '$DEPLOY_DIR/scripts'"
+          scp "${OPT[@]}" -P "$PORT" deploy/docker-compose.yml deploy/.env.example "$USER_@$HOST:$DEPLOY_DIR/"
+          scp "${OPT[@]}" -P "$PORT" deploy/scripts/deploy.sh "$USER_@$HOST:$DEPLOY_DIR/scripts/"
+      - name: Pasang
+        run: |
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER_@$HOST" \
+            "cd '$DEPLOY_DIR' && chmod +x scripts/deploy.sh && ./scripts/deploy.sh 'sha-$SHA'"
+      - name: Bersihkan kunci
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
+
+  # 4. Verifikasi URL publik (dilewati bila variable HEALTH_URL kosong)
+  health:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Health check
+        env:
+          HEALTH_URL: ${{ vars.HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then echo "HEALTH_URL kosong, health check dilewati"; exit 0; fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || true)
+            [ "$code" = "200" ] && { echo "sehat (HTTP 200) pada percobaan $i"; exit 0; }
+            echo "percobaan $i: HTTP $code"; sleep 5
+          done
+          echo "::error::$HEALTH_URL tidak membalas 200 setelah 150 detik"; exit 1
