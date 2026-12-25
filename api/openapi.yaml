@@ -1,0 +1,3117 @@
+openapi: 3.0.3
+info:
+  title: Nyxholm Gateway API
+  version: 0.1.0
+  description: |
+    Kontrak API gateway Nyxholm (sumber kebenaran untuk server Go dan klien TypeScript).
+    Cakupan Fase 0: auth, vault bundle, integrasi Google induk, backup, HIBP, audit, system status.
+    Modul lain menambah path di fasenya. UI tidak boleh memanggil endpoint yang tidak ada di sini.
+
+    Catatan versi: kontrak ditulis dalam OpenAPI 3.0.3 karena oapi-codegen belum mendukung 3.1 penuh (ADR-0010).
+servers:
+  - url: https://app.alfathandr.tech/v1
+    description: Produksi (satu origin lewat path routing tunnel, ADR-0003)
+  - url: https://app-dev.alfathandr.tech/v1
+    description: Dev
+tags:
+  - { name: auth }
+  - { name: vault }
+  - { name: integrations }
+  - { name: system }
+  - { name: trading }
+security:
+  - bearerAuth: []
+paths:
+  /auth/status:
+    get:
+      tags: [auth]
+      operationId: getAuthStatus
+      summary: Status onboarding/sesi. Hanya butuh JWT Cloudflare Access (tanpa sesi Nyxholm).
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/register/begin:
+    post:
+      tags: [auth]
+      operationId: beginPasskeyRegistration
+      summary: Mulai pendaftaran passkey. Pendaftaran pertama (belum ada passkey) hanya lewat Access; berikutnya butuh sesi + step-up, atau mode pemulihan.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BeginRegistrationRequest" }
+      responses:
+        "200":
+          description: Opsi WebAuthn (PublicKeyCredentialCreationOptionsJSON)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/register/finish:
+    post:
+      tags: [auth]
+      operationId: finishPasskeyRegistration
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinishRegistrationRequest" }
+      responses:
+        "200":
+          description: Passkey terdaftar; sesi dimulai.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionTokens" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/login/begin:
+    post:
+      tags: [auth]
+      operationId: beginPasskeyLogin
+      security: []
+      responses:
+        "200":
+          description: Opsi WebAuthn (PublicKeyCredentialRequestOptionsJSON)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/login/finish:
+    post:
+      tags: [auth]
+      operationId: finishPasskeyLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinishLoginRequest" }
+      responses:
+        "200":
+          description: Sesi dimulai. Cookie refresh dipasang (HttpOnly, Secure, SameSite=Strict, Path=/v1/auth).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionTokens" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshSession
+      summary: Rotasi refresh token (cookie). Pemakaian ulang token lama mencabut semua sesi.
+      security: []
+      responses:
+        "200":
+          description: Access token baru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionTokens" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      responses:
+        "204": { description: Sesi dicabut }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/sessions:
+    get:
+      tags: [auth]
+      operationId: listSessions
+      responses:
+        "200":
+          description: Sesi aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [auth]
+      operationId: revokeAllSessions
+      summary: Cabut semua sesi selain sesi ini.
+      responses:
+        "204": { description: Dicabut }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/sessions/{id}:
+    delete:
+      tags: [auth]
+      operationId: revokeSession
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Dicabut }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkeys:
+    get:
+      tags: [auth]
+      operationId: listPasskeys
+      responses:
+        "200":
+          description: Passkey terdaftar
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Passkey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkeys/{id}:
+    delete:
+      tags: [auth]
+      operationId: deletePasskey
+      summary: Hapus passkey (butuh step-up). Passkey terakhir tidak bisa dihapus.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "204": { description: Dihapus }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/stepup/begin:
+    post:
+      tags: [auth]
+      operationId: beginStepUp
+      parameters:
+        - name: allowTrusted
+          in: query
+          description: Authorize operational changes with the current browser session instead of starting a passkey ceremony.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Opsi WebAuthn untuk verifikasi ulang
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
+        "201":
+          description: Short-lived token for operational changes, issued to the browser holding the session's refresh cookie.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepUpToken" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/stepup/finish:
+    post:
+      tags: [auth]
+      operationId: finishStepUp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinishLoginRequest" }
+      responses:
+        "200":
+          description: Token step-up (5 menit), dikirim sebagai header X-StepUp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepUpToken" }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/bundle:
+    get:
+      tags: [vault]
+      operationId: getVaultBundle
+      summary: Unduh ciphertext vault bundle (diteruskan dari Drive appData). Server tidak pernah melihat isinya.
+      responses:
+        "200":
+          description: Ciphertext
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [vault]
+      operationId: putVaultBundle
+      summary: Unggah ciphertext baru dengan If-Match. 412 jika bentrok (klien menggabungkan lalu mengulang).
+      parameters:
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: "ETag versi yang dimodifikasi. Wajib kecuali pembuatan pertama (If-None-Match: *)." }
+        - { name: If-None-Match, in: header, required: false, schema: { type: string, enum: ["*"] } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Tersimpan
+          headers:
+            ETag: { schema: { type: string } }
+        "412": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/attachments:
+    get:
+      tags: [vault]
+      operationId: listVaultAttachments
+      description: Id lampiran terenkripsi yang tersimpan (untuk membersihkan lampiran yatim).
+      responses:
+        "200":
+          description: Daftar id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ids]
+                properties:
+                  ids: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/attachments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [vault]
+      operationId: putVaultAttachment
+      description: "Menyimpan lampiran terenkripsi (maks 10 MB) sebagai file terpisah di Drive appData. Server hanya melihat ciphertext."
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204": { description: Tersimpan }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [vault]
+      operationId: getVaultAttachment
+      responses:
+        "200":
+          description: Ciphertext lampiran
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [vault]
+      operationId: deleteVaultAttachment
+      responses:
+        "204": { description: Dihapus }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/backup:
+    post:
+      tags: [vault]
+      operationId: backupVault
+      summary: Salin ciphertext terakhir ke R2 (maksimal 1 per hari per perangkat dari browser; harian dari gateway).
+      responses:
+        "200":
+          description: Hasil backup
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/backups:
+    get:
+      tags: [vault]
+      operationId: listVaultBackups
+      responses:
+        "200":
+          description: Versi backup di R2
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/BackupResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /vault/backups/{key}:
+    get:
+      tags: [vault]
+      operationId: getVaultBackup
+      summary: Unduh ciphertext backup dari R2 (untuk restore).
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$' } }
+      responses:
+        "200":
+          description: Ciphertext
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations:
+    get:
+      tags: [integrations]
+      operationId: listIntegrations
+      responses:
+        "200":
+          description: Integrasi terhubung (tanpa rahasia)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Integration" }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/{id}:
+    delete:
+      tags: [integrations]
+      operationId: disconnectIntegration
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "204": { description: Diputus }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/escrow-blobs:
+    get:
+      tags: [integrations]
+      operationId: listEscrowBlobs
+      summary: Salinan token tersegel HPKE yang harus disimpan browser di dalam vault bundle (ADR-0005).
+      responses:
+        "200":
+          description: Blob escrow (tidak bisa dibuka browser)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/EscrowBlob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/escrow-key:
+    put:
+      tags: [integrations]
+      operationId: registerEscrowKey
+      summary: Daftarkan public key X25519 untuk escrow token integrasi (ADR-0005).
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              properties:
+                publicKey: { type: string, description: "X25519 public key, base64url 32 byte" }
+      responses:
+        "204": { description: Tersimpan }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/google/start:
+    post:
+      tags: [integrations]
+      operationId: startGoogleOAuth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [primary, planner, mail], description: "primary = akun induk (drive.appdata); planner = tambah Calendar/Tasks/Drive file untuk akun induk; mail = tambah akun Mail (akun Google mana pun)." }
+                project: { type: string, enum: [a, b], description: "Hanya untuk mail: a = Workspace (Internal), b = External." }
+                hint: { type: string, maxLength: 254, description: "Email akun yang dipilih di layar persetujuan (mail)." }
+                fullAccess: { type: boolean, description: "Hanya untuk mail: minta izin penuh (https://mail.google.com/) agar Spam dan Sampah bisa dikosongkan." }
+      responses:
+        "200":
+          description: URL persetujuan Google (state + PKCE terikat sesi)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/google/callback:
+    get:
+      tags: [integrations]
+      operationId: googleOAuthCallback
+      summary: Callback OAuth Google (redirect browser; di path /v1 pada origin yang sama, ADR-0003 amandemen).
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "302":
+          description: Redirect ke UI (`/?linked=google` atau `/?link_error=<kode>`)
+          headers:
+            Location: { schema: { type: string }, required: true }
+        default: { $ref: "#/components/responses/Problem" }
+  /integrations/restore:
+    post:
+      tags: [integrations]
+      operationId: restoreIntegrations
+      summary: Pulihkan token integrasi dari blob HPKE di vault bundle (ADR-0005). Butuh step-up.
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [escrowPrivateKey, blobs]
+              properties:
+                escrowPrivateKey: { type: string, description: "X25519 private key, base64url 32 byte. Hanya dibaca di memori dan langsung dibuang." }
+                blobs:
+                  type: array
+                  items: { $ref: "#/components/schemas/EscrowBlob" }
+      responses:
+        "200":
+          description: Hasil pemulihan per integrasi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored]
+                properties:
+                  restored: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
+  /hibp/range/{prefix}:
+    get:
+      tags: [system]
+      operationId: hibpRange
+      summary: Proxy k-anonymity HIBP (5 karakter awal SHA-1, ADR-0008).
+      parameters:
+        - { name: prefix, in: path, required: true, schema: { type: string, pattern: '^[0-9A-Fa-f]{5}$' } }
+      responses:
+        "200":
+          description: Daftar suffix:count
+          content:
+            text/plain:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /audit:
+    get:
+      tags: [system]
+      operationId: listAudit
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: action, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entri audit (terbaru dulu)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /system/status:
+    get:
+      tags: [system]
+      operationId: getSystemStatus
+      responses:
+        "200":
+          description: Status komponen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/tickets:
+    post:
+      tags: [ssh]
+      operationId: createSshTicket
+      description: Tiket sekali pakai (30 detik) untuk membuka WebSocket terminal di /v1/ws/ssh.
+      responses:
+        "200":
+          description: Tiket
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshTicket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/test:
+    post:
+      tags: [ssh]
+      operationId: testSshConnection
+      description: Cek DNS, TCP, host key, dan autentikasi tanpa membuka terminal. Kunci host yang belum dikenal tidak pernah dipercaya dan kredensial tidak dikirim.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SshHopsRequest" }
+      responses:
+        "200":
+          description: Hasil per tahap
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshTestResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/install-key:
+    post:
+      tags: [ssh]
+      operationId: installSshKey
+      description: Menambahkan public key ke ~/.ssh/authorized_keys host (izin 700/600, tanpa duplikat). Butuh step-up.
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SshInstallKeyRequest" }
+      responses:
+        "200":
+          description: Hasil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { type: string, enum: [added, exists] }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/snippets/run:
+    post:
+      tags: [ssh]
+      operationId: runSshSnippet
+      description: Menjalankan satu perintah di beberapa host sekaligus. Hanya host dengan kunci yang sudah dipercaya; output dibatasi 256 KB per host.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SshRunRequest" }
+      responses:
+        "200":
+          description: Hasil per host
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: "#/components/schemas/SshRunResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/sessions:
+    get:
+      tags: [ssh]
+      operationId: listSshSessions
+      responses:
+        "200":
+          description: Sesi terminal yang hidup di gateway
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SshSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/sessions/{id}:
+    delete:
+      tags: [ssh]
+      operationId: deleteSshSession
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: Sesi ditutup }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/logs:
+    get:
+      tags: [ssh]
+      operationId: listSshLogs
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: hostId, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: result, in: query, schema: { type: string, enum: [ok, failed] } }
+      responses:
+        "200":
+          description: Riwayat koneksi (terbaru dulu)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshLogPage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/keys/generate:
+    post:
+      tags: [ssh]
+      operationId: generateSshKey
+      description: Membuat pasangan kunci Ed25519 (default) atau RSA 4096. Tidak disimpan di gateway; kunci privat dikirim sekali dan harus langsung dienkripsi ke vault.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: { type: string, enum: [ed25519, rsa4096] }
+                passphrase: { type: string, maxLength: 1024 }
+                comment: { type: string, maxLength: 128 }
+      responses:
+        "200":
+          description: Kunci
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshGeneratedKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/keys/inspect:
+    post:
+      tags: [ssh]
+      operationId: inspectSshKey
+      description: Membaca kunci privat (OpenSSH, PEM, PKCS#8) lalu menurunkan public key dan fingerprint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [privateKey]
+              properties:
+                privateKey: { type: string, maxLength: 16384 }
+                passphrase: { type: string, maxLength: 1024 }
+      responses:
+        "200":
+          description: Informasi kunci
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SshKeyInfo" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ssh/recordings/{id}:
+    get:
+      tags: [ssh]
+      operationId: getSshRecording
+      description: Rekaman sesi (asciicast v2) yang sudah didekripsi. Butuh step-up.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200":
+          description: asciicast v2
+          content:
+            text/plain:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts:
+    get:
+      tags: [monitor]
+      operationId: listMonitorHosts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}:
+    put:
+      tags: [monitor]
+      operationId: putMonitorHost
+      description: "Aktifkan monitoring: kredensial dienkripsi dengan KEK server. Setiap hop wajib punya fingerprint tepercaya. Butuh step-up."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitorHostRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [monitor]
+      operationId: deleteMonitorHost
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [monitor]
+      operationId: getMonitorHost
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/metrics:
+    get:
+      tags: [monitor]
+      operationId: getMonitorMetrics
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: range, in: query, schema: { type: string, enum: ["24h", "7d", "30d"] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/services:
+    get:
+      tags: [monitor]
+      operationId: listMonitorServices
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/services/{name}/{action}:
+    post:
+      tags: [monitor]
+      operationId: runServiceAction
+      description: start|stop|restart|enable|disable. Butuh step-up; dicatat di audit.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: name, in: path, required: true, schema: { type: string, maxLength: 140 } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, stop, restart, enable, disable] } }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/containers:
+    get:
+      tags: [monitor]
+      operationId: listMonitorContainers
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/containers/{cid}/{action}:
+    post:
+      tags: [monitor]
+      operationId: runContainerAction
+      description: start|stop|restart. Butuh step-up; dicatat di audit.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: cid, in: path, required: true, schema: { type: string, maxLength: 140 } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, stop, restart] } }
+        - { $ref: "#/components/parameters/StepUp" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/logs:
+    get:
+      tags: [monitor]
+      operationId: getMonitorLogs
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [service, container] } }
+        - { name: name, in: query, required: true, schema: { type: string, maxLength: 140 } }
+        - { name: lines, in: query, schema: { type: integer, minimum: 10, maximum: 500 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /monitor/hosts/{id}/alerts:
+    put:
+      tags: [monitor]
+      operationId: putMonitorAlerts
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitorAlertsRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /uptime/monitors:
+    get:
+      tags: [uptime]
+      operationId: listUptimeMonitors
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [uptime]
+      operationId: createUptimeMonitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UptimeMonitorRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /uptime/monitors/{id}:
+    patch:
+      tags: [uptime]
+      operationId: updateUptimeMonitor
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UptimeMonitorRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [uptime]
+      operationId: deleteUptimeMonitor
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /uptime/monitors/{id}/checks:
+    get:
+      tags: [uptime]
+      operationId: listUptimeChecks
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: range, in: query, schema: { type: string, enum: ["24h", "7d", "30d"] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /uptime/incidents:
+    get:
+      tags: [uptime]
+      operationId: listUptimeIncidents
+      parameters:
+        - { name: monitorId, in: query, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /domains/expiry:
+    get:
+      tags: [uptime]
+      operationId: listDomainExpiry
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [uptime]
+      operationId: addDomain
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DomainRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /domains/expiry/{domain}:
+    delete:
+      tags: [uptime]
+      operationId: deleteDomain
+      parameters:
+        - { name: domain, in: path, required: true, schema: { type: string, maxLength: 253 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /backups/sources:
+    get:
+      tags: [backups]
+      operationId: listBackupSources
+      description: Mengevaluasi semua sumber saat dipanggil.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [backups]
+      operationId: createBackupSource
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupSourceRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /backups/sources/{id}:
+    patch:
+      tags: [backups]
+      operationId: updateBackupSource
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupSourceRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [backups]
+      operationId: deleteBackupSource
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /push/key:
+    get:
+      tags: [notifications]
+      operationId: getPushKey
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /push/subscribe:
+    post:
+      tags: [notifications]
+      operationId: pushSubscribe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushSubscription" }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [notifications]
+      operationId: pushUnsubscribe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushUnsubscribe" }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: unread, in: query, schema: { type: boolean } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /notifications/read:
+    post:
+      tags: [notifications]
+      operationId: markNotificationsRead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MarkRead" }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /notifications/settings:
+    get:
+      tags: [notifications]
+      operationId: getNotificationSettings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [notifications]
+      operationId: putNotificationSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Free" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/connections:
+    post:
+      tags: [sftp]
+      operationId: openSftpConnection
+      description: "Membuka koneksi SFTP (host key harus sudah dipercaya). Kredensial hanya di memori gateway."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpOpenRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/connections/{conn}:
+    delete:
+      tags: [sftp]
+      operationId: closeSftpConnection
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/list:
+    post:
+      tags: [sftp]
+      operationId: sftpList
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpPathRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/stat:
+    post:
+      tags: [sftp]
+      operationId: sftpStat
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpPathRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/mkdir:
+    post:
+      tags: [sftp]
+      operationId: sftpMkdir
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpMkdirRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/rename:
+    post:
+      tags: [sftp]
+      operationId: sftpRename
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpRenameRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/remove:
+    post:
+      tags: [sftp]
+      operationId: sftpRemove
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpRemoveRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/chmod:
+    post:
+      tags: [sftp]
+      operationId: sftpChmod
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpChmodRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/chown:
+    post:
+      tags: [sftp]
+      operationId: sftpChown
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpChownRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/symlink:
+    post:
+      tags: [sftp]
+      operationId: sftpSymlink
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpSymlinkRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/read:
+    post:
+      tags: [sftp]
+      operationId: sftpRead
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpPathRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/write:
+    post:
+      tags: [sftp]
+      operationId: sftpWrite
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpWriteRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/upload:
+    put:
+      tags: [sftp]
+      operationId: sftpUpload
+      description: "Mengunggah satu potongan (maks 8 MiB) pada offset; offset harus sama dengan ukuran berkas saat ini (offset 0 memulai ulang)."
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: path, in: query, required: true, schema: { type: string, maxLength: 4096 } }
+        - { name: offset, in: query, required: true, schema: { type: integer, minimum: 0 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/download:
+    get:
+      tags: [sftp]
+      operationId: sftpDownload
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: path, in: query, required: true, schema: { type: string, maxLength: 4096 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: OK
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/{conn}/zip:
+    get:
+      tags: [sftp]
+      operationId: sftpZip
+      description: "Mengunduh folder sebagai zip yang di-stream (tautan simbolik tidak diikuti)."
+      parameters:
+        - { name: conn, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: path, in: query, required: true, schema: { type: string, maxLength: 4096 } }
+      responses:
+        "200":
+          description: OK
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/r2/list:
+    post:
+      tags: [sftp]
+      operationId: sftpR2List
+      description: "Daftar isi R2 di bawah awalan files/ (panel R2 pengelola berkas)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpPathRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/transfers:
+    get:
+      tags: [sftp]
+      operationId: listSftpTransfers
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [sftp]
+      operationId: createSftpTransfer
+      description: "Transfer di sisi gateway (host ke host atau host ke R2), di-stream tanpa lewat browser."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpTransferRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/transfers/{id}:
+    patch:
+      tags: [sftp]
+      operationId: patchSftpTransfer
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpTransferAction" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [sftp]
+      operationId: deleteSftpTransfer
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/settings:
+    put:
+      tags: [sftp]
+      operationId: putSftpSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpSettings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/sync/plan:
+    post:
+      tags: [sftp]
+      operationId: sftpSyncPlan
+      description: "Dry run: daftar perubahan yang akan dilakukan, tanpa menulis apa pun."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpSyncRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /sftp/sync/run:
+    post:
+      tags: [sftp]
+      operationId: sftpSyncRun
+      description: "Menjalankan sinkronisasi satu arah. Penghapusan butuh step-up."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SftpSyncRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /revenue/summary:
+    get:
+      tags: [revenue]
+      operationId: getRevenueSummary
+      description: "Ringkasan pendapatan dari cache agregat (REV-06). Zona waktu WIB."
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 90, default: 30 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /revenue/connection:
+    get:
+      tags: [revenue]
+      operationId: getRevenueConnection
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [revenue]
+      operationId: putRevenueConnection
+      description: "Menyimpan access key Midtrans (dienkripsi dengan KEK server) setelah dites bisa membaca. Butuh step-up."
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string, minLength: 8, maxLength: 200 }
+                sandbox: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [revenue]
+      operationId: deleteRevenueConnection
+      parameters:
+        - { name: purge, in: query, required: false, schema: { type: boolean } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /revenue/connection/test:
+    post:
+      tags: [revenue]
+      operationId: testRevenueConnection
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /revenue/sync:
+    post:
+      tags: [revenue]
+      operationId: syncRevenue
+      description: "Memeriksa ulang transaksi yang masih pending lewat endpoint status Midtrans."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /revenue/orders:
+    post:
+      tags: [revenue]
+      operationId: addRevenueOrders
+      description: "Menambahkan order id (maks 50) untuk diambil statusnya dari Midtrans; API publik Midtrans tidak punya daftar transaksi."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderIds]
+              properties:
+                orderIds: { type: array, maxItems: 50, items: { type: string, maxLength: 100 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /runbook/runs:
+    post:
+      tags: [runbook]
+      operationId: startRunbook
+      description: "Mencatat awal eksekusi runbook di audit log dan membuka sesi eksekusi. Butuh step-up (RUN-03)."
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, steps]
+              properties:
+                name: { type: string, maxLength: 120 }
+                steps: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /runbook/runs/{id}/finish:
+    post:
+      tags: [runbook]
+      operationId: finishRunbook
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [success, failed, cancelled] }
+                failedStep: { type: integer, minimum: 0, maximum: 100 }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /runbook/runs/{id}/http-check:
+    post:
+      tags: [runbook]
+      operationId: runbookHttpCheck
+      description: "Satu cek HTTP untuk langkah runbook; hanya untuk eksekusi yang sedang berjalan dan hanya ke host publik."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, maxLength: 2048 }
+                expectStatus: { type: array, maxItems: 10, items: { type: integer } }
+                keyword: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ai/providers:
+    get:
+      tags: [ai]
+      operationId: listAiProviders
+      description: "Provider AI dalam urutan fallback (AI-03). API key tidak pernah dikembalikan."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [ai]
+      operationId: createAiProvider
+      description: "Menambah provider; key dienkripsi dengan KEK server. Butuh step-up."
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AiProviderRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ai/providers/order:
+    put:
+      tags: [ai]
+      operationId: reorderAiProviders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 12, items: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /ai/providers/{id}:
+    put:
+      tags: [ai]
+      operationId: updateAiProvider
+      description: "Mengubah provider; key kosong = pertahankan key lama. Butuh step-up."
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AiProviderRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [ai]
+      operationId: deleteAiProvider
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /ai/providers/{id}/test:
+    post:
+      tags: [ai]
+      operationId: testAiProvider
+      description: "Tes koneksi (AI-02): prompt kecil, latensi, model, dan pesan error asli."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /ai/usage:
+    get:
+      tags: [ai]
+      operationId: listAiUsage
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /forwards:
+    get:
+      tags: [forwards]
+      operationId: listForwards
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FreeList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [forwards]
+      operationId: createForward
+      description: "Menyimpan aturan port forward; kredensial dienkripsi dengan KEK server. Butuh step-up."
+      parameters:
+        - { $ref: "#/components/parameters/StepUp" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ForwardRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /forwards/{id}:
+    delete:
+      tags: [forwards]
+      operationId: deleteForward
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: OK }
+        default: { $ref: "#/components/responses/Problem" }
+  /forwards/{id}/{action}:
+    post:
+      tags: [forwards]
+      operationId: forwardAction
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, stop] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Free" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/status:
+    get:
+      tags: [trading]
+      operationId: getTradingStatus
+      summary: Status operasional modul trading XAU/USD, koneksi Exness, mode aktif, spread live, dan bot state.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/mode:
+    put:
+      tags: [trading]
+      operationId: setTradingMode
+      summary: Pindah mode demo_sim <-> real.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingModeRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/account:
+    get:
+      tags: [trading]
+      operationId: getTradingAccount
+      summary: Ringkasan akun aktif (balance, equity, margin, margin level, floating PnL, daily drawdown).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/candles:
+    get:
+      tags: [trading]
+      operationId: getTradingCandles
+      summary: Data candle OHLC historis XAU/USD (M5, M15, H1, H4).
+      parameters:
+        - name: timeframe
+          in: query
+          required: true
+          schema: { type: string, enum: [M1, M5, M15, H1, H4] }
+        - name: count
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingCandlesResponse" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/positions:
+    get:
+      tags: [trading]
+      operationId: listTradingPositions
+      summary: Daftar posisi XAU/USD terbuka saat ini.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingPositionsResponse" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [trading]
+      operationId: openTradingPosition
+      summary: Buka posisi XAU/USD (market order). Wajib melewati Hard Risk Guard.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingOpenPositionRequest" }
+      responses:
+        "202":
+          description: Accepted (order diterima dan diproses)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOperationAck" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/positions/{id}:
+    delete:
+      tags: [trading]
+      operationId: closeTradingPosition
+      summary: Tutup posisi XAU/USD (penuh atau parsial).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: volume, in: query, schema: { type: string, maxLength: 32 } }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOperationAck" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/orders:
+    get:
+      tags: [trading]
+      operationId: listTradingOrders
+      summary: Daftar pending order dan SL/TP order aktif.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOrdersResponse" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [trading]
+      operationId: placeTradingOrder
+      summary: Pasang pending order (limit/stop) atau SL/TP order pada posisi terbuka.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingPlaceOrderRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOperationAck" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/orders/{id}:
+    patch:
+      tags: [trading]
+      operationId: modifyTradingOrder
+      summary: Ubah harga, SL, atau TP pada pending/SLTP order aktif.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingModifyOrderRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOperationAck" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [trading]
+      operationId: cancelTradingOrder
+      summary: Batalkan pending/SLTP order aktif.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingOperationAck" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/history:
+    get:
+      tags: [trading]
+      operationId: listTradingHistory
+      summary: Riwayat transaksi & deal XAU/USD (demo_sim maupun real).
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [all, deals, orders], default: all }
+        - name: origin
+          in: query
+          description: Filter by who opened the position; AI Autopilot only, everything else, or all.
+          schema: { type: string, enum: [all, ai, manual], default: all }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingHistoryResponse" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/demo/profile:
+    get:
+      tags: [trading]
+      operationId: getTradingDemoProfile
+      summary: Konfigurasi profil Exness-Mirrored Demo Simulator aktif.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingDemoProfile" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [trading]
+      operationId: updateTradingDemoProfile
+      summary: Perbarui pengaturan profil Demo Simulator (modal awal, tipe akun, leverage, swap-free, stop-out).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingDemoProfileUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingDemoProfile" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/demo/reset:
+    post:
+      tags: [trading]
+      operationId: resetTradingDemo
+      summary: Reset ledger Demo Simulator ke modal awal (menutup posisi simulasi dan membersihkan saldo).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingDemoResetRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingDemoProfile" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/risk-limits:
+    get:
+      tags: [trading]
+      operationId: getTradingRiskLimits
+      summary: Baca konfigurasi Hard Risk Guard aktif.
+      parameters:
+        - name: instrument
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 16
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingRiskLimits" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [trading]
+      operationId: updateTradingRiskLimits
+      summary: Ubah konfigurasi Hard Risk Guard.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingRiskLimitsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingRiskLimits" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/kill-switch:
+    post:
+      tags: [trading]
+      operationId: triggerTradingKillSwitch
+      summary: "Kill Switch darurat, matikan AI Autopilot ke OFF, pasang sentinel HALT, dan tutup seluruh posisi XAU/USD terbuka seketika."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TradingKillSwitchRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingKillSwitchResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /trading/ws-ticket:
+    post:
+      tags: [trading]
+      operationId: createTradingWsTicket
+      summary: Tiket satu kali pakai (umur 30 detik) untuk membuka WebSocket /v1/trading/ws (harga XAU/USD, akun, dan log bot live).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradingWsTicket" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Access token Nyxholm (15 menit, di memori). JWT Cloudflare Access juga wajib (header Cf-Access-Jwt-Assertion).
+  parameters:
+    StepUp:
+      name: X-StepUp
+      in: header
+      required: true
+      description: Token step-up passkey (umur 5 menit).
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+  responses:
+    Problem:
+      description: Error (RFC 9457 Problem Details). Detail internal tidak pernah dikirim.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: "Kode stabil mesin-baca, mis. step_up_required, stale_version, rate_limited." }
+        requestId: { type: string }
+    AuthStatus:
+      type: object
+      required: [accessEmail, hasPasskey, authenticated, vaultInitialized, escrowRegistered, locale]
+      properties:
+        accessEmail: { type: string, format: email }
+        hasPasskey: { type: boolean }
+        authenticated: { type: boolean }
+        vaultInitialized: { type: boolean }
+        googleLinked: { type: boolean }
+        escrowRegistered: { type: boolean, description: "Gateway ini sudah memegang public key escrow vault. false + vaultInitialized = gateway baru yang perlu dipulihkan dari vault (ADR-0005)." }
+        recoveryMode: { type: boolean, description: "Belum ada passkey untuk RP ID ini tetapi vault sudah ada (mis. setelah ganti domain)." }
+        locale: { type: string, enum: [en, id] }
+    BeginRegistrationRequest:
+      type: object
+      required: [deviceLabel]
+      properties:
+        deviceLabel: { type: string, maxLength: 80 }
+    WebAuthnOptions:
+      type: object
+      description: Opsi WebAuthn JSON dari go-webauthn (opaque bagi klien selain dilewatkan ke @simplewebauthn/browser).
+      additionalProperties: true
+    FinishRegistrationRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential: { type: object, additionalProperties: true }
+        deviceLabel: { type: string, maxLength: 80 }
+    FinishLoginRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential: { type: object, additionalProperties: true }
+        rememberDevice: { type: boolean, description: Keep this browser signed in for up to 30 days after passkey verification. }
+    SessionTokens:
+      type: object
+      required: [accessToken, expiresAt]
+      properties:
+        accessToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    StepUpToken:
+      type: object
+      required: [token, expiresAt]
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [id, deviceLabel, createdAt, lastSeenAt, current]
+      properties:
+        id: { type: string, format: uuid }
+        deviceLabel: { type: string }
+        ip: { type: string }
+        country: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        current: { type: boolean }
+    Passkey:
+      type: object
+      required: [id, label, createdAt, prf]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        prf: { type: boolean, description: "Mendukung unlock vault lewat ekstensi PRF." }
+    BackupResult:
+      type: object
+      required: [key, createdAt, sizeBytes]
+      properties:
+        key: { type: string, description: "YYYY-MM-DD (harian) atau YYYY-MM (bulanan)." }
+        createdAt: { type: string, format: date-time }
+        sizeBytes: { type: integer }
+    Integration:
+      type: object
+      required: [id, provider, label, status]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [google, gmail, cloudflare, midtrans, openwa, github, ai] }
+        label: { type: string }
+        account: { type: string }
+        scopes: { type: array, items: { type: string } }
+        status: { type: string, enum: [ok, expired, revoked, error] }
+        checkedAt: { type: string, format: date-time }
+    EscrowBlob:
+      type: object
+      required: [integrationId, provider, blob]
+      properties:
+        integrationId: { type: string, format: uuid }
+        provider: { type: string }
+        blob: { type: string, description: "HPKE (base64url): enc || ciphertext" }
+    AuditEntry:
+      type: object
+      required: [id, at, action, outcome]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        action: { type: string }
+        outcome: { type: string, enum: [success, failure, denied] }
+        actor: { type: string }
+        ip: { type: string }
+        detail: { type: object, additionalProperties: { type: string } }
+    Free:
+      type: object
+      additionalProperties: true
+    FreeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { type: object, additionalProperties: true }
+        unread: { type: integer }
+    PushKey:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+    PushSubscription:
+      type: object
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string, maxLength: 2048 }
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh: { type: string, maxLength: 256 }
+            auth: { type: string, maxLength: 64 }
+    PushUnsubscribe:
+      type: object
+      required: [endpoint]
+      properties:
+        endpoint: { type: string, maxLength: 2048 }
+    MarkRead:
+      type: object
+      properties:
+        id: { type: string, maxLength: 64 }
+    DomainRequest:
+      type: object
+      required: [domain]
+      properties:
+        domain: { type: string, maxLength: 253 }
+    MonitorHostRequest:
+      type: object
+      required: [label, address, hops]
+      properties:
+        label: { type: string, maxLength: 200 }
+        address: { type: string, maxLength: 253 }
+        hops:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/SshHop" }
+        thresholds: { type: object, additionalProperties: true }
+        sslDomains: { type: array, maxItems: 20, items: { type: string, maxLength: 253 } }
+    MonitorAlertsRequest:
+      type: object
+      properties:
+        thresholds: { type: object, additionalProperties: true }
+        sslDomains: { type: array, maxItems: 20, items: { type: string, maxLength: 253 } }
+    AiProviderRequest:
+      type: object
+      required: [label, kind, model]
+      properties:
+        label: { type: string, maxLength: 80 }
+        kind: { type: string, enum: [gemini, anthropic, openai] }
+        baseUrl: { type: string, maxLength: 2048 }
+        model: { type: string, maxLength: 120 }
+        key: { type: string, maxLength: 400 }
+        allowPrivate: { type: boolean }
+    UptimeMonitorRequest:
+      type: object
+      required: [name, url]
+      properties:
+        name: { type: string, maxLength: 120 }
+        url: { type: string, maxLength: 2048 }
+        method: { type: string, enum: [GET, HEAD] }
+        intervalMin: { type: integer, enum: [1, 5, 15] }
+        timeoutSec: { type: integer, minimum: 1, maximum: 60 }
+        expectStatus: { type: array, maxItems: 20, items: { type: integer } }
+        keyword: { type: string, maxLength: 200 }
+        keywordMode: { type: string, enum: [present, absent] }
+        headers: { type: object, additionalProperties: { type: string, maxLength: 1000 } }
+        hostId: { type: string, maxLength: 64 }
+        enabled: { type: boolean }
+    BackupSourceRequest:
+      type: object
+      required: [name, prefix]
+      properties:
+        name: { type: string, maxLength: 120 }
+        hostId: { type: string, maxLength: 64 }
+        prefix: { type: string, maxLength: 512 }
+        schedule: { type: string, enum: [daily, hourly] }
+        minSize: { type: integer, minimum: 0 }
+        toleranceMin: { type: integer, minimum: 0, maximum: 1440 }
+        validate: { type: boolean }
+    SftpOpenRequest:
+      type: object
+      required: [hostId, hops]
+      properties:
+        hostId: { type: string, maxLength: 64 }
+        label: { type: string, maxLength: 200 }
+        hops: { type: array, minItems: 1, maxItems: 5, items: { $ref: "#/components/schemas/SshHop" } }
+    SftpPathRequest:
+      type: object
+      properties:
+        path: { type: string, maxLength: 4096 }
+    SftpMkdirRequest:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, maxLength: 4096 }
+        parents: { type: boolean }
+    SftpRenameRequest:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string, maxLength: 4096 }
+        to: { type: string, maxLength: 4096 }
+    SftpRemoveRequest:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, maxLength: 4096 }
+        recursive: { type: boolean }
+    SftpChmodRequest:
+      type: object
+      required: [path, mode]
+      properties:
+        path: { type: string, maxLength: 4096 }
+        mode: { type: integer, minimum: 0, maximum: 4095 }
+    SftpChownRequest:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, maxLength: 4096 }
+        uid: { type: integer, minimum: -1 }
+        gid: { type: integer, minimum: -1 }
+    SftpSymlinkRequest:
+      type: object
+      required: [target, link]
+      properties:
+        target: { type: string, maxLength: 4096 }
+        link: { type: string, maxLength: 4096 }
+    SftpWriteRequest:
+      type: object
+      required: [path, data]
+      properties:
+        path: { type: string, maxLength: 4096 }
+        data: { type: string, description: "Isi berkas, base64", maxLength: 8000000 }
+        expectSize: { type: integer, minimum: 0 }
+        expectMtime: { type: integer, minimum: 0 }
+    SftpEndpoint:
+      type: object
+      required: [kind, path]
+      properties:
+        kind: { type: string, enum: [host, r2] }
+        connId: { type: string, maxLength: 64 }
+        path: { type: string, maxLength: 4096 }
+    SftpTransferRequest:
+      type: object
+      required: [src, dst]
+      properties:
+        src: { $ref: "#/components/schemas/SftpEndpoint" }
+        dst: { $ref: "#/components/schemas/SftpEndpoint" }
+    SftpTransferAction:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [pause, resume, cancel] }
+    SftpSettings:
+      type: object
+      required: [parallel]
+      properties:
+        parallel: { type: integer, minimum: 1, maximum: 8 }
+    SftpSyncRequest:
+      type: object
+      required: [src, dst]
+      properties:
+        src: { $ref: "#/components/schemas/SftpEndpoint" }
+        dst: { $ref: "#/components/schemas/SftpEndpoint" }
+        deleteExtra: { type: boolean }
+    ForwardRequest:
+      type: object
+      required: [type, hops]
+      properties:
+        id: { type: string, maxLength: 64 }
+        hostId: { type: string, maxLength: 64 }
+        label: { type: string, maxLength: 200 }
+        type: { type: string, enum: [L, R, D] }
+        bindPort: { type: integer, minimum: 0, maximum: 65535 }
+        destHost: { type: string, maxLength: 253 }
+        destPort: { type: integer, minimum: 0, maximum: 65535 }
+        autoStart: { type: boolean }
+        http: { type: boolean }
+        hops: { type: array, minItems: 1, maxItems: 5, items: { $ref: "#/components/schemas/SshHop" } }
+    SshKeyInfo:
+      type: object
+      required: [needsPassphrase]
+      properties:
+        needsPassphrase: { type: boolean }
+        keyType: { type: string }
+        publicKey: { type: string }
+        fingerprint: { type: string }
+        privateKey:
+          type: string
+          description: Hanya untuk berkas PuTTY .ppk; kunci diubah menjadi OpenSSH tanpa kata sandi (SSH-11).
+    SshGeneratedKey:
+      type: object
+      required: [privateKey, publicKey, fingerprint, keyType]
+      properties:
+        privateKey: { type: string }
+        publicKey: { type: string }
+        fingerprint: { type: string }
+        keyType: { type: string }
+    SshTicket:
+      type: object
+      required: [ticket, expiresAt]
+      properties:
+        ticket: { type: string }
+        expiresAt: { type: string, format: date-time }
+    SshHop:
+      type: object
+      required: [address, user]
+      properties:
+        address: { type: string, minLength: 1, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        user: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, maxLength: 1024 }
+        privateKey: { type: string, maxLength: 16384 }
+        passphrase: { type: string, maxLength: 1024 }
+        certificate: { type: string, maxLength: 8192 }
+        knownFingerprints: { type: array, maxItems: 20, items: { type: string, maxLength: 80 } }
+    SshHopsRequest:
+      type: object
+      required: [hops]
+      properties:
+        hops:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/SshHop" }
+    SshTestResult:
+      type: object
+      required: [dns, tcp, hostKey, auth]
+      properties:
+        dns: { type: string, enum: [ok, failed] }
+        tcp: { type: string, enum: [ok, failed, skipped] }
+        hostKey: { type: string, enum: [known, unknown, changed, skipped] }
+        auth: { type: string, enum: [ok, failed, skipped] }
+        fingerprint: { type: string }
+        keyType: { type: string }
+        error: { type: string }
+        latencyMs: { type: integer }
+    SshInstallKeyRequest:
+      type: object
+      required: [hops, publicKey]
+      properties:
+        hops:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/SshHop" }
+        publicKey: { type: string, minLength: 20, maxLength: 4096 }
+    SshRunTarget:
+      type: object
+      required: [hostId, hops]
+      properties:
+        hostId: { type: string, maxLength: 64 }
+        hops:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/SshHop" }
+    SshRunRequest:
+      type: object
+      required: [command, targets]
+      properties:
+        command: { type: string, minLength: 1, maxLength: 8192 }
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: "#/components/schemas/SshRunTarget" }
+    SshRunResult:
+      type: object
+      required: [hostId, output, exitCode]
+      properties:
+        hostId: { type: string }
+        output: { type: string }
+        exitCode: { type: integer }
+        error: { type: string }
+        truncated: { type: boolean }
+    SshSession:
+      type: object
+      required: [id, hostId, address, user, startedAt, attached]
+      properties:
+        id: { type: string }
+        hostId: { type: string }
+        label: { type: string }
+        address: { type: string }
+        user: { type: string }
+        method: { type: string }
+        startedAt: { type: string, format: date-time }
+        attached: { type: boolean }
+    SshLogEntry:
+      type: object
+      required: [id, address, startedAt, endedAt, result]
+      properties:
+        id: { type: string }
+        hostId: { type: string }
+        label: { type: string }
+        address: { type: string }
+        user: { type: string }
+        method: { type: string }
+        source: { type: string }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+        durationSec: { type: integer }
+        result: { type: string, enum: [ok, failed] }
+        error: { type: string }
+        hasRecording: { type: boolean }
+    SshLogPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SshLogEntry" }
+        nextCursor: { type: string }
+    AuditPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        nextCursor: { type: string }
+    SystemComponent:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, description: "gateway | sqlite | google | drive | r2 | backup | audit | trading" }
+        status: { type: string, enum: [ok, degraded, down, unconfigured] }
+        detail: { type: string, description: "Pesan pendek dan generik; tidak pernah memuat error mentah penyedia." }
+        checkedAt: { type: string, format: date-time }
+    SystemStatus:
+      type: object
+      required: [version, components]
+      properties:
+        version: { type: string }
+        build: { type: string }
+        components:
+          type: array
+          items: { $ref: "#/components/schemas/SystemComponent" }
+    TradingMode:
+      type: string
+      enum: [demo_sim, real]
+    TradingSide:
+      type: string
+      enum: [buy, sell]
+    TradingAccountType:
+      type: string
+      enum: [standard, standard_cent, pro, raw_spread, zero, unknown]
+    TradingDemoAccountType:
+      type: string
+      enum: [standard, standard_cent, pro, raw_spread, zero]
+    TradingDemoCurrency:
+      type: string
+      enum: [AED, ARS, AUD, AZN, BDT, BHD, BND, BRL, CAD, CHF, CNY, EGP, EUR, GBP, GHS, HKD, HUF, IDR, INR, JOD, JPY, KES, KRW, KWD, KZT, MAD, MBT, MXN, MYR, NGN, NZD, OMR, PHP, PKR, QAR, SAR, SGD, THB, UAH, UGX, USD, UZS, VND, XOF, ZAR, USC, EUC, GBC, CHC, AUC, CAC, IDC, VNC, JPC, THC]
+    TradingMarketHours:
+      type: object
+      required: [instrument, isOpen, is24x7, status]
+      properties:
+        instrument: { type: string }
+        isOpen: { type: boolean }
+        is24x7: { type: boolean }
+        status:
+          type: string
+          enum: [open, maintenance_caution, closed_daily_break, closed_weekend]
+        reason: { type: string, nullable: true }
+        nextTransitionUtc: { type: string, format: date-time, nullable: true }
+    TradingQuote:
+      type: object
+      required: [instrument, bid, ask, spreadUsd, spreadPoints, sourceTimestamp, observedAt, ageMs, isStale]
+      properties:
+        instrument: { type: string }
+        bid: { type: string, description: "Decimal string Bid price" }
+        ask: { type: string, description: "Decimal string Ask price" }
+        spreadUsd: { type: string, description: "Live spread dalam quote price units (legacy alias)" }
+        spreadPrice: { type: string, nullable: true, description: "Live spread dalam quote price units (ask - bid)" }
+        spreadCostUsd: { type: string, nullable: true, description: "Biaya spread aktual dalam USD pada reference lot" }
+        spreadCostLot: { type: string, nullable: true, description: "Reference lot size untuk spreadCostUsd" }
+        spreadPoints: { type: string, description: "Legacy spread dalam points (ask - bid) / 10^-point_digits" }
+        sourceTimestamp: { type: string, format: date-time }
+        observedAt: { type: string, format: date-time }
+        ageMs: { type: integer, minimum: 0 }
+        isStale: { type: boolean }
+    TradingStatus:
+      type: object
+      required: [mode, instrument, exnessConnected, marketFeedSource, realAccountConfigured, autopilotPhase, haltActive]
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        instrument: { type: string, example: XAUUSD }
+        supportedInstruments:
+          type: array
+          items: { type: string }
+        exnessConnected: { type: boolean }
+        exnessAccessPoint: { type: string, nullable: true }
+        marketFeedSource: { type: string, enum: [exness_ws, simulated_fallback, disconnected] }
+        realAccountConfigured: { type: boolean }
+        autopilotPhase: { type: string, enum: [off, active, winding_down] }
+        haltActive: { type: boolean }
+        haltReason: { type: string, nullable: true }
+        quote: { $ref: "#/components/schemas/TradingQuote" }
+        marketHours: { $ref: "#/components/schemas/TradingMarketHours" }
+    TradingModeRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+    TradingAccount:
+      type: object
+      required:
+        - mode
+        - accountType
+        - currency
+        - leverage
+        - balance
+        - equity
+        - usedMargin
+        - freeMargin
+        - floatingPnl
+        - realizedPnlToday
+        - dailyDrawdownPct
+        - dailyProfitPct
+        - marginCallLevelPct
+        - stopOutLevelPct
+        - openPositionsCount
+        - revision
+        - updatedAt
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        accountType: { $ref: "#/components/schemas/TradingAccountType" }
+        currency: { type: string, example: USD }
+        accountUnitsPerUsd: { type: string, description: "Account currency units per USD, when available" }
+        contractSize: { type: string, example: "100" }
+        leverage: { type: integer, minimum: 2 }
+        balance: { type: string }
+        equity: { type: string }
+        usedMargin: { type: string }
+        freeMargin: { type: string }
+        marginLevelPct: { type: string, nullable: true, description: "Null saat usedMargin = 0" }
+        floatingPnl: { type: string }
+        realizedPnlToday: { type: string, nullable: true }
+        dailyDrawdownPct: { type: string }
+        dailyProfitPct: { type: string }
+        marginCallLevelPct: { type: string }
+        stopOutLevelPct: { type: string }
+        openPositionsCount: { type: integer, minimum: 0 }
+        revision: { type: integer, minimum: 0 }
+        updatedAt: { type: string, format: date-time }
+    TradingCandle:
+      type: object
+      required: [time, open, high, low, close]
+      properties:
+        time: { type: integer, format: int64, description: "Unix epoch seconds (UTC) untuk Lightweight Charts" }
+        open: { type: string }
+        high: { type: string }
+        low: { type: string }
+        close: { type: string }
+        volume: { type: string }
+    TradingDailyPivot:
+      type: object
+      required: [sourceDay, p, r1, r2, r3, s1, s2, s3]
+      properties:
+        sourceDay: { type: string, description: "Previous completed Exness trading day (UTC)" }
+        p: { type: string }
+        r1: { type: string }
+        r2: { type: string }
+        r3: { type: string }
+        s1: { type: string }
+        s2: { type: string }
+        s3: { type: string }
+    TradingCalendarEvent:
+      type: object
+      required: [source, name, time]
+      properties:
+        source: { type: string, enum: [BLS, BEA, Fed] }
+        name: { type: string }
+        time: { type: integer, format: int64, description: "Scheduled release as UTC Unix seconds" }
+    TradingEconomicCalendar:
+      type: object
+      required: [status, events]
+      properties:
+        status: { type: string, enum: [fresh, partial, stale, unavailable] }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/TradingCalendarEvent" }
+    TradingCandlesResponse:
+      type: object
+      required: [instrument, timeframe, source, items]
+      properties:
+        instrument: { type: string }
+        timeframe: { type: string, enum: [M1, M5, M15, H1, H4] }
+        source: { type: string }
+        dailyPivot: { $ref: "#/components/schemas/TradingDailyPivot" }
+        economicCalendar: { $ref: "#/components/schemas/TradingEconomicCalendar" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TradingCandle" }
+    TradingPosition:
+      type: object
+      required: [id, mode, instrument, side, volume, openPrice, currentPrice, floatingPnl, commission, swap, usedMargin, openedAt]
+      properties:
+        id: { type: string }
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        instrument: { type: string }
+        side: { $ref: "#/components/schemas/TradingSide" }
+        volume: { type: string }
+        openPrice: { type: string }
+        currentPrice: { type: string }
+        stopLoss: { type: string, nullable: true }
+        takeProfit: { type: string, nullable: true }
+        floatingPnl: { type: string, nullable: true }
+        commission: { type: string }
+        swap: { type: string }
+        usedMargin: { type: string }
+        sltpOrderId: { type: string, nullable: true }
+        comment: { type: string, nullable: true }
+        openedAt: { type: string, format: date-time }
+        origin:
+          type: string
+          nullable: true
+          enum: [AI_AUTOPILOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
+          description: Who opened the position (origin registry). MANUAL and EXTERNAL are protected from AI changes.
+        manualRatchetAllowed:
+          type: boolean
+          nullable: true
+          description: Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position.
+    TradingPositionsResponse:
+      type: object
+      required: [mode, items]
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TradingPosition" }
+    TradingOpenPositionRequest:
+      type: object
+      required: [side, volume, stopLoss]
+      properties:
+        instrument: { type: string, default: XAUUSD, maxLength: 16 }
+        side: { $ref: "#/components/schemas/TradingSide" }
+        volume: { type: string, description: "Lot XAU/USD (string desimal, mis. 0.05)" }
+        stopLoss: { type: string, description: "Wajib diisi (Hard Risk Guard)" }
+        takeProfit: { type: string, nullable: true }
+        deviationPoints: { type: integer, minimum: 0, maximum: 500 }
+        comment: { type: string, maxLength: 64 }
+    TradingOrder:
+      type: object
+      required: [id, mode, instrument, orderType, state, createdAt]
+      properties:
+        id: { type: string }
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        positionId: { type: string, nullable: true }
+        instrument: { type: string }
+        orderType: { type: string, enum: [limit, stop, sltp] }
+        state: { type: string, enum: [pending_new, placed, filled, cancelled, rejected] }
+        side: { $ref: "#/components/schemas/TradingSide", nullable: true }
+        volume: { type: string, nullable: true }
+        price: { type: string, nullable: true }
+        stopLoss: { type: string, nullable: true }
+        takeProfit: { type: string, nullable: true }
+        comment: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    TradingOrdersResponse:
+      type: object
+      required: [mode, items]
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TradingOrder" }
+    TradingPlaceOrderRequest:
+      type: object
+      required: [orderType]
+      properties:
+        instrument: { type: string, default: XAUUSD, maxLength: 16 }
+        orderType: { type: string, enum: [limit, stop, sltp] }
+        side: { $ref: "#/components/schemas/TradingSide" }
+        volume: { type: string }
+        price: { type: string }
+        positionId: { type: string, maxLength: 64 }
+        stopLoss: { type: string, nullable: true }
+        takeProfit: { type: string, nullable: true }
+        comment: { type: string, maxLength: 64 }
+    TradingModifyOrderRequest:
+      type: object
+      properties:
+        price: { type: string, nullable: true }
+        stopLoss: { type: string, nullable: true }
+        takeProfit: { type: string, nullable: true }
+    TradingOperationAck:
+      type: object
+      required: [operationId, status, mode]
+      properties:
+        operationId: { type: string }
+        clientRequestId: { type: string, nullable: true }
+        status: { type: string, enum: [accepted, confirmed, rejected, failed] }
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        positionId: { type: string, nullable: true }
+        orderId: { type: string, nullable: true }
+        message: { type: string, nullable: true }
+    TradingHistoryItem:
+      type: object
+      required: [id, mode, kind, instrument, volume, commission, swap, netPnl, timestamp]
+      properties:
+        id: { type: string }
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        kind: { type: string, enum: [open, close, sl, tp, stop_out, balance, swap_fee, commission, cancelled, rejected] }
+        positionId: { type: string, nullable: true }
+        orderId: { type: string, nullable: true }
+        instrument: { type: string }
+        side: { $ref: "#/components/schemas/TradingSide", nullable: true }
+        volume: { type: string }
+        entryPrice: { type: string, nullable: true }
+        exitPrice: { type: string, nullable: true }
+        spreadUsd: { type: string, nullable: true }
+        spreadPoints: { type: string, nullable: true }
+        commission: { type: string }
+        swap: { type: string }
+        netPnl: { type: string }
+        reason: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        direction:
+          allOf: [{ $ref: "#/components/schemas/TradingSide" }]
+          nullable: true
+          description: Trade direction = side of the OPENING deal. Exness reports a SELL position's closing deal as BUY, so `side` on a close deal is the raw broker deal side.
+        directionSource:
+          type: string
+          nullable: true
+          description: "Where `direction` came from: open_deal | registry | position | close_inverted | unknown. `close_inverted` means only the close deal side was known."
+        exitReason:
+          allOf: [{ $ref: "#/components/schemas/TradingExitReason" }]
+          nullable: true
+        origin:
+          type: string
+          nullable: true
+          description: "Who closed the position (close deals only): broker | ai | bot | manual | system | unknown."
+        vwapExit:
+          type: string
+          nullable: true
+          description: Volume-weighted average exit price over every closing fill of the position.
+        positionOrigin:
+          type: string
+          nullable: true
+          enum: [AI_AUTOPILOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
+          description: Who opened the position (origin registry).
+    TradingExitReason:
+      type: string
+      enum: [SL_HIT, SL_PLUS_HIT, BE_HIT, TP_PARTIAL, TP_HIT, AI_CLOSE, MANUAL_CLOSE, BOT_CLOSE, STOP_OUT, KILL_SWITCH, UNKNOWN]
+      description: Canonical close classification (trading-engine app.ledger.pairing).
+    TradingHistoryResponse:
+      type: object
+      required: [mode, items]
+      properties:
+        mode: { $ref: "#/components/schemas/TradingMode" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TradingHistoryItem" }
+        nextCursor: { type: string, nullable: true }
+    TradingDemoProfile:
+      type: object
+      required:
+        - initialBalance
+        - accountType
+        - leverage
+        - contractSize
+        - commissionPerLotSide
+        - swapFree
+        - swapLongPerLot
+        - swapShortPerLot
+        - marginCallLevelPct
+        - stopOutLevelPct
+        - revision
+        - updatedAt
+      properties:
+        initialBalance: { type: string, description: "Initial balance in account currency" }
+        accountType: { $ref: "#/components/schemas/TradingDemoAccountType" }
+        currency: { $ref: "#/components/schemas/TradingDemoCurrency" }
+        accountUnitsPerUsd: { type: string, description: "Fixed simulator conversion rate for one USD" }
+        leverage: { type: integer, minimum: 2, maximum: 2000 }
+        contractSize: { type: string, example: "100" }
+        commissionPerLotSide: { type: string }
+        swapFree: { type: boolean }
+        swapLongPerLot: { type: string }
+        swapShortPerLot: { type: string }
+        marginCallLevelPct: { type: string }
+        stopOutLevelPct: { type: string }
+        revision: { type: integer, minimum: 0 }
+        updatedAt: { type: string, format: date-time }
+    TradingDemoProfileUpdate:
+      type: object
+      description: "Semua field opsional; field yang dikosongkan mempertahankan nilai saat ini (default engine bila belum pernah diset)."
+      properties:
+        initialBalance: { type: string, description: "Initial balance in account currency" }
+        accountType: { $ref: "#/components/schemas/TradingDemoAccountType" }
+        currency: { $ref: "#/components/schemas/TradingDemoCurrency" }
+        accountUnitsPerUsd: { type: string, description: "Fixed simulator conversion rate for one USD" }
+        leverage: { type: integer, minimum: 2, maximum: 2000 }
+        commissionPerLotSide: { type: string }
+        swapFree: { type: boolean }
+        swapLongPerLot: { type: string }
+        swapShortPerLot: { type: string }
+        stopOutLevelPct: { type: string }
+    TradingDemoResetRequest:
+      type: object
+      properties:
+        initialBalance: { type: string }
+    TradingInstrumentRiskLimits:
+      type: object
+      required: [instrument, maxLotPerTrade, allowPendingOrders]
+      properties:
+        instrument: { type: string }
+        maxLotPerTrade: { type: string }
+        maxSpreadPrice: { type: string, nullable: true }
+        maxSpreadCostUsd: { type: string, nullable: true }
+        maxEntryDriftPrice: { type: string, nullable: true }
+        maxChasePrice: { type: string, nullable: true }
+        minRoomToTargetPrice: { type: string, nullable: true }
+        allowPendingOrders: { type: boolean }
+        minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
+        minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
+        minSlAtrTimeframe: { type: string, enum: [M5, M15], nullable: true, description: "Override per-instrumen; null = ikut nilai global. Timeframe ATR untuk lantai SL: M5 atau M15." }
+        minLiveRr: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif." }
+        blockArmedOnLlmTimeout: { type: boolean, nullable: true, description: "Override per-instrumen; null = ikut nilai global. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python)." }
+    TradingRiskLimits:
+      type: object
+      required:
+        - requireStopLoss
+        - maxLotPerTrade
+        - maxOpenPositions
+        - maxDailyLossUsd
+        - maxQuoteAgeMs
+      properties:
+        requireStopLoss: { type: boolean, description: "Selalu true di safety belt" }
+        maxLotPerTrade: { type: string }
+        maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
+        maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
+        maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }
+        maxSpreadUsd: { type: string, nullable: true, description: "Batas spread price legacy alias" }
+        maxRiskPerTradeUsd: { type: string, nullable: true, description: "Batas risiko SL maksimal per posisi dalam USD ($)" }
+        maxRiskPctOfEquity: { type: string, nullable: true, description: "Plafon risiko per trade dalam persen equity (kosong = mati)" }
+        maxEntryDriftUsd: { type: string, nullable: true, description: "Batas entry drift legacy alias" }
+        activeInstrument: { type: string, nullable: true }
+        maxSpreadPrice: { type: string, nullable: true, description: "Batas spread maksimal dalam quote price units" }
+        maxSpreadCostUsd: { type: string, nullable: true, description: "Batas biaya spread maksimal dalam USD ($)" }
+        maxEntryDriftPrice: { type: string, nullable: true, description: "Batas entry drift maksimal dalam quote price units" }
+        maxChasePrice: { type: string, nullable: true, description: "Batas chase maksimal untuk armed plan dalam quote price units" }
+        minRoomToTargetPrice: { type: string, nullable: true, description: "Ruang minimal ke S/R terdekat dalam quote price units" }
+        allowPendingOrders: { type: boolean, description: "Izinkan AI Autopilot memasang pending limit/stop order" }
+        riskMode: { type: string, enum: [FIXED_BUCKET, PERCENT_EQUITY], description: "Mode ukuran risiko per trade (bucket tetap atau persen ekuitas)" }
+        riskValue: { type: string, description: "Nilai risiko per trade sesuai riskMode" }
+        ratchetProfile: { type: string, enum: [AUTO, USD, USC, R], description: "Profil kurva ratchet (R = kelipatan risiko awal, AUTO/USD/USC = nominal uang)" }
+        breathingR: { type: number, format: double, minimum: 0, maximum: 5, description: "Ambang profit puncak (dalam R) sebelum ratchet mulai mengunci SL" }
+        ratchetSteps:
+          type: array
+          nullable: true
+          description: "Daftar pasangan [peak, lock] custom untuk kurva ratchet"
+          items:
+            type: array
+            items: { type: number, format: double }
+        bigRunnerMoney: { type: string, nullable: true, description: "Ambang profit nominal uang untuk mode big runner" }
+        bigRunnerR: { type: number, format: double, minimum: 0, maximum: 50, description: "Ambang profit (dalam R) untuk mode big runner" }
+        minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, description: "Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
+        minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, description: "Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
+        minSlAtrTimeframe: { type: string, enum: [M5, M15], description: "Armed Executor gate. Timeframe ATR untuk lantai SL: M5 atau M15." }
+        minLiveRr: { type: number, format: double, minimum: 0, maximum: 20, description: "Armed Executor gate. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif." }
+        blockArmedOnLlmTimeout: { type: boolean, description: "Armed Executor gate. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python)." }
+        instruments:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/TradingInstrumentRiskLimits" }
+    TradingRiskLimitsUpdate:
+      type: object
+      description: "Semua field opsional; field yang dikosongkan mempertahankan nilai saat ini (default engine). Format/rentang nilai yang dikirim tetap divalidasi."
+      properties:
+        requireStopLoss: { type: boolean, description: "Selalu true di safety belt" }
+        maxLotPerTrade: { type: string }
+        maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
+        maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
+        maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }
+        maxSpreadUsd: { type: string, nullable: true, description: "Batas spread price legacy alias" }
+        maxRiskPerTradeUsd: { type: string, nullable: true, description: "Batas risiko SL maksimal per posisi dalam USD ($)" }
+        maxRiskPctOfEquity: { type: string, nullable: true, description: "Plafon risiko per trade dalam persen equity (kosong = mati)" }
+        maxEntryDriftUsd: { type: string, nullable: true, description: "Batas entry drift legacy alias" }
+        activeInstrument: { type: string, nullable: true }
+        maxSpreadPrice: { type: string, nullable: true, description: "Batas spread maksimal dalam quote price units" }
+        maxSpreadCostUsd: { type: string, nullable: true, description: "Batas biaya spread maksimal dalam USD ($)" }
+        maxEntryDriftPrice: { type: string, nullable: true, description: "Batas entry drift maksimal dalam quote price units" }
+        maxChasePrice: { type: string, nullable: true, description: "Batas chase maksimal untuk armed plan dalam quote price units" }
+        minRoomToTargetPrice: { type: string, nullable: true, description: "Ruang minimal ke S/R terdekat dalam quote price units" }
+        allowPendingOrders: { type: boolean, description: "Izinkan AI Autopilot memasang pending limit/stop order" }
+        riskMode: { type: string, enum: [FIXED_BUCKET, PERCENT_EQUITY], description: "Mode ukuran risiko per trade (bucket tetap atau persen ekuitas)" }
+        riskValue: { type: string, description: "Nilai risiko per trade sesuai riskMode" }
+        ratchetProfile: { type: string, enum: [AUTO, USD, USC, R], description: "Profil kurva ratchet (R = kelipatan risiko awal, AUTO/USD/USC = nominal uang)" }
+        breathingR: { type: number, format: double, minimum: 0, maximum: 5, description: "Ambang profit puncak (dalam R) sebelum ratchet mulai mengunci SL" }
+        ratchetSteps:
+          type: array
+          nullable: true
+          description: "Daftar pasangan [peak, lock] custom untuk kurva ratchet"
+          items:
+            type: array
+            items: { type: number, format: double }
+        bigRunnerMoney: { type: string, nullable: true, description: "Ambang profit nominal uang untuk mode big runner" }
+        bigRunnerR: { type: number, format: double, minimum: 0, maximum: 50, description: "Ambang profit (dalam R) untuk mode big runner" }
+        minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, description: "Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
+        minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, description: "Armed Executor gate. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
+        minSlAtrTimeframe: { type: string, enum: [M5, M15], description: "Armed Executor gate. Timeframe ATR untuk lantai SL: M5 atau M15." }
+        minLiveRr: { type: number, format: double, minimum: 0, maximum: 20, description: "Armed Executor gate. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif." }
+        blockArmedOnLlmTimeout: { type: boolean, description: "Armed Executor gate. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python)." }
+        instruments:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/TradingInstrumentRiskLimitsUpdate" }
+    TradingInstrumentRiskLimitsUpdate:
+      type: object
+      properties:
+        instrument: { type: string }
+        maxLotPerTrade: { type: string }
+        maxSpreadPrice: { type: string, nullable: true }
+        maxSpreadCostUsd: { type: string, nullable: true }
+        maxEntryDriftPrice: { type: string, nullable: true }
+        maxChasePrice: { type: string, nullable: true }
+        minRoomToTargetPrice: { type: string, nullable: true }
+        allowPendingOrders: { type: boolean }
+        minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
+        minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
+        minSlAtrTimeframe: { type: string, enum: [M5, M15], nullable: true, description: "Override per-instrumen; null = ikut nilai global. Timeframe ATR untuk lantai SL: M5 atau M15." }
+        minLiveRr: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. R:R live minimum pada entry live saat TP terpasang. 0 = nonaktif." }
+        blockArmedOnLlmTimeout: { type: boolean, nullable: true, description: "Override per-instrumen; null = ikut nilai global. true: AI llm_timeout langsung membatalkan armed plan (tanpa revalidasi Python)." }
+    TradingKillSwitchRequest:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 200 }
+    TradingKillSwitchResult:
+      type: object
+      required: [autopilotState, haltActive, closedPositions, cancelledOrders, timestamp]
+      properties:
+        autopilotState: { type: string, enum: [OFF] }
+        haltActive: { type: boolean }
+        closedPositions: { type: integer, minimum: 0 }
+        cancelledOrders: { type: integer, minimum: 0 }
+        errors:
+          type: array
+          items: { type: string }
+        timestamp: { type: string, format: date-time }
+    TradingWsTicket:
+      type: object
+      required: [ticket, expiresAt]
+      properties:
+        ticket: { type: string }
+        expiresAt: { type: string, format: date-time }
+
