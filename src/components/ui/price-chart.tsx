@@ -192,7 +192,10 @@ function Chart({
   const bw = Math.max(1.5, step * 0.64);
 
   /* Mesin chart */
-  const latest = useRef({ applying: false, view: { n, end }, share: 1 });
+  const latest = useRef({ applying: false, view: { n, end }, share: 1, width: W });
+  /* Mesin chart mengabarkan rentang di frame berikutnya. Sesudah lebar berubah, kabar itu bisa berisi rentang lama, jadi hanya
+     rentang dari sentuhan atau mouse yang dianggap zoom pengguna. */
+  const byHand = useRef(false);
   useLayoutEffect(() => {
     const el = host.current!;
     const chart = createChart(el, {
@@ -224,7 +227,7 @@ function Chart({
     ) as unknown as CandleSeries;
     api.current = { chart, series: s };
     const onRange = (r: LogicalRange | null) => {
-      if (!r || latest.current.applying) return;
+      if (!r || latest.current.applying || !byHand.current) return;
       const span = (r.to - r.from + 1) * latest.current.share;
       const next = { n: span, end: r.from + span };
       const cur = latest.current.view;
@@ -234,6 +237,10 @@ function Chart({
         setView(next);
       });
     };
+    const grab = () => {
+      byHand.current = true;
+    };
+    el.addEventListener("pointerdown", grab, true);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     chart.subscribeCrosshairMove((m) => {
       setHover(m.point && m.logical != null ? { i: Math.round(m.logical), x: m.point.x, y: m.point.y } : null);
@@ -242,6 +249,7 @@ function Chart({
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       theme.disconnect();
+      el.removeEventListener("pointerdown", grab, true);
       api.current = null;
       chart.remove();
     };
@@ -284,7 +292,8 @@ function Chart({
   useLayoutEffect(() => {
     const a = api.current;
     if (!a || P <= 0 || H <= 0) return;
-    latest.current = { applying: true, view: { n, end }, share: P / W };
+    if (latest.current.width !== W) byHand.current = false;
+    latest.current = { applying: true, view: { n, end }, share: P / W, width: W };
     /* Skala lightweight-charts berakhir satu piksel sebelum tepi. Kanvasnya dibuat satu piksel lebih tinggi
        dan digeser satu piksel ke kanan supaya posisinya sama persis dengan X dan Y di atas. */
     a.chart.resize(W, H + 1);

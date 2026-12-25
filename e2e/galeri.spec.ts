@@ -90,3 +90,32 @@ for (const theme of THEMES)
       expect(bad).toEqual([]);
       expect(errors).toEqual([]);
     });
+
+test("lebar chart yang berubah sebentar tidak dianggap zoom dari pengguna", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(`${base}/components/ChartFullscreen/preview.html`);
+  await page.waitForTimeout(400);
+  /* Letak jam di sumbu waktu: berubah bila zoom berubah. */
+  const hours = () =>
+    page
+      .locator(".nx-chart svg text")
+      .evaluateAll((l) =>
+        l
+          .filter((e) => /^\d\d:\d\d$/.test(e.textContent!))
+          .map((e) => `${e.textContent} ${Math.round(e.getBoundingClientRect().left)}`),
+      );
+  const before = await hours();
+  expect(before.length).toBeGreaterThan(1);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 15 });
+  for (const width of ["60px", "", "60px", ""]) {
+    await page.locator("#r").evaluate((e, w) => (e.style.width = w), width);
+    await page.waitForTimeout(250);
+  }
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await page.waitForTimeout(300);
+  expect(await hours()).toEqual(before);
+  /* Zoom dari pengguna tetap berlaku. */
+  await page.getByRole("button", { name: "Perbesar" }).click();
+  await expect.poll(hours).not.toEqual(before);
+});
