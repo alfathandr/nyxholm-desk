@@ -34,6 +34,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Take the write lock when a transaction starts. A deferred one that reads first fails at once with
+	// SQLITE_BUSY_SNAPSHOT (517) if another writer commits in between; busy_timeout does not cover that.
+	q.Add("_txlock", "immediate")
 	dsn := "file:" + path + "?" + q.Encode()
 	if path == ":memory:" {
 		dsn = "file::memory:?cache=shared&" + q.Encode()
