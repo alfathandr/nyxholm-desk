@@ -177,7 +177,10 @@ for (const [w, h] of [
             a.r.left < b.r.right - 1 && b.r.left < a.r.right - 1 && a.r.top < b.r.bottom - 3 && b.r.top < a.r.bottom - 3,
             `${a.t} menumpuk ${b.t}`,
           ).toBe(false);
-    const [c, chart] = [(await card.boundingBox())!, (await page.locator(".nx-chart").first().boundingBox())!];
+    /* Diukur bersamaan: halaman bisa bergeser di antara dua pengukuran terpisah. */
+    const [c, chart] = (await card.evaluate((e) =>
+      [e, e.closest(".nx-chart")!].map((n) => n.getBoundingClientRect().toJSON() as DOMRect),
+    )) as [DOMRect, DOMRect];
     expect(c.x).toBeGreaterThanOrEqual(chart.x);
     expect(c.x + c.width).toBeLessThanOrEqual(chart.x + chart.width + 1);
     expect(c.y + c.height).toBeLessThanOrEqual(chart.y + chart.height);
