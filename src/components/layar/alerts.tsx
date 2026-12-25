@@ -193,7 +193,7 @@ export function AlertSettings({ space = "", sound, hinted = true }: { space?: Sp
       {hinted ? (
         <Switch
           label="Beri tahu Rekomendasi Entry"
-          hint="Setup baru, lalu kena TP atau SL"
+          hint="Setup baru, kena TP atau SL, dan tidak berlaku lagi"
           checked={hintOn(s, space)}
           onChange={(hint) => set({ hint })}
         />

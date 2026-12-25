@@ -48,7 +48,7 @@ const SIGNS: [title: string, rows: Row[], of?: IndicatorId][] = [
       [dot("var(--chart-candle-up)"), "Terkonfirmasi Buy", 5],
       [dot("var(--chart-candle-down)"), "Terkonfirmasi Sell", 5],
       [dot("var(--surface-3)"), "Menunggu", 2],
-      [dot("var(--surface-3)", 0.4), "Gagal", 1],
+      [dot("var(--surface-3)", 0.4), "Gagal, selesai", 1],
     ],
     "pat",
   ],

@@ -651,7 +651,7 @@ function Chart({
   const placed: { x: number; y: number }[] = marks.map((m) => ({ x: m.x, y: m.y }));
   const shapes = patterns
     .filter((q) => q.at >= off && q.at < last1)
-    .sort((p, q) => rank[p.state ?? "wait"] - rank[q.state ?? "wait"])
+    .sort((p, q) => rank[p.done ? "fail" : (p.state ?? "wait")] - rank[q.done ? "fail" : (q.state ?? "wait")])
     .flatMap((q) => {
       const c = candles[q.at]!;
       const away = q.side === "buy" ? 1 : -1;
@@ -667,7 +667,7 @@ function Chart({
       return [{ q, x, y, dy: away > 0 ? 19 : -11, text: null as string | null }];
     });
   for (const s of shapes) {
-    if (s.q.state !== "ok" || !s.q.text || so || step <= 4.5) continue;
+    if (s.q.state !== "ok" || s.q.done || !s.q.text || so || step <= 4.5) continue;
     const half = s.q.text.length * 3.4;
     const y = s.y + s.dy;
     if (
@@ -902,7 +902,12 @@ function Chart({
             {shapes.map(({ q, x, y, dy, text }) => {
               const col = `var(--chart-candle-${q.side === "buy" ? "up" : "down"})`;
               return (
-                <g key={`${q.at}${q.side}`} data-pattern={q.state} opacity={so ? 0.2 : q.state === "fail" ? 0.35 : 1}>
+                <g
+                  key={`${q.at}${q.side}`}
+                  data-pattern={q.state}
+                  data-done={q.done || undefined}
+                  opacity={so ? 0.2 : q.state === "fail" || q.done ? 0.35 : 1}
+                >
                   <circle cx={x} cy={y} r="7" fill={q.state === "ok" ? col : "var(--surface-3)"} stroke={col} />
                   <text
                     x={x}

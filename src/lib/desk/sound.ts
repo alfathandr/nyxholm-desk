@@ -2,7 +2,7 @@
 export type Tone = "open" | "loss" | "profit";
 export const TONES: { id: Tone; label: string; hint: string }[] = [
   { id: "open", label: "Open Order", hint: "Pola terkonfirmasi, order terisi" },
-  { id: "loss", label: "Loss", hint: "Setup batal, kena SL" },
+  { id: "loss", label: "Loss", hint: "Setup batal, kena SL, tidak berlaku lagi" },
   { id: "profit", label: "Take Profit", hint: "BE, SL+, TP" },
 ];
 /** Nada: frekuensi (Hz), mulai, lama (detik), dan volume. */

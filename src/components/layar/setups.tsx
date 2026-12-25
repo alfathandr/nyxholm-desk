@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { IconButton } from "@/components/ui/base";
 import type { ChartGeometry, ChartPattern, Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
-import { alertStore, frozen, isDone, patternId, useAlerts } from "@/lib/desk/alerts";
+import { alertStore, frozen, isDone, patternId, setupAt, useAlerts } from "@/lib/desk/alerts";
 import type { Space } from "@/lib/desk/drawings";
 import { patternsIn } from "@/lib/desk/layers";
 import { outcomeOf, type Setup, type SetupState } from "@/lib/desk/setup";
@@ -78,6 +78,15 @@ export function useSetups({
   const setup = picked && p?.state === "ok" ? setups[picked] : undefined;
   const shown = useMemo<ShownSetup | null>(() => (setup ? { ...setup, ...outcomeOf(setup, candles) } : null), [setup, candles]);
 
+  /** Pola yang setup-nya sudah selesai diredupkan, kecuali yang sedang dibuka. */
+  const aged = (list: ChartPattern[]) =>
+    list.map((q) => {
+      const id = idOf(q);
+      if (q.state !== "ok" || id === picked) return q;
+      const s = setupAt(space, id, candles, q, levels, spread);
+      return s && isDone(outcomeOf(s, candles).state) ? { ...q, done: true } : q;
+    });
+
   const bell = (id: string, q: ChartPattern, phase: "wait" | SetupState) => {
     const on = all || !!watch[id];
     const toggle = () => {
@@ -93,7 +102,7 @@ export function useSetups({
           ? "Notifikasi dimatikan untuk pola ini."
           : phase === "wait"
             ? "Anda diberi tahu saat pola ini terkonfirmasi atau batal, selama aplikasi terbuka."
-            : "Anda diberi tahu saat BE, TP, atau SL tersentuh, selama aplikasi terbuka.",
+            : "Anda diberi tahu saat BE, TP, atau SL tersentuh dan saat tidak berlaku lagi, selama aplikasi terbuka.",
         true,
       );
     };
@@ -131,7 +140,7 @@ export function useSetups({
               key={id}
               type="button"
               className="nx-pat"
-              aria-label={`${m.q.text} ${clock(candles[m.q.at]!.t! * 1000)}, ${m.q.state === "ok" ? "tampilkan SL dan TP" : "menunggu konfirmasi"}`}
+              aria-label={`${m.q.text} ${clock(candles[m.q.at]!.t! * 1000)}, ${m.q.state === "ok" ? (m.q.done ? "selesai, tampilkan hasilnya" : "tampilkan SL dan TP") : "menunggu konfirmasi"}`}
               aria-pressed={picked === id}
               style={{ left: m.x - size / 2, top: m.y - size / 2, width: size, height: size }}
               onPointerEnter={(e) => e.pointerType === "mouse" && point(id)}
@@ -195,5 +204,5 @@ export function useSetups({
   };
   /* Ruang di balik SL disediakan untuk kartunya, supaya kartu tidak menutupi label dan penanda. */
   const fit = shown ? [shown.tp, shown.sl - (shown.tp - shown.sl) * (dense ? 0.6 : 0.42)] : [];
-  return { shown, fit, layer };
+  return { shown, fit, aged, layer };
 }
