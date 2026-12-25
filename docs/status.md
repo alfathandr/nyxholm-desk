@@ -23,13 +23,21 @@ Hash tree git ketiga folder pertama sama persis dengan asalnya di commit `8dbccb
 
 ## Fase 1
 
-Kode aplikasi belum diubah. Yang diubah hanya test dan berkas pendukung:
+Kode aplikasi hanya diubah di dua tempat, keduanya di gateway:
+
+| Berkas | Alasan |
+|---|---|
+| `internal/store/store.go` | Transaksi yang membaca lalu menulis bisa gagal dengan "database is locked (517)" bila ada penulis lain. Sekarang kunci tulis diambil sejak awal. Kesalahan ini juga ada di repo asal |
+| `internal/server/wiring.go` | Klien kurs bisa diganti dari test. Perilaku aplikasi sama |
+
+Selebihnya test dan berkas pendukung:
 
 | Berkas | Alasan |
 |---|---|
 | `apps/trading-engine/tests/conftest.py` | 18 test gagal menjelang pasar tutup dan di luar jam sesi bot, karena memakai jam sungguhan. Sekarang setiap test mulai dari Rabu 08.00 UTC. Test baru yang butuh jam lain mengaturnya sendiri |
 | `apps/trading-engine/tests/test_multi_account.py` | Broker tiruannya belum menjawab pengecekan status operasi yang sudah dipakai engine. Test ini juga gagal di repo asal |
 | `apps/gateway/internal/httpapi/router_test.go` | Memeriksa bahwa "abc" tidak bocor, padahal ID permintaan acak bisa memuat huruf itu |
+| `apps/gateway/internal/server/server_test.go` | Test mengambil kurs dolar sungguhan dari internet, sehingga hasilnya berbeda antara CI dan mesin tanpa internet |
 | `apps/web/e2e/notif.spec.ts` | Kartu dan chart diukur di dua saat berbeda. Perbaikan ini juga perlu dibawa ke `nyxholm-trading` |
 | `apps/web/src/components/trading/backtest/__fixtures__` | Contoh data milik test backtest engine. Dihapus bersama backtest di Fase 2 |
 
