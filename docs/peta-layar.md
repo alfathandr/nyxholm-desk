@@ -180,6 +180,7 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | Bagian | Sumber | Status |
 |---|---|---|
 | Notifikasi (lonceng) | S15 | Ada. Nama bot tidak selalu tersedia sebagai field. Tanda sudah dibaca: Lokal |
+| Notifikasi pola, Rekomendasi Entry, dan posisi | S3, S5, S10, S11, dan chart publik untuk tamu | Turunan, dihitung di browser. Pilihannya: Lokal |
 | Log audit bot | S16 | Ada untuk bot Python. AI Autopilot memakai S7 `recentLogs` |
 | Atur SL dan TP | S3 | Ada. "Hasil bila tersentuh" dalam uang: Turunan |
 | Daftar pending order | S4 | Ada. Batalkan: `DELETE /orders/{id}`. Pembuat: Belum ada, KB-10 |

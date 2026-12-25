@@ -2,22 +2,21 @@ import type { Candle } from "@/components/ui/types";
 import type { TradingCandlesWithStructures, TradingTimeframe } from "@/lib/api/types/trading";
 import type { ChartPrefs } from "./chart-prefs";
 import { bollinger, ema, macd, rsi, sma, vwap } from "./indicators";
-import { analysisOf } from "./market";
+import { analysisOf, type Analysis } from "./market";
 import { patternsOf, shapesOf } from "./patterns";
 
-/** Indikator dan lapisan analisa yang menyala, siap dipasang ke PriceChart. */
-export function layersOf(
-  full: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> | undefined,
-  candles: Candle[],
-  on: ChartPrefs["on"],
-  tf: TradingTimeframe,
-) {
-  const a = analysisOf(full, candles);
+type Full = Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> | undefined;
+/** Pola candle dan level untuk SL dan TP-nya. Tidak bergantung pada lapisan yang sedang dinyalakan. */
+export function patternsIn(full: Full, candles: Candle[], tf: TradingTimeframe, a: Analysis = analysisOf(full, candles)) {
+  const levels = [...a.pivots, ...a.liquidity, ...a.profile];
   /* Di M1 pola candle terlalu banyak yang palsu, jadi tidak dihitung, sama dengan server. */
-  const shapes =
-    on.pat && tf !== "M1"
-      ? shapesOf(candles, { levels: [...a.pivots, ...a.liquidity, ...a.profile].map((l) => l.price), zones: a.zones })
-      : [];
+  const shapes = tf === "M1" ? [] : shapesOf(candles, { levels: levels.map((l) => l.price), zones: a.zones });
+  return { levels, patterns: patternsOf(candles, [...a.patterns, ...shapes]) };
+}
+
+/** Indikator dan lapisan analisa yang menyala, siap dipasang ke PriceChart. */
+export function layersOf(full: Full, candles: Candle[], on: ChartPrefs["on"], tf: TradingTimeframe) {
+  const a = analysisOf(full, candles);
   const v = on.vwap ? vwap(candles) : null;
   return {
     emas: on.ema
@@ -32,7 +31,7 @@ export function layersOf(
     ...(on.rsi ? { rsi: rsi(candles) } : {}),
     ...(on.macd ? { macd: macd(candles) } : {}),
     levels: [...(on.pivot ? a.pivots : []), ...(on.liq ? a.liquidity : []), ...(on.vp ? a.profile : [])],
-    patterns: on.pat ? patternsOf(candles, [...a.patterns, ...shapes]) : [],
+    patterns: on.pat ? patternsIn(full, candles, tf, a).patterns : [],
     zones: on.fvg ? a.zones.map((z) => ({ ...z, label: `FVG ${tf}` })) : [],
   };
 }

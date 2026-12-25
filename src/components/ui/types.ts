@@ -301,6 +301,8 @@ export interface ChartGeometry {
   y: (price: number) => number;
   at: (x: number) => number;
   price: (y: number) => number;
+  /** Pola candle yang tampil dan letak tandanya. */
+  patterns?: { q: ChartPattern; x: number; y: number }[];
   /** Lebar sampai sumbu harga, lebar area candle, tinggi, dan batas atas di bawah legenda. */
   width: number;
   plot: number;
@@ -349,6 +351,8 @@ export interface PriceChartProps {
   rsi?: (number | null)[];
   volume?: boolean;
   times?: string[];
+  /** Harga yang harus ikut terlihat, di luar candle dan garis. */
+  fit?: number[];
   /** Digambar di atas chart, misalnya alat gambar. */
   overlay?: (g: ChartGeometry) => ReactNode;
 }

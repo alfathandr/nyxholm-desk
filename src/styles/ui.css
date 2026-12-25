@@ -308,3 +308,19 @@ a.nx-btn,a.nx-iconbtn{text-decoration:none}a.nx-btn-primary,a.nx-btn-primary:hov
 .nx-guide.is-narrow>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
 .nx-guide.is-narrow .is-long{grid-column:1/-1}
 .nx-guide.is-narrow .is-long ul{grid-template-rows:repeat(3,auto);grid-auto-columns:minmax(0,1fr)}
+.nx-pat{position:absolute;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.nx-pat[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--line-strong);background:color-mix(in srgb,var(--text) 10%,transparent)}
+.nx-patpop,.nx-setup{position:absolute;box-sizing:border-box;border:1px solid var(--line-strong);border-radius:var(--radius-md);background:var(--surface-2);color:var(--text);font-size:11px;line-height:15px;cursor:default}
+.nx-patpop{z-index:3;width:180px;display:flex;align-items:center;padding-left:12px}
+.nx-patpop span{display:grid}.nx-patpop span span{color:var(--text-muted)}
+.nx-setup{z-index:3;left:6px;width:min(300px,calc(100% - 12px));padding:0 12px 10px}
+.nx-setup header{display:flex;align-items:center;margin-right:-12px;min-height:44px;font-size:12px}
+.nx-setup p{margin:0;color:var(--text-muted)}
+.is-dense .nx-setup{width:min(260px,calc(100% - 12px));padding:0 10px 8px;font-size:10px;line-height:13px}.is-dense .nx-setup header{margin-right:-10px;font-size:11px}
+.nx-alerts{position:fixed;z-index:40;top:max(76px,calc(60px + env(safe-area-inset-top)));right:20px;display:grid;gap:8px;width:min(380px,calc(100vw - 32px));pointer-events:none}
+.nx-alert{display:flex;align-items:center;gap:12px;padding:8px 4px 8px 16px;border:1px solid var(--line-strong);border-radius:var(--radius-lg);background:var(--surface-2);color:var(--text);box-shadow:var(--shadow-float);pointer-events:auto}
+.nx-alert>span{display:grid;gap:2px;min-width:0}.nx-alert .caption{color:var(--text-muted)}
+.nx-alert>.nx-icon{flex:none;color:var(--info)}.nx-alert[data-tone=loss]>.nx-icon{color:var(--down)}.nx-alert[data-tone=profit]>.nx-icon{color:var(--up)}
+.nx-tones{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0}
+@media (max-width:767px){.is-dense .nx-setup{width:min(260px,calc(100% - 12px));padding:0 10px 8px;font-size:10px;line-height:13px}.is-dense .nx-setup header{margin-right:-10px;font-size:11px}
+.nx-alerts{right:16px}}

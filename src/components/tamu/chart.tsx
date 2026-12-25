@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertSettings } from "@/components/layar/alerts";
 import { ChartGuide } from "@/components/layar/chart-guide";
 import { useChartTools } from "@/components/layar/chart-tools";
 import { MonitorFrame, type UsePane } from "@/components/layar/monitor-frame";
 import { useRoom } from "@/components/layar/room";
+import { useSetups } from "@/components/layar/setups";
 import { InstrumentTabs } from "@/components/ui/account";
 import { AiDrawer, AiFeed, AiPlanCard } from "@/components/ui/ai";
 import { BotBadge, Delta, Icon, IconButton, InstrumentMark, Segmented, Sk, Switch } from "@/components/ui/base";
@@ -31,10 +33,10 @@ import {
 } from "@/lib/desk/chart-prefs";
 import { layersOf } from "@/lib/desk/layers";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
-import { candlesOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf, withPrice } from "@/lib/desk/market";
+import { SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { countBy } from "@/lib/desk/orders";
 import { settle, signalNote } from "@/lib/desk/signal";
-import { clock, lot, price, toNumber } from "@/lib/format";
+import { clock, lot, price } from "@/lib/format";
 import {
   chartOf,
   decisionsOf,
@@ -49,6 +51,7 @@ import {
   type Board,
 } from "@/lib/tamu";
 import { useGuestChat } from "./chat";
+import { digitsFrom, guestCandles } from "./alerts";
 import { Failed, GuestPill, Login, Notice, pathOf, Stale, useBoard, useGuestChart, useNow } from "./data";
 import styles from "./tamu.module.css";
 
@@ -75,12 +78,9 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   /* Server yang belum mengenal parameter instrument selalu menjawab dengan instrumen aktif. */
   const data = symbolOf(query.data?.instrument) === sym ? query.data : undefined;
   const other = !!query.data && !data;
-  const candles = useMemo(
-    () => withPrice(candlesOf(data), toNumber(data?.quote?.bid), Date.parse(data?.quote?.sourceTimestamp ?? "") / 1000 || 0, tf),
-    [data, tf],
-  );
+  const candles = useMemo(() => guestCandles(data, tf), [data, tf]);
   const view = board.data && instruments(board.data).find((i) => i.symbol === sym);
-  const digits = view?.digits ?? data?.items.at(-1)?.close.split(".")[1]?.length ?? 2;
+  const digits = view?.digits ?? digitsFrom(data);
   const drawn = useMemo(
     () => (board.data ? chartOf(board.data, sym, candles, prefs.history) : { orders: [], markers: [] }),
     [board.data, sym, candles, prefs.history],
@@ -106,6 +106,18 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const layersHere = INDICATORS.filter((q) => q.id !== "wall" || walls);
   const sent = signalFrom(data);
   const hint = sent && settle(sent, candles, quote ? { bid: Number(quote.bid), ask: Number(quote.ask) } : null);
+  const setups = useSetups({
+    sym,
+    tf,
+    space: "tamu.",
+    main: !only,
+    dense,
+    say,
+    candles,
+    full: data,
+    spread: quote ? Math.max(0, Number(quote.ask) - Number(quote.bid)) : 0,
+    digits,
+  });
   const volume = candles.some((c) => c.v);
   const lines: NonNullable<PriceChartProps["lines"]> =
     sel || !prefs.plan || !plan
@@ -130,7 +142,9 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
         walls={on.wall && walls ? wallsOf({ supported: true, whaleWalls: walls }) : []}
         lines={lines}
         orders={orders}
-        markers={drawn.markers.filter((m) => (m.orderId ? orders.some((o) => o.id === m.orderId) : seen(m.bot)))}
+        markers={
+          setups.shown ? [] : drawn.markers.filter((m) => (m.orderId ? orders.some((o) => o.id === m.orderId) : seen(m.bot)))
+        }
         focus={sel?.id ?? null}
         onFocus={setFocus}
         footer={
@@ -142,6 +156,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
             {...(board.data?.limited ? {} : { history: prefs.history, onHistory: (history: boolean) => up({ history }) })}
           />
         }
+        fit={setups.fit}
         overlay={(g) => (
           <>
             {draw.layer(g, {
@@ -150,10 +165,11 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
               digits,
               lot: lot(GUEST_LOT),
               money: (side, entry, exit) => guestMoney(sym, side, entry, exit),
-              signal: prefs.hint && hint?.state === "open" ? hint : null,
-              note: prefs.hint && sent !== undefined ? signalNote(hint, false) : null,
+              signal: setups.shown ?? (prefs.hint && hint?.state === "open" ? hint : null),
+              note: prefs.hint && sent !== undefined && !setups.shown ? signalNote(hint, false) : null,
             })}
-            {only ? null : (
+            {setups.layer(g)}
+            {only || setups.shown ? null : (
               <ChartGuide
                 g={g}
                 on={{ ...on, wall: on.wall && !!walls }}
@@ -300,6 +316,7 @@ const Settings = ({ g }: { g: G }) => (
         onChange={(hint) => g.up({ hint })}
       />
     ) : null}
+    <AlertSettings space="tamu." sound="Hanya di perangkat ini" hinted={g.hinted} />
   </>
 );
 

@@ -44,8 +44,9 @@ export const useAccount = () =>
     queryFn: ({ signal }) => tradingApi.account(signal),
     refetchInterval: useBeat(15_000, 5000),
   });
-export const usePositions = () =>
+export const usePositions = (background = false) =>
   useQuery({
+    refetchIntervalInBackground: background,
     queryKey: keys.positions,
     queryFn: async ({ signal }) => {
       const r = await tradingApi.positions(signal);
@@ -200,7 +201,8 @@ export interface ChartData {
 }
 const COUNT = 300;
 /** Candle instrumen aktif membawa volume dan analisa. Instrumen lain hanya dibaca lewat `watch-chart`. */
-export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): ChartData {
+/** `background`: tetap diperbarui saat tab tidak terlihat, untuk notifikasi. */
+export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT, background = false): ChartData {
   const state = useStatus();
   const status = state.data;
   const active = symbolOf(status?.instrument);
@@ -209,12 +211,14 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): 
     queryKey: keys.candles(symbol, tf),
     queryFn: ({ signal }) => tradingApi.candles({ timeframe: tf, count: COUNT }, signal),
     refetchInterval: 15_000,
+    refetchIntervalInBackground: background,
     enabled: own,
   });
   const watch = useQuery({
     queryKey: [...keys.watch(symbol, tf), count],
     queryFn: ({ signal }) => botsApi.watchChart({ instrument: symbol, timeframe: tf, count }, signal),
     refetchInterval: 5000,
+    refetchIntervalInBackground: background,
     enabled: active !== null && !own,
   });
   /* Setelah instrumen aktif diganti di tempat lain, jawaban lama bisa milik instrumen sebelumnya. */
@@ -244,7 +248,7 @@ const SIGNAL_BOT: PythonBotId = "mm_hunter";
  * Sinyal terakhir strategi bot, tanpa melihat apakah botnya menyala, dijeda, atau cooldown. Dihitung server sekali setiap
  * candle M5 tutup, dan saat setelan botnya berubah.
  */
-export function useSignal(view: InstrumentView, enabled: boolean) {
+export function useSignal(view: InstrumentView, enabled: boolean, background = false) {
   const client = useQueryClient();
   const bots = useBots().data;
   const revision = bots?.items.find((b) => b.botId === SIGNAL_BOT)?.configRevision ?? null;
@@ -258,6 +262,7 @@ export function useSignal(view: InstrumentView, enabled: boolean) {
       return { basis, signal: signalOf(await botsApi.backtest(SIGNAL_BOT, signalBody(view.symbol, basis), signal)) };
     },
     enabled: enabled && !!bots,
+    refetchIntervalInBackground: background,
     staleTime: CHECK_EVERY,
     retry: false,
     refetchInterval: (q) =>

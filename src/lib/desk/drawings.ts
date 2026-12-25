@@ -18,7 +18,11 @@ export interface Drawing {
 }
 export type Plan = Drawing & { tool: "ob-bull" | "ob-bear"; sl: number; tp: number };
 export const isPlan = (d: Drawing): d is Plan => d.tool === "ob-bull" || d.tool === "ob-bear";
-export const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+/**
+ * Level Fibonacci. 1 di titik awal tarikan dan 0 di titik akhirnya. Di atas 1 adalah perpanjangannya, ke arah berlawanan dari
+ * tarikan. Urutannya menurut kepentingan: label yang berdesakan mengalah pada yang lebih dulu.
+ */
+export const FIB = [1, 0, 0.618, 1.618, 0.5, 2.618, 0.382, 0.786, 1.272, 0.236, 3.618, 4.236];
 
 /** Letak waktu di antara candle. Di luar data, jaraknya diteruskan dengan lebar satu candle. */
 export function indexOfTime(c: Candle[], t: number, step: number): number {

@@ -15,6 +15,7 @@ import { applyUpdate, install, postponeUpdate, usePwa } from "@/lib/pwa";
 import { logout } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { ChatProvider } from "./chat";
+import { DeskAlerts } from "./desk-alerts";
 import { Panels } from "./panels";
 import { UiProvider, useUi } from "./ui-state";
 
@@ -40,6 +41,7 @@ export function DeskProvider({ children }: { children: ReactNode }) {
       <UiProvider>
         <ChatProvider>
           <Shell>{children}</Shell>
+          <DeskAlerts />
         </ChatProvider>
       </UiProvider>
     </QueryClientProvider>

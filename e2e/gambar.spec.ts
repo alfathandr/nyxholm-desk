@@ -391,3 +391,22 @@ test("pola candle: huruf saat menunggu, nama dan arah setelah terkonfirmasi, pud
       expect(text).toMatch(kind === "ok" ? /^[SETH]((Sweep|Engulfing|Tweezer|Hammer|Star) (Buy|Sell))?$/ : /^[SETH]$/);
   }
 });
+
+for (const dy of [70, -70])
+  test(`Fibonacci: 1 tetap di titik awal tarikan, 0 di akhirnya, dan perpanjangan ke arah sebaliknya, ${dy > 0 ? "turun" : "naik"}`, async ({
+    page,
+  }) => {
+    const b = await bare(page);
+    await tool(page, "Mode magnet ke OHLC");
+    await tool(page, "Fibonacci retracement");
+    const from = b.y + b.height / 2;
+    await drag(page, b.x + 300, from, 200, dy);
+    const line = async (q: number) => (await page.locator(`[data-fib="${q}"] line`).boundingBox())!.y;
+    expect(Math.abs((await line(1)) - from)).toBeLessThan(3);
+    expect(Math.abs((await line(0)) - from - dy)).toBeLessThan(3);
+    expect(((await line(1.618)) - from) * Math.sign(dy)).toBeLessThan(-30);
+    await expect(page.locator('[data-fib="1.618"]')).toContainText(/^1,618 · [\d.,]+$/);
+    /* Label tidak bertumpuk, termasuk saat tarikannya pendek. */
+    const rows = await page.locator("[data-fib] text").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().bottom));
+    rows.sort((p, q) => p - q).forEach((y, i) => i && expect(y - rows[i - 1]!).toBeGreaterThanOrEqual(11));
+  });
