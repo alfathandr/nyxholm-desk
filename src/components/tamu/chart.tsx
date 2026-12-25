@@ -137,6 +137,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
         times={times}
         legend={{ symbol: sym, timeframe: tf, spread }}
         {...layers}
+        patterns={setups.aged(layers.patterns)}
         volume={on.vol && volume}
         vpvr={on.vpvr && volume}
         walls={on.wall && walls ? wallsOf({ supported: true, whaleWalls: walls }) : []}

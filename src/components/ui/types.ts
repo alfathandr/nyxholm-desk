@@ -316,6 +316,8 @@ export interface ChartPattern {
   label: string;
   /** Hasil candle konfirmasi. Tanpa ini hanya hurufnya yang tampil. */
   state?: "wait" | "ok" | "fail";
+  /** Setup-nya sudah selesai: tandanya redup dan namanya tidak ditulis lagi. */
+  done?: boolean;
   /** Tulisan setelah terkonfirmasi, misalnya "Sweep Buy". */
   text?: string;
 }

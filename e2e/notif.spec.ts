@@ -17,7 +17,8 @@ const STEPS = {
   wait: [HAMMER, [0.3, 0.4, 0, 0.1]],
   fail: [HAMMER, [0.3, 0.4, -1, -0.5], [-0.5, 0, -0.6, 0]],
   ok: [HAMMER, [0.3, 2, 0.2, 2], [2, 2.1, 0, 0]],
-  tp: [HAMMER, [0.3, 2, 0.2, 2], [2, 40, 0, 1], [1, 1, 0, 0]],
+  lama: [HAMMER, [0.3, 2, 0.2, 2], ...Array.from({ length: 49 }, (): Shape => [1, 2.1, 0, 1]), [1, 1, 0, 0]],
+  tp: [HAMMER, [0.3, 2, 0.2, 2], [2, 16, 0, 1], [1, 1, 0, 0]],
 } satisfies Record<string, Shape[]>;
 type Step = keyof typeof STEPS;
 
@@ -101,6 +102,7 @@ for (const [who, path, pattern] of [
 
     await go("tp", "kena TP");
     await expect(alert(page).last()).toContainText("XAUUSD M5: kena TP");
+    await expect(alert(page).last()).toContainText("Tutup posisi bila masih terbuka.");
     expect((await heard(page)).slice(2)).toEqual([1047, 1319, 1568, 3136]);
     const kept = await page.evaluate(
       (k) => JSON.parse(localStorage.getItem(k)!) as { watch: object },
@@ -245,4 +247,37 @@ test("posisi bot yang terbuka lalu kena TP diberitahukan dengan pembuatnya", asy
   step = 2;
   await expect(alert(page).last()).toContainText("kena TP", { timeout: 20_000 });
   await expect(alert(page).last()).toContainText("+$12,50");
+});
+
+for (const [who, path, pattern] of [
+  ["pemilik", "/terminal", OWNER],
+  ["tamu", "/tamu/xauusd", GUEST],
+] as const)
+  test(`pola yang setup-nya selesai diredupkan tanpa nama, dan hasilnya masih bisa dibuka, ${who}`, async ({ page }) => {
+    /* Penanda order dimatikan, karena di data uji letaknya bertabrakan dengan polanya. */
+    await page.addInitScript(
+      (k) => localStorage.setItem(k, JSON.stringify({ orders: false, history: false })),
+      `nyxtrade.${who === "tamu" ? "tamu." : ""}chart`,
+    );
+    const go = await start(page, path, pattern);
+    await go("ok");
+    const sign = page.locator('[data-pattern="ok"]');
+    await expect(sign).toHaveAttribute("opacity", "1");
+    await go("tp");
+    await expect(sign).toHaveText("H");
+    await expect(sign).toHaveAttribute("opacity", "0.35");
+    await mark(page).click();
+    await expect(page.getByRole("group", { name: "Setup Hammer Buy" })).toContainText("kena TP");
+    await expect(sign).toHaveAttribute("opacity", "1");
+  });
+
+test("setup yang lewat waktu diberitahukan tidak berlaku lagi, supaya posisinya bisa ditutup", async ({ page }) => {
+  const go = await start(page, "/tamu/xauusd", GUEST);
+  await go("ok");
+  await mark(page).click();
+  await page.getByRole("button", { name: "Beri tahu saya" }).click();
+  await go("lama", "tidak berlaku lagi");
+  await expect(alert(page)).toContainText("Tutup posisi bila masih terbuka.");
+  expect(await heard(page)).toEqual([392, 262]);
+  await expect(page.getByRole("group", { name: "Setup Hammer Buy" })).toContainText("lewat waktu");
 });

@@ -88,6 +88,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K48 | Tiga suara notifikasi dibuat di browser: Open Order, Loss, Take Profit. Dipakai untuk pola, Rekomendasi Entry, dan posisi yang terbuka atau kena BE, SL+, TP, SL. Rekomendasi Entry dan posisi menyala sejak awal untuk pemilik. Notifikasi hanya berjalan selama aplikasi terbuka, push tetap menunggu KB-14 | Permintaan pemilik, 26 Desember 2026 |
 | K49 | Notifikasi tamu mati sejak awal, disimpan di perangkat tamu itu, dan tidak dikirim ke server, jadi hanya yang menyalakan yang menerimanya. Isinya pola candle dan Rekomendasi Entry (setelah KB-16), tanpa posisi pemilik | Permintaan pemilik, 26 Desember 2026 |
 | K50 | Fibonacci menampilkan 1 di titik awal tarikan, 0,786 sampai 0 ke arah tarikan, dan perpanjangan 1,272 sampai 4,236 ke arah sebaliknya, garisnya putus-putus | Permintaan pemilik, 26 Desember 2026 |
+| K51 | Pola yang setup-nya sudah selesai (kena TP, SL, keluar di BE, atau lewat waktu) diredupkan dan namanya tidak ditulis lagi. Masih bisa ditekan untuk melihat hasilnya. Setiap akhir setup dan rekomendasi, termasuk yang lewat waktu, diberitahukan dengan ajakan menutup posisi bila masih terbuka | Permintaan pemilik, 26 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang

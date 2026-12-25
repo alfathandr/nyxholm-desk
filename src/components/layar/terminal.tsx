@@ -148,6 +148,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           times={times}
           legend={{ symbol: sym, timeframe: prefs.tf, spread: i.spread }}
           {...layers}
+          patterns={setups.aged(layers.patterns)}
           volume={on.vol && volume}
           vpvr={on.vpvr && volume}
           walls={on.wall ? wallsOf(i.active ? book.data : undefined) : []}

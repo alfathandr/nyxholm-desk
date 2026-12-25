@@ -135,6 +135,23 @@ export const alertStore = (space: Space = "") => stores[space];
 export const useAlerts = (space: Space = ""): AlertState =>
   useSyncExternalStore(stores[space].subscribe, stores[space].read, () => EMPTY);
 
+/** Setup yang sudah pernah dihitung, supaya hasilnya tidak berubah mengikuti spread. Tidak disimpan di perangkat. */
+const seen = new Map<string, Setup>();
+export function setupAt(
+  space: Space,
+  id: string,
+  c: Candle[],
+  p: ChartPattern,
+  levels: ChartLevel[],
+  spread: number,
+): Setup | null {
+  const old = alertStore(space).read().setups[id] ?? seen.get(id);
+  if (old) return old;
+  const s = setupOf(c, p, levels, spread);
+  /* Candle konfirmasi yang baru saja tutup masih bisa sedikit berubah saat dimuat ulang. */
+  if (s && spread > 0 && p.at + 2 < c.length - 1) seen.set(id, s);
+  return s;
+}
 /** Setup yang sudah dibekukan, atau yang baru dihitung dan langsung dibekukan. */
 export function frozen(
   space: Space,
@@ -147,7 +164,7 @@ export function frozen(
   const store = alertStore(space);
   const old = store.read().setups[id];
   if (old) return old;
-  const s = setupOf(c, p, levels, spread);
+  const s = setupAt(space, id, c, p, levels, spread);
   if (s) store.set({ setups: { ...store.read().setups, [id]: s } });
   return s;
 }
@@ -156,6 +173,8 @@ export function phaseOf(p: ChartPattern | undefined, s: Setup | null | undefined
   if (s) return outcomeOf(s, c).state;
   return p?.state === "wait" || p?.state === "fail" ? p.state : null;
 }
+/** Penutup setiap kabar bahwa setup sudah selesai, untuk yang mengikuti sinyalnya. */
+const CLOSE = "Tutup posisi bila masih terbuka.";
 export const isDone = (p: Phase) => p === "fail" || p === "tp" || p === "sl" || p === "even" || p === "expired";
 
 /** Kalimat dan suara saat keadaannya berubah. Null bila tidak perlu diberitahukan. */
@@ -175,11 +194,17 @@ export function alertOf(w: Watch, to: Phase, s: Setup | null, digits: number): O
     case "be":
       return { tone: "profit", title: head("sampai BE"), text: `${s.name}: SL bisa digeser ke entry ${f(s.entry)}.` };
     case "tp":
-      return { tone: "profit", title: head("kena TP"), text: `${s.name}: TP ${f(s.tp)} tersentuh.` };
+      return { tone: "profit", title: head("kena TP"), text: `${s.name}: TP ${f(s.tp)} tersentuh. ${CLOSE}` };
     case "even":
-      return { tone: "profit", title: head("keluar di BE"), text: `${s.name}: harga kembali ke entry ${f(s.entry)}.` };
+      return { tone: "profit", title: head("keluar di BE"), text: `${s.name}: harga kembali ke entry ${f(s.entry)}. ${CLOSE}` };
     case "sl":
-      return { tone: "loss", title: head("kena SL"), text: `${s.name}: SL ${f(s.sl)} tersentuh.` };
+      return { tone: "loss", title: head("kena SL"), text: `${s.name}: SL ${f(s.sl)} tersentuh. ${CLOSE}` };
+    case "expired":
+      return {
+        tone: "loss",
+        title: head("tidak berlaku lagi"),
+        text: `${s.name}: ${HOLD_BARS} candle tanpa TP atau SL. ${CLOSE}`,
+      };
     default:
       return null;
   }
@@ -198,7 +223,13 @@ export function hintAlert(
   digits: number,
   now = Date.now() / 1000,
 ): Omit<Alert, "id"> | null {
-  if (before === undefined || !s) return null;
+  if (before === undefined) return null;
+  const over = (b: Signal): Omit<Alert, "id"> => ({
+    tone: "loss",
+    title: `${sym}: rekomendasi tidak berlaku lagi`,
+    text: `${b.side === "buy" ? "Buy" : "Sell"} ${price(b.entry, digits)} berakhir tanpa TP atau SL. ${CLOSE}`,
+  });
+  if (!s) return before?.state === "open" ? over(before) : null;
   const same = before?.at === s.at && before.side === s.side;
   const f = (v: number) => price(v, digits);
   const side = s.side === "buy" ? "Buy" : "Sell";
@@ -207,13 +238,22 @@ export function hintAlert(
       ? {
           tone: "open",
           title: `${sym}: ${HINT_NAME} ${side}`,
-          text: `Entry ${f(s.entry)} · SL ${f(s.sl)}${s.tp === null ? "" : ` · TP ${f(s.tp)}`}`,
+          text: `Entry ${f(s.entry)} · SL ${f(s.sl)}${s.tp === null ? "" : ` · TP ${f(s.tp)}`}${before?.state === "open" ? ". Rekomendasi sebelumnya tidak berlaku lagi." : ""}`,
         }
       : null;
   if (before.state !== "open") return null;
+  if (s.state === "expired") return over(s);
   if (s.state === "tp")
-    return { tone: "profit", title: `${sym}: rekomendasi kena TP`, text: `${side} ${f(s.entry)}: TP ${f(s.tp!)} tersentuh.` };
+    return {
+      tone: "profit",
+      title: `${sym}: rekomendasi kena TP`,
+      text: `${side} ${f(s.entry)}: TP ${f(s.tp!)} tersentuh. ${CLOSE}`,
+    };
   if (s.state === "sl")
-    return { tone: "loss", title: `${sym}: rekomendasi kena SL`, text: `${side} ${f(s.entry)}: SL ${f(s.sl)} tersentuh.` };
+    return {
+      tone: "loss",
+      title: `${sym}: rekomendasi kena SL`,
+      text: `${side} ${f(s.entry)}: SL ${f(s.sl)} tersentuh. ${CLOSE}`,
+    };
   return null;
 }

@@ -112,7 +112,15 @@ describe("notifikasi", () => {
     expect(tone("open", "wait")).toBe("open");
     expect([tone("fail", "wait"), tone("sl")]).toEqual(["loss", "loss"]);
     expect([tone("be"), tone("tp"), tone("even", "be")]).toEqual(["profit", "profit", "profit"]);
-    expect([tone("open"), tone("expired")]).toEqual([undefined, undefined]);
+    expect(tone("open")).toBeUndefined();
+  });
+  test("setiap akhir setup mengajak menutup posisi", () => {
+    for (const to of ["tp", "sl", "even", "expired"] as const)
+      expect(alertOf({ ...w, phase: "open" }, to, setup, 2)!.text).toContain("Tutup posisi bila masih terbuka.");
+    expect(alertOf({ ...w, phase: "open" }, "expired", setup, 2)).toMatchObject({
+      tone: "loss",
+      title: "BTCUSD M5: tidak berlaku lagi",
+    });
   });
   test("setup batal tidak disebut kena SL", () => {
     expect(alertOf(w, "fail", null, 2)!.title).toBe("BTCUSD M5: setup batal");
@@ -138,10 +146,13 @@ describe("Rekomendasi Entry", () => {
     expect(tell(s, s)).toBeNull();
     expect(tell(null, s, 9000)).toBeNull();
   });
-  test("TP dan SL memakai suaranya, lewat waktu tidak berbunyi", () => {
+  test("TP dan SL memakai suaranya, dan yang tidak berlaku lagi diberitahukan", () => {
     expect(tell(s, { ...s, state: "tp" })?.tone).toBe("profit");
     expect(tell(s, { ...s, state: "sl" })?.tone).toBe("loss");
-    expect(tell(s, { ...s, state: "expired" })).toBeNull();
+    for (const now of [{ ...s, state: "expired" as const }, null])
+      expect(tell(s, now)).toMatchObject({ tone: "loss", title: "XAUUSD: rekomendasi tidak berlaku lagi" });
+    expect(tell(s, { ...s, at: 1200 })?.text).toContain("sebelumnya tidak berlaku lagi");
+    expect(tell({ ...s, state: "sl" }, null)).toBeNull();
     expect(tell({ ...s, state: "tp" }, { ...s, state: "sl" })).toBeNull();
   });
   test("menyala sejak awal untuk pemilik saja", () => {
