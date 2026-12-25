@@ -9,7 +9,7 @@ declare module "react" {
 
 export type Tone = "up" | "down" | "flat";
 /** `unknown`: backend tidak menyebut pembuatnya. */
-export type BotId = "ai_autopilot" | "mm_hunter" | "hyper_scalper" | "trend_runner" | "manual" | "unknown";
+export type BotId = "ai_autopilot" | "mm_hunter" | "hyper_scalper" | "trend_runner" | "python_bot" | "manual" | "unknown";
 export type Mode = "shadow" | "demo_sim" | "live";
 export type Symbol4 = "XAUUSD" | "BTCUSD" | "ETHUSD" | "EURUSD";
 export type BotStatus = "OFF" | "SCANNING" | "IN_POSITION" | "COOLDOWN" | "PAUSED" | "DAY_HALTED" | "ERROR";

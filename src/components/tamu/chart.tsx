@@ -16,7 +16,7 @@ import type { ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { BASE_PATH } from "@/lib/config";
 import { planRows } from "@/lib/desk/ai";
-import { symbolOf } from "@/lib/desk/base";
+import { BOT_ORDER, symbolOf } from "@/lib/desk/base";
 import { calendar } from "@/lib/desk/calendar";
 import {
   DEFAULTS,
@@ -85,7 +85,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
     () => (board.data ? chartOf(board.data, sym, candles, prefs.history) : { orders: [], markers: [] }),
     [board.data, sym, candles, prefs.history],
   );
-  const seen = (b: ChartOrder["bot"]) => b === "unknown" || prefs.bots.includes(b);
+  const seen = (b: ChartOrder["bot"]) => !BOT_ORDER.includes(b) || prefs.bots.includes(b);
   const orders = prefs.orders ? drawn.orders.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
   const layers = useMemo(() => layersOf(data, candles, on, tf), [data, candles, on, tf]);
@@ -156,8 +156,8 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
             {only ? null : (
               <ChartGuide
                 g={g}
-                patterns={on.pat}
-                open={prefs.guide ?? !dense}
+                on={on}
+                open={prefs.guide ?? (!dense && g.plot >= 640)}
                 onOpen={(guide) => {
                   up({ guide });
                   saveGuide(guide, "tamu.");

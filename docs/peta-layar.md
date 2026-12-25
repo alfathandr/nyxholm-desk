@@ -47,7 +47,7 @@ Rumus turunan yang dipakai berulang:
 | Progres SL ke TP | (`currentPrice` - SL) / (TP - SL) menurut arah | Bilah disembunyikan bila SL atau TP kosong |
 | Uang di satu harga (risiko, target, per level) | selisih harga x lot x ukuran kontrak x `accountUnitsPerUsd`, dari S2 dan S18 (`src/lib/pnl.ts`). Perkiraan tanpa komisi dan swap | `-` |
 | R trade tertutup | (exit - entry) / (entry - `initialSl`) dari S19, dicocokkan lewat `positionId`. Trade AI dan manual tidak punya SL awal di sini | `-`, KB-5 |
-| Pembuat | `botId`, lalu `origin` (`AI_AUTOPILOT` ke AI Autopilot, lainnya ke Manual) | "Pembuat tidak diketahui" |
+| Pembuat | `origin` (`AI_AUTOPILOT` ke AI Autopilot, `MANUAL` ke Manual). Gateway tidak meneruskan `botId`, jadi untuk `PYTHON_BOT` nama botnya dicari lewat `positionId` di `chart-activity` (posisi) dan `trades` (riwayat) | "Bot Python" bila catatannya tidak ada, "Pembuat tidak diketahui" bila asalnya kosong |
 | Label SL | S9 `slState`: `initial` ke SL, `be_plus` ke BE, `trailing` ke Trailing. Posisi lain: bandingkan SL dengan entry | SL |
 
 ## 2. Komponen

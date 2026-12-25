@@ -306,6 +306,14 @@ test("legenda simbol bisa disembunyikan dan pilihannya diingat", async ({ page }
   const guide = page.getByRole("region", { name: "Legenda chart" });
   await expect(guide).toContainText("Hammer");
   await expect(guide).toContainText("Terkonfirmasi Buy");
+  /* Setiap baris punya angka 1 sampai 5, dan indikator yang mati tidak disebut. */
+  const [rows, rates] = await guide.evaluate(
+    (e) => [e.querySelectorAll("li").length, [...e.querySelectorAll("b")].map((b) => +b.textContent!)] as const,
+  );
+  expect(rates).toHaveLength(rows);
+  expect(rates.every((r) => r >= 1 && r <= 5)).toBe(true);
+  await expect(guide.getByRole("region", { name: "Pantulan" })).toContainText("VAH, VAL");
+  await expect(guide).not.toContainText("Bollinger");
   await page.getByRole("button", { name: "Sembunyikan legenda" }).click();
   await expect(guide).toHaveCount(0);
   await page.reload();
@@ -319,9 +327,51 @@ test("legenda simbol bisa disembunyikan dan pilihannya diingat", async ({ page }
   await expect(page.getByRole("button", { name: "Tampilkan legenda" })).toBeVisible();
   await expect(guide).toHaveCount(0);
   await page.getByRole("button", { name: "Tampilkan legenda" }).click();
-  /* Tidak ada tulisan yang terpotong. */
-  expect(await guide.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight])).toEqual([0, 0]);
+  await guide.getByText("EMA 20").scrollIntoViewIfNeeded();
+  await expect(guide.getByText("EMA 20")).toBeInViewport();
 });
+
+for (const [w, h] of [
+  [360, 740],
+  [390, 844],
+  [768, 1024],
+  [1024, 768],
+  [1440, 900],
+] as const)
+  test(`legenda rapi di ${w}: tidak bertumpuk, tidak terpotong, tidak melewati tepi`, async ({ page }) => {
+    /* Semua indikator menyala: isi legenda paling padat. */
+    const on = Object.fromEntries(["ema", "sma", "bb", "vwap", "pivot", "rsi", "macd"].map((k) => [k, true]));
+    await page.addInitScript((v) => localStorage.setItem("nyxtrade.chart", v), JSON.stringify({ on }));
+    await open(page, w, h);
+    const guide = page.getByRole("region", { name: "Legenda chart" });
+    const show = page.getByRole("button", { name: "Tampilkan legenda" });
+    if (await show.count()) await show.click();
+    await expect(guide).toContainText("Bollinger");
+    await expect(guide).toContainText("MACD");
+    const bad = await guide.evaluate((root) => {
+      const text = (e: Element) => {
+        const r = document.createRange();
+        r.selectNodeContents(e);
+        return { name: e.textContent!, box: r.getBoundingClientRect() };
+      };
+      const all = [...root.querySelectorAll("h4, li span, li b")].map(text);
+      const inner = root.getBoundingClientRect();
+      const out = all.filter((a) => a.box.left < inner.left + 10 || a.box.right > inner.right - 10).map((a) => `tepi: ${a.name}`);
+      all.forEach((a, i) =>
+        all.slice(i + 1).forEach((b) => {
+          const x = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+          const y = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+          if (x > -3 && y > 1) out.push(`bertumpuk: ${a.name} / ${b.name}`);
+        }),
+      );
+      const [title, close] = [text(root.querySelector("header span")!).box, root.querySelector("header button")!];
+      if (title.height > 20) out.push("judul lebih dari satu baris");
+      if (title.right > close.getBoundingClientRect().left) out.push("judul menabrak tombol");
+      if (root.scrollWidth > root.clientWidth) out.push("bisa digulir ke samping");
+      return out;
+    });
+    expect(bad).toEqual([]);
+  });
 
 test("pola candle: huruf saat menunggu, nama dan arah setelah terkonfirmasi, pudar saat gagal", async ({ page }) => {
   await open(page);

@@ -5,6 +5,7 @@ import type { TradingWsMessage } from "@/lib/api/types/market";
 import type { TradingStatus } from "@/lib/api/types/trading";
 import { openSocket, type SocketState } from "@/lib/api/ws";
 import { keys } from "./keys";
+import { named } from "./owners";
 
 export interface Link {
   socket: SocketState;
@@ -56,7 +57,7 @@ export function startLink(qc: QueryClient): () => void {
       });
     if (m.account) qc.setQueryData(keys.account, m.account);
     const mode = m.account?.mode ?? qc.getQueryData<TradingStatus>(keys.status)?.mode;
-    if (m.positions && mode) qc.setQueryData(keys.positions, { mode, items: m.positions });
+    if (m.positions && mode) qc.setQueryData(keys.positions, { mode, items: named(m.positions) });
     if (m.orders && mode) qc.setQueryData(keys.orders, { mode, items: m.orders });
     if (m.autopilot) qc.setQueryData(keys.autopilot, m.autopilot);
   };

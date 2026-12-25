@@ -83,6 +83,7 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K43 | Pola candle: Sweep dan Tweezer dari server (instrumen aktif), Engulfing dan Hammer atau Shooting Star dihitung di browser, hanya di dekat level penting, FVG, atau ujung 20 candle terakhir, dan tidak di M1. Huruf berarti menunggu, "Sweep Buy" dan sejenisnya berarti candle berikutnya sudah tutup dan mengonfirmasi, huruf pudar berarti gagal. Warna Buy dan Sell mengikuti warna candle naik dan turun. Sweep memakai aturan konfirmasi `confirmationCandle` bot, pola lain harus tutup melewati ujung candle polanya. Hanya informasi, tidak mengirim order | Keputusan pemilik, 25 Desember 2026 |
 | K44 | Legenda simbol di kanan atas chart, bisa disembunyikan dan pilihannya diingat. Di ponsel tertutup sejak awal. Tidak ada di layar pantau | Keputusan pemilik, 25 Desember 2026 |
 | K45 | Level, garis order, dan garis AI di luar rentang harga yang terlihat tidak ditampilkan, dan muncul di harganya sendiri saat chart diperkecil | Keputusan pemilik, 25 Desember 2026 |
+| K46 | Legenda memberi angka 1 sampai 5 pada setiap baris dan, di bawah garis pemisah, memuat level dan indikator yang sedang menyala, dikelompokkan menurut dampaknya: berbalik atau jebol, pantulan, penarik harga, arah tren. Angkanya penilaian umum, bukan hitungan dari data pasar. Tertutup sejak awal di ponsel dan di chart yang lebarnya di bawah 640 px | Permintaan pemilik, 25 Desember 2026 |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -166,3 +167,4 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 2. Daftar uji pemilik di `deploy.md`.
 3. Halaman tamu: PR 138 di repo Nyxholm sudah di-merge dan `/tamu` sudah terbuka untuk umum. Halaman sudah diuji dengan gateway dan engine dari commit `9a59bc2` dalam mode `demo_sim` lokal dengan harga buatan. Isinya di host sungguhan belum diuji.
 4. KB-16: rekomendasi entry dan Whale Walls di chart tamu menunggu backend. Promptnya di `docs/prompt-backend-rekomendasi.md`, dan frontend sudah siap.
+5. Backend sampai commit `0758d1b` (PR 139) sudah dicocokkan: tidak ada endpoint atau bentuk jawaban yang hilang. Diuji di sesi dengan gateway dan engine asli dan Exness tiruan, bukan akun sungguhan. Pencocokan ini menemukan kesalahan lama di frontend: gateway tidak meneruskan `botId`, sehingga posisi dan riwayat bot (asal `PYTHON_BOT`) tertulis "Manual". Sekarang nama botnya dibaca dari catatan bot (`src/lib/desk/owners.ts`), atau "Bot Python" bila catatannya tidak ada.

@@ -111,7 +111,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     [desk, sym, positions, activity, candles],
   );
   /* Order yang pembuatnya tidak diketahui tidak punya tombol filter, jadi selalu tampil. */
-  const seen = (b: ChartOrder["bot"]) => b === "unknown" || prefs.bots.includes(b);
+  const seen = (b: ChartOrder["bot"]) => !ALL_BOTS.includes(b) || prefs.bots.includes(b);
   const orders = prefs.orders ? all.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
   const markers = chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot));
@@ -179,8 +179,8 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               {tf ? null : (
                 <ChartGuide
                   g={g}
-                  patterns={on.pat}
-                  open={prefs.guide ?? !dense}
+                  on={on}
+                  open={prefs.guide ?? (!dense && g.plot >= 640)}
                   onOpen={(guide) => {
                     up({ guide });
                     saveGuide(guide);
@@ -916,7 +916,9 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
                         setFocus(again ? null : p.id);
                         t.up({
                           orders: true,
-                          ...(p.bot === "unknown" ? {} : { bots: ALL_BOTS.filter((b) => b === p.bot || prefs.bots.includes(b)) }),
+                          ...(!ALL_BOTS.includes(p.bot)
+                            ? {}
+                            : { bots: ALL_BOTS.filter((b) => b === p.bot || prefs.bots.includes(b)) }),
                         });
                       }}
                       onShare={(id) => show({ kind: "share", of: "position", id: String(id) })}

@@ -402,6 +402,8 @@ export const BOTS = {
   hyper_scalper: { name: "Hyper Scalper", icon: "scalper", v: "scalper", focus: "Momentum M1, time stop ketat" },
   trend_runner: { name: "Trend Runner", icon: "runner", v: "runner", focus: "Breakout, partial TP, pyramiding" },
   manual: { name: "Manual", icon: "manual", v: "manual", focus: "Posisi Anda sendiri" },
+  /* Bot yang belum tercatat di engine sebagai pemilik posisi. Namanya sama dengan yang dikirim engine. */
+  python_bot: { name: "Bot Python", icon: "bot", v: "manual", focus: "" },
   unknown: { name: "Pembuat tidak diketahui", icon: "eye-off", v: "manual", focus: "" },
 };
 export function BotBadge({ bot, compact }: BotBadgeProps) {
