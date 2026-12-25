@@ -22,9 +22,10 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
-  periksa:
+  web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults: { run: { working-directory: apps/web } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +43,7 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults: { run: { working-directory: apps/web } }
     strategy:
       fail-fast: false
       matrix:
@@ -60,19 +62,56 @@ jobs:
       - run: pnpm build
       - run: pnpm e2e --trace off --shard=${{ matrix.bagian }}/3
 
-  # Hanya di pull request: memastikan image bisa dibangun dan sehat. Saat deploy, image dibangun oleh deploy.yml.
-  image:
-    if: github.event_name == 'pull_request'
+  engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults: { run: { working-directory: apps/trading-engine } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
-      - run: docker build -t nyxholm-trading-web:uji .
-      - name: Jalankan seperti di produksi
+      - run: python3.12 -m venv .venv && .venv/bin/pip install -q -r requirements.txt pytest pytest-asyncio pytest-xdist ruff "time-machine>=2.16,<4"
+      - run: .venv/bin/ruff check app tests
+      - run: PYTHONPATH=. .venv/bin/pytest -q -n 4 tests
+
+  # Venv engine ikut dipasang karena satu test gateway menjalankan proses engine asli.
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { GOTOOLCHAIN: go1.27.4 }
+    defaults: { run: { working-directory: apps/gateway } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && go vet -tags e2e ./cmd/e2e
+      - run: cd ../trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
+      - run: go test -race ./...
+
+  # Memastikan ketiga image bisa dibangun, dan web sehat dengan batasan produksi.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nama: web, konteks: apps/web }
+          - { nama: gateway, konteks: . }
+          - { nama: trading-engine, konteks: . }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - run: docker build -t uji-${{ matrix.nama }} -f apps/${{ matrix.nama }}/Dockerfile ${{ matrix.konteks }}
+      - name: Jalankan web seperti di produksi
+        if: matrix.nama == 'web'
         run: |
-          docker run -d --name uji --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m nyxholm-trading-web:uji
+          docker run -d --name uji --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m uji-web
           for _ in $(seq 1 30); do
             st="$(docker inspect -f '{{.State.Health.Status}}' uji)"
             [ "$st" = healthy ] && break
