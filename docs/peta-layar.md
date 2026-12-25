@@ -81,7 +81,7 @@ Rumus turunan yang dipakai berulang:
 | `KpiTile` | S2, S13 | Ada |
 | `InstrumentRow` | S1, S11, S8 | Harga: Ada. Perubahan dan sparkline: Turunan. Bot: `activeInstruments` |
 | `InstrumentTabs` | S1, S11, WS | Harga: Ada. Perubahan: Turunan. Menekan tab hanya mengganti yang dilihat |
-| `MarketCard` | P1 | Belum ada: tamu hanya mendapat instrumen aktif, KB-1 |
+| `MarketCard` | P1 | Sudah dibuat. Sebelum KB-1 hanya instrumen aktif |
 | `PerformanceCard` | S5, S13 | Hari ini, 7 hari, bulan ini: Turunan dari S5 (jumlah `netPnl`, trade, win rate, profit factor). Drawdown hanya ada untuk season (S13). Riwayat terpotong: beri keterangan, KB-7 |
 | `HomeMobile` | S2, S3, S7, S8 | Contoh susunan Beranda mobile, bukan komponen baru |
 
@@ -169,8 +169,8 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | `Bot`, `DBot`, `TBot`, `TLBot` | `/bot` | BotCard, BotSettings, posisi milik bot, RiskGuard, log audit S16 |
 | `AI`, `DAI`, `TAI`, `TLAI` | `/ai` | Feed, log dengan filter bot, HUD, rencana |
 | `Masuk`, `DMasuk`, `TMasuk`, `TLMasuk` | `/login` | `/v1/auth/*`. Harga dan garis di panel: Belum ada tanpa login. Memakai P1 bila chart publik aktif (instrumen aktif saja), selain itu panel polos |
-| `Tamu`, `DTamu`, `TTamu`, `TLTamu` | `/tamu` | Belum ada data untuk empat instrumen, KB-1. Langsung ke chart instrumen aktif |
-| `TamuChart`, `DTamuChart`, `TTamuChart`, `TLTamuChart` | `/tamu` | P1. Lot, PnL, R, nama bot, riwayat trade: Belum ada, KB-1. Chat tamu: Belum ada, KB-11. Semuanya disembunyikan |
+| `Tamu`, `DTamu`, `TTamu`, `TLTamu` | `/tamu` | Sudah dibuat dari `GET /v1/public/trading/board` (KB-1). Selama belum ada, satu kartu dari chart publik |
+| `TamuChart`, `DTamuChart`, `TTamuChart`, `TLTamuChart` | `/tamu/[symbol]` | Sudah dibuat dari `GET /v1/public/trading/chart` dan `board`. Lot, PnL, R, nama bot tampil `-` dan riwayat disembunyikan sampai KB-1. Chat tampil setelah KB-11. Whale Walls tidak ada karena order book tidak dibuka untuk tamu |
 
 ## 5. Dialog dan bagian tanpa komponen sendiri
 

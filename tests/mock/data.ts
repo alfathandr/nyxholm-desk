@@ -1,6 +1,7 @@
 /** Data contoh untuk mock API. Angkanya mengikuti contoh di docs/desain/ui/data.js. Tidak dipakai aplikasi. */
 import type { ExnessAccount } from "../../src/lib/api/types/accounts.ts";
 import type { TradingAutopilotState } from "../../src/lib/api/types/autopilot.ts";
+import type { GuestBoard, GuestDecision, PublicActivity } from "../../src/lib/api/public.ts";
 import type {
   BotAuditItem,
   BotChartActivity,
@@ -672,5 +673,171 @@ export function orderBook(sym: Sym): TradingOrderBookResponse {
     whaleWalls: [wall("ask", 5.5, "4200000"), wall("bid", -9, "2600000")],
     bids: side(-1),
     asks: side(1),
+  };
+}
+
+/* Data tamu, sesuai docs/prompt-backend-tamu.md. */
+const R: Record<string, number> = { "5001": 0.41, "5002": 0.8 };
+const SAYS: [
+  min: number,
+  bot: Bot,
+  sym: Sym,
+  outcome: GuestDecision["outcome"],
+  market: string,
+  positions: string,
+  decision: string,
+  act: string[],
+][] = [
+  [
+    12,
+    "mm_hunter",
+    "XAUUSD",
+    "executed",
+    "Sweep EQL lalu candle M5 tutup kembali di atas zona.",
+    "Belum ada posisi.",
+    "Buy dengan SL 4.471,20 dan TP 4.498,00.",
+    ["Buy di 4.478,95"],
+  ],
+  [
+    3,
+    "trend_runner",
+    "BTCUSD",
+    "executed",
+    "H1 masih turun.",
+    "Sell berjalan +0,80R.",
+    "Pindahkan SL ke titik impas dan biarkan posisi berjalan.",
+    ["SL ke titik impas"],
+  ],
+  [
+    2,
+    "mm_hunter",
+    "ETHUSD",
+    "hold",
+    "Rentang sempit di bawah 3.156.",
+    "Belum ada posisi.",
+    "Tunggu breakout di atas 3.156 dengan volume di atas rata-rata.",
+    [],
+  ],
+  [
+    1,
+    "mm_hunter",
+    "EURUSD",
+    "skipped",
+    "Volatilitas rendah.",
+    "Belum ada posisi.",
+    "Lewati. Jarak ke target tidak sebanding dengan risikonya.",
+    [],
+  ],
+  [
+    0.5,
+    "ai_autopilot",
+    "XAUUSD",
+    "hold",
+    "M5 bullish, harga di atas EMA 20 dan POC 4.476,20.",
+    "Tidak ada posisi AI di XAUUSD. MM Hunter memegang Buy.",
+    "Tunggu uji ulang 4.478 sebelum entry. R:R di harga sekarang hanya 1,1.",
+    [],
+  ],
+];
+export function publicBoard(active: Sym, open: TradingPosition[]): GuestBoard {
+  const ai = autopilot();
+  return {
+    updatedAt: iso(Date.now()),
+    activeInstrument: active,
+    chat: true,
+    autopilot: {
+      phase: ai.phase,
+      running: ai.running,
+      guarding: ai.activeGuardMode ?? false,
+      lastCycleAt: ai.lastCycleAt ?? null,
+      nextCycleAt: ai.nextCycleAt ?? null,
+    },
+    instruments: SYMBOLS.map((symbol) => {
+      const h1 = bars(symbol, "H1", 48);
+      const { last, digits } = MARKET[symbol];
+      return {
+        symbol,
+        digits,
+        price: last.toFixed(digits),
+        changePct: { XAUUSD: 0.84, BTCUSD: -1.12, ETHUSD: 1.8, EURUSD: 0.03 }[symbol],
+        spark: h1.map((b) => b.close),
+        watched: true,
+        marketOpen: true,
+        isStale: false,
+      };
+    }),
+    positions: open.map((p) => ({
+      id: `p${p.id}`,
+      symbol: p.instrument,
+      botId: p.botId ?? null,
+      side: p.side,
+      volume: p.volume,
+      entryPrice: p.openPrice,
+      currentPrice: p.currentPrice,
+      stopLoss: p.stopLoss ?? null,
+      takeProfit: p.takeProfit ?? null,
+      stopKind: p.stopLoss === p.openPrice ? "break_even" : "sl",
+      pnlUsd: p.floatingPnl,
+      rMultiple: R[p.id] ?? null,
+      openedAt: p.openedAt,
+    })),
+    trades: history().map((h) => ({
+      id: h.id,
+      symbol: h.instrument,
+      botId: h.botId ?? null,
+      side: h.direction ?? "buy",
+      volume: h.volume,
+      entryPrice: h.entryPrice ?? null,
+      exitPrice: h.exitPrice ?? null,
+      exitReason: h.exitReason ?? null,
+      pnlUsd: h.netPnl,
+      closedAt: h.timestamp,
+    })),
+    decisions: SAYS.map(([min, botId, symbol, outcome, market, positions, decision, actions], i) => ({
+      id: `d${i}`,
+      symbol,
+      botId,
+      cycle: botId === "ai_autopilot" ? 248 : null,
+      at: ago(min),
+      price: null,
+      outcome,
+      market,
+      positions,
+      decision,
+      actions,
+    })),
+  };
+}
+/** Bagian `activity` dari chart publik yang sudah ada di server. */
+export function publicActivity(sym: Sym, open: TradingPosition[], active: boolean): PublicActivity {
+  const log = autopilot().recentLogs![0]!;
+  const says = SAYS.at(-1)!;
+  return {
+    autopilotActive: true,
+    autopilotPhase: "active",
+    positions: open
+      .filter((p) => p.instrument === sym)
+      .map((p) => ({
+        side: p.side,
+        entryPrice: Number(p.openPrice),
+        stopLoss: p.stopLoss ? Number(p.stopLoss) : null,
+        takeProfit: p.takeProfit ? Number(p.takeProfit) : null,
+        stopKind: "sl",
+      })),
+    markers: [],
+    decisions: active
+      ? [
+          {
+            time: Math.floor(Date.parse(log.createdAt) / 1000),
+            cycle: 248,
+            bid: 4482.06,
+            outcome: "watching",
+            commentary: { market: says[4], positions: says[5], decision: says[6] },
+          },
+        ]
+      : [],
+    chatActions: {},
+    planVisuals: active ? log.planVisuals! : [],
+    latestPlanCycle: active ? 248 : null,
   };
 }

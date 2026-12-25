@@ -34,6 +34,23 @@ Passkey terikat ke `app.alfathandr.tech`. Di host baru, "Masuk dengan passkey" m
 
 Bila aplikasi tidak bisa dipasang di Android atau ikonnya kosong, layanan pemasangan Chrome mungkin tertahan Access. Tambahkan policy Bypass hanya untuk `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, dan `/icon-maskable-512.png` di host baru. Isinya hanya nama aplikasi dan logo.
 
+### Halaman tamu
+
+Halaman tamu hanya bisa dibuka umum setelah path ini dilewatkan dari Access. Sebelumnya, pengunjung tetap melihat halaman email dan OTP.
+
+Zero Trust, Access, Applications, buat satu aplikasi self-hosted baru khusus Bypass, misalnya bernama "Nyxholm Trading tamu". Isi empat alamat ini di host baru, lalu beri satu policy dengan Action `Bypass` dan Include `Everyone`:
+
+- `<host baru>/tamu`
+- `<host baru>/tamu/*`
+- `<host baru>/_next/static/*`
+- `<host baru>/v1/public/trading/*`
+
+Path yang lebih spesifik didahulukan Cloudflare, jadi aplikasi Access utama tidak perlu diubah dan host baru tetap ada di sana. Jangan menambahkan path lain, terutama `/`, `/login`, `/v1/*`, dan `/v1/trading/*`.
+
+Periksa di jendela privat: `https://<host baru>/tamu` langsung menampilkan halaman tamu, sedangkan `https://<host baru>/` tetap meminta email.
+
+Saklar chart publik di Nyxholm lama juga mematikan halaman tamu.
+
 ## GitHub
 
 Polanya sama dengan Nyxholm. Push ke `main`, termasuk saat pull request digabung, langsung men-deploy. Selesaikan bagian ini dan bagian VPS sebelum menggabungkan PR pertama. Bila secret belum ada, job deploy gagal dengan pesan jelas dan VPS tidak tersentuh.

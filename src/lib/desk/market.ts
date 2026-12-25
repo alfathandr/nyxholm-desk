@@ -38,6 +38,8 @@ export function withPrice(c: Candle[], bid: number | null, at: number, tf: Tradi
 }
 
 export interface DayStats {
+  /** Persen dari harga buka hari ini. */
+  diff: number | null;
   change: string;
   tone: Tone;
   low: number | null;
@@ -56,6 +58,7 @@ export function dayStats(h1: Candle[], last: number | null, now = Date.now()): D
   const diff = open && at !== null ? ((at - open) / open) * 100 : null;
   const shown = percent(diff);
   return {
+    diff,
     change: shown,
     tone: diff === null || !/[1-9]/.test(shown) ? "flat" : diff > 0 ? "up" : "down",
     low: day.length ? Math.min(...day.map((b) => b.l), at ?? Infinity) : null,
@@ -74,7 +77,10 @@ export interface Analysis {
   patterns: NonNullable<PriceChartProps["patterns"]>;
 }
 /** Semua lapisan ini hanya dikirim untuk instrumen aktif. */
-export function analysisOf(r: TradingCandlesWithStructures | undefined, candles: Candle[]): Analysis {
+export function analysisOf(
+  r: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> | undefined,
+  candles: Candle[],
+): Analysis {
   const s = r?.structures;
   const at = (kind: ChartLevel["kind"], label: string, v: number | string | null | undefined): ChartLevel[] => {
     const n = toNumber(v);

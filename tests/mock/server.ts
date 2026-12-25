@@ -163,16 +163,33 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("POST", "device/reject")) return { ok: true };
     }
     if (area === "public" && is("GET", "trading/chart")) {
-      const { instrument, items } = sample.candles(s.instrument, "M5", 300);
-      return { instrument, timeframe: "M5", items, quote: status().quote };
+      const want = q.get("instrument");
+      if (want && !sample.isSym(want)) throw new Problem(400, "bad_instrument", "Instrumen tidak didukung");
+      const sym = sample.isSym(want) ? want : s.instrument;
+      const { source: _, ...chart } = sample.candles(
+        sym,
+        (q.get("timeframe") ?? "M5") as TradingTimeframe,
+        Number(q.get("count") ?? 300),
+      );
+      const activity = sample.publicActivity(sym, s.positions, sym === s.instrument);
+      return {
+        ...chart,
+        activity,
+        quote: sym === s.instrument ? quote() : sample.quote(sym, sample.MARKET[sym].last, Date.now(), maxAge),
+      };
     }
+    if (area === "public" && is("GET", "trading/board")) return sample.publicBoard(s.instrument, s.positions);
     if (area === "trading") {
       if (is("GET", "status")) return status();
       if (is("GET", "account")) return account();
       if (is("GET", "positions")) return { mode: s.mode, items: s.positions.map((x) => ({ ...x, mode: s.mode })) };
       if (is("GET", "orders")) return { mode: s.mode, items: s.orders };
       if (is("GET", "history"))
-        return { mode: s.mode, items: s.history.slice(0, Number(q.get("limit") ?? 50)).map((h) => ({ ...h, mode: s.mode })), nextCursor: null };
+        return {
+          mode: s.mode,
+          items: s.history.slice(0, Number(q.get("limit") ?? 50)).map((h) => ({ ...h, mode: s.mode })),
+          nextCursor: null,
+        };
       if (is("GET", "candles"))
         return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
       if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };
@@ -406,6 +423,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         throw new Problem(429, "trading_write_rate_limited", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik.", 42);
       if (s.scenario === "requote" && method === "POST" && path === "/trading/positions")
         return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
+      if (path === "/public/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
       if (path === "/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
 
       /* Kunci yang sama mendapat jawaban yang sama, tanpa mengulang aksinya. */

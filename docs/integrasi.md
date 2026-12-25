@@ -66,7 +66,7 @@ Compose harus memakai nama proyek dan direktori sendiri. Skrip deploy lama menja
 6. Logout mencabut sesi yang sama untuk kedua aplikasi.
 7. Sesi Cloudflare Access habis: fetch dialihkan ke domain lain. Kenali lewat `redirect: "manual"` (`opaqueredirect`) atau jawaban non-JSON, lalu tawarkan muat ulang halaman penuh.
 
-Halaman login ikut terkunci Cloudflare Access. Tautan "Lihat sebagai tamu" tetap jalan, tetapi tamu sungguhan masuk lewat URL tamu langsung.
+Halaman login ikut terkunci Cloudflare Access. Tautan "Lihat sebagai tamu" berfungsi untuk yang sudah melewati Access. Tamu masuk lewat alamat `/tamu` langsung.
 
 ## 4. Realtime
 
@@ -103,11 +103,13 @@ Halaman login ikut terkunci Cloudflare Access. Tautan "Lihat sebagai tamu" tetap
 
 ## 7. Cloudflare Access untuk tamu
 
-Bypass yang ada sekarang: `/public/trading-chart`, `/public/trading-chart/assets/*`, `/v1/public/trading/chart` (`docs/deploy.md:20`).
+Halaman tamu meminta tepat tiga kelompok path, dibuktikan oleh `e2e/tamu.spec.ts`:
 
-Bypass tambahan yang direncanakan, dikerjakan pemilik di Fase 6:
+- `/tamu` dan `/tamu/*`
+- `/_next/static/*`
+- `/v1/public/trading/*`
 
-- `/tamu`
-- `/tamu/*`
+Ketiganya perlu policy Bypass di host aplikasi ini. Langkahnya di `docs/deploy.md`.
 
-Aset halaman tamu harus dilayani dari bawah `/tamu/`, bukan `/_next/static/*`, supaya kode pemilik tidak ikut terbuka. Caranya diputuskan dan dibuktikan di Fase 6. Bila tidak bisa, halaman tamu memakai build terpisah.
+Next.js memakai satu lokasi aset untuk seluruh aplikasi, jadi aset tamu tidak bisa dipisah ke bawah `/tamu/` tanpa build kedua. Akibatnya, berkas JavaScript layar pemilik bisa diunduh orang yang mengetahui nama berkasnya. Isinya hanya kode tampilan tanpa data, token, atau rahasia, namanya berupa hash, dan halaman tamu tidak menyebutnya. Semua data pemilik tetap di balik Access, sesi, dan token.
+

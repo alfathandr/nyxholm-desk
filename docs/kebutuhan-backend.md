@@ -4,7 +4,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 
 | Kode | Kebutuhan | Prioritas | Sementara ini |
 |---|---|---|---|
-| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Disembunyikan |
+| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Hanya instrumen aktif dari chart publik, sisanya disembunyikan |
 | KB-2 | Instrumen dan jenis di log AI | Sedang | Label "Instrumen aktif", atau dibaca dari teks bila pasti |
 | KB-3 | Bias, keyakinan, tren, status dan masa berlaku rencana | Rendah | Disembunyikan |
 | KB-4 | Dampak, perkiraan, nilai sebelumnya di kalender | Rendah | Disembunyikan, filter dampak tidak ditampilkan |
@@ -20,11 +20,14 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 
 ## KB-1 Data tamu
 
-- **Endpoint**: `GET /v1/public/trading/chart?instrument=&timeframe=`, dan `GET /v1/public/trading/instruments`.
-- **Bentuk**: instruments `[{symbol, price, changePct, openPositions, lastDecision}]`. Posisi ditambah `volume`, `pnl`, `rMultiple`, `botName`. Trade selesai `[{side, volume, entryPrice, exitPrice, exitReason, pnl, closedAt, botName}]`.
-- **Alasan**: layar `Tamu` dan `TamuChart` menampilkan semuanya. Sekarang hanya instrumen aktif.
-- **Risiko**: lot dan PnL bersama-sama memungkinkan tamu menebak mata uang dan jenis akun (akun sen terlihat dari besarnya PnL per lot). Mode akun juga bisa tertebak. Penyaringan wajib di server. Usulan lebih aman: kirim `rMultiple` saja, tanpa uang.
-- **Berkas**: `apps/gateway/internal/server/trading_public.go`, `apps/trading-engine/app/api/router.py` (`/public-chart/activity`), modul `public_chart.py`.
+Kontrak lengkap dan prompt siap tempel: `docs/prompt-backend-tamu.md`. Halaman tamu di repo ini sudah memakainya.
+
+- **Endpoint**: `GET /v1/public/trading/board` (baru), dan parameter `instrument` di `GET /v1/public/trading/chart`.
+- **Bentuk**: `GuestBoard` dan `PublicChartResponse` di `src/lib/api/public.ts`.
+- **Alasan**: layar `Tamu` dan `TamuChart` menampilkan empat instrumen, lot, PnL, nama bot, riwayat, dan keputusan semua bot. Chart publik yang ada hanya berisi instrumen aktif.
+- **Risiko**: lot dan PnL bersama-sama memungkinkan tamu menebak jenis akun, karena akun sen terlihat dari besarnya PnL per lot. Karena itu kontraknya meminta lot standar dan USD untuk semua akun. Angkanya tetap menunjukkan ukuran trade. Bila pemilik tidak menginginkannya, `volume` dan `pnlUsd` dikirim `null` dan halaman menampilkan `-`.
+- **Sebelum ada**: halaman tamu menampilkan instrumen aktif saja, tanpa lot, PnL, pembuat, riwayat, dan chat.
+- **Berkas**: `apps/gateway/internal/server/trading_public.go`, `apps/gateway/internal/server/wiring.go`, `apps/trading-engine/app/public_chart.py`, `apps/trading-engine/app/api/router.py` (`/public-chart/activity`).
 
 ## KB-2 Instrumen di log AI
 
@@ -93,7 +96,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 ## KB-11 Chat tamu
 
 - **Endpoint**: `POST /v1/public/trading/chat/stream`.
-- **Bentuk**: `{instrument, message}`, jawaban SSE.
+- **Bentuk**: `{instrument, message, history}`, jawaban SSE seperti chat pemilik. Rinciannya di `docs/prompt-backend-tamu.md` Bagian 3. Halaman tamu menampilkan chat hanya bila `board.chat` bernilai `true`.
 - **Alasan**: ada di desain tamu.
 - **Risiko**: tinggi. Harus agent terpisah tanpa alat, tanpa akses akun, dengan batas laju per IP dan batas biaya. Prompt injection harus diuji.
 - **Berkas**: baru. Jangan memakai `app/chat/hermes.py`, karena modul itu bisa mengeksekusi order.

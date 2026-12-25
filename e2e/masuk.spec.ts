@@ -43,7 +43,7 @@ for (const [name, width, height] of SIZES)
     await expect(passkey(page)).toBeEnabled();
     await expect(page.getByText("4.482,15")).toBeVisible();
 
-    /* Yang memang berbeda: instrumen lain tidak ada di chart publik, dan halaman tamu belum dibuat (Fase 6). */
+    /* Yang memang berbeda: instrumen lain tidak ada di chart publik. */
     const tame = (p: Page) =>
       p.evaluate(async () => {
         const css = document.createElement("style");
@@ -58,8 +58,6 @@ for (const [name, width, height] of SIZES)
         for (const e of all) {
           if (["BTCUSD", "ETHUSD", "EURUSD"].includes(own(e)))
             e.closest<HTMLElement>(".caption")!.parentElement!.style.visibility = "hidden";
-          if (own(e) === "Lihat sebagai tamu") (e.closest("a,button") as HTMLElement).style.visibility = "hidden";
-          if (/tamu belum tersedia|tanpa akun/.test(own(e))) e.style.visibility = "hidden";
         }
         await document.fonts.ready;
       });
@@ -138,7 +136,10 @@ test("pesan kesalahan login", async ({ page, context }) => {
 test("belum punya passkey diarahkan ke Nyxholm", async ({ page }) => {
   await signedOut(page, false);
   await page.goto(at("/login"));
-  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute("href", "https://app.alfathandr.tech/onboarding");
+  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toHaveAttribute(
+    "href",
+    "https://app.alfathandr.tech/onboarding",
+  );
   await expect(passkey(page)).toHaveCount(0);
 });
 

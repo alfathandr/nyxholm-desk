@@ -18,10 +18,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   await connection();
   return (
     <html lang="id" data-theme="dark">
-      <head>
-        {/* Cloudflare Access memeriksa cookie, dan manifest diminta tanpa cookie bila atribut ini tidak ada. */}
-        <link rel="manifest" href={`${BASE_PATH}/manifest.webmanifest`} crossOrigin="use-credentials" />
-      </head>
       <body>{children}</body>
     </html>
   );

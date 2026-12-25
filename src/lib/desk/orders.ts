@@ -192,7 +192,7 @@ export function chartMarkers(
   return [...out.values(), ...live];
 }
 
-const EXIT: Record<NonNullable<TradingHistoryItem["exitReason"]>, TradeRowProps["exit"]> = {
+export const EXIT: Record<NonNullable<TradingHistoryItem["exitReason"]>, TradeRowProps["exit"]> = {
   SL_HIT: "SL",
   SL_PLUS_HIT: "SL_PLUS",
   BE_HIT: "BE",

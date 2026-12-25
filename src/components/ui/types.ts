@@ -670,6 +670,8 @@ export interface AiFeedProps {
   commands?: { cmd: string; desc: string }[];
   header?: boolean;
   filters?: boolean;
+  /** Tanpa kolom chat. */
+  readOnly?: boolean;
   defaultFilter?: "all" | "decision" | "message";
   placeholder?: string;
 }
