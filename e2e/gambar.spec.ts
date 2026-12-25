@@ -246,15 +246,15 @@ test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bis
   await open(page);
   const box = page.locator("[data-signal]");
   await expect(box).toHaveCount(1);
-  await expect(box).toContainText(/Rekomendasi Entry · Buy [\d.,]+ · 1 : \d/);
+  await expect(box).toContainText(/Rekomendasi Entry( · )?Buy [\d.,]+ · 1 : \d/);
   await expect(box).toContainText(/TP · [\d.,]+ · \+\$/);
   await expect(box).toContainText(/SL · [\d.,]+ · -\$/);
   await expect(box).not.toContainText("Hunter");
   expect(writes.map((w) => w.path)).toEqual(["/v1/trading/python-bots/mm_hunter/backtest"]);
   expect(writes[0]!.body).toMatchObject({ instrument: "XAUUSD", maxHoldMinutes: 240 });
-  await page.getByRole("button", { name: "Rekomendasi Entry" }).click();
+  await page.getByRole("button", { name: "Rekomendasi Entry", exact: true }).click();
   await expect(box).toHaveCount(0);
-  await page.getByRole("button", { name: "Rekomendasi Entry" }).click();
+  await page.getByRole("button", { name: "Rekomendasi Entry", exact: true }).click();
   await expect(box).toHaveCount(1);
   expect(writes).toHaveLength(1);
 });
@@ -409,4 +409,62 @@ for (const dy of [70, -70])
     /* Label tidak bertumpuk, termasuk saat tarikannya pendek. */
     const rows = await page.locator("[data-fib] text").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().bottom));
     rows.sort((p, q) => p - q).forEach((y, i) => i && expect(y - rows[i - 1]!).toBeGreaterThanOrEqual(11));
+  });
+
+const over = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+type Box = { x: number; y: number; width: number; height: number };
+
+for (const [who, path, w] of [
+  ["pemilik", "/terminal", 1440],
+  ["pemilik di ponsel", "/terminal", 390],
+  ["tamu", "/tamu/btcusd", 1440],
+] as const)
+  test(`kotak rekomendasi bisa ditutup, menyisakan simbol, dan dibuka lagi, ${who}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.goto(at(path));
+    const box = page.locator("[data-signal]");
+    const close = page.getByRole("button", { name: "Tutup Rekomendasi Entry" });
+    const mark = page.getByRole("button", { name: "Buka Rekomendasi Entry Buy" });
+    await expect(box).toHaveCount(1);
+    const legend = page.getByRole("button", { name: "Sembunyikan legenda" });
+    if (await legend.count()) await legend.click();
+    /* Namanya di atas atau di bawah kotak, tidak di atas candle di dalamnya dan tidak menimpa label SL atau TP. */
+    const name = (await box.locator("text", { hasText: "Rekomendasi Entry" }).boundingBox())!;
+    for (const r of await box.locator("rect").all()) expect(over(name, (await r.boundingBox())!)).toBe(false);
+    for (const t of await box.locator("text", { hasText: /^(TP|SL)/ }).all())
+      expect(over(name, (await t.boundingBox())!)).toBe(false);
+    await expect(mark).toHaveCount(0);
+    await close.click();
+    await expect(box).toHaveCount(0);
+    await expect(mark).toBeVisible();
+    await page.reload();
+    await expect(mark).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await mark.click();
+    await expect(box).toHaveCount(1);
+    await close.click();
+    /* Mematikan lalu menyalakan tombolnya juga menampilkannya lagi. */
+    if (w < 1200) return;
+    const lamp = page.getByRole("button", { name: "Rekomendasi Entry", exact: true });
+    await lamp.click();
+    await expect(mark).toHaveCount(0);
+    await lamp.click();
+    await expect(box).toHaveCount(1);
+  });
+
+for (const w of [390, 1440])
+  test(`label rencana order di kiri kotaknya, floating dan nama level tetap di kanan, ${w}`, async ({ page }) => {
+    await open(page, w);
+    const legend = page.getByRole("button", { name: "Sembunyikan legenda" });
+    if (await legend.count()) await legend.click();
+    await page.getByRole("button", { name: /buka rencana order MM Hunter/ }).click();
+    const chart = page.locator(".nx-chartbox").first();
+    const pill = (await chart.locator(".nx-otag").first().boundingBox())!;
+    const tags = await chart.locator(".nx-ltag:not(:has-text('Wall'))").all();
+    expect(tags.length).toBeGreaterThanOrEqual(3);
+    const boxes = await Promise.all(tags.map(async (t) => (await t.boundingBox())!));
+    for (const b of boxes) expect(b.x + b.width).toBeLessThan(pill.x);
+    for (const [i, b] of boxes.entries()) for (const c of boxes.slice(i + 1)) expect(over(b, c)).toBe(false);
+    await expect(chart.locator(".nx-lv", { hasText: "POC" }).first()).toBeVisible();
+    await expect(page.locator("[data-signal]")).toHaveCount(0);
   });

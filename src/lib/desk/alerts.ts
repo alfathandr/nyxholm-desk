@@ -40,10 +40,12 @@ export interface AlertState {
   watch: Record<string, Watch>;
   /** Setup dibekukan saat pertama dihitung, supaya entry, SL, dan TP tidak bergeser mengikuti level yang berubah. */
   setups: Record<string, Setup>;
+  /** Rekomendasi yang kotaknya ditutup, per instrumen: waktu sinyalnya. Sinyal berikutnya tampil lagi. */
+  closed: Partial<Record<Symbol4, number>>;
 }
 export const patternId = (p: Pair, time: number, side: string) => `${p.sym}|${p.tf}|${time}|${side}`;
 
-const EMPTY: AlertState = { all: false, sound: true, hint: null, view: null, watch: {}, setups: {} };
+const EMPTY: AlertState = { all: false, sound: true, hint: null, view: null, watch: {}, setups: {}, closed: {} };
 const KEEP = 60;
 const isPair = (v: unknown): v is Pair => !!v && SYMBOLS.includes((v as Pair).sym) && TIMEFRAMES.includes((v as Pair).tf);
 const PHASES: Phase[] = ["wait", "open", "be"];
@@ -75,6 +77,7 @@ export function parseAlerts(raw: string | null, now = Date.now() / 1000): AlertS
           .filter(([, s]) => s && [s.entry, s.sl, s.be, s.tp, s.from, s.at, s.spread].every(number) && typeof s.name === "string")
           .slice(-KEEP),
       ),
+      closed: Object.fromEntries(Object.entries(v.closed ?? {}).filter(([k, t]) => SYMBOLS.includes(k as Symbol4) && number(t))),
     };
   } catch {
     return EMPTY;
@@ -112,7 +115,10 @@ function createStore(space: Space) {
       if (extra.length) state = { ...state, setups: Object.fromEntries(Object.entries(state.setups).slice(-KEEP)) };
       /* Membuka chart saja tidak meninggalkan apa pun di perangkat. */
       const used =
-        state.all || !state.sound || state.hint !== null || [state.watch, state.setups].some((v) => Object.keys(v).length);
+        state.all ||
+        !state.sound ||
+        state.hint !== null ||
+        [state.watch, state.setups, state.closed].some((v) => Object.keys(v).length);
       try {
         if (used || localStorage.getItem(key) !== null) localStorage.setItem(key, JSON.stringify(state));
       } catch {

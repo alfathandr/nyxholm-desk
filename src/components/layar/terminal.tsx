@@ -70,6 +70,7 @@ import { ChartGuide } from "./chart-guide";
 import { useChartTools } from "./chart-tools";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
+import { useHintBox } from "./hint-box";
 import { useSetups } from "./setups";
 import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
@@ -109,6 +110,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const { on } = prefs;
   const spread = i.quote ? Math.max(0, i.quote.ask - i.quote.bid) : 0;
   const dense = useScreen().layout === "mobile";
+  const box = useHintBox({ sym, main: !only, on: prefs.hint, signal: hint, candles, step: SECONDS[prefs.tf] });
   const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits });
 
   const all = useMemo(
@@ -167,7 +169,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          fit={setups.fit}
+          fit={setups.shown ? setups.fit : box.fit}
           overlay={(g) => (
             <>
               {draw.layer(g, {
@@ -179,13 +181,17 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
                   const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
                   return v === null ? null : cash(desk, v);
                 },
-                signal: setups.shown ?? (prefs.hint && hint?.state === "open" ? hint : null),
+                signal: setups.shown ?? box.shown,
+                onHide: box.close,
                 note: prefs.hint && !setups.shown ? signalNote(hint, signal.isError) : null,
               })}
               {setups.layer(g)}
-              {tf || setups.shown ? null : (
+              {setups.shown ? null : box.layer(g)}
+              {tf || setups.shown || g.focused ? null : (
                 <ChartGuide
                   g={g}
+                  hint={prefs.hint}
+                  aside={!!box.shown}
                   on={{ ...on, wall: on.wall && (sym === "BTCUSD" || sym === "ETHUSD") }}
                   open={prefs.guide ?? (!dense && g.plot >= 640)}
                   onOpen={(guide) => {

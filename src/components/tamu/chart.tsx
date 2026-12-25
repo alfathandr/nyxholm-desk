@@ -6,6 +6,7 @@ import { ChartGuide } from "@/components/layar/chart-guide";
 import { useChartTools } from "@/components/layar/chart-tools";
 import { MonitorFrame, type UsePane } from "@/components/layar/monitor-frame";
 import { useRoom } from "@/components/layar/room";
+import { useHintBox } from "@/components/layar/hint-box";
 import { useSetups } from "@/components/layar/setups";
 import { InstrumentTabs } from "@/components/ui/account";
 import { AiDrawer, AiFeed, AiPlanCard } from "@/components/ui/ai";
@@ -106,6 +107,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const layersHere = INDICATORS.filter((q) => q.id !== "wall" || walls);
   const sent = signalFrom(data);
   const hint = sent && settle(sent, candles, quote ? { bid: Number(quote.bid), ask: Number(quote.ask) } : null);
+  const box = useHintBox({ sym, space: "tamu.", main: !only, on: prefs.hint, signal: hint, candles, step: SECONDS[tf] });
   const setups = useSetups({
     sym,
     tf,
@@ -157,7 +159,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
             {...(board.data?.limited ? {} : { history: prefs.history, onHistory: (history: boolean) => up({ history }) })}
           />
         }
-        fit={setups.fit}
+        fit={setups.shown ? setups.fit : box.fit}
         overlay={(g) => (
           <>
             {draw.layer(g, {
@@ -166,13 +168,17 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
               digits,
               lot: lot(GUEST_LOT),
               money: (side, entry, exit) => guestMoney(sym, side, entry, exit),
-              signal: setups.shown ?? (prefs.hint && hint?.state === "open" ? hint : null),
+              signal: setups.shown ?? box.shown,
+              onHide: box.close,
               note: prefs.hint && sent !== undefined && !setups.shown ? signalNote(hint, false) : null,
             })}
             {setups.layer(g)}
-            {only || setups.shown ? null : (
+            {setups.shown ? null : box.layer(g)}
+            {only || setups.shown || g.focused ? null : (
               <ChartGuide
                 g={g}
+                hint={prefs.hint && sent !== undefined}
+                aside={!!box.shown}
                 on={{ ...on, wall: on.wall && !!walls }}
                 open={prefs.guide ?? (!dense && g.plot >= 640)}
                 onOpen={(guide) => {

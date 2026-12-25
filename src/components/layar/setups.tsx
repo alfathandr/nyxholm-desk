@@ -82,7 +82,9 @@ export function useSetups({
   const aged = (list: ChartPattern[]) =>
     list.map((q) => {
       const id = idOf(q);
-      if (q.state !== "ok" || id === picked) return q;
+      if (q.state !== "ok") return q;
+      /* Namanya sudah ada di kartu setup. */
+      if (id === picked) return { ...q, text: "" };
       const s = setupAt(space, id, candles, q, levels, spread);
       return s && isDone(outcomeOf(s, candles).state) ? { ...q, done: true } : q;
     });
@@ -140,7 +142,7 @@ export function useSetups({
               key={id}
               type="button"
               className="nx-pat"
-              aria-label={`${m.q.text} ${clock(candles[m.q.at]!.t! * 1000)}, ${m.q.state === "ok" ? (m.q.done ? "selesai, tampilkan hasilnya" : "tampilkan SL dan TP") : "menunggu konfirmasi"}`}
+              aria-label={`${m.q.text || name} ${clock(candles[m.q.at]!.t! * 1000)}, ${m.q.state === "ok" ? (m.q.done ? "selesai, tampilkan hasilnya" : "tampilkan SL dan TP") : "menunggu konfirmasi"}`}
               aria-pressed={picked === id}
               style={{ left: m.x - size / 2, top: m.y - size / 2, width: size, height: size }}
               onPointerEnter={(e) => e.pointerType === "mouse" && point(id)}
@@ -202,7 +204,10 @@ export function useSetups({
       </>
     );
   };
-  /* Ruang di balik SL disediakan untuk kartunya, supaya kartu tidak menutupi label dan penanda. */
-  const fit = shown ? [shown.tp, shown.sl - (shown.tp - shown.sl) * (dense ? 0.6 : 0.42)] : [];
+  /* Ruang di balik SL disediakan untuk kartunya, supaya kartu tidak menutupi label dan penanda. Di balik TP ada
+     ruang untuk namanya. */
+  const fit = shown
+    ? [shown.tp + (shown.tp - shown.sl) * (dense ? 0.12 : 0.08), shown.sl - (shown.tp - shown.sl) * (dense ? 0.72 : 0.46)]
+    : [];
   return { shown, fit, aged, layer };
 }
