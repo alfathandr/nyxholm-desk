@@ -88,7 +88,7 @@ export function sharePortfolio(
     const { curve, stats } = performance(d, h.items, p, now);
     const by = new Map<BotId, number>();
     for (const t of list) by.set(t.bot, (by.get(t.bot) ?? 0) + t.pnl);
-    const order = [...BOT_ORDER, "unknown"] as BotId[];
+    const order = [...BOT_ORDER, "python_bot", "unknown"] as BotId[];
     return {
       value: FILE[p],
       label: p,

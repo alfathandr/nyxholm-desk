@@ -25,11 +25,11 @@ interface Owned {
 /** Pembuat posisi: `botId` dari engine, lalu asal posisi. `unknown` bila keduanya tidak dikirim. */
 export function ownerOf(p: Owned): BotId {
   const id = p.botId as BotId | null | undefined;
-  if (id && BOT_ORDER.includes(id)) return id;
+  if (id && (BOT_ORDER.includes(id) || id === "python_bot")) return id;
   if (id) return "unknown";
   /* Pada riwayat, `origin` berarti siapa yang menutup. Asal posisinya ada di `positionOrigin`. */
   const from = "positionOrigin" in p ? p.positionOrigin : p.origin;
-  return from === "AI_AUTOPILOT" ? "ai_autopilot" : from ? "manual" : "unknown";
+  return from === "AI_AUTOPILOT" ? "ai_autopilot" : from === "PYTHON_BOT" ? "python_bot" : from ? "manual" : "unknown";
 }
 
 export const accountMode = (m: TradingMode): Mode => (m === "real" ? "live" : "demo_sim");

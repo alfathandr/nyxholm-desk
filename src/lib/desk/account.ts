@@ -114,7 +114,7 @@ export function performance(
   };
 }
 
-export type BotKey = Exclude<BotId, "manual" | "unknown">;
+export type BotKey = Exclude<BotId, "python_bot" | "manual" | "unknown">;
 export interface BotView extends Omit<BotCardProps, "onToggle" | "onSettings" | "onPause" | "onAudit"> {
   bot: BotKey;
   instruments: Symbol4[];

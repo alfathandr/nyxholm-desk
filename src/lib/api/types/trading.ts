@@ -204,10 +204,10 @@ export interface TradingPosition {
   /**
    * Who opened the position (origin registry). MANUAL and EXTERNAL are protected from AI changes.
    */
-  origin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | null;
+  origin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | "PYTHON_BOT" | null;
   /** Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position. */
   manualRatchetAllowed?: boolean | null;
-  /** Pemilik posisi menurut engine. Tidak ada pada data lama. */
+  /** Pemilik posisi menurut engine. Gateway membuangnya, lihat lib/desk/owners.ts. */
   botId?: string | null;
   botName?: string | null;
 }
@@ -311,8 +311,8 @@ export interface TradingHistoryItem {
   /**
    * Who opened the position (origin registry).
    */
-  positionOrigin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | null;
-  /** Pemilik posisi menurut engine. Tidak ada pada data lama. */
+  positionOrigin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | "PYTHON_BOT" | null;
+  /** Pemilik posisi menurut engine. Gateway membuangnya, lihat lib/desk/owners.ts. */
   botId?: string | null;
   botName?: string | null;
 }

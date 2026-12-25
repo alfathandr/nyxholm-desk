@@ -57,6 +57,9 @@ describe("pembuat dan teks", () => {
     expect(ownerOf({ botId: "mm_hunter", origin: "MANUAL" })).toBe("mm_hunter");
     expect(ownerOf({ origin: "AI_AUTOPILOT" })).toBe("ai_autopilot");
     expect(ownerOf({ origin: "EXTERNAL" })).toBe("manual");
+    /* Posisi bot yang belum tercatat pemiliknya tidak boleh terlihat seperti posisi manual. */
+    expect(ownerOf({ botId: "python_bot", origin: "PYTHON_BOT" })).toBe("python_bot");
+    expect(ownerOf({ origin: "PYTHON_BOT" })).toBe("python_bot");
     expect(ownerOf({ origin: null })).toBe("unknown");
     expect(ownerOf({ botId: "bot_baru" })).toBe("unknown");
     /* Pada riwayat `origin` adalah penutupnya, jadi tidak boleh dipakai sebagai pembuat. */

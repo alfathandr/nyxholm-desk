@@ -45,7 +45,7 @@ export interface ChartPrefs {
   /** Rekomendasi entry. */
   hint: boolean;
   magnet: boolean;
-  /** Legenda simbol. Kosong berarti belum dipilih: tampil di layar lebar, tertutup di ponsel. */
+  /** Legenda simbol. Kosong berarti belum dipilih: tampil di desktop, tertutup di ponsel dan tablet. */
   guide: boolean | null;
 }
 export const DEFAULTS: ChartPrefs = {

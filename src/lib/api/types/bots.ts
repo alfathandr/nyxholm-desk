@@ -2,7 +2,8 @@
 
 export type PythonBotId = "mm_hunter" | "hyper_scalper" | "trend_runner";
 
-export type BotId = "ai_autopilot" | PythonBotId | "manual";
+/** `python_bot`: posisi salah satu bot yang belum tercatat pemiliknya. */
+export type BotId = "ai_autopilot" | PythonBotId | "python_bot" | "manual";
 
 export type BotExecutionMode = "off" | "shadow" | "demo_sim" | "live";
 

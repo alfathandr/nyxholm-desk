@@ -13,6 +13,7 @@ import { price, toNumber } from "@/lib/format";
 import { historyFrom } from "./account";
 import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
+import { nameClosed, nameOpen } from "./owners";
 import { markAccessExpired, useLink } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
 import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
@@ -46,7 +47,10 @@ export const useAccount = () =>
 export const usePositions = () =>
   useQuery({
     queryKey: keys.positions,
-    queryFn: ({ signal }) => tradingApi.positions(signal),
+    queryFn: async ({ signal }) => {
+      const r = await tradingApi.positions(signal);
+      return { ...r, items: await nameOpen(r.items, signal) };
+    },
     refetchInterval: 5000,
   });
 export const useOrders = () =>
@@ -81,10 +85,10 @@ export const useHistory = () =>
         items.push(...r.items);
         const oldest = r.items[r.items.length - 1];
         if (!r.nextCursor || r.nextCursor === cursor || !oldest || Date.parse(oldest.timestamp) < from)
-          return { items, truncated: false };
+          return { items: await nameClosed(items, signal), truncated: false };
         cursor = r.nextCursor;
       }
-      return { items, truncated: true };
+      return { items: await nameClosed(items, signal), truncated: true };
     },
   });
 

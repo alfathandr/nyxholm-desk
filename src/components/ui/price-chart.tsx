@@ -382,7 +382,7 @@ function Chart({
     const el = box.current;
     if (!el) return;
     const on = (e: WheelEvent) => {
-      if (!wheelZoom && !e.ctrlKey) return;
+      if ((!wheelZoom && !e.ctrlKey) || (e.target as Element).closest(".nx-guide")) return;
       e.preventDefault();
       wheel.current(e);
     };
