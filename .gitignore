@@ -12,3 +12,7 @@ playwright-report/
 .DS_Store
 next-env.d.ts
 .galeri/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
