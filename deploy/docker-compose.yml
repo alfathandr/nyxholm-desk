@@ -1,0 +1,42 @@
+# Nyxholm Trading di VPS yang sama dengan Nyxholm, sebagai stack Compose sendiri di hostnya sendiri. Lihat docs/deploy.md.
+#   APP_HOST/v1/auth, /v1/trading, /v1/public/trading  -> gateway Nyxholm yang sudah berjalan
+#   APP_HOST sisanya                                   -> container ini
+# Browser memanggil /v1 di host yang sama, karena gateway tidak mengizinkan panggilan lintas host (tanpa CORS).
+# Modul Nyxholm lain (mail, ssh, vault, dan seterusnya) tidak dibuka di host ini.
+# Container ini hanya menyajikan halaman. Tidak ada rahasia, volume, atau koneksi ke gateway.
+name: nyxholm-desk
+
+services:
+  web:
+    image: ${NYXTRADE_IMAGE:-ghcr.io/alfathandr/nyxholm-desk-web}:${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}
+    container_name: nyxholm_desk_web
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    networks: [proxy_net]
+    cpus: 0.5
+    mem_limit: 256m
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy_net"
+      # app.alfathandr.tech dikecualikan supaya salah isi APP_HOST tidak menutup Nyxholm lama.
+      - "traefik.http.routers.nyxdesk-web.rule=Host(`${APP_HOST:?isi APP_HOST di .env}`) && !Host(`app.alfathandr.tech`)"
+      - "traefik.http.routers.nyxdesk-web.priority=50"
+      - "traefik.http.routers.nyxdesk-web.entrypoints=websecure"
+      - "traefik.http.routers.nyxdesk-web.tls=true"
+      - "traefik.http.routers.nyxdesk-web.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}"
+      - "traefik.http.routers.nyxdesk-web.service=nyxdesk-web"
+      - "traefik.http.services.nyxdesk-web.loadbalancer.server.port=3000"
+      # Service nyxholm-gateway didefinisikan oleh stack Nyxholm. Di sini hanya dirujuk.
+      - "traefik.http.routers.nyxdesk-api.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/trading`) || PathPrefix(`/v1/public/trading`))"
+      - "traefik.http.routers.nyxdesk-api.priority=100"
+      - "traefik.http.routers.nyxdesk-api.entrypoints=websecure"
+      - "traefik.http.routers.nyxdesk-api.tls=true"
+      - "traefik.http.routers.nyxdesk-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}"
+      - "traefik.http.routers.nyxdesk-api.service=nyxholm-gateway@docker"
+
+networks:
+  proxy_net:
+    external: true

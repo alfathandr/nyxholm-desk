@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Pasar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script src="data.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 844px; overflow: hidden; background: var(--canvas); color: var(--text); font-family: var(--font-sans)">
+<div style="height: 844px; box-sizing: border-box; overflow-y: auto; padding: 16px 12px 104px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none">
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding: 4px 4px 8px">
+<h1 class="title" style="margin: 0">Pasar</h1>
+<span class="caption nx-num" style="color: var(--text-muted)">Diperbarui 15:21 WIB</span>
+</div>
+
+<div style="background: var(--surface-1); border-radius: var(--radius-xl); padding: 12px 4px 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; gap: 12px; padding: 0 12px">
+<x-import component-from-global-scope="NyxTrade.InstrumentMark" symbol="{{sel.symbol}}" size="{{44}}"></x-import>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span class="heading">{{sel.symbol}}</span><span class="caption" style="color: var(--text-muted)">{{sel.name}}</span></div>
+<div style="display: flex; flex-direction: column; align-items: flex-end"><span class="num-xl nx-num">{{sel.price}}</span><x-import component-from-global-scope="NyxTrade.Delta" value="{{sel.change}}" tone="{{sel.tone}}" size="sm"></x-import></div>
+</div>
+<x-import component-from-global-scope="NyxTrade.PriceChart" candles="{{sel.candles}}" height="{{190}}" digits="{{sel.digits}}" series="area" bars="{{84}}" controls="{{false}}" volume="{{false}}" times="{{times}}"></x-import>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 12px">
+<div style="display: flex; flex-direction: column"><span class="caption" style="color: var(--text-muted)">Terendah</span><span class="num-md nx-num">{{sel.low}}</span></div>
+<div style="display: flex; flex-direction: column"><span class="caption" style="color: var(--text-muted)">Tertinggi</span><span class="num-md nx-num">{{sel.high}}</span></div>
+<div style="display: flex; flex-direction: column"><span class="caption" style="color: var(--text-muted)">Spread</span><span class="num-md nx-num">{{sel.spread}}</span></div>
+</div>
+<a href="Terminal.dc.html" onClick="{{remember}}" class="label" style="display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin: 4px 12px 0; border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); text-decoration: none"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{18}}"></x-import>Buka di Terminal</a>
+</div>
+
+<h2 class="heading" style="margin: 0; padding: 12px 4px 0">Instrumen</h2>
+<sc-for list="{{rows}}" as="i" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.InstrumentRow" symbol="{{i.symbol}}" name="{{i.name}}" price="{{i.price}}" change="{{i.change}}" tone="{{i.tone}}" spread="{{i.spread}}" spark="{{i.spark}}" bots="{{i.bots}}" selected="{{i.selected}}" on-click="{{i.pick}}"></x-import>
+</sc-for>
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px 0">
+<h2 class="heading" style="margin: 0">Kalender ekonomi</h2>
+<x-import component-from-global-scope="NyxTrade.Segmented" variant="quiet" size="s" label="Filter dampak" options="{{impacts}}" value="{{impact}}" on-change="{{setImpact}}"></x-import>
+</div>
+<sc-for list="{{events}}" as="e" hint-placeholder-count="3">
+<x-import component-from-global-scope="NyxTrade.EventRow" time="{{e.time}}" currency="{{e.currency}}" title="{{e.title}}" impact="{{e.impact}}" forecast="{{e.forecast}}" previous="{{e.previous}}" eta="{{e.eta}}"></x-import>
+</sc-for>
+</div>
+
+<nav class="nx-nav nx-nav-bar" aria-label="Navigasi utama" style="position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3; background: var(--surface-2)">
+<a class="nx-nav-item" href="Main.dc.html" aria-label="Beranda"><x-import component-from-global-scope="NyxTrade.Icon" name="home" size="{{22}}"></x-import></a>
+<a class="nx-nav-item is-active" href="Pasar.dc.html" aria-current="page"><x-import component-from-global-scope="NyxTrade.Icon" name="market" size="{{22}}"></x-import><span class="nx-nav-label">Pasar</span></a>
+<a class="nx-nav-item" href="Terminal.dc.html" aria-label="Terminal"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Bot.dc.html" aria-label="Bot"><x-import component-from-global-scope="NyxTrade.Icon" name="bot" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="AI.dc.html" aria-label="AI"><x-import component-from-global-scope="NyxTrade.Icon" name="chat" size="{{22}}"></x-import></a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { sym: "XAUUSD", impact: "Semua" };
+  renderVals() {
+    const D = window.NyxDemo, s = this.state, of = (k) => { const i = D.spec[k]; return { ...i, symbol: k, price: D.nf(i.last, i.digits) }; };
+    const active = { XAUUSD: ["ai_autopilot", "mm_hunter"], BTCUSD: ["trend_runner"], ETHUSD: ["trend_runner"], EURUSD: [] };
+    return {
+      sel: of(s.sym), times: ["10:00", "12:00", "14:00"],
+      rows: D.ALL.map((k) => ({ ...of(k), bots: active[k], selected: k === s.sym, pick: () => this.setState({ sym: k }) })),
+      remember: () => { try { localStorage.setItem("nyx-sym", JSON.stringify({ sym: s.sym, at: Date.now() })); } catch {} },
+      impacts: ["Semua", "Tinggi"].map((v) => ({ value: v, label: v })), impact: s.impact, setImpact: (impact) => this.setState({ impact }),
+      events: D.events.filter((e) => s.impact === "Semua" || e.impact === s.impact)
+    };
+  }
+}
+</script>
+</body>
+</html>

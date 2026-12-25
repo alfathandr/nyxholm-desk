@@ -1,0 +1,137 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Icon, IconButton, Button, Segmented, Switch, BotBadge, BOTS, cx } from "./base.jsx";
+
+const HUD = { analyzing: "Menganalisa", guard: "Mengawal posisi", monitoring: "Memantau", scheduled: "Terjadwal", standby: "Standby" };
+export function AiHud({ state, countdown, bias, biasTone = "flat", confidence, summary, onScan, enabled, onToggle, cycle }) {
+  const on = state !== "standby";
+  return (
+    <section className={cx("nx-card nx-hud", on && "is-on")} aria-label="AI Autopilot">
+      <header className="nx-row"><span className="nx-hud-ic"><Icon name="ai" size={20} /></span><div className="nx-grow"><div className="label" role="status">{HUD[state]}{countdown ? <span className="nx-num nx-muted"> · {countdown}</span> : null}</div><span className="caption nx-muted">{cycle ? `Analisa #${cycle}` : "Belum ada analisa"}</span></div>
+        <Switch hideLabel label={enabled ? "Matikan AI Autopilot" : "Nyalakan AI Autopilot"} checked={enabled} onChange={onToggle} /></header>
+      {summary ? <p className="body">{summary}</p> : null}
+      <footer className="nx-row">{bias ? <span className={cx("nx-pill", `nx-pill-${biasTone === "flat" ? "idle" : biasTone}`)}><Icon name={biasTone === "down" ? "trend-down" : biasTone === "up" ? "trend-up" : "minus"} size={14} />{bias}{confidence ? <span className="nx-num"> · {confidence}</span> : null}</span> : null}<span className="nx-grow" /><Button variant="neutral" icon="scan" loading={state === "analyzing"} onClick={onScan}>Scan sekarang</Button></footer>
+    </section>
+  );
+}
+
+export function AiPlanCard({ cycle, plans, validFor }) {
+  return (
+    <section className="nx-card"><header className="nx-cardhead"><h3 className="heading nx-row"><span style={{ color: "var(--bot-ai)", display: "flex" }}><Icon name="ai" /></span>Rencana AI #{cycle}</h3><span className="caption nx-muted nx-num">Berlaku {validFor}</span></header>
+      {plans.map((p, i) => <article key={i} className="nx-plan"><div className="nx-row"><span className={cx("nx-side", p.side === "buy" ? "is-buy" : "is-sell")}>{p.side === "buy" ? "Buy" : "Sell"}</span><span className="label">{p.kind}</span><span className="caption nx-muted">{p.priority}</span><span className="nx-grow" /><span className={cx("nx-pill nx-num", p.hot ? "nx-pill-ai" : "nx-pill-idle")}>{p.status}</span></div>
+        <dl className="nx-plan-kv nx-num">{[["Entry", p.entry], ["SL", p.sl], ["TP", p.tp], ["R:R", p.rr]].map(([a, b]) => <div key={a}><dt className="caption nx-muted">{a}</dt><dd className="num-sm">{b}</dd></div>)}</dl></article>)}
+    </section>
+  );
+}
+
+const DEC = { executed: ["Eksekusi", "check", "up"], hold: ["Tahan", "pause", "idle"], skipped: ["Dilewati", "right", "idle"], error: ["Gagal", "warning", "down"], guard: ["Proteksi", "shield", "info"] };
+export function DecisionLogItem({ bot = "ai_autopilot", time, cycle, decision, symbol, lines = [], actions = [], defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen), [t, ic, tone] = DEC[decision];
+  return (
+    <article className="nx-log" style={{ "--bot": `var(--bot-${BOTS[bot].v})` }}>
+      <span className="nx-log-rail" aria-hidden><span className="nx-log-ic"><Icon name={BOTS[bot].icon} size={16} /></span></span>
+      <div className="nx-log-body"><button type="button" className="nx-log-head" aria-expanded={open} onClick={() => setOpen(!open)}><span className="nx-grow"><span className="label">{BOTS[bot].name}{cycle ? <span className="nx-num"> #{cycle}</span> : null}</span><span className="caption nx-muted nx-num">{symbol} · {time}</span></span><span className={`nx-pill nx-pill-${tone}`}><Icon name={ic} size={14} />{t}</span><Icon name={open ? "down" : "right"} size={18} /></button>
+        {open ? <><dl className="nx-log-lines">{lines.map((l) => <div key={l.label}><dt className="caption nx-muted">{l.label}</dt><dd className="body">{l.text}</dd></div>)}</dl>{actions.length ? <ul className="nx-log-act">{actions.map((a) => <li key={a} className="num-sm nx-num"><Icon name="check" size={14} />{a}</li>)}</ul> : null}</> : null}</div>
+    </article>
+  );
+}
+
+export function ChatMessage({ role, time, model, streaming, children }) {
+  return <div className={cx("nx-msg", `is-${role}`)}><div className="nx-bubble body">{children}{streaming ? <span className="nx-caret" aria-label="Sedang menulis" /> : null}</div><span className="caption nx-muted nx-num">{role === "user" ? "Anda" : model || "AI"} · {time}</span></div>;
+}
+
+export function ChatComposer({ value = "", onChange = () => {}, onSend, prompts = [], commands = [], streaming, placeholder = "Tanya posisi, analisa, atau ketik /" }) {
+  const show = value.startsWith("/") ? commands.filter((c) => c.cmd.startsWith(value)) : [];
+  return (
+    <div className="nx-composer">{show.length ? <div className="nx-cmds" role="listbox" aria-label="Perintah">{show.map((c, i) => <button key={c.cmd} type="button" role="option" aria-selected={i === 0} onClick={() => onChange(c.cmd)}><b>{c.cmd}</b><span className="nx-muted">{c.desc}</span></button>)}</div> : prompts.length ? <div className="nx-prompts">{prompts.map((p) => <button key={p} type="button" className="nx-chip" onClick={() => onChange(p)}>{p}</button>)}</div> : null}
+      <form className="nx-inputrow" onSubmit={(e) => { e.preventDefault(); onSend && onSend(value); }}><input aria-label="Pesan ke AI" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} /><button type="submit" className="nx-send" aria-label="Kirim pesan" disabled={!value.trim() || streaming}><Icon name="send" /></button></form></div>
+  );
+}
+
+/** Satu keputusan dalam aliran AI: alasan lengkap selalu terbuka. */
+function FeedDecision({ bot = "ai_autopilot", guard, cycle, symbol, price, time, decision, lines = [], actions = [], fresh }) {
+  const [t, ic, tone] = DEC[decision], b = BOTS[bot];
+  return (
+    <article className={cx("nx-fdec", fresh && "is-fresh")} aria-label={`${b.name}, ${symbol}, ${t}`}>
+      <header><BotBadge bot={bot} /><span className="caption nx-muted nx-num nx-grow">{guard ? "Kawal posisi" : cycle ? `#${cycle}` : ""}</span><span className={`nx-pill nx-pill-${tone}`}><Icon name={ic} size={14} />{t}</span></header>
+      <span className="caption nx-muted nx-num">{symbol}{price ? ` ${price}` : ""} · {time}</span>
+      <dl>{lines.map((l) => <div key={l.label} className={l.label === "Keputusan" ? "is-key" : undefined}><dt className="caption nx-muted">{l.label}</dt><dd className="nx-fbody">{l.text}</dd></div>)}</dl>
+      {actions.length ? <ul className="nx-log-act">{actions.map((a) => <li key={a} className="num-sm nx-num"><Icon name="check" size={14} />{a}</li>)}</ul> : null}
+    </article>
+  );
+}
+
+const FILTERS = [{ value: "all", label: "Semua" }, { value: "decision", label: "Keputusan" }, { value: "message", label: "Chat" }];
+/**
+ * Aliran langsung: keputusan AI dan chat dalam satu garis waktu.
+ * order "newest-last" untuk desktop (terbaru di bawah), "newest-first" untuk mobile (terbaru di atas).
+ */
+export function AiFeed({ items, live, order = "newest-last", enabled, onToggle, onScan, onSend = () => {}, busy, prompts = [], commands = [], header = true, defaultFilter = "all", filters = true, placeholder }) {
+  const [filter, setFilter] = useState(defaultFilter), [draft, setDraft] = useState(""), [away, setAway] = useState(false), box = useRef(null), stay = useRef(true), first = order === "newest-first";
+  const running = live && live.state === "analyzing", shown = items.filter((i) => filter === "all" || i.type === filter), list = first ? [...shown].reverse() : shown, last = items[items.length - 1];
+  const jump = (smooth) => { const e = box.current; if (e) e.scrollTo({ top: first ? 0 : e.scrollHeight, behavior: smooth ? "smooth" : "auto" }); stay.current = true; setAway(false); };
+  useEffect(() => { if (stay.current) jump(false); else setAway(true); }, [items.length, last && last.text, running, filter]);
+  const onScroll = () => { const e = box.current, near = first ? e.scrollTop < 40 : e.scrollHeight - e.scrollTop - e.clientHeight < 40; stay.current = near; if (near) setAway(false); };
+  const run = running && filter !== "message" ? <div key="run" className="nx-frun" role="status"><span className="nx-spin" aria-hidden /><div><span className="label">Sedang menganalisa {live.symbol}</span><span className="caption nx-muted">{live.task}</span></div></div> : null;
+  const newest = shown.length ? shown[shown.length - 1].id : null;
+  return (
+    <section className="nx-feed" aria-label="AI Autopilot dan chat">
+      {header && live ? <AiLive live={live} enabled={enabled} onToggle={onToggle} onScan={onScan} /> : null}
+      {filters ? <Segmented variant="quiet" size="s" label="Isi aliran AI" options={FILTERS} value={filter} onChange={setFilter} /> : null}
+      <div className="nx-feedwrap">
+        <div ref={box} className="nx-feedlist" onScroll={onScroll} tabIndex={0} role="log" aria-label={first ? "Terbaru di atas" : "Terbaru di bawah"}>
+          {first ? run : null}
+          {list.map((i) => i.type === "message" ? <ChatMessage key={i.id} {...i}>{i.text}</ChatMessage> : <FeedDecision key={i.id} {...i} fresh={i.fresh && i.id === newest} />)}
+          {!list.length && !run ? <p className="caption nx-muted nx-feedempty">{filter === "message" ? "Belum ada chat. Tulis pertanyaan di bawah." : "Belum ada keputusan hari ini."}</p> : null}
+          {first ? null : run}
+        </div>
+        {away ? <button type="button" className="nx-feedjump" onClick={() => jump(true)}><Icon name="down" size={16} />Terbaru</button> : null}
+      </div>
+      <ChatComposer value={draft} onChange={setDraft} onSend={(q) => { if (!q.trim()) return; stay.current = true; if (filter === "decision") setFilter("all"); onSend(q); setDraft(""); }} prompts={prompts} commands={commands} streaming={busy} {...(placeholder ? { placeholder } : {})} />
+    </section>
+  );
+}
+
+/** Kepala panel AI: apa yang sedang dikerjakan dan kapan analisa berikutnya. */
+function AiLive({ live, enabled, onToggle, onScan }) {
+  const running = live.state === "analyzing";
+  return (
+    <header className={cx("nx-live", enabled && "is-on")}>
+      <span className="nx-live-ic"><Icon name="ai" size={18} /></span>
+      <div className="nx-grow"><span className="label">{HUD[live.state]}</span><span className="caption nx-muted nx-num">{live.note}</span></div>
+      {onScan ? <IconButton variant="ghost" icon="scan" label="Scan sekarang" onClick={onScan} disabled={running || !enabled} /> : null}
+      {onToggle ? <Switch hideLabel label={enabled ? "Matikan AI Autopilot" : "Nyalakan AI Autopilot"} checked={enabled} onChange={onToggle} /> : null}
+      <span className="nx-livebar" aria-hidden><span className={running ? "is-run" : undefined} style={running ? undefined : { width: `${live.progress || 0}%` }} /></span>
+    </header>
+  );
+}
+
+const SNAP = [0, 0.6, 0.94];
+/**
+ * Panel AI mobile. Bilah ringkasnya ditarik ke atas atau ditekan.
+ * Letakkan di dalam wadah position absolute dengan inset 0 dan pointer-events none.
+ */
+export function AiDrawer({ live, summary, children, defaultSnap = 0 }) {
+  const [snap, setSnap] = useState(defaultSnap), [drag, setDrag] = useState(null), sheet = useRef(null), g = useRef(null);
+  const full = () => sheet.current.parentElement.offsetHeight, zoom = () => sheet.current.parentElement.getBoundingClientRect().height / full() || 1;
+  const down = (e) => { if (e.target.closest("[data-nodrag]")) return; g.current = { y: e.clientY, from: SNAP[snap] * full(), at: Date.now(), k: zoom(), moved: false }; e.currentTarget.setPointerCapture(e.pointerId); };
+  const move = (e) => { const s = g.current; if (!s) return; const d = (s.y - e.clientY) / s.k; if (Math.abs(d) > 5) s.moved = true; if (s.moved) { s.h = Math.max(0, Math.min(full() * SNAP[2], s.from + d)); s.d = d; setDrag(s.h); } };
+  const up = () => { const s = g.current; g.current = null; if (!s || !s.moved) return; const v = s.d / Math.max(1, Date.now() - s.at), r = s.h / full(); let n = SNAP.reduce((b, q, i) => (Math.abs(q - r) < Math.abs(SNAP[b] - r) ? i : b), 0); if (n === snap && Math.abs(v) > 0.35) n = Math.max(0, Math.min(2, snap + Math.sign(v))); if (snap === 0 && s.d > 40 && n === 0) n = 1; setSnap(n); setDrag(null); };
+  const tap = (n) => () => { if (g.current && g.current.moved) return; setSnap(n); };
+  const h = drag != null ? drag : null, open = snap > 0 || drag != null, ev = { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up };
+  const moved = useRef(0); useEffect(() => { if (drag != null) moved.current = Date.now(); }, [drag]);
+  const safe = (n) => () => { if (Date.now() - moved.current > 250) tap(n)(); };
+  return (
+    <>
+      <button type="button" className="nx-peek" aria-expanded={snap > 0} aria-label="Buka chat dan keputusan AI" {...ev} onClick={safe(1)}>
+        <span className="nx-peek-grab" aria-hidden /><span className={cx("nx-live-ic", live.state !== "standby" && "is-on")}>{live.state === "analyzing" ? <span className="nx-spin" aria-hidden /> : <Icon name="ai" size={16} />}</span>
+        <span className="nx-peek-text"><span className="label">{HUD[live.state]}{live.countdown ? <span className="nx-num nx-muted"> · {live.countdown}</span> : null}</span><span className="caption nx-muted">{summary}</span></span>
+        <span className="nx-peek-up"><Icon name="down" size={18} /></span>
+      </button>
+      {snap === 2 && drag == null ? <button type="button" className="nx-drawer-scrim" aria-label="Kecilkan panel AI" onClick={() => setSnap(1)} /> : null}
+      <div ref={sheet} className={cx("nx-drawer", drag != null && "is-drag")} role="dialog" aria-label="AI Autopilot dan chat" aria-hidden={!open} style={{ height: h != null ? h : `${(SNAP[snap] || SNAP[1]) * 100}%`, transform: open ? "none" : "translateY(105%)", visibility: open ? "visible" : "hidden" }} onKeyDown={(e) => e.key === "Escape" && setSnap(0)}>
+        <div className="nx-drawer-head" {...ev}><button type="button" className="nx-drawer-grab" aria-label={snap === 2 ? "Kecilkan panel AI" : "Besarkan panel AI"} onClick={safe(snap === 2 ? 1 : 2)}><span /></button><span data-nodrag><IconButton variant="ghost" icon="close" label="Tutup panel AI" onClick={() => setSnap(0)} /></span></div>
+        <div className="nx-drawer-body">{open ? children : null}</div>
+      </div>
+    </>
+  );
+}

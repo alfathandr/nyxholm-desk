@@ -1,0 +1,60 @@
+# Nyxholm Desk
+
+Aplikasi trading dengan backend sendiri: web Next.js, gateway Go, engine Python, PostgreSQL. Baca `docs/rencana.md` sebelum bekerja. Rencana itu mengalahkan dokumen lain yang masih menggambarkan backend lama (`docs/integrasi.md`, `docs/kebutuhan-backend.md`, `docs/deploy.md`).
+
+## Aturan keras
+
+1. **Repo `alfathandr/nyxholm` baca saja.** Tidak ada edit, commit, branch, push, PR, issue, atau workflow di sana. Push ke `main` repo itu men-deploy produksi. Kodenya boleh disalin ke repo ini.
+2. **Salin kode yang sudah ada.** Jangan menulis ulang yang bisa disalin. Commit pertama tiap bagian adalah salinan apa adanya beserta test-nya, dan perubahan menyusul di commit terpisah. Catat commit asalnya.
+3. Fitur frontend yang tidak terkait backend dikerjakan di `alfathandr/nyxholm-trading`, lalu digabungkan ke sini.
+4. Jangan mengubah server produksi, Traefik, Cloudflare, atau `.env` produksi. Siapkan berkas dan langkahnya, pemilik repo yang menjalankan.
+5. Pengujian memakai Exness tiruan lokal. Jangan mengirim order, mengganti instrumen, atau mengubah bot di produksi. Jangan meminta kredensial, cookie, atau token pemilik.
+6. Jangan mengarang data. Nilai yang tidak ada tampil sebagai `-` atau disembunyikan.
+7. Hak akses diperiksa di gateway. Menyembunyikan tombol tidak cukup. Pengguna hanya bisa mencapai engine, akun, dan riwayatnya sendiri, dan engine ditentukan dari sesi, bukan dari parameter.
+8. Fitur berbiaya AI hanya untuk `admin`. Proses engine milik `user` tidak menerima alamat atau kunci AI.
+9. Jangan menyimpan token di `localStorage`, dan jangan mematikan verifikasi TLS. Rahasia tidak masuk Git, log, bundle klien, atau `NEXT_PUBLIC_*`.
+10. Workflow deploy hanya berjalan manual sampai Fase 7. Jangan mengaktifkannya lebih awal.
+
+## Batas aplikasi
+
+- Aplikasi berada di root secara bawaan. Path lain ditetapkan saat build lewat `NYXTRADE_BASE_PATH`, jadi jangan menulis path aplikasi secara tetap di kode.
+- Halaman login di `/login`, beranda di `/`. Traefik meneruskan `/v1` di host yang sama ke gateway repo ini.
+- Browser memanggil `/v1/...` sebagai path relatif. Tidak ada Route Handler atau Server Action yang meniru atau meneruskan API Nyxholm.
+- Mock API hanya untuk test dan pengembangan UI, di folder test, tidak ikut build produksi.
+- `docs/` tidak ikut build atau image produksi. `support.js` dan `bundle.js` dari desain tidak dimuat di produksi.
+
+## Aturan trading
+
+- Instrumen aktif hanya satu per pengguna. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
+- Mode `demo_sim` dan `shadow` dihapus di Fase 2. Label Demo atau Real mengikuti jenis akun Exness dan selalu terlihat.
+- `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
+- Buy dan Sell cepat langsung terkirim saat ditekan, juga di akun `real`. Ini keputusan pemilik, jangan ditambah konfirmasi atau tekan-tahan.
+- Buka posisi wajib menyertakan `stopLoss`, dan nilainya terlihat sebelum tombol ditekan.
+- Satu `Idempotency-Key` per niat, dipakai ulang saat dicoba lagi. Jangan retry order secara otomatis. Hasil tidak pasti: muat ulang posisi dan order.
+- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun `demo_sim` dan `real`. Seperti aksi lain, chat nonaktif saat offline.
+- Kill switch menutup semua posisi dan membatalkan pending order. Teks di layar harus mengatakan itu.
+- Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.
+- Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.
+- Tampilkan `currentActivity` apa adanya tanpa emoji. Jangan membuat langkah, persentase, atau animasi berpikir palsu.
+- Trading tidak memakai step-up passkey (ADR-0023 repo lama). Jangan menambahkannya.
+
+## Offline dan PWA
+
+- Jangan pernah meng-cache `/v1/*`.
+- Saat offline, semua aksi order, bot, mode, risiko, dan chat nonaktif. Jangan mengantrekan aksi, termasuk lewat Background Sync.
+- Service worker hanya menghapus cache berawalan `nyxtrade-`. Penyimpanan lokal memakai awalan `nyxtrade.`, dan `clear()` dilarang.
+
+## Tamu
+
+- Tamu tidak boleh mengetahui jenis akun, saldo, ekuitas, margin, nama atau nomor akun, maupun mode akun. Penyaringan terjadi di server.
+- Rute tamu tidak memuat kode, token, atau data sesi pemilik, dan tidak memanggil `chat/stream` pemilik. Klien tamu hanya `src/lib/api/public.ts`, dan `src/components/tamu` tidak mengimpor `lib/session`, `lib/api/http`, atau `lib/desk/data`.
+
+## Gaya UI
+
+- Bahasa Indonesia, tanpa emoji dan tanpa em dash. Istilah trading tetap: Buy, Sell, Stop Loss, Take Profit, Entry, Spread, Lot.
+- Sentuhan minimal 44 px, kontras teks minimal 4.5:1, hormati `prefers-reduced-motion`.
+- Desain acuan: `docs/desain/`. Mobile (<768), tablet (768 sampai 1199), desktop (>=1200).
+
+## Cara kerja
+
+Kerja per fase. Di akhir fase: perbarui `docs/status.md`, push, tunjukkan bukti DoD (perintah dan hasilnya), sebutkan yang belum diuji, lalu berhenti menunggu konfirmasi. Jangan menyebut sesuatu berhasil bila belum dijalankan.

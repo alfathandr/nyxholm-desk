@@ -1,0 +1,21 @@
+<!-- @dsCard height=300 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>
+body{margin:0;background:var(--canvas)}.w{position:relative;width:960px;height:300px;overflow:hidden}svg{position:absolute;inset:0}
+.n{position:absolute;left:32px;bottom:32px;max-width:440px}.n h1{margin:0 0 16px;font:800 84px/.95 var(--font-sans);letter-spacing:-.035em;color:var(--text)}.n p{margin:0;font:500 14px/20px var(--font-sans);color:var(--text-muted)}
+.teal{fill:var(--hero-teal)}.green{fill:var(--hero-green)}.gold{fill:var(--hero-gold)}.neon{fill:var(--accent)}.card{fill:var(--surface-3)}.ink{fill:var(--on-hero)}
+.h{rx:var(--radius-hero)}
+</style></head><body><div class="w">
+<!-- Blok: hero-teal 224x144, hero-green 224x268, accent 224x112, hero-gold pil, surface-3.
+     Susunan: kartu bertumpuk tidak rata seperti layar Beranda, keluar dari tepi atas dan bawah.
+     Pola: pil dari skala radius (membulat, seperti tombol dan navigasi) disusun naik seperti batang harga, warna on-hero.
+     Skala: jarak space-2 dan space-3, radius-hero untuk blok, pil setengah sisi pendek. -->
+<svg width="960" height="300" viewBox="0 0 960 300" aria-hidden="true">
+<rect class="teal h" x="488" y="-40" width="224" height="184"/><rect class="neon h" x="488" y="152" width="224" height="188"/>
+<rect class="green h" x="720" y="32" width="280" height="196"/><rect class="gold" x="720" y="-28" width="152" height="52" rx="26"/><rect class="card" x="880" y="-28" width="120" height="52" rx="26"/>
+<rect class="card h" x="720" y="236" width="136" height="104"/><rect class="gold h" x="864" y="236" width="136" height="104"/>
+<g class="ink"><rect x="744" y="148" width="20" height="56" rx="10"/><rect x="776" y="124" width="20" height="60" rx="10"/><rect x="808" y="136" width="20" height="44" rx="10"/><rect x="840" y="96" width="20" height="64" rx="10"/><rect x="872" y="76" width="20" height="52" rx="10"/><rect x="904" y="88" width="20" height="36" rx="10"/><rect x="936" y="52" width="20" height="60" rx="10"/>
+<rect x="512" y="80" width="88" height="40" rx="20"/><circle cx="628" cy="100" r="20"/><circle cx="676" cy="100" r="20"/>
+<rect x="512" y="176" width="176" height="12" rx="6"/><rect x="512" y="200" width="112" height="12" rx="6"/></g></svg>
+<div class="n"><h1>Nyxholm<br>Trading</h1><p>Empat bot, satu terminal, angka selalu di depan.</p></div>
+</div></body></html>

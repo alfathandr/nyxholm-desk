@@ -1,0 +1,19 @@
+<!-- @dsCard group="Akun dan pasar" height=336 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:480px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const walk=(n,s,v,d)=>{let x=s,q=7;const r=()=>(q=(q*16807)%2147483647)/2147483647;return Array.from({length:n},(_,i)=>{const o=x,c=o+(r()-0.5+d(i))*v,h=Math.max(o,c)+r()*v*.5,l=Math.min(o,c)-r()*v*.5;x=c;return{o,c,h,l,v:20+r()*80}})};
+const ema=(a,n)=>{const k=2/(n+1);let e=a[0].c;return a.map(c=>e=c.c*k+e*(1-k))};
+const candles=walk(84,4468,3.4,i=>i<26?-.13:i<44?.3:i<56?-.12:.17);
+const shift=4482.15-candles[83].c;candles.forEach(c=>["o","c","h","l"].forEach(k=>c[k]+=shift));
+const last=4482.15;
+const curve=[0,12,8,26,21,40,33,30,48,62,55,71,66,90,84,102,97,118,131,126,149,143,162,184];
+const profiles=[{id:"r",name:"Exness Raw",detail:"USD · 1:500",mode:"live",connection:"ok"},{id:"s",name:"Exness Standard",detail:"USD · 1:200",mode:"live",connection:"failed"},{id:"d",name:"Demo Simulator",detail:"USD · saldo awal $10.000",mode:"demo_sim",connection:"ok"}];
+const sp={xau:[4,5,3,6,5,8,7,9,8,11],btc:[9,8,9,7,6,7,5,4,5,3],eth:[3,4,4,6,5,7,6,8,7,8],eur:[5,5,6,5,5,4,5,5,6,5]};
+
+const App=()=>{const[a,b]=S("XAUUSD"),r=[["XAUUSD","Emas","4.482,15","+0,84%","up","0,18",sp.xau,["ai_autopilot","mm_hunter"]],["BTCUSD","Bitcoin","96.420,50","-1,12%","down","12,40",sp.btc,["trend_runner"]],["ETHUSD","Ethereum","3.150,22","+1,80%","up","1,05",sp.eth,[]]];return h("div",{className:"s",style:{gap:8}},r.map(x=>h(N.InstrumentRow,{key:x[0],symbol:x[0],name:x[1],price:x[2],change:x[3],tone:x[4],spread:x[5],spark:x[6],bots:x[7],selected:a===x[0],onClick:()=>b(x[0])})),h(N.InstrumentRow,{symbol:"EURUSD",name:"Euro",price:"1,08425",change:"0,00%",tone:"flat",spark:sp.eur,closed:true}))};
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

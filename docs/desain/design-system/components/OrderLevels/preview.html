@@ -1,0 +1,10 @@
+<!-- @dsCard group="Chart" height=264 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:390px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const App=()=>h("div",{className:"c"},h(N.OrderLevels,{order:{bot:"mm_hunter",entry:4461.4,sl:4470.9,slKind:"sl_plus",slMoney:"+$19,00",tp:4498,tpMoney:"+$73,20",plan:[{kind:"be",price:4466.2,locks:"+$0,20",done:true},{kind:"trail",price:4477.4,locks:"+$19,00",done:true},{kind:"sl_plus",price:4488,locks:"+$33,20"}]}}));
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

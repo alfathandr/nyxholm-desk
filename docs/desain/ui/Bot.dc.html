@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Bot</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script src="data.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 844px; overflow: hidden; background: var(--canvas); color: var(--text); font-family: var(--font-sans)">
+<div style="height: 844px; box-sizing: border-box; overflow-y: auto; padding: 16px 12px 104px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none">
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding: 4px 4px 8px">
+<h1 class="title" style="margin: 0">Bot</h1>
+<span class="caption nx-num" style="color: var(--text-muted)">{{activeText}}</span>
+</div>
+<sc-for list="{{bots}}" as="b" hint-placeholder-count="4">
+<x-import component-from-global-scope="NyxTrade.BotCard" bot="{{b.id}}" mode="{{b.mode}}" status="{{b.status}}" status-detail="{{b.detail}}" enabled="{{b.enabled}}" on-toggle="{{b.toggle}}" pnl="{{b.pnl}}" tone="{{b.tone}}" open="{{b.open}}" trades="{{b.trades}}" win-rate="{{b.win}}" instruments="{{b.instruments}}" ai-guard="{{b.aiGuard}}" warning="{{b.warning}}" on-settings="{{b.settings}}" on-pause="{{b.pause}}" on-audit="{{b.audit}}"></x-import>
+</sc-for>
+<x-import component-from-global-scope="NyxTrade.RiskGuard" items="{{risk}}" kill-active="{{killed}}" on-kill="{{kill}}"></x-import>
+</div>
+
+<nav class="nx-nav nx-nav-bar" aria-label="Navigasi utama" style="position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3; background: var(--surface-2)">
+<a class="nx-nav-item" href="Main.dc.html" aria-label="Beranda"><x-import component-from-global-scope="NyxTrade.Icon" name="home" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Pasar.dc.html" aria-label="Pasar"><x-import component-from-global-scope="NyxTrade.Icon" name="market" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Terminal.dc.html" aria-label="Terminal"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{22}}"></x-import></a>
+<a class="nx-nav-item is-active" href="Bot.dc.html" aria-current="page"><x-import component-from-global-scope="NyxTrade.Icon" name="bot" size="{{22}}"></x-import><span class="nx-nav-label">Bot</span></a>
+<a class="nx-nav-item" href="AI.dc.html" aria-label="AI"><x-import component-from-global-scope="NyxTrade.Icon" name="chat" size="{{22}}"></x-import></a>
+</nav>
+
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: flex-end">
+<button type="button" aria-label="Tutup panel" onClick="{{dismiss}}" style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.62)"></button>
+<div style="position: relative; max-height: 790px; overflow-y: auto; padding: 0 8px 8px; scrollbar-width: none">
+<sc-if value="{{showBot}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="NyxTrade.BotSettings" bot="{{panel.id}}" value="{{panel.value}}" on-change="{{panel.change}}" on-save="{{panel.save}}" status="{{panel.status}}" open="{{panel.open}}" today="{{panel.today}}" month="{{panel.month}}" month-since="1 Des 2026" on-pause="{{panel.pause}}" on-audit="{{panel.audit}}" on-close="{{dismiss}}"></x-import>
+</sc-if>
+<sc-if value="{{showConfirm}}" hint-placeholder-val="{{false}}">
+<x-import component-from-global-scope="NyxTrade.ConfirmSheet" title="{{ask.title}}" body="{{ask.body}}" facts="{{ask.facts}}" acknowledge="{{ask.ack}}" confirm-label="{{ask.yes}}" cancel-label="{{ask.no}}" danger="{{ask.danger}}" on-confirm="{{ask.run}}" on-cancel="{{dismiss}}"></x-import>
+</sc-if>
+<sc-if value="{{showAudit}}" hint-placeholder-val="{{false}}">
+<div class="nx-card" style="gap: 4px">
+<div style="display: flex; align-items: center; justify-content: space-between; margin: -8px -8px 4px 0"><h2 class="heading" style="margin: 0">Log audit {{auditName}}</h2><x-import component-from-global-scope="NyxTrade.IconButton" variant="ghost" icon="close" label="Tutup log audit" on-click="{{dismiss}}"></x-import></div>
+<sc-for list="{{audit}}" as="a" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--line)"><span class="num-sm nx-num" style="color: var(--text-muted)">{{a.time}}</span><span class="body">{{a.text}}</span></div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+<div role="status" class="label" style="position: absolute; top: 16px; left: 16px; right: 16px; z-index: 7; background: var(--text); color: var(--canvas); border-radius: var(--radius-lg); padding: 14px 16px; box-shadow: var(--shadow-float)">{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { bots: window.NyxDemo.bots(), paused: {}, killed: false, sheet: null, toast: "" };
+  componentWillUnmount() { clearTimeout(this.t); }
+  say(toast) { clearTimeout(this.t); this.setState({ toast }); this.t = setTimeout(() => this.setState({ toast: "" }), 2600); }
+  change(id, next, key) {
+    if (this.state.killed && next.enabled && key === "enabled") return this.say("Kill switch aktif. Buka kunci trading di Risk Guard dulu.");
+    const live = next.mode === "live" && (key === "mode" || (key === "enabled" && next.enabled));
+    if (live) this.setState((s) => ({ sheet: { kind: "live", id, next, back: s.sheet } }));
+    else this.setState((s) => ({ bots: { ...s.bots, [id]: next }, paused: key === "enabled" ? { ...s.paused, [id]: false } : s.paused }));
+  }
+  renderVals() {
+    const D = window.NyxDemo, s = this.state, sh = s.sheet || {}, ids = Object.keys(s.bots), back = () => this.setState((q) => ({ sheet: q.sheet && q.sheet.back ? q.sheet.back : null }));
+    const status = (id) => (!s.bots[id].enabled ? "OFF" : s.paused[id] ? "PAUSED" : D.stats[id].status);
+    const pause = (id) => () => { const p = !s.paused[id]; this.setState((q) => ({ paused: { ...q.paused, [id]: p } })); this.say(p ? `${D.names[id]} dijeda. Posisi terbuka tetap dikelola.` : `${D.names[id]} dilanjutkan.`); };
+    const audit = (id) => () => this.setState((q) => ({ sheet: { kind: "audit", id, back: q.sheet } }));
+    const bots = ids.map((id) => { const b = s.bots[id], t = D.stats[id]; return { id, mode: b.mode || "live", status: status(id), detail: status(id) === "SCANNING" ? t.detail : null, enabled: b.enabled, toggle: (v) => this.change(id, { ...b, enabled: v }, "enabled"), pnl: t.pnl, tone: t.tone, open: t.open, trades: t.trades, win: t.win, instruments: b.instruments || ["XAUUSD"], aiGuard: b.aiGuard, warning: id === "hyper_scalper" ? "Lot minimum XAUUSD butuh risiko $1,41 per trade. Batas Anda $0,50. Ubah batasnya di Nyxholm." : null, settings: () => this.setState({ sheet: { kind: "bot", id } }), pause: id === "ai_autopilot" ? null : pause(id), audit: audit(id) }; });
+    let panel = {}, ask = {};
+    if (sh.kind === "bot") { const id = sh.id; panel = { id, value: s.bots[id], change: (n, k) => this.change(id, n, k), save: () => { this.setState({ sheet: null }); this.say("Interval AI Autopilot tersimpan."); }, status: status(id), open: D.stats[id].open, ...D.period(id), pause: id === "ai_autopilot" ? null : pause(id), audit: audit(id) }; }
+    if (sh.kind === "live") ask = { title: `Jalankan ${D.names[sh.id]} di mode live?`, body: "Bot akan mengirim order ke akun Exness tanpa bertanya lagi.", facts: [{ label: "Profile", value: "Exness Raw" }, { label: "Instrumen", value: sh.next.instruments.join(", ") || "Belum dipilih" }], ack: "Saya paham order ini memakai uang sungguhan.", yes: "Jalankan live", no: "Batal", danger: true, run: () => { this.setState((q) => ({ bots: { ...q.bots, [sh.id]: sh.next }, sheet: sh.back })); this.say(`${D.names[sh.id]} memakai mode live.`); } };
+    if (sh.kind === "kill") ask = s.killed
+      ? { title: "Buka kunci trading?", body: "Bot tetap mati sampai Anda menyalakannya satu per satu.", facts: [], yes: "Buka kunci", no: "Tetap terkunci", danger: false, run: () => { this.setState({ killed: false, sheet: null }); this.say("Trading dibuka. Semua bot masih mati."); } }
+      : { title: "Hentikan semua bot?", body: "Keempat bot berhenti membuka posisi baru. Posisi yang terbuka tidak ditutup otomatis.", facts: [{ label: "Bot aktif", value: `${ids.filter((i) => s.bots[i].enabled).length} bot` }, { label: "Posisi terbuka", value: "2 posisi" }], yes: "Hentikan semua", no: "Biarkan berjalan", danger: true, run: () => { this.setState((q) => ({ killed: true, sheet: null, bots: Object.fromEntries(Object.entries(q.bots).map(([k, b]) => [k, { ...b, enabled: false }])) })); this.say("Kill switch aktif. Semua bot berhenti."); } };
+    const n = ids.filter((i) => s.bots[i].enabled).length;
+    return {
+      bots, activeText: s.killed ? "Kill switch aktif" : `${n} dari 4 bot aktif`, killed: s.killed, kill: () => this.setState({ sheet: { kind: "kill" } }),
+      risk: [{ label: "Rugi harian", used: "$12,80", limit: "$50,00", pct: 26 }, { label: "Slot posisi", used: "2", limit: "4", pct: 50 }, { label: "Risiko gabungan XAUUSD", used: "$15,50", limit: "$20,00", pct: 78 }],
+      sheetOpen: !!s.sheet, dismiss: back, showBot: sh.kind === "bot", showConfirm: sh.kind === "live" || sh.kind === "kill", showAudit: sh.kind === "audit", panel, ask, auditName: D.names[sh.id] || "",
+      audit: D.log.filter((l) => l.bot === sh.id).map((l) => ({ time: l.time.slice(0, 5), text: `${l.symbol}: ${l.lines[2].text}` })).concat([{ time: "09:02", text: "Config revisi 3 berlaku. Diubah oleh Anda." }, { time: "08:55", text: "Bot dinyalakan oleh Anda." }]), toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

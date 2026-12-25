@@ -1,0 +1,13 @@
+<!-- @dsCard group="AI" height=640 -->
+<!DOCTYPE html>
+<html data-theme="dark" lang="id"><head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><script src="../../vendor/react.production.min.js"></script><script src="../../vendor/react-dom.production.min.js"></script><script src="../bundle.js"></script><meta charset="utf-8"><style>body{padding:20px}#r{max-width:380px;margin:0 auto}.s{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.f{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.c{background:var(--surface-1);border-radius:var(--radius-xl);padding:16px}</style></head>
+<body><div id="r"></div>
+<script>
+const h=React.createElement,N=window.NyxTrade,S=React.useState;
+
+const L=(a,b,c)=>[{label:"Kondisi pasar",text:a},{label:"Status posisi",text:b},{label:"Keputusan",text:c}];
+const items=[{id:1,type:"message",role:"user",time:"15:20",text:"Kenapa belum entry lagi di XAUUSD?"},{id:2,type:"message",role:"assistant",model:"Hermes",time:"15:20",text:"Harga masih $4 di atas zona uji ulang 4.478."},{id:3,type:"decision",bot:"ai_autopilot",guard:true,symbol:"XAUUSD",price:"4.482,15",time:"15:21:25",decision:"hold",lines:L("Harga menempel R2 dan VAH. M5 sampai H1 masih naik.","MM Hunter Buy 0,02 lot, +0,41R.","Tahan. Trigger BE di 4.486,70 belum tersentuh."),fresh:true}];
+const live={state:"analyzing",symbol:"BTCUSD",task:"Kawal Sell 0,01 lot milik Trend Runner",note:"BTCUSD · 3 dtk"};
+const App=()=>h("div",{style:{position:"relative",height:600,overflow:"hidden",borderRadius:24,background:"var(--surface-1)"}},h("div",{style:{position:"absolute",inset:0,pointerEvents:"none",display:"flex",flexDirection:"column",justifyContent:"flex-end",padding:8}},h(N.AiDrawer,{live,summary:"XAUUSD: Tahan. Trigger BE belum tersentuh.",defaultSnap:1},h(N.AiFeed,{items,live,order:"newest-first",enabled:true,onToggle:()=>{},onScan:()=>{}}))));
+ReactDOM.createRoot(document.getElementById("r")).render(h(App));
+</script></body></html>

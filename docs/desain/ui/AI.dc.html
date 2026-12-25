@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>AI</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/nyxtrade/tokens.css">
+<link rel="stylesheet" href="ds/nyxtrade/components/bundle.css">
+<script src="ds/nyxtrade/components/bundle.js"></script>
+<script src="data.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--canvas)}
+a{color:var(--text)}a:hover{color:var(--accent)}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; background: var(--canvas); color: var(--text); font-family: var(--font-sans); display: flex; flex-direction: column">
+<div style="padding: 16px 12px 8px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px">
+<h1 class="title" style="margin: 0">AI</h1>
+<span class="caption" style="color: var(--text-muted)">Agent Hermes trading</span>
+</div>
+<x-import component-from-global-scope="NyxTrade.Segmented" label="Isi layar AI" options="{{tabs}}" value="{{tab}}" on-change="{{setTab}}"></x-import>
+</div>
+
+<sc-if value="{{isChat}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; min-height: 0; padding: 0 12px 84px">{{aiFeed}}</div>
+</sc-if>
+
+<sc-if value="{{isLog}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 100px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none">
+<x-import component-from-global-scope="NyxTrade.ChartBotFilter" value="{{filter}}" on-change="{{setFilter}}"></x-import>
+<div style="padding-top: 4px">
+{{liveLog}}
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isPlan}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 100px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none">
+{{liveHud}}
+<x-import component-from-global-scope="NyxTrade.AiPlanCard" cycle="{{248}}" valid-for="18 mnt" plans="{{plans}}"></x-import>
+<a href="Terminal.dc.html" class="label" style="display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: var(--radius-pill); background: var(--surface-2); text-decoration: none"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{18}}"></x-import>Lihat di chart</a>
+</div>
+</sc-if>
+
+<nav class="nx-nav nx-nav-bar" aria-label="Navigasi utama" style="position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3; background: var(--surface-2)">
+<a class="nx-nav-item" href="Main.dc.html" aria-label="Beranda"><x-import component-from-global-scope="NyxTrade.Icon" name="home" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Pasar.dc.html" aria-label="Pasar"><x-import component-from-global-scope="NyxTrade.Icon" name="market" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Terminal.dc.html" aria-label="Terminal"><x-import component-from-global-scope="NyxTrade.Icon" name="terminal" size="{{22}}"></x-import></a>
+<a class="nx-nav-item" href="Bot.dc.html" aria-label="Bot"><x-import component-from-global-scope="NyxTrade.Icon" name="bot" size="{{22}}"></x-import></a>
+<a class="nx-nav-item is-active" href="AI.dc.html" aria-current="page"><x-import component-from-global-scope="NyxTrade.Icon" name="chat" size="{{22}}"></x-import><span class="nx-nav-label">AI</span></a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  state = { tab: "chat", draft: "", busy: false, ai: true, scanning: false, filter: ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"], msgs: window.NyxDemo.MSGS };
+  componentWillUnmount() { clearTimeout(this.t4); clearTimeout(this.t2); }
+  send(q) { window.NyxDemo.chat(this, q); }
+  renderVals() {
+    const D = window.NyxDemo, s = this.state;
+    return {
+      tab: s.tab, setTab: (tab) => this.setState({ tab }), tabs: [{ value: "chat", label: "Live" }, { value: "log", label: "Decision Log" }, { value: "plan", label: "Rencana" }], isChat: s.tab === "chat", isLog: s.tab === "log", isPlan: s.tab === "plan",
+      liveHud: React.createElement(D.LiveHud, { bias: "Bullish kuat", biasTone: "up", confidence: "72%", summary: "Harga bertahan di atas EMA 20. AI menunggu uji ulang 4.478 sebelum entry.", on: s.ai, onToggle: (ai) => this.setState({ ai }) }),
+      aiFeed: React.createElement(D.LiveFeed, { order: "newest-first", msgs: s.msgs, busy: s.busy, on: s.ai, onToggle: (ai) => this.setState({ ai }), onSend: (q) => this.send(q), prompts: ["Analisa XAUUSD", "Ringkas hari ini"], commands: D.COMMANDS }),
+      filter: s.filter, setFilter: (filter) => this.setState({ filter }), liveLog: React.createElement(D.LiveLog, { filter: s.filter }),
+      ai: s.ai, setAi: (ai) => this.setState({ ai }), hud: s.scanning ? "analyzing" : s.ai ? "monitoring" : "standby", count: s.ai && !s.scanning ? "00:42" : null, scan: () => { this.setState({ scanning: true }); clearTimeout(this.t2); this.t2 = setTimeout(() => this.setState({ scanning: false }), 1600); },
+      plans: [{ side: "buy", kind: "Uji ulang", priority: "Utama", status: "Menunggu", entry: "4.478,0", sl: "4.471,2", tp: "4.494,2", rr: "2,4" }, { side: "sell", kind: "Sapuan", priority: "Alternatif", status: "Menunggu", entry: "4.492,0", sl: "4.497,5", tp: "4.480,0", rr: "2,2" }]
+    };
+  }
+}
+</script>
+</body>
+</html>
