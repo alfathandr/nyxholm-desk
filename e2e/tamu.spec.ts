@@ -283,3 +283,32 @@ test("ponsel: alat gambar tamu juga ada di layar penuh", async ({ page }) => {
   await page.getByRole("button", { name: "Keluar layar penuh" }).click();
   await expect(page.getByRole("heading", { name: "Posisi terbuka" })).toBeVisible();
 });
+
+test("legenda tamu sama dengan milik pemilik, di desktop dan ponsel, dan pilihannya diingat", async ({ page }) => {
+  const guide = page.getByRole("region", { name: "Legenda chart" });
+  const show = page.getByRole("button", { name: "Tampilkan legenda" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(at("/tamu/btcusd"));
+  for (const group of [
+    "Pola candle",
+    "Hasil pola",
+    "Penanda order",
+    "Berbalik atau jebol",
+    "Pantulan",
+    "Penarik harga",
+    "Arah tren",
+  ])
+    await expect(guide.getByRole("region", { name: group })).toBeVisible();
+  await expect(guide.locator("li")).toHaveCount(await guide.locator("b[data-rate]").count());
+  await page.getByRole("button", { name: "Sembunyikan legenda" }).click();
+  await page.reload();
+  await expect(show).toBeVisible();
+  await expect(guide).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await show.click();
+  await expect(guide).toBeVisible();
+  expect(await guide.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  await guide.getByText("EMA 20").scrollIntoViewIfNeeded();
+  await expect(guide.getByText("EMA 20")).toBeInViewport();
+});
