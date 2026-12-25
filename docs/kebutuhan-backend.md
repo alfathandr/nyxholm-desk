@@ -4,7 +4,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 
 | Kode | Kebutuhan | Prioritas | Sementara ini |
 |---|---|---|---|
-| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Hanya instrumen aktif dari chart publik, sisanya disembunyikan |
+| KB-1 | Data tamu: pilih instrumen, lot, PnL, nama bot, riwayat | Sedang | Dikerjakan di PR 138 repo Nyxholm, belum di-merge. Sampai itu: hanya instrumen aktif dari chart publik |
 | KB-2 | Instrumen dan jenis di log AI | Sedang | Label "Instrumen aktif", atau dibaca dari teks bila pasti |
 | KB-3 | Bias, keyakinan, tren, status dan masa berlaku rencana | Rendah | Disembunyikan |
 | KB-4 | Dampak, perkiraan, nilai sebelumnya di kalender | Rendah | Disembunyikan, filter dampak tidak ditampilkan |
@@ -20,7 +20,7 @@ Daftar ini hanya catatan. Backend dipakai apa adanya, dan tidak ada yang dikerja
 
 ## KB-1 Data tamu
 
-Kontrak lengkap dan prompt siap tempel: `docs/prompt-backend-tamu.md`. Halaman tamu di repo ini sudah memakainya.
+Kontrak lengkap dan prompt siap tempel: `docs/prompt-backend-tamu.md`. Halaman tamu di repo ini sudah memakainya. Backend mengerjakannya di PR 138 (`9a59bc2`), tanpa chat (KB-11). `volume` dan `pnlUsd` bisa `null` bila angkanya akan membuka jenis akun, dan tampil `-`.
 
 - **Endpoint**: `GET /v1/public/trading/board` (baru), dan parameter `instrument` di `GET /v1/public/trading/chart`.
 - **Bentuk**: `GuestBoard` dan `PublicChartResponse` di `src/lib/api/public.ts`.

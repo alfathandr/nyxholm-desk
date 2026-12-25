@@ -147,4 +147,4 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 1. Pemilik: secret GitHub, `.env` di VPS, DNS dan Access untuk host baru, sesuai `deploy.md`. Kerjakan sebelum menggabungkan PR, karena push ke `main` langsung men-deploy.
 2. KB-15 di backend, supaya login di host baru diterima.
 3. Daftar uji pemilik di `deploy.md`.
-4. Halaman tamu: pemilik membuka path Bypass (`docs/deploy.md`) dan backend mengerjakan `docs/prompt-backend-tamu.md`. Setelah itu uji di host sungguhan.
+4. Halaman tamu: pemilik membuka path Bypass (`docs/deploy.md`) dan me-merge PR 138 di repo Nyxholm. Halaman sudah diuji dengan gateway dan engine dari commit `9a59bc2` dalam mode `demo_sim` lokal dengan harga buatan. Setelah itu uji di host sungguhan.

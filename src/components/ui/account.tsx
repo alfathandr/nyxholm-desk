@@ -302,8 +302,12 @@ export function MarketCard({
       </span>
       <span ref={ref} className={`nx-market-line nx-${tone}`} aria-hidden>
         <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`}>
-          <path d={`${d}L${w} ${h}L0 ${h}Z`} fill="currentColor" opacity=".1" />
-          <path d={d} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+          {spark.length > 1 ? (
+            <>
+              <path d={`${d}L${w} ${h}L0 ${h}Z`} fill="currentColor" opacity=".1" />
+              <path d={d} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+            </>
+          ) : null}
         </svg>
       </span>
       <span className="nx-row nx-market-ai">
