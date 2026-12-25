@@ -45,6 +45,8 @@ Zero Trust, Access, Applications, buat satu aplikasi self-hosted baru khusus Byp
 - `<host baru>/_next/static/*`
 - `<host baru>/v1/public/trading/*`
 
+Yang menentukan adalah **Action** policy, bukan namanya. Bila Action-nya `Allow`, `/_next/static/*` ikut diminta login dan halaman tampil putih. Bila `/v1/auth` atau `/v1/trading` ikut di-Bypass, bukti login tidak diteruskan ke gateway dan muncul "Email Anda belum diverifikasi Cloudflare Access". Empat path ini boleh juga ditambahkan ke aplikasi Bypass yang sudah ada.
+
 Path yang lebih spesifik didahulukan Cloudflare, jadi aplikasi Access utama tidak perlu diubah dan host baru tetap ada di sana. Jangan menambahkan path lain, terutama `/`, `/login`, `/v1/*`, dan `/v1/trading/*`.
 
 Periksa di jendela privat: `https://<host baru>/tamu` langsung menampilkan halaman tamu, sedangkan `https://<host baru>/` tetap meminta email.

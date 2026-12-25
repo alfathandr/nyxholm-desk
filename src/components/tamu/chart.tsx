@@ -17,7 +17,7 @@ import { symbolOf } from "@/lib/desk/base";
 import { calendar } from "@/lib/desk/calendar";
 import { DEFAULTS, INDICATORS, SERIES, type ChartPrefs, type IndicatorId } from "@/lib/desk/chart-prefs";
 import { layersOf } from "@/lib/desk/layers";
-import { useScreen } from "@/lib/desk/layout";
+import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { candlesOf, timeLabels, TIMEFRAMES, withPrice } from "@/lib/desk/market";
 import { countBy } from "@/lib/desk/orders";
 import { clock, price, toNumber } from "@/lib/format";
@@ -59,6 +59,7 @@ function useGuest(sym: Symbol4) {
   const orders = prefs.orders ? drawn.orders.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
   const layers = useMemo(() => layersOf(data, candles, on, tf), [data, candles, on, tf]);
+  const dense = useScreen().layout === "mobile";
   const times = useMemo(() => timeLabels(candles, tf), [candles, tf]);
   const plan = useMemo(() => {
     const a = data?.activity;
@@ -81,10 +82,11 @@ function useGuest(sym: Symbol4) {
       <PriceChart
         key={`${sym}-${tf}`}
         candles={candles}
-        height={height}
+        height={Math.round(height * UI_ZOOM)}
         digits={digits}
         series={prefs.series}
         wheelZoom={wheelZoom}
+        dense={dense}
         times={times}
         legend={{ symbol: sym, timeframe: tf, spread }}
         {...layers}

@@ -318,6 +318,8 @@ export interface PriceChartProps {
   controls?: boolean;
   footer?: ReactNode;
   wheelZoom?: boolean;
+  /** Teks dan sumbu harga lebih kecil, untuk ponsel. */
+  dense?: boolean;
   orders?: ChartOrder[];
   focus?: string | null;
   onFocus?: (id: string | null) => void;

@@ -56,9 +56,11 @@ import { layersOf } from "@/lib/desk/layers";
 import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
-import { price } from "@/lib/format";
+import { lot, price } from "@/lib/format";
+import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
 import { slots, useActions } from "./actions";
+import { Monitor } from "./monitor";
 import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
@@ -75,10 +77,18 @@ const NO_ORDER = <Empty>Tidak ada order limit atau stop yang menunggu.</Empty>;
 const BOOK_NOTE = "Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness.";
 const EXTRA: Record<Extra, string> = { indicator: "Indikator", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
 
-/** Semua keadaan chart, dipakai ketiga layout. */
-function useTerminal() {
-  const { sym, say, focus, setFocus } = useUi();
-  const [prefs, setPrefs] = useState<ChartPrefs>(DEFAULTS);
+const HINT: Partial<Record<Tool, string>> = {
+  "ob-bull": "Tekan harga entry, atau tarik untuk menentukan jaraknya.",
+  "ob-bear": "Tekan harga entry, atau tarik untuk menentukan jaraknya.",
+  measure: "Tarik dari harga awal ke harga akhir.",
+};
+
+/** Semua keadaan chart, dipakai ketiga layout. `only` untuk layar pantau, yang menampilkan beberapa instrumen sekaligus. */
+export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
+  const { sym: seenNow, say, focus, setFocus } = useUi();
+  const sym = only ?? seenNow;
+  const [saved, setPrefs] = useState<ChartPrefs>(DEFAULTS);
+  const prefs = tf ? { ...saved, tf } : saved;
   useEffect(() => setPrefs(loadPrefs()), []);
   const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
   const [tool, setTool] = useState<Tool>("cursor");
@@ -92,6 +102,10 @@ function useTerminal() {
   const pending = usePending();
   const plan = usePlan();
   const drawings = useDrawings(sym);
+  /* Lot order cepat. Dipakai juga oleh penggaris dan order block. */
+  const [chosen, setChosen] = useState<{ sym: Symbol4; lot: number } | null>(null);
+  const size = chosen?.sym === sym ? chosen.lot : (specOf(desk, sym)?.volumeMin ?? 0.01);
+  const setSize = (v: number) => setChosen({ sym, lot: v });
   const { candles, full } = chart;
   const { on } = prefs;
 
@@ -118,16 +132,18 @@ function useTerminal() {
           .map((o) => ({ kind: "pending" as const, price: o.price!, label: o.text.split(" ").slice(0, 2).join(" ") })),
       ];
 
+  const dense = useScreen().layout === "mobile";
   const view = (height: number, wheelZoom: boolean) => (
     <Load name="Chart" as="chart" space={height} of={chart.query}>
       {candles.length ? (
         <PriceChart
           key={`${sym}-${prefs.tf}`}
           candles={candles}
-          height={height}
+          height={Math.round(height * UI_ZOOM)}
           digits={i.digits}
           series={prefs.series}
           wheelZoom={wheelZoom}
+          dense={dense}
           times={times}
           legend={{ symbol: sym, timeframe: prefs.tf, spread: i.spread }}
           {...layers}
@@ -158,10 +174,18 @@ function useTerminal() {
               list={drawings.list}
               tool={tool === "cursor" ? null : tool}
               magnet={prefs.magnet}
+              lot={lot(size)}
+              money={(side, entry, exit) => {
+                const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
+                return v === null ? null : cash(desk, v);
+              }}
               onAdd={(d) => {
                 drawings.add(d);
                 setTool("cursor");
               }}
+              onChange={drawings.change}
+              onRemove={drawings.remove}
+              onDone={() => setTool("cursor")}
             />
           )}
         />
@@ -178,7 +202,11 @@ function useTerminal() {
       <DrawingTools
         layout={layout}
         tool={tool}
-        onTool={(t) => setTool(t as Tool)}
+        onTool={(k) => {
+          const next = k === tool ? "cursor" : (k as Tool);
+          setTool(next);
+          if (HINT[next]) say(HINT[next], true);
+        }}
         magnet={prefs.magnet}
         onMagnet={() => up({ magnet: !prefs.magnet })}
         onUndo={() => try_(drawings.undo())}
@@ -208,6 +236,8 @@ function useTerminal() {
     toolbar,
     tool,
     setTool,
+    size,
+    setSize,
     indicators: INDICATORS.filter((q) => on[q.id]).length,
     book,
   };
@@ -221,9 +251,7 @@ function useQuick(t: T) {
   const status = useStatus().data;
   const busy = useBusy();
   const act = useActions();
-  const min = specOf(t.desk, sym)?.volumeMin ?? 0.01;
-  const [picked, setLot] = useState<{ sym: Symbol4; lot: number } | null>(null);
-  const lot = picked?.sym === sym ? picked.lot : min;
+  const lot = t.size;
   const { digits } = t.i;
   /* String asli dari backend, hanya untuk instrumen aktif. */
   const raw = t.i.active && status?.quote && symbolOf(status.quote.instrument) === sym ? status.quote : null;
@@ -246,7 +274,7 @@ function useQuick(t: T) {
   const q = t.i.quote;
   return {
     lot,
-    setLot: (v: number) => setLot({ sym, lot: v }),
+    setLot: t.setSize,
     bid: price(q?.bid, digits),
     ask: price(q?.ask, digits),
     raw,
@@ -458,7 +486,14 @@ export function Terminal() {
   const { screen } = useUi();
   const t = useTerminal();
   const q = useQuick(t);
-  return screen.layout === "mobile" ? <Mobile t={t} q={q} /> : <Wide t={t} q={q} />;
+  const { setFull } = useUi();
+  const [multi, setMulti] = useState(false);
+  const show = (on: boolean) => {
+    setMulti(on);
+    setFull(on);
+  };
+  if (multi && screen.layout === "desktop") return <Monitor onClose={() => show(false)} />;
+  return screen.layout === "mobile" ? <Mobile t={t} q={q} /> : <Wide t={t} q={q} onMulti={() => show(true)} />;
 }
 
 const count = (n: number | undefined) => (n ? { count: n } : {});
@@ -658,7 +693,7 @@ type Side = "ai" | "pos" | "order" | "plan" | "bot" | "book";
 const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", plan: "Rencana", bot: "Bot", book: "Book" };
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
-function Wide({ t, q }: { t: T; q: Quick }) {
+function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
   const { screen, sym, setSym, focus, setFocus, full, setFull, open: show } = useUi();
   const lock = useLock();
   const busy = useBusy();
@@ -721,7 +756,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
   const guess = desktop
     ? full
       ? h - 128
-      : Math.max(320, 460 + Math.round((h - 900) * 0.7))
+      : Math.max(320, h - 440)
     : port
       ? Math.max(280, (full ? (open ? h - 678 : h - 204) : h - 720) - (draw ? 60 : 0))
       : Math.max(260, full ? h - 140 : h - 204);
@@ -845,6 +880,7 @@ function Wide({ t, q }: { t: T; q: Quick }) {
               aiPanel={full}
             />
           </div>
+          {desktop ? <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} /> : null}
         </div>
         {draw && port ? t.tools("horizontal") : null}
         <div ref={rowRef} className={fills ? "ly-fill" : undefined} style={{ display: "flex", gap: 8, minHeight: 0 }}>

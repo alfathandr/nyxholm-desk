@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { ChartBotFilter, Segmented } from "@/components/ui";
 import { SYMBOLS } from "@/lib/desk/base";
-import { useAutopilot } from "@/lib/desk/data";
 import { Feed, Hud, Logs, Plan } from "./ai-parts";
 import { Head, Pill } from "./parts";
 import { MobileTitle } from "./shell";
@@ -25,7 +24,6 @@ function Filter({ compact }: { compact?: boolean }) {
 export function Ai() {
   const { screen, sym, setSym } = useUi();
   const [tab, setTab] = useState<(typeof TABS)[number]["value"]>("live");
-  const model = useAutopilot().data?.aiHealth?.modelName;
   const pick = (
     <Segmented variant="quiet" size="s" label="Instrumen analisa" options={SYMBOL_OPTIONS} value={sym} onChange={setSym} />
   );
@@ -33,7 +31,7 @@ export function Ai() {
     return (
       <main className="ly-ai">
         <div style={{ padding: "0 12px 8px" }}>
-          <MobileTitle title="AI" side={model ? `Agent ${model}` : "Agent trading"} />
+          <MobileTitle title="AI" side="Agent trading" />
           <Segmented label="Isi layar AI" options={[...TABS]} value={tab} onChange={setTab} />
         </div>
         {tab === "live" ? (

@@ -8,6 +8,7 @@ import type { BotKey } from "@/lib/desk/account";
 import { calendar } from "@/lib/desk/calendar";
 import { useBusy } from "@/lib/desk/act";
 import { useActiveSymbol, useAutopilot, useBots, useChart, useHistory, useOrders, usePositions } from "@/lib/desk/data";
+import { byDay } from "@/lib/desk/orders";
 import { closedOrder } from "@/lib/desk/share";
 import { useBotViews, useCondition, useLock, useNow, usePending, usePositionViews, useTrades } from "@/lib/desk/views";
 import { slots, useActions } from "./actions";
@@ -129,20 +130,34 @@ export function BotRows({ at }: { at?: Symbol4 }) {
   );
 }
 
-export function Trades({ two, max }: { two?: boolean; max?: number }) {
+/** Terbaru di atas, dipisah per hari. `flat` untuk cuplikan pendek tanpa judul hari. */
+export function Trades({ two, max, flat }: { two?: boolean; max?: number; flat?: boolean }) {
   const { open } = useUi();
   const items = useHistory().data?.items ?? [];
+  const now = useNow(60_000);
   const rows = useTrades().slice(0, max ?? 50);
+  const list = (part: typeof rows) => (
+    <Grid two={two}>
+      {part.map((view) => {
+        const { id, at: _, ...t } = view;
+        const share = closedOrder(view, items) ? { onShare: () => open({ kind: "share", of: "trade", id }) } : {};
+        return <TradeRow key={id} {...t} {...share} />;
+      })}
+    </Grid>
+  );
   return (
     <Load name="Riwayat" as="rows" of={useHistory()}>
       {rows.length ? (
-        <Grid two={two}>
-          {rows.map((view) => {
-            const { id, ...t } = view;
-            const share = closedOrder(view, items) ? { onShare: () => open({ kind: "share", of: "trade", id }) } : {};
-            return <TradeRow key={id} {...t} {...share} />;
-          })}
-        </Grid>
+        flat ? (
+          list(rows)
+        ) : (
+          byDay(rows, now).map((g) => (
+            <section key={g.day} className="ly-day">
+              <h3 className="caption nx-muted">{g.day}</h3>
+              {list(g.rows)}
+            </section>
+          ))
+        )
       ) : (
         <Empty>Belum ada trade yang ditutup.</Empty>
       )}

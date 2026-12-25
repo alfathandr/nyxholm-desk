@@ -8,14 +8,37 @@ import {
   type LogicalRange,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { BOTS, cx, Icon, IconButton, useWidth } from "./base";
-import { botVar, glyph, groupLevels, LEVEL, LINE, nf, orderLevels, SHORT, stack, STOP, volumeByPrice } from "./chart-math";
+import {
+  botVar,
+  glyph,
+  groupLevels,
+  LEVEL,
+  LINE,
+  nf,
+  orderLevels,
+  priceTicks,
+  SHORT,
+  stack,
+  stamp,
+  STOP,
+  timeTicks,
+  volumeByPrice,
+} from "./chart-math";
 import { CandleSeriesView, type CandleOptions, type CandlePoint } from "./chart-series";
 import type { Candle, PriceChartProps } from "./types";
 
-const AXIS = 66;
 const SUB = 64;
 const TIME = 20;
 const HIT_LINE = 12;
@@ -45,8 +68,10 @@ function palette(el: HTMLElement) {
 
 /**
  * Chart harga. Geser untuk melihat ke belakang, cubit atau tombol + dan - untuk memperbesar.
+ * Skala harga di kanan digeser naik turun, skala waktu di bawah digeser kiri kanan. Tekan dua kali untuk mengembalikannya.
  * Order tampil sebagai satu garis bernama. Menekannya membuka blok TP, blok SL, dan semua garis pemicu.
- * Semua label berada di ruang kosong di kanan candle terakhir, jadi tidak pernah menutupi candle.
+ * Semua label berada di ruang kosong di kanan candle terakhir. Saat melihat ke belakang, candle mengisi ruang itu di
+ * depan volume per harga dan di belakang label.
  *
  * Candle, volume, geser, dan perbesaran ditangani lightweight-charts. Lapisan lain digambar SVG di bawah
  * dan di atas kanvasnya, memakai skala yang sama persis.
@@ -73,6 +98,7 @@ function Chart({
   controls = true,
   footer,
   wheelZoom,
+  dense,
   volume = true,
   vpvr,
   levels = [],
@@ -100,11 +126,14 @@ function Chart({
   };
   const [tip, setTip] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
+  /* Rentang harga yang diatur pengguna. Kosong berarti otomatis, mengikuti candle yang terlihat. */
+  const [manual, setManual] = useState<{ lo: number; hi: number } | null>(null);
   const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
 
   /* Ukuran */
   const rsiH = (rsi ? SUB : 0) + (macd ? SUB : 0);
-  const W = Math.max(120, w - AXIS);
+  const axisW = dense ? 56 : 66;
+  const W = Math.max(120, w - axisW);
   const H = height - rsiH - TIME;
   const N = candles.length;
   const so = orders.find((o) => o.id === sel) || null;
@@ -126,15 +155,19 @@ function Chart({
   /* Jendela candle yang terlihat */
   const base = Math.min(N, bars || Math.max(1, Math.floor(P / 7)));
   const n = Math.min(N, view ? view.n : base);
-  const end = view ? Math.min(N, Math.max(n, view.end)) : N;
+  /* Boleh digeser melewati candle terbaru, supaya ada ruang kosong untuk rencana. */
+  const ahead = (k: number) => N + Math.floor(k / 2);
+  const end = view ? Math.min(ahead(n), Math.max(n, view.end)) : N;
   const off = Math.max(0, Math.round(end - n));
-  const last1 = Math.min(N, Math.round(end));
+  const step = P / n;
+  /* `end` jatuh di P. Candle sesudahnya mengisi ruang label sampai tepi kanan. */
+  const last1 = Math.min(N, Math.round(end + (W - P) / step));
   const shown = candles.slice(off, last1);
   const zoom = (k: number, at = 1) => {
     setTip(null);
     const nn = Math.min(N, Math.max(Math.min(12, N), n * k));
     const e = end - (n - nn) * (1 - at);
-    setView({ n: nn, end: Math.min(N, Math.max(nn, e)) });
+    setView({ n: nn, end: Math.min(ahead(nn), Math.max(nn, e)) });
   };
 
   /* Skala harga */
@@ -149,14 +182,15 @@ function Chart({
   const pad = (hi - lo) * 0.09 || Math.abs(hi) * 0.0005 || 1;
   lo -= pad;
   hi += pad;
+  const auto = hi - lo;
+  if (manual) ({ lo, hi } = manual);
   const top = legend ? 44 : 0;
-  const step = P / n;
   const X = (i: number) => P - (end - i - 0.5) * step;
   const Y = (v: number) => H - ((v - lo) / (hi - lo)) * (H - top);
   const bw = Math.max(1.5, step * 0.64);
 
   /* Mesin chart */
-  const latest = useRef({ applying: false, view: { n, end } });
+  const latest = useRef({ applying: false, view: { n, end }, share: 1 });
   useLayoutEffect(() => {
     const el = host.current!;
     const chart = createChart(el, {
@@ -170,7 +204,6 @@ function Chart({
         visible: false,
         borderVisible: false,
         fixLeftEdge: true,
-        fixRightEdge: true,
         minBarSpacing: 0.1,
         shiftVisibleRangeOnNewBar: false,
         lockVisibleTimeRangeOnResize: true,
@@ -190,7 +223,8 @@ function Chart({
     api.current = { chart, series: s };
     const onRange = (r: LogicalRange | null) => {
       if (!r || latest.current.applying) return;
-      const next = { n: r.to - r.from + 1, end: r.to + 1 };
+      const span = (r.to - r.from + 1) * latest.current.share;
+      const next = { n: span, end: r.from + span };
       const cur = latest.current.view;
       if (Math.abs(next.n - cur.n) < 0.01 && Math.abs(next.end - cur.end) < 0.01) return;
       flushSync(() => {
@@ -235,7 +269,10 @@ function Chart({
     const at = candles.findIndex((c, i) => timeOf(c, i) === lastT);
     if (at < 0) setView(null);
     else if (at !== old.length - 1 || candles.length !== old.length)
-      setView((v) => v && { ...v, end: v.end >= old.length - 0.01 ? candles.length : v.end + at - (old.length - 1) });
+      setView(
+        (v) =>
+          v && { ...v, end: v.end >= old.length - 0.01 ? candles.length + v.end - old.length : v.end + at - (old.length - 1) },
+      );
   }, [candles]);
 
   useLayoutEffect(() => {
@@ -245,21 +282,101 @@ function Chart({
   useLayoutEffect(() => {
     const a = api.current;
     if (!a || P <= 0 || H <= 0) return;
-    latest.current = { applying: true, view: { n, end } };
+    latest.current = { applying: true, view: { n, end }, share: P / W };
     /* Skala lightweight-charts berakhir satu piksel sebelum tepi. Kanvasnya dibuat satu piksel lebih tinggi
        dan digeser satu piksel ke kanan supaya posisinya sama persis dengan X dan Y di atas. */
-    a.chart.resize(P, H + 1);
-    a.chart.timeScale().setVisibleLogicalRange({ from: end - n, to: end - 1 });
-    const scale = a.series.priceScale();
-    scale.applyOptions({ scaleMargins: { top: top / (H + 1), bottom: 0 } });
-    scale.setVisibleRange({ from: lo, to: hi });
+    a.chart.resize(W, H + 1);
+    /* Rentang harga diberikan lewat skala otomatis. Skala manual membuat candle ikut tergeser naik turun. */
+    a.series.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: lo, maxValue: hi } }) });
+    a.series.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: top / (H + 1), bottom: 0 } });
+    a.chart.timeScale().setVisibleLogicalRange({ from: end - n, to: end - n + (n * W) / P - 1 });
     latest.current.applying = false;
-  }, [P, H, n, end, N, lo, hi, top]);
+    /* `view` ikut supaya geseran melewati tepi dikembalikan walaupun n dan end tidak berubah. */
+  }, [P, W, H, n, end, N, lo, hi, top, view]);
+
+  /** Mengubah rentang harga. Harga terakhir yang terlihat tetap di tempatnya, jadi candle tidak lari dari layar. */
+  const stretch = (from: { lo: number; hi: number }, k: number) => {
+    const size = from.hi - from.lo;
+    const to = Math.min(auto * 20, Math.max(auto * 0.05, size * k)) / size;
+    const c = shown[shown.length - 1]!.c;
+    const pivot = c > from.lo && c < from.hi ? c : (from.lo + from.hi) / 2;
+    setTip(null);
+    setManual({ lo: pivot - (pivot - from.lo) * to, hi: pivot + (from.hi - pivot) * to });
+  };
+  /* Skala digeser: harga naik turun, waktu kiri kanan. Dua ketukan mengembalikan ke otomatis. */
+  const pull = useRef<{ at: number; lo: number; hi: number; n: number; end: number; moved: boolean } | null>(null);
+  const tapped = useRef(0);
+  const scaler = (axis: "price" | "time") => ({
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (!e.isPrimary || e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      pull.current = { at: axis === "price" ? e.clientY : e.clientX, lo, hi, n, end, moved: false };
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      const s = pull.current;
+      if (!s || !e.isPrimary) return;
+      const d = (axis === "price" ? e.clientY : e.clientX) - s.at;
+      if (!s.moved && Math.abs(d) < 3) return;
+      s.moved = true;
+      if (axis === "price") return stretch(s, Math.exp((d / H) * 2));
+      setTip(null);
+      const nn = Math.min(N, Math.max(Math.min(12, N), s.n * Math.exp((-d / W) * 2)));
+      setView({ n: nn, end: Math.min(ahead(nn), Math.max(nn, s.end)) });
+    },
+    onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
+      const s = pull.current;
+      pull.current = null;
+      if (!s || s.moved) return void (tapped.current = 0);
+      if (e.timeStamp - tapped.current > 400) return void (tapped.current = e.timeStamp);
+      tapped.current = 0;
+      if (axis === "price") setManual(null);
+      else setView(null);
+    },
+    onPointerCancel: () => {
+      pull.current = null;
+    },
+  });
+  /* Dengan rentang harga manual, chart bisa digeser ke segala arah. Geseran mendatarnya tetap ditangani mesin chart. */
+  const lift = (e: PointerEvent<HTMLDivElement>) => {
+    if (!manual || !e.isPrimary || e.button || !(e.target instanceof HTMLCanvasElement)) return;
+    const from = { y: e.clientY, ...manual };
+    const unit = (hi - lo) / (H - top);
+    const move = (m: globalThis.PointerEvent) => {
+      if (!m.isPrimary) return stop();
+      const d = (m.clientY - from.y) * unit;
+      setManual({ lo: from.lo + d, hi: from.hi + d });
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+  const free = !!manual;
+  useEffect(() => {
+    api.current?.chart.applyOptions({ handleScroll: { vertTouchDrag: free } });
+  }, [free]);
 
   /* Roda mouse: selalu di layar penuh, dengan Ctrl di tempat lain supaya halaman tetap bisa digulir. */
-  const wheel = useRef(zoom);
+  const roll = (e: WheelEvent) => {
+    const px = e.deltaMode === 1 ? 32 : 1;
+    const side = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (e.shiftKey || Math.abs(side) > Math.abs(e.deltaY)) {
+      setTip(null);
+      return setView({ n, end: Math.min(ahead(n), Math.max(n, end + (side * px) / step)) });
+    }
+    const x = e.clientX - box.current!.getBoundingClientRect().left;
+    const k = Math.exp(Math.max(-120, Math.min(120, e.deltaY * px)) * 0.0012);
+    if (x > W) return stretch({ lo, hi }, k);
+    /* Di candle terbaru, tepi kanan yang tetap. Saat melihat ke belakang, titik di bawah kursor. */
+    zoom(k, Math.abs(end - N) < 0.5 ? 1 : Math.min(1, x / P));
+  };
+  const wheel = useRef(roll);
   useEffect(() => {
-    wheel.current = zoom;
+    wheel.current = roll;
   });
   useEffect(() => {
     const el = box.current;
@@ -267,7 +384,7 @@ function Chart({
     const on = (e: WheelEvent) => {
       if (!wheelZoom && !e.ctrlKey) return;
       e.preventDefault();
-      wheel.current(e.deltaY > 0 ? 1.12 : 0.89, 0.9);
+      wheel.current(e);
     };
     el.addEventListener("wheel", on, { passive: false });
     return () => el.removeEventListener("wheel", on);
@@ -327,8 +444,8 @@ function Chart({
   /* Turunan untuk lapisan */
   const last = candles[N - 1]!;
   const lastCol = last.c >= last.o ? "var(--chart-candle-up)" : "var(--chart-candle-down)";
-  const tickN = Math.max(5, Math.round(H / 70));
-  const ticks = Array.from({ length: tickN }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / tickN);
+  const ticks = priceTicks(lo, hi, Math.max(4, Math.round((H - top) / 56)));
+  const dates = timeTicks(candles, step, off, last1).map((q) => ({ ...q, x: X(q.at) }));
   /* Satu candle di luar tepi ikut digambar supaya garis tidak terputus saat digeser setengah candle. */
   const seen = (i: number) => i >= off - 1 && i <= last1;
   const pathBy = (a: (number | null)[], y: (v: number) => number) => {
@@ -497,13 +614,13 @@ function Chart({
   /* Chart pendek tidak memuat semua label. Label order tetap, label level terjauh dari harga dilepas lebih dulu. */
   const shownTags = tags.filter((t) => inside(t.y));
   const must = new Set(orders.map((o) => "o" + o.id));
-  while (shownTags.reduce((n, t) => n + (t.h || 20) + 1, 0) > H - top - 4) {
+  while (shownTags.reduce((n, t) => n + (t.h || (dense ? 17 : 20)) + 1, 0) > H - top - 4) {
     const spare = shownTags.filter((t) => !must.has(t.key) && !lv.some((l) => l.key === t.key));
     if (!spare.length) break;
     const far = spare.reduce((p, q) => (Math.abs(q.y - Y(last.c)) > Math.abs(p.y - Y(last.c)) ? q : p));
     shownTags.splice(shownTags.indexOf(far), 1);
   }
-  const left = stack(shownTags, top + 9, H - 9, 21);
+  const left = stack(shownTags, top + 9, H - 9, dense ? 18 : 21);
 
   /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
      Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
@@ -546,25 +663,23 @@ function Chart({
   const rsiY = (v: number) => H + TIME + 4 + (1 - v / 100) * (SUB - 8);
 
   return (
-    <div className="nx-chartbox">
+    <div className={cx("nx-chartbox", dense && "is-dense")}>
       <div
         ref={box}
         className="nx-chart"
         style={{
           height,
-          touchAction: wheelZoom ? "none" : "pan-y",
-          cursor: hover && hit(hover.x, hover.y) ? "pointer" : undefined,
+          touchAction: wheelZoom || manual ? "none" : "pan-y",
+          cursor: hover && hit(hover.x, hover.y) ? "pointer" : "crosshair",
         }}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          const x = e.clientX - r.left;
-          const y = e.clientY - r.top;
-          if (x > P && y <= H) press(x, y);
-        }}
+        onPointerDown={lift}
       >
         <svg width={w} height={height} style={layer} aria-hidden>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2={W} y1={Y(t)} y2={Y(t)} stroke="var(--chart-grid)" />
+          ))}
+          {dates.map((q) => (
+            <line key={q.at} x1={q.x} x2={q.x} y1={top} y2={H} stroke="var(--chart-grid)" />
           ))}
           <svg width={W} height={H} style={clip}>
             {so && so.tp != null ? block(so.tp, "--chart-tp") : null}
@@ -662,8 +777,8 @@ function Chart({
           </svg>
         </svg>
 
-        <div style={{ position: "absolute", left: 0, top: 0, width: P + 1, height: H, overflow: "hidden" }}>
-          <div ref={host} style={{ position: "absolute", left: 1, top: 0, width: P, height: H + 1 }} />
+        <div style={{ position: "absolute", left: 0, top: 0, width: W, height: H, overflow: "hidden", zIndex: 0 }}>
+          <div ref={host} style={{ position: "absolute", left: 1, top: 0, width: W, height: H + 1 }} />
         </div>
 
         <svg
@@ -775,9 +890,9 @@ function Chart({
           </svg>
           {right.map((t, i) => (
             <g key={i}>
-              {t.soft ? null : <rect x={W + 2} y={t.ty - 9} width={AXIS - 4} height="18" rx="6" fill={t.col} />}
+              {t.soft ? null : <rect x={W + 2} y={t.ty - 9} width={axisW - 4} height="18" rx="6" fill={t.col} />}
               <text
-                x={W + AXIS / 2}
+                x={W + axisW / 2}
                 y={t.ty + 4}
                 textAnchor="middle"
                 className="nx-axis"
@@ -787,7 +902,19 @@ function Chart({
               </text>
             </g>
           ))}
-          {times.map((t, i) => {
+          {dates.map((q) => (
+            <text
+              key={q.at}
+              x={Math.min(W - 18, Math.max(18, q.x))}
+              y={H + 15}
+              textAnchor="middle"
+              className="nx-axis"
+              style={q.day ? { fill: "var(--text)", fontWeight: 700 } : undefined}
+            >
+              {q.text}
+            </text>
+          ))}
+          {(dates.length ? [] : times).map((t, i) => {
             const at = Math.round(((i + 0.5) / times.length) * N);
             return at >= off && at < last1 ? (
               <text key={i} x={Math.min(W - 18, Math.max(18, X(at)))} y={H + 15} textAnchor="middle" className="nx-axis">
@@ -813,6 +940,30 @@ function Chart({
               </g>
             );
           })}
+          {hc && hover && hover.y >= top && hover.y <= H ? (
+            <g>
+              <rect
+                x={W + 2}
+                y={hover.y - 9}
+                width={axisW - 4}
+                height="18"
+                rx="6"
+                fill="var(--surface-3)"
+                stroke="var(--line-strong)"
+              />
+              <text x={W + axisW / 2} y={hover.y + 4} textAnchor="middle" className="nx-axis" style={{ fill: "var(--text)" }}>
+                {nf(lo + ((H - hover.y) / (H - top)) * (hi - lo), digits)}
+              </text>
+              {stamp(hc) && hover.i < N ? (
+                <g transform={`translate(${Math.min(W - 46, Math.max(46, X(hover.i)))} ${H})`}>
+                  <rect x="-46" y="1" width="92" height="18" rx="6" fill="var(--surface-3)" stroke="var(--line-strong)" />
+                  <text y="14" textAnchor="middle" className="nx-axis" style={{ fill: "var(--text)" }}>
+                    {stamp(hc)}
+                  </text>
+                </g>
+              ) : null}
+            </g>
+          ) : null}
           {macd ? (
             <g>
               {macd.hist.map((q, i) =>
@@ -875,7 +1026,20 @@ function Chart({
             </span>
           </div>
         ) : null}
-        {left.map((t) => t.node({ top: t.ty, right: AXIS + 4 }))}
+        <div className="nx-scale is-price" style={{ left: W, width: axisW, height: H }} {...scaler("price")} />
+        <div className="nx-scale is-time" style={{ top: H, width: W, height: TIME }} {...scaler("time")} />
+        {manual ? (
+          <button
+            type="button"
+            className="nx-scale-auto"
+            style={{ left: W + 2, top: H + 1, width: axisW - 4 }}
+            aria-label="Skala harga otomatis"
+            onClick={() => setManual(null)}
+          >
+            Auto
+          </button>
+        ) : null}
+        {left.map((t) => t.node({ top: t.ty, right: axisW + 4 }))}
         {overlay?.({
           x: X,
           y: Y,
@@ -905,7 +1069,7 @@ function Chart({
           </div>
           {controls ? (
             <div className="nx-zoom" role="group" aria-label="Perbesaran chart">
-              {end < N - 0.5 ? (
+              {Math.abs(end - N) > 0.5 ? (
                 <IconButton
                   variant="ghost"
                   icon="latest"
@@ -921,6 +1085,7 @@ function Chart({
                 active={n >= N}
                 onClick={() => {
                   setTip(null);
+                  setManual(null);
                   setView(n >= N ? null : { n: N, end: N });
                 }}
               />

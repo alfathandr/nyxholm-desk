@@ -129,7 +129,7 @@ export function Beranda() {
           <Head title="Trade terakhir" />
         </div>
         <div className="t-late">
-          <Trades two max={2} />
+          <Trades two max={2} flat />
         </div>
       </div>
       <div className="nx-scroll ly-col">

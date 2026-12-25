@@ -12,7 +12,7 @@ import type {
 } from "@/components/ui/types";
 import type { BotChartActivity, BotChartPosition, BotTrade, ExitLevel } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingOrder, TradingPosition } from "@/lib/api/types/trading";
-import { clock, duration, EMPTY, lot, price, rMultiple, tone, toNumber } from "@/lib/format";
+import { clock, dayName, duration, EMPTY, lot, price, rMultiple, tone, toNumber } from "@/lib/format";
 import { accountMode, cash, digitsOf, ownerOf, symbolOf, usd, valueAt, type Desk } from "./base";
 
 type SlKind = NonNullable<ChartOrder["slKind"]>;
@@ -86,14 +86,14 @@ function planOf(d: Desk, p: TradingPosition, levels: ExitLevel[]): OrderPlanLeve
   const worth = (at: number, volume: number | string) =>
     valueAt(d, { symbol: p.instrument, side: p.side, entry: p.openPrice, price: at, volume });
   return levels.flatMap((l) => {
-    if (l.kind === "partial_skipped") return [];
+    /* Target yang sudah kena tidak ditampilkan. Hasilnya sudah terlihat dari letak SL sekarang. */
+    if (l.done || l.kind === "partial_skipped") return [];
     const lock = l.newStopLoss === null ? null : worth(l.newStopLoss, p.volume);
     const part = l.kind === "partial" && l.closeVolume ? worth(l.price, l.closeVolume) : null;
     return [
       {
         kind: l.kind,
         price: l.price,
-        done: l.done,
         estimated: l.estimated,
         ...(lock === null ? {} : { locks: cash(d, lock) }),
         ...(part === null ? {} : { money: cash(d, part) }),
@@ -207,13 +207,16 @@ export const EXIT: Record<NonNullable<TradingHistoryItem["exitReason"]>, TradeRo
 };
 export interface TradeView extends Omit<TradeRowProps, "onShare"> {
   id: string;
+  /** Waktu tutup dalam milidetik, untuk urutan dan pengelompokan per hari. */
+  at: number;
 }
 export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] => {
   /* Deal penutup Exness tidak membawa harga entry. Harganya ada di deal pembuka posisi yang sama. */
   const entries = new Map(
     items.flatMap((h) => (h.kind === "open" && h.positionId ? [[h.positionId, h.entryPrice] as const] : [])),
   );
-  return closings(items).map((h) => {
+  const newest = closings(items).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  return newest.map((h) => {
     const entry = h.entryPrice ?? entries.get(h.positionId ?? "");
     const digits = digitsOf(d, h.instrument, entry ?? h.exitPrice);
     return {
@@ -229,9 +232,21 @@ export const tradeViews = (d: Desk, items: TradingHistoryItem[]): TradeView[] =>
       pnl: cash(d, h.netPnl),
       tone: tone(h.netPnl),
       time: clock(h.timestamp),
+      at: Date.parse(h.timestamp),
     };
   });
 };
+/** Baris yang sudah urut, dikelompokkan per hari WIB. */
+export function byDay<T extends { at: number }>(rows: T[], now: number): { day: string; rows: T[] }[] {
+  const out: { day: string; rows: T[] }[] = [];
+  for (const r of rows) {
+    const day = dayName(r.at, now);
+    const last = out[out.length - 1];
+    if (last && last.day === day) last.rows.push(r);
+    else out.push({ day, rows: [r] });
+  }
+  return out;
+}
 
 /** R trade tertutup memakai SL awal, yang hanya ada pada trade bot Python. */
 export function tradeR(t: BotTrade | undefined): string {
@@ -251,6 +266,7 @@ export interface PendingView {
 export const pendingViews = (d: Desk, orders: TradingOrder[]): PendingView[] =>
   orders
     .filter((o) => o.orderType !== "sltp" && (o.state === "placed" || o.state === "pending_new"))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .map((o) => {
       const at = toNumber(o.price);
       const side = o.side ? (o.side === "buy" ? "Buy" : "Sell") : "Order";

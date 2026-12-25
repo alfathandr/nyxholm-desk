@@ -3,6 +3,44 @@ import type { BotId, Candle, ChartLevel, ChartOrder } from "./types";
 import { BOTS } from "./base";
 
 export const nf = (n: number, d: number) => n.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Harga bulat di dalam rentang: kelipatan 1, 2, atau 5. */
+export function priceTicks(lo: number, hi: number, about: number): number[] {
+  const raw = (hi - lo) / about;
+  if (!(raw > 0)) return [];
+  const base = 10 ** Math.floor(Math.log10(raw));
+  const gap = base * ([1, 2, 5].find((k) => k * base >= raw) ?? 10);
+  const first = Math.ceil(lo / gap);
+  return Array.from({ length: Math.max(0, Math.floor(hi / gap) - first + 1) }, (_, i) => (first + i) * gap);
+}
+
+const WIB = 7 * 3600;
+const wib = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", ...o });
+const DATE = wib({ day: "numeric", month: "short" });
+const TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" });
+/* Data contoh galeri memakai nomor urut, bukan waktu. */
+const real = (t: number | undefined): t is number => t !== undefined && t > 1e9;
+/** Tanggal dan jam WIB satu candle, untuk label garis bidik. */
+export const stamp = (c: Candle): string => (real(c.t) ? `${DATE.format(c.t * 1000)} ${TIME.format(c.t * 1000)}` : "");
+
+const SPANS = [1, 5, 15, 30, 60, 120, 240, 360, 720, 1440, 2880, 10080, 20160].map((m) => m * 60);
+/** Label waktu di jam bulat, berjarak minimal 76 px. Candle pertama di hari baru diberi tanggal. */
+export function timeTicks(c: Candle[], step: number, from: number, to: number): { at: number; text: string; day: boolean }[] {
+  const [a, b] = [c[c.length - 2]?.t, c[c.length - 1]?.t];
+  if (!real(a) || !real(b) || b <= a) return [];
+  const span = SPANS.find((s) => (s / (b - a)) * step >= 76) ?? SPANS[SPANS.length - 1]!;
+  const out: { at: number; text: string; day: boolean }[] = [];
+  const slot = (t: number, s: number) => Math.floor((t + WIB) / s);
+  for (let i = Math.max(1, from); i < to; i++) {
+    const [p, t] = [c[i - 1]!.t!, c[i]!.t!];
+    if (slot(p, span) === slot(t, span)) continue;
+    const last = out[out.length - 1];
+    if (last && (i - last.at) * step < 64) continue;
+    const day = slot(p, 86400) !== slot(t, 86400);
+    out.push({ at: i, day, text: day ? DATE.format(t * 1000) : TIME.format(t * 1000) });
+  }
+  return out;
+}
 export const LINE = {
   entry: ["--chart-entry", "0"],
   sl: ["--chart-sl", "4 3"],

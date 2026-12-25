@@ -73,6 +73,13 @@ import {
   IconChevronLeft,
   IconKey,
   IconQrcode,
+  IconLayoutBoard,
+  IconLayoutColumns,
+  IconLayoutRows,
+  IconColumns3,
+  IconLayoutSidebarRight,
+  IconLayoutGrid,
+  IconGripVertical,
   type Icon as TablerIcon,
 } from "@tabler/icons-react";
 import type {
@@ -164,11 +171,21 @@ const ICONS: Record<string, TablerIcon> = {
   key: IconKey,
   qr: IconQrcode,
 };
+/** Ikon yang tidak ada di desain. */
+const EXTRA: Record<string, TablerIcon> = {
+  multi: IconLayoutBoard,
+  cols: IconLayoutColumns,
+  rows: IconLayoutRows,
+  cols3: IconColumns3,
+  "main-side": IconLayoutSidebarRight,
+  grid: IconLayoutGrid,
+  move: IconGripVertical,
+};
 export const iconNames = Object.keys(ICONS);
 export const cx = (...a: unknown[]) => a.filter(Boolean).join(" ");
 
 export function Icon({ name, size = 20, label }: IconProps) {
-  const I = ICONS[name];
+  const I = ICONS[name] ?? EXTRA[name];
   if (!I) return null;
   return (
     <I

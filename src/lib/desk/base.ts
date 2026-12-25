@@ -67,11 +67,12 @@ export function quoteOf(q: Pick<TradingQuote, "bid" | "ask"> | null | undefined)
 /** Selisih dua harga bisa meninggalkan sisa biner, jadi dibulatkan ke digit instrumen. */
 export const spreadText = (q: Quote | null, digits: number) => (q ? price(Math.max(0, q.ask - q.bid), digits) : EMPTY);
 
-/** Emoji dan penanda markdown dari agent tidak ditampilkan. Isi kalimatnya tidak diubah. */
+/** Emoji, penanda markdown, dan nama mesin AI tidak ditampilkan. Sisa kalimatnya tidak diubah. */
 export const plain = (s: string | null | undefined): string =>
   (s ?? "")
     .replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}|\u{20E3}/gu, "")
     .replace(/\*\*|__|`/g, "")
+    .replace(/AI Engine \(CLI \/ Hermes\)|\bhermes(?: agent\b)?(?::[\w./:-]*\w)?/gi, "Agent")
     .replace(/^[ \t]*(?:[-•*]|#{1,6})[ \t]+/gm, "")
     .replace(/[ \t]{2,}/g, " ")
     .trim();

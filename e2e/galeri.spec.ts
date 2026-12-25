@@ -4,8 +4,11 @@ import { expect, test, type Page } from "@playwright/test";
 /** Membandingkan setiap komponen dengan desain aslinya, piksel demi piksel, di tiga tema dan dua lebar. */
 const THEMES = ["dark", "light", "exness"] as const;
 const WIDTHS = [390, 960] as const;
-/** Candle digambar kanvas, bukan SVG, jadi tepinya sedikit berbeda. */
-const LIMIT: Record<string, number> = { PriceChart: 0.02, ChartFullscreen: 0.02 };
+/**
+ * Candle digambar kanvas, bukan SVG, jadi tepinya sedikit berbeda. Angka sumbu harga sengaja dibulatkan, sehingga angka dan garis
+ * bantunya tidak di tempat yang sama dengan desain.
+ */
+const LIMIT: Record<string, number> = { PriceChart: 0.03, ChartFullscreen: 0.03 };
 const OUT = process.env["GALERI_OUT"];
 
 const base = "http://127.0.0.1:4400";
@@ -14,7 +17,11 @@ test.describe.configure({ mode: "parallel", timeout: 180_000 });
 
 async function shot(page: Page, url: string, theme: string) {
   await page.goto(url);
-  await page.evaluate((t) => (document.documentElement.dataset["theme"] = t), theme);
+  await page.evaluate((t) => {
+    /* Warna candle naik sengaja berbeda dari desain (biru), jadi disamakan dulu di kedua sisi. */
+    document.documentElement.style.setProperty("--chart-candle-up", "#5aa2ff");
+    document.documentElement.dataset["theme"] = t;
+  }, theme);
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(url.includes("Share") ? 500 : 120);
   return page.screenshot({ fullPage: true, animations: "disabled" });

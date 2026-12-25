@@ -40,7 +40,7 @@
   --mode-shadow: #b4bdb8; /* Penanda mode shadow. Selalu dengan kata Shadow. */
   --chart-grid: #1a1f1c; /* Garis grid chart. Hiasan. */
   --chart-axis: #a0aca6; /* Label sumbu harga dan waktu di atas surface-1. */
-  --chart-candle-up: #2ccf80; /* Badan dan sumbu candle naik. */
+  --chart-candle-up: #5aa2ff; /* Badan dan sumbu candle naik, volume, dan volume per harga. Biru, keputusan pemilik. */
   --chart-candle-down: #ff5f6c; /* Badan dan sumbu candle turun. */
   --chart-ema-fast: #f3bd4b; /* Garis EMA cepat. */
   --chart-ema-mid: #4fd2e4; /* Garis EMA menengah. */
@@ -92,7 +92,7 @@
   --mode-shadow: #4c5852;
   --chart-grid: #e6ebe8;
   --chart-axis: #4c5852;
-  --chart-candle-up: #0a7d45;
+  --chart-candle-up: #1f66cc;
   --chart-candle-down: #c22a38;
   --chart-ema-fast: #9a6a00;
   --chart-ema-mid: #0b7a8c;
