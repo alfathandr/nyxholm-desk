@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -49,6 +50,13 @@ type harness struct {
 
 // testLogSink, when set by a test (non parallel), receives every log line the gateway under test writes.
 var testLogSink io.Writer
+
+// offline refuses every request, so results never depend on the live exchange rate.
+type offline struct{}
+
+func (offline) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("offline in tests")
+}
 
 func newHarness(t *testing.T, accessDisabled bool) *harness {
 	t.Helper()
@@ -97,6 +105,7 @@ func newHarnessWith(t *testing.T, accessDisabled bool, fake *googlefake.Server, 
 		HIBPBase:       hibpSrv.URL,
 		SSHPolicy:      sshx.DialPolicy{AllowLoopback: true},
 		PublicHTTP:     egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second),
+		FXHTTP:         &http.Client{Transport: offline{}},
 	})
 	if err != nil {
 		t.Fatal(err)

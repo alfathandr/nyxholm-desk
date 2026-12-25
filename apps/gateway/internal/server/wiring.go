@@ -63,6 +63,8 @@ type Options struct {
 	SSHPolicy sshx.DialPolicy
 	// PublicHTTP overrides the client for push services and RDAP (tests).
 	PublicHTTP *http.Client
+	// FXHTTP overrides the client for the public exchange rate sources (tests stay offline).
+	FXHTTP *http.Client
 	// MonitorEvery overrides the 30 s collection interval (tests and the e2e server).
 	MonitorEvery time.Duration
 	// MidtransBase replaces both Midtrans API hosts (tests and the e2e server).
@@ -539,7 +541,11 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 	// FX rates (USD/IDR and crosses) refreshed in the background. The broker quote comes from the trading engine
 	// (read-only GET /v1/trading/quote?symbol=USDIDR). While the engine lacks that endpoint the provider reports
 	// ErrNotAvailable and the service uses Frankfurter / open.er-api.
-	fxSvc := fxrate.New(st.DB, egress.NewPolicy(fxrate.AllowedEgressHosts...).Client(10*time.Second), log, fxrate.IntervalFromEnv())
+	fxHTTP := opt.FXHTTP
+	if fxHTTP == nil {
+		fxHTTP = egress.NewPolicy(fxrate.AllowedEgressHosts...).Client(10 * time.Second)
+	}
+	fxSvc := fxrate.New(st.DB, fxHTTP, log, fxrate.IntervalFromEnv())
 	if tradingSvc != nil {
 		fxSvc.SetBroker(fxrate.NewEngineQuoteProvider(tradingSvc))
 	}
