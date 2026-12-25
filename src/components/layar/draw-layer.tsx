@@ -358,16 +358,15 @@ export function DrawLayer({
     const [high, low] = [Math.min(entry, sl, tp ?? entry), Math.max(entry, sl, tp ?? entry)];
     const close = !setup && onHide;
     const size = (v: string) => v.length * 5.8 + 8;
-    const head = setup ? setup.name : HINT_NAME;
-    const tail = setup ? `${f(s.entry)}${ratio}` : `${act}${ratio}`;
-    /* Satu baris bila muat dari tepi kiri kotak, selain itu dua baris supaya tidak melebar ke kiri. */
-    const one = `${head}${setup ? " " : " · "}${tail}`;
-    const title = Math.max(l, 4) + size(one) + (close ? 34 : 0) <= g.plot ? [one] : [head, tail];
+    const tail = `${act}${ratio}`;
+    /* Nama pola sudah ada di kartunya. Rekomendasi satu baris bila muat dari tepi kiri kotak, selain itu dua baris. */
+    const one = `${HINT_NAME} · ${tail}`;
+    const title = setup ? [tail] : Math.max(l, 4) + size(one) + (close ? 34 : 0) <= g.plot ? [one] : [HINT_NAME, tail];
     const tall = title.length * 13;
     const wide = Math.max(size(title[0]!) + (close ? 34 : 0), size(title[1] ?? ""));
     const room = { up: high - 12 - tall > g.top, down: low + 12 + tall < g.height };
     /* Kartu setup berada di sisi SL, jadi namanya di sisi TP. */
-    const up = setup && s.side === "sell" ? !room.down && room.up : room.up || !room.down;
+    const up = setup ? s.side === "buy" : room.up || !room.down;
     const ny = Math.min(g.height + 8 - tall, Math.max(g.top + 12, up ? high + 1 - tall : low + 21));
     const nx = Math.max(4, Math.min(l, g.plot - wide));
     if (part === "close")

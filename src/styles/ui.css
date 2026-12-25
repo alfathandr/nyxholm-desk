@@ -307,7 +307,7 @@ a.nx-btn,a.nx-iconbtn{text-decoration:none}a.nx-btn-primary,a.nx-btn-primary:hov
 .nx-guide.is-narrow{font-size:10px;line-height:14px}
 .nx-guide.is-narrow>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
 .nx-guide.is-narrow .is-long{grid-column:1/-1}
-.nx-guide.is-narrow .is-long ul{grid-template-rows:repeat(3,auto);grid-auto-columns:minmax(0,1fr)}
+.nx-guide.is-narrow .is-long ul{grid-template-rows:repeat(4,auto);grid-auto-columns:minmax(0,1fr)}
 .nx-pat{position:absolute;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
 .nx-pat[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--line-strong);background:color-mix(in srgb,var(--text) 10%,transparent)}
 .nx-hintclose{position:absolute;z-index:2}.nx-hintclose .nx-iconbtn,.nx-hintclose .nx-iconbtn:hover{color:var(--text);background:none}
