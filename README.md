@@ -1,12 +1,34 @@
 # Nyxholm Desk
 
-Aplikasi trading Nyxholm dengan backend sendiri: web, gateway, dan engine dalam satu repo. Belum bisa dipasang. Saat ini isinya salinan frontend `nyxholm-trading` dan rencana backend.
+Aplikasi trading Nyxholm dengan backend sendiri. Belum bisa dipasang, lihat `docs/status.md`.
 
-| Berkas | Isi |
+| Bagian | Isi |
 |---|---|
-| `docs/rencana.md` | Rencana backend: struktur, database, hak akses, fase |
-| `docs/status.md` | Status dan keputusan frontend |
-| `docs/integrasi.md` | Kontrak API yang dipakai frontend |
-| `CLAUDE.md` | Aturan kerja |
+| `apps/web` | Next.js, PWA. Dari `nyxholm-trading` |
+| `apps/gateway` | Gateway Go. Dari `nyxholm` |
+| `apps/trading-engine` | Engine Python. Dari `nyxholm` |
+| `api/` | Kontrak OpenAPI gateway |
+| `docs/rencana.md` | Struktur, database, hak akses, fase |
+| `docs/status.md` | Kemajuan dan bukti tiap fase |
 
-Riwayat commit frontend ikut dibawa, supaya fitur baru di `nyxholm-trading` bisa digabungkan ke sini dengan `git merge`.
+## Menjalankan test
+
+```bash
+cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e --trace off
+```
+
+```bash
+cd apps/trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-asyncio pytest-xdist ruff time-machine && PYTHONPATH=. .venv/bin/pytest -q -n 4 tests
+```
+
+```bash
+cd apps/gateway && go test ./...
+```
+
+## Mengambil fitur baru dari nyxholm-trading
+
+```bash
+git fetch https://github.com/alfathandr/nyxholm-trading main && git merge -X subtree=apps/web FETCH_HEAD
+```
+
+`CLAUDE.md`, `README.md`, `.github`, dan `deploy` memakai versi repo ini bila bentrok.

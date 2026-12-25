@@ -1,6 +1,8 @@
 # Nyxholm Desk
 
-Aplikasi trading dengan backend sendiri: web Next.js, gateway Go, engine Python, PostgreSQL. Baca `docs/rencana.md` sebelum bekerja. Rencana itu mengalahkan dokumen lain yang masih menggambarkan backend lama (`docs/integrasi.md`, `docs/kebutuhan-backend.md`, `docs/deploy.md`).
+Aplikasi trading dengan backend sendiri: web Next.js, gateway Go, engine Python, PostgreSQL. Baca `docs/rencana.md` dan `docs/status.md` sebelum bekerja. Keduanya mengalahkan dokumen di `apps/web/docs`, yang masih menggambarkan backend lama.
+
+Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 
 ## Aturan keras
 

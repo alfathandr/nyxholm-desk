@@ -1,6 +1,6 @@
 # Rencana backend
 
-Disusun 26 Desember 2026 (WIB). Acuan kode: `alfathandr/nyxholm` commit `0758d1b` dan `alfathandr/nyxholm-trading` commit `f3bfb86`. Status: **menunggu persetujuan pemilik**. Belum ada kode backend.
+Disusun 26 Desember 2026 (WIB). Acuan kode: `alfathandr/nyxholm` commit `0758d1b` dan `alfathandr/nyxholm-trading` commit `f3bfb86`. Disetujui pemilik pada hari yang sama. Kemajuan tiap fase ada di `docs/status.md`.
 
 ## 1. Tujuan
 
@@ -50,15 +50,17 @@ Browser ── Traefik ─┬─ /      web (Next.js)
 ### Struktur folder
 
 ```
-apps/web        frontend, dipindah dengan git mv
-apps/gateway    Go
-apps/engine     Python
-api/            openapi.yaml, dipangkas
+apps/web              frontend beserta dokumen dan desainnya
+apps/gateway          Go
+apps/trading-engine   Python
+api/                  openapi.yaml, dipangkas
 deploy/         compose dan skrip
 docs/
 ```
 
-Setelah frontend pindah folder, fitur dari `nyxholm-trading` digabungkan dengan `git merge -X subtree=apps/web`. Cara ini diuji di Fase 1.
+Nama folder sama dengan repo lama, supaya perbaikan dari sana bisa disalin per commit.
+
+Fitur dari `nyxholm-trading` digabungkan dengan `git merge -X subtree=apps/web`. Cara ini sudah diuji. Hanya `CLAUDE.md`, `README.md`, `.github`, dan `deploy` yang bentrok, karena berkas itu ada di akar repo ini. Untuk keempatnya, versi repo ini yang dipakai.
 
 ## 4. Kode yang disalin
 

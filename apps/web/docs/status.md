@@ -1,6 +1,6 @@
 # Status
 
-Dokumen ini menggambarkan frontend yang disalin dari `nyxholm-trading`. Fase backend ada di `rencana.md`.
+Dokumen ini menggambarkan frontend yang disalin dari `nyxholm-trading`. Fase backend ada di `docs/status.md` di akar repo.
 
 Diperbarui: 25 Desember 2026.
 
