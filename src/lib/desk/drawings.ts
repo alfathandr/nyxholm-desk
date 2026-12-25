@@ -2,7 +2,7 @@
 import type { Candle, Symbol4 } from "@/components/ui/types";
 import { indexAt } from "./orders";
 
-export type DrawTool = "hline" | "trendline" | "rect" | "fib" | "ob-bull" | "ob-bear" | "measure";
+export type DrawTool = "hline" | "trendline" | "rect" | "fib" | "ob-bull" | "ob-bear" | "frvp" | "measure";
 export interface Point {
   t: number;
   p: number;
@@ -95,24 +95,26 @@ function upgrade(d: Drawing): Drawing[] {
   return [{ id: d.id, ...planOf(d.tool, { t: d.a.t, p: entry }, { t: d.b.t, p: sl }, 0) }];
 }
 
-const key = (s: Symbol4) => `nyxtrade.gambar.${s}`;
+/** Chart tamu menyimpan gambarnya sendiri, terpisah dari gambar pemilik di peramban yang sama. */
+export type Space = "" | "tamu.";
+const key = (s: Symbol4, space: Space) => `nyxtrade.${space}gambar.${s}`;
 const LIMIT = 100;
 const valid = (d: unknown): d is Drawing => {
   const x = d as Drawing | null;
   return !!x && typeof x.id === "string" && [x.a?.t, x.a?.p, x.b?.t, x.b?.p].every(Number.isFinite);
 };
-export function loadDrawings(s: Symbol4): Drawing[] {
+export function loadDrawings(s: Symbol4, space: Space = ""): Drawing[] {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(key(s)) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(key(s, space)) ?? "[]");
     return Array.isArray(v) ? v.filter(valid).flatMap(upgrade) : [];
   } catch {
     return [];
   }
 }
-export function saveDrawings(s: Symbol4, list: Drawing[]): void {
+export function saveDrawings(s: Symbol4, list: Drawing[], space: Space = ""): void {
   try {
-    if (list.length) localStorage.setItem(key(s), JSON.stringify(list.slice(-LIMIT)));
-    else localStorage.removeItem(key(s));
+    if (list.length) localStorage.setItem(key(s, space), JSON.stringify(list.slice(-LIMIT)));
+    else localStorage.removeItem(key(s, space));
   } catch {
     /* Penyimpanan penuh atau dimatikan: gambar tetap ada sampai halaman ditutup. */
   }

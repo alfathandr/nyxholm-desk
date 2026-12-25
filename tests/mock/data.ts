@@ -1,8 +1,9 @@
 /** Data contoh untuk mock API. Angkanya mengikuti contoh di docs/desain/ui/data.js. Tidak dipakai aplikasi. */
 import type { ExnessAccount } from "../../src/lib/api/types/accounts.ts";
 import type { TradingAutopilotState } from "../../src/lib/api/types/autopilot.ts";
-import type { GuestBoard, GuestDecision, PublicActivity } from "../../src/lib/api/public.ts";
+import type { GuestBoard, GuestDecision, PublicActivity, PublicSignal } from "../../src/lib/api/public.ts";
 import type {
+  BacktestResult,
   BotAuditItem,
   BotChartActivity,
   BotExposure,
@@ -839,5 +840,56 @@ export function publicActivity(sym: Sym, open: TradingPosition[], active: boolea
     chatActions: {},
     planVisuals: active ? log.planVisuals! : [],
     latestPlanCycle: active ? 248 : null,
+  };
+}
+
+/** Satu sinyal yang sudah kena TP dan satu yang masih berjalan. SL dan TP di luar jangkauan candle sesudahnya. */
+export function backtest(botId: string, sym: Sym): BacktestResult {
+  const { items } = candles(sym, "M5", 60);
+  const from = items.at(-13)!;
+  const after = items.slice(-13);
+  const entry = Number(from.close);
+  const [lo, hi] = [Math.min(...after.map((c) => Number(c.low))), Math.max(...after.map((c) => Number(c.high)))];
+  const wide = Math.max(hi - lo, entry * 0.0004);
+  const side = sym === "EURUSD" ? "sell" : "buy";
+  const [below, above] = [lo - wide * 0.4, hi + wide * 0.8];
+  const old = items.at(-40)!;
+  return {
+    botId,
+    instrument: sym,
+    trades: 2,
+    sample: [
+      {
+        side: "sell",
+        entry: Number(old.close),
+        stopLoss: Number(old.close) + wide,
+        takeProfit: Number(old.close) - wide,
+        exitPrice: Number(old.close) - wide,
+        outcome: "tp",
+        heldMinutes: 22,
+        openedAt: iso(old.time * 1000),
+      },
+      {
+        side,
+        entry,
+        stopLoss: side === "buy" ? below : above,
+        takeProfit: side === "buy" ? above : below,
+        exitPrice: entry,
+        outcome: "timeout",
+        heldMinutes: 60,
+        openedAt: iso(from.time * 1000),
+      },
+    ],
+  };
+}
+export function publicSignal(sym: Sym): PublicSignal {
+  const t = backtest("mm_hunter", sym).sample.at(-1)!;
+  return {
+    side: t.side,
+    entryPrice: String(t.entry),
+    stopLoss: String(t.stopLoss),
+    takeProfit: String(t.takeProfit),
+    openedAt: t.openedAt,
+    outcome: "open",
   };
 }

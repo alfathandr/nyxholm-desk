@@ -1,13 +1,13 @@
 "use client";
 
-import { QueryCache, QueryClient, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { QueryCache, QueryClient, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { BotId, Candle, Symbol4 } from "@/components/ui/types";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { AccessExpiredError, ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import type { BotChartActivity } from "@/lib/api/types/bots";
+import type { BotChartActivity, PythonBotId } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingTimeframe } from "@/lib/api/types/trading";
 import { price, toNumber } from "@/lib/format";
 import { historyFrom } from "./account";
@@ -15,6 +15,7 @@ import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Des
 import { keys } from "./keys";
 import { markAccessExpired, useLink } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
+import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
 import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
 
 export const makeClient = () =>
@@ -231,6 +232,33 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT): 
           ? "Belum ada candle untuk instrumen ini."
           : null,
   };
+}
+
+/** Bot yang strateginya dipakai rekomendasi entry. Setelannya selalu dibaca server, tidak ada angka strategi di sini. */
+const SIGNAL_BOT: PythonBotId = "mm_hunter";
+/**
+ * Sinyal terakhir strategi bot, tanpa melihat apakah botnya menyala, dijeda, atau cooldown. Dihitung server sekali setiap
+ * candle M5 tutup, dan saat setelan botnya berubah.
+ */
+export function useSignal(view: InstrumentView, enabled: boolean) {
+  const client = useQueryClient();
+  const bots = useBots().data;
+  const revision = bots?.items.find((b) => b.botId === SIGNAL_BOT)?.configRevision ?? null;
+  const key = keys.signal(view.symbol, revision);
+  const { quote, digits, closed } = view;
+  return useQuery({
+    queryKey: key,
+    queryFn: async ({ signal }): Promise<{ basis: Basis; signal: Signal | null }> => {
+      const spread = quote ? Number(Math.max(quote.ask - quote.bid, 10 ** -digits).toFixed(digits)) : null;
+      const basis = basisOf(client.getQueryData(key), spread, Date.now() / 1000);
+      return { basis, signal: signalOf(await botsApi.backtest(SIGNAL_BOT, signalBody(view.symbol, basis), signal)) };
+    },
+    enabled: enabled && !!bots,
+    staleTime: CHECK_EVERY,
+    retry: false,
+    refetchInterval: (q) =>
+      closed ? false : Math.max(1000, nextCheck(Math.max(q.state.dataUpdatedAt, q.state.errorUpdatedAt)) - Date.now()),
+  });
 }
 
 /**

@@ -76,6 +76,10 @@ Versi utama yang disamakan dengan web lama: Next 16.4.6, React 19.3.1, TypeScrip
 | K36 | Target rencana keluar yang sudah kena tidak ditampilkan. SL yang berlaku (SL, BE, SL+, trailing) tetap terlihat | Keputusan pemilik, 25 Desember 2026 |
 | K37 | Layar pantau di Terminal desktop: dua sampai empat instrumen dengan lima susunan. Hanya melihat, instrumen aktif tidak berubah | Keputusan pemilik, 25 Desember 2026 |
 | K38 | Teks di dalam chart 10 px di ponsel (`dense`), lebih kecil dari desain, supaya candle mendapat ruang lebih | Keputusan pemilik, 25 Desember 2026 |
+| K39 | Rekomendasi Entry: kotak entry, SL, dan TP dari sinyal terakhir strategi bot MM Hunter, dihitung server lewat `backtest` dengan setelan yang tersimpan. Nama botnya tidak disebut di layar. Tetap tampil saat bot mati, dijeda, atau cooldown. Hanya indikator, tidak pernah mengirim order. Yang ditimpa hanya ukuran lot, supaya sinyal tidak hilang karena batas risiko. Bot sumbernya satu konstanta `SIGNAL_BOT` di `src/lib/desk/data.ts` | Keputusan pemilik, 25 Desember 2026 |
+| K40 | Fixed Range Volume Profile sebagai alat gambar: 24 tingkat harga, value area 70%, POC, VAH, dan VAL | Keputusan pemilik, 25 Desember 2026 |
+| K41 | Chart tamu memakai alat gambar, layar pantau, dan indikator yang sama dengan chart pemilik. Uang di gambar tamu dihitung dari 0,01 lot kontrak standar dalam USD, tidak terkait akun pemilik | Keputusan pemilik, 25 Desember 2026 |
+| K42 | Tombol "Simpan gambar" tidak tampil di ponsel dan chart tamu, supaya semua tombol lain muat dengan ukuran 44 px | Fungsinya memang belum ada |
 | K6 | `buka-di-sini.html` dari zip tidak disalin | Tidak ada di daftar folder yang diminta |
 
 ## Penghalang
@@ -95,6 +99,7 @@ Aplikasi sudah terpasang di `trade.alfathandr.tech` (25 Desember 2026). Login bu
 - Durasi, SL awal, dan R di gambar trade bot Python dengan data engine asli, karena belum ada bot yang membuka posisi.
 - Workflow deploy ke VPS. `ci.yml` sudah berjalan di GitHub, dan `deploy.sh` diuji di Docker lokal: pasang, tag tidak ada, versi tidak sehat, dan kembali otomatis. Langkah SSH dan GHCR baru berjalan setelah PR digabung.
 - Alat gambar, penggaris, geser skala, dan layar pantau di layar sentuh sungguhan dan dengan harga akun Live. Pengujiannya memakai data mock di Chromium.
+- Rekomendasi Entry dengan setelan MM Hunter yang tersimpan di server. Hitungannya sudah diuji di engine asli dengan candle buatan, dan tampilannya dengan data mock.
 - PWA di perangkat sungguhan: pemasangan Android dan iOS, passkey dan Cloudflare Access di aplikasi yang terpasang, keyboard virtual, dan tarik untuk memuat ulang. Safe area baru disimulasikan di Chromium.
 
 ## Perintah
@@ -136,7 +141,7 @@ Trading memakai `cmd/gateway` mode dev dan salinan engine dari `git archive`. Ko
 
 ## Penyimpanan lokal
 
-`nyxtrade.gambar.{simbol}` untuk gambar di chart, `nyxtrade.chart` untuk pilihan indikator, `nyxtrade.pantau` untuk susunan layar pantau. Tidak ada data akun atau token.
+`nyxtrade.gambar.{simbol}` untuk gambar di chart, `nyxtrade.chart` untuk pilihan indikator, `nyxtrade.pantau` untuk susunan layar pantau. Chart tamu memakai awalan `nyxtrade.tamu.` dan baru menulis setelah tamu menggambar, menekan Simpan layout, atau mengatur layar pantau. Tidak ada data akun atau token.
 
 ## Service worker
 
@@ -157,3 +162,4 @@ Ponsel tiruan 390 px, CPU 4 kali lebih lambat, 9 Mbps, latensi 85 ms, tanpa cach
 1. Selesai: deploy, DNS, Access, dan login di host produksi berhasil pada 25 Desember 2026.
 2. Daftar uji pemilik di `deploy.md`.
 3. Halaman tamu: PR 138 di repo Nyxholm sudah di-merge dan `/tamu` sudah terbuka untuk umum. Halaman sudah diuji dengan gateway dan engine dari commit `9a59bc2` dalam mode `demo_sim` lokal dengan harga buatan. Isinya di host sungguhan belum diuji.
+4. KB-16: rekomendasi entry dan Whale Walls di chart tamu menunggu backend. Promptnya di `docs/prompt-backend-rekomendasi.md`, dan frontend sudah siap.

@@ -362,8 +362,14 @@ export interface ChartToolbarProps {
   indicatorCount?: number;
   readOnly?: boolean;
   aiPanel?: boolean;
+  /** Tombol rekomendasi entry di samping rencana AI. */
+  hint?: boolean;
+  /** Tombol yang tidak ditampilkan. */
+  hide?: string[];
 }
 export interface DrawingToolsProps {
+  /** Volume profile pada rentang pilihan. */
+  profile?: boolean;
   tool?: string;
   onTool?: (k: string) => void;
   magnet?: boolean;

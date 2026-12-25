@@ -2,6 +2,8 @@
 
 import { useId, useState, useRef, useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import {
+  IconAlignLeft2,
+  IconBulb,
   IconHome,
   IconList,
   IconChartCandleFilled,
@@ -173,6 +175,8 @@ const ICONS: Record<string, TablerIcon> = {
 };
 /** Ikon yang tidak ada di desain. */
 const EXTRA: Record<string, TablerIcon> = {
+  hint: IconBulb,
+  frvp: IconAlignLeft2,
   multi: IconLayoutBoard,
   cols: IconLayoutColumns,
   rows: IconLayoutRows,

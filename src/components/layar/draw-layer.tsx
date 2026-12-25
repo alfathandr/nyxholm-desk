@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { IconButton } from "@/components/ui";
+import { IconButton } from "@/components/ui/base";
+import { volumeByPrice } from "@/components/ui/chart-math";
 import type { Candle, ChartGeometry, Symbol4 } from "@/components/ui/types";
 import {
   FIB,
@@ -19,26 +20,28 @@ import {
   type Grip,
   type Plan,
   type Point,
+  type Space,
 } from "@/lib/desk/drawings";
+import { HINT_NAME, signalEnd, type Signal } from "@/lib/desk/signal";
 import { percent, price } from "@/lib/format";
 import { riskReward } from "@/lib/pnl";
 
 /** Riwayat gambar satu instrumen, dengan urungkan dan ulangi. */
-export function useDrawings(sym: Symbol4) {
+export function useDrawings(sym: Symbol4, space: Space = "") {
   const [s, set] = useState({ sym, list: [] as Drawing[], past: [] as Drawing[][], next: [] as Drawing[][] });
-  useEffect(() => set({ sym, list: loadDrawings(sym), past: [], next: [] }), [sym]);
+  useEffect(() => set({ sym, list: loadDrawings(sym, space), past: [], next: [] }), [sym, space]);
   const list = s.sym === sym ? s.list : [];
   const put = useCallback(
     (after: Drawing[]) => {
-      saveDrawings(sym, after);
+      saveDrawings(sym, after, space);
       set((v) => ({ sym, list: after, past: [...v.past, v.list], next: [] }));
     },
-    [sym],
+    [sym, space],
   );
   const step = (from: "past" | "next", to: "past" | "next") => {
     const after = s[from][s[from].length - 1];
     if (!after) return false;
-    saveDrawings(sym, after);
+    saveDrawings(sym, after, space);
     set({ ...s, list: after, [from]: s[from].slice(0, -1), [to]: [...s[to], s.list] });
     return true;
   };
@@ -63,6 +66,7 @@ const NAME: Record<Drawing["tool"], string> = {
   fib: "Fibonacci",
   "ob-bull": "Order block bullish",
   "ob-bear": "Order block bearish",
+  frvp: "Fixed Range Volume Profile",
 };
 type Shape = Omit<Drawing, "id" | "tool"> & { tool: DrawTool };
 /** Tarikan yang sedang berjalan pada gambar yang sudah ada. */
@@ -84,6 +88,8 @@ export function DrawLayer({
   magnet,
   lot,
   money,
+  signal,
+  note: status,
   onAdd,
   onChange,
   onRemove,
@@ -99,6 +105,9 @@ export function DrawLayer({
   magnet: boolean;
   /** Lot yang sedang dipasang, sudah berupa teks. */
   lot: string;
+  /** Rekomendasi entry yang masih berjalan, dan keterangan saat tidak ada. */
+  signal?: Signal | null;
+  note?: string | null;
   /** Untung atau rugi dalam mata uang akun dengan lot itu. Null bila server belum mengirim datanya. */
   money: (side: "buy" | "sell", entry: number, exit: number) => string | null;
   onAdd: (d: Drawing) => void;
@@ -207,7 +216,7 @@ export function DrawLayer({
       return setPicked(d.id);
     }
     /* Sentuhan tanpa geseran tidak menghasilkan garis, kotak, atau ukuran. */
-    if (kind !== "hline" && tap) return;
+    if (kind !== "hline" && (tap || (kind === "frvp" && a.t === b.t))) return;
     if (kind === "measure") {
       onDone();
       return setRuler({ a, b });
@@ -256,10 +265,9 @@ export function DrawLayer({
       {text}
     </text>
   );
-  const planShape = (d: Omit<Plan, "id">): ReactNode => {
-    const side = d.tool === "ob-bull" ? "buy" : "sell";
+  const zones = (d: { a: Point; b: Point; sl: number; tp: number | null }, dash?: string) => {
     const [l, r] = [x(d.a), Math.max(x(d.a) + 8, x(d.b))];
-    const [entry, sl, tp] = [g.y(d.a.p), g.y(d.sl), g.y(d.tp)];
+    const [entry, sl, tp] = [g.y(d.a.p), g.y(d.sl), d.tp === null ? null : g.y(d.tp)];
     const zone = (to: number, color: string) => (
       <rect
         x={l}
@@ -270,8 +278,21 @@ export function DrawLayer({
         fillOpacity=".2"
         stroke={color}
         strokeOpacity=".7"
+        strokeDasharray={dash}
       />
     );
+    const boxes = (
+      <>
+        {tp === null ? null : zone(tp, "var(--up)")}
+        {zone(sl, "var(--down)")}
+        <line x1={l} x2={r} y1={entry} y2={entry} stroke="var(--text)" strokeWidth="1.5" />
+      </>
+    );
+    return { l, r, entry, sl, tp, boxes };
+  };
+  const planShape = (d: Omit<Plan, "id">): ReactNode => {
+    const side = d.tool === "ob-bull" ? "buy" : "sell";
+    const { l, r, entry, sl, tp, boxes } = zones(d);
     const line = (head: string, p: number) => [head, f(p), money(side, d.a.p, p)].filter(Boolean).join(" · ");
     const outside = (y: number) => (y < entry ? y - 6 : y + 15);
     const rr = riskReward(side, d.a.p, d.sl, d.tp);
@@ -283,13 +304,50 @@ export function DrawLayer({
       .find((v) => v.length * CHAR + 10 <= r - l);
     return (
       <>
-        {zone(tp, "var(--up)")}
-        {zone(sl, "var(--down)")}
-        <line x1={l} x2={r} y1={entry} y2={entry} stroke="var(--text)" strokeWidth="1.5" />
-        {note(line("TP", d.tp), l + 8, outside(tp), "var(--up)")}
+        {boxes}
+        {note(line("TP", d.tp), l + 8, outside(tp!), "var(--up)")}
         {note(line("SL", d.sl), l + 8, outside(sl), "var(--down)")}
-        {Math.abs(tp - entry) > 22 && label ? note(label, l + 8, tp < entry ? entry - 6 : entry + 15) : null}
+        {Math.abs(tp! - entry) > 22 && label ? note(label, l + 8, tp! < entry ? entry - 6 : entry + 15) : null}
       </>
+    );
+  };
+  /**
+   * Rekomendasi memakai kotak yang sama dengan order block, tepinya putus-putus. Labelnya di kiri kotak, karena di kanan
+   * ada nama level dan harga.
+   */
+  const signalShape = (s: Signal): ReactNode => {
+    const { l, r, entry, sl, tp, boxes } = zones(
+      { a: { t: s.at, p: s.entry }, b: { t: signalEnd(s, candles, step), p: s.entry }, sl: s.sl, tp: s.tp },
+      "5 3",
+    );
+    if (r < 0 || l > g.width) return null;
+    const rr = s.tp === null ? null : riskReward(s.side, s.entry, s.sl, s.tp);
+    const act = `${s.side === "buy" ? "Buy" : "Sell"} ${f(s.entry)}`;
+    const name = [`${HINT_NAME} · ${act}${rr === null ? "" : ` · 1 : ${price(rr, 1)}`}`, `Rekomendasi ${act}`, act];
+    /* Label tidak saling menimpa saat jaraknya sempit. */
+    const apart = (y: number) => (y < entry ? Math.min(y, entry - 15) : Math.max(y, entry + 15));
+    const beside = (text: string[], y: number, fill?: string) => {
+      const fit = text.find((v) => v.length * 6 + 12 <= l);
+      const at = Math.min(g.height - 5, Math.max(g.top + 12, y + 4));
+      return fit ? (
+        <text x={l - 6} y={at} textAnchor="end" className="nx-axis nx-drawnote" style={{ fill: fill ?? "var(--text)" }}>
+          {fit}
+        </text>
+      ) : (
+        note(text.at(-1)!, Math.max(l, 0) + 8, at, fill)
+      );
+    };
+    const line = (head: string, p: number) => {
+      const cash = money(s.side, s.entry, p);
+      return [...(cash ? [`${head} · ${f(p)} · ${cash}`] : []), `${head} · ${f(p)}`];
+    };
+    return (
+      <g data-signal={s.side}>
+        {boxes}
+        {beside(name, entry)}
+        {tp === null || s.tp === null ? null : beside(line("TP", s.tp), apart(tp), "var(--up)")}
+        {beside(line("SL", s.sl), apart(sl), "var(--down)")}
+      </g>
     );
   };
   const rulerShape = (a: Point, b: Point): ReactNode => {
@@ -329,8 +387,68 @@ export function DrawLayer({
       </>
     );
   };
+  /** Volume per harga dari candle di dalam rentang. Batangnya mulai dari tepi kiri, paling panjang 60% lebar rentang. */
+  const profile = (d: Shape) => {
+    const [i, j] = [indexOfTime(candles, d.a.t, step), indexOfTime(candles, d.b.t, step)].sort((p, q) => p - q) as [
+      number,
+      number,
+    ];
+    const inside = candles.slice(Math.max(0, Math.round(i)), Math.max(0, Math.round(j) + 1));
+    const rows = volumeByPrice(inside);
+    const [l, r] = [g.x(i), g.x(j)];
+    return { l, r, inside, rows, wide: (r - l) * 0.6, partial: i < -0.5 };
+  };
+  const profileShape = (d: Shape): ReactNode => {
+    const { l, r, inside, rows, wide, partial } = profile(d);
+    if (!rows.length)
+      return (
+        <>
+          <rect x={l} y={g.top} width={Math.max(1, r - l)} height={g.height - g.top} fill="var(--info)" fillOpacity=".08" />
+          {note(
+            inside.length ? "Volume belum dikirim untuk instrumen ini" : "Di luar data chart",
+            l + 6,
+            g.top + 28,
+            "var(--info)",
+          )}
+        </>
+      );
+    const area = rows.filter((q) => q.va);
+    const poc = rows.find((q) => q.t === 1)!;
+    const top = rows.at(-1)!.hi;
+    const level = (name: string, p: number, dash?: string) => (
+      <g key={name}>
+        <line x1={l} x2={r} y1={g.y(p)} y2={g.y(p)} stroke="var(--warn)" strokeWidth="1.3" strokeDasharray={dash} />
+        {note(`${name} ${f(p)}`, r + 5, g.y(p) + 4, "var(--warn)")}
+      </g>
+    );
+    return (
+      <>
+        <rect x={l} y={g.y(top)} width={r - l} height={g.y(rows[0]!.lo) - g.y(top)} fill="var(--info)" fillOpacity=".06" />
+        {[l, r].map((v, i) => (
+          <line key={i} x1={v} x2={v} y1={g.y(top)} y2={g.y(rows[0]!.lo)} stroke="var(--info)" strokeOpacity=".6" />
+        ))}
+        {rows.map((q, i) => {
+          const y = g.y(q.hi) + 0.5;
+          const h = Math.max(1, g.y(q.lo) - g.y(q.hi) - 1);
+          const w = q.t * wide;
+          const up = (w * q.up) / (q.up + q.dn || 1);
+          return (
+            <g key={i} opacity={q.va ? 0.6 : 0.3}>
+              <rect x={l} width={up} y={y} height={h} fill="var(--chart-candle-up)" />
+              <rect x={l + up} width={Math.max(0, w - up)} y={y} height={h} fill="var(--chart-candle-down)" />
+            </g>
+          );
+        })}
+        {level("VAH", area.at(-1)!.hi, "4 3")}
+        {level("POC", (poc.lo + poc.hi) / 2)}
+        {level("VAL", area[0]!.lo, "4 3")}
+        {partial ? note("Data awal rentang sudah tidak dimuat", l + 6, g.y(top) - 6, "var(--info)") : null}
+      </>
+    );
+  };
   const shape = (d: Shape): ReactNode => {
     if (d.tool === "measure") return rulerShape(d.a, d.b);
+    if (d.tool === "frvp") return profileShape(d);
     const own = d as Drawing;
     if (isPlan(own)) return planShape(own);
     const [xa, xb, ya, yb] = [x(d.a), x(d.b), g.y(d.a.p), g.y(d.b.p)];
@@ -369,6 +487,10 @@ export function DrawLayer({
   };
   /** Batas gambar di layar, untuk area sentuh dan letak tombol hapus. */
   const bounds = (d: Drawing) => {
+    if (d.tool === "frvp") {
+      const { l, r, rows } = profile(d);
+      return { l, r, t: rows.length ? g.y(rows.at(-1)!.hi) : g.top, b: rows.length ? g.y(rows[0]!.lo) : g.height };
+    }
     const xs = d.tool === "hline" ? [0, g.width] : [x(d.a), x(d.b)];
     const ys = (isPlan(d) ? [d.sl, d.tp] : [d.a.p, d.b.p]).map(g.y);
     return { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
@@ -390,6 +512,8 @@ export function DrawLayer({
         />
       );
     const pad = d.tool === "hline" ? 9 : 2;
+    /* Hanya bagian batangnya, supaya chart di dalam rentang tetap bisa digeser. */
+    if (d.tool === "frvp") q.r = q.l + Math.max(24, (q.r - q.l) * 0.6);
     return (
       <rect x={q.l} y={q.t - pad} width={Math.max(8, q.r - q.l)} height={q.b - q.t + pad * 2} fill="transparent" {...live} />
     );
@@ -397,6 +521,14 @@ export function DrawLayer({
   const grips = (d: Drawing): [Grip, number, number, string][] => {
     if (d.tool === "hline") return [];
     const [xa, xb, ya, yb] = [x(d.a), x(d.b), g.y(d.a.p), g.y(d.b.p)];
+    if (d.tool === "frvp") {
+      const q = bounds(d);
+      const y = (q.t + q.b) / 2;
+      return [
+        ["a", xa, y, "Awal rentang"],
+        ["b", xb, y, "Akhir rentang"],
+      ];
+    }
     if (isPlan(d))
       return [
         ["a", xa, ya, "Entry"],
@@ -411,6 +543,7 @@ export function DrawLayer({
     return d.tool === "trendline" ? ends : [...ends, ["ab", xa, yb, "Sudut"], ["ba", xb, ya, "Sudut"]];
   };
   const CURSOR: Partial<Record<Grip, string>> = { tp: "ns-resize", sl: "ns-resize", right: "ew-resize" };
+  const cursor = (d: Drawing, k: Grip) => (d.tool === "frvp" ? "ew-resize" : (CURSOR[k] ?? "grab"));
 
   const live = (d: Drawing) => (drag?.from.id === d.id ? drag.now : d);
   const bar = chosen && !drag ? bounds(chosen) : null;
@@ -425,6 +558,7 @@ export function DrawLayer({
         role="img"
         aria-label={`${list.length} gambar di chart`}
       >
+        {signal ? signalShape(signal) : null}
         {list.map((s) => {
           const d = live(s);
           return (
@@ -438,7 +572,7 @@ export function DrawLayer({
                       key={k}
                       data-grip={k}
                       {...grab(d, k)}
-                      style={{ pointerEvents: "all", cursor: CURSOR[k] ?? "grab", touchAction: "none" }}
+                      style={{ pointerEvents: "all", cursor: cursor(d, k), touchAction: "none" }}
                     >
                       <title>{label}</title>
                       <circle cx={cx} cy={cy} r="16" fill="transparent" />
@@ -469,6 +603,13 @@ export function DrawLayer({
           />
         ) : null}
       </svg>
+      {status ? (
+        <p className="nx-hintnote nx-num" style={{ top: g.top + 2 }}>
+          {status.split(" · ").map((v) => (
+            <span key={v}>{v}</span>
+          ))}
+        </p>
+      ) : null}
       {chosen && bar ? (
         <div
           className="nx-drawbar"

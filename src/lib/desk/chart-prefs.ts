@@ -1,5 +1,6 @@
 import type { BotId, PriceChartProps } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
+import type { Space } from "./drawings";
 import { TIMEFRAMES } from "./market";
 
 export type SeriesKind = NonNullable<PriceChartProps["series"]>;
@@ -41,6 +42,8 @@ export interface ChartPrefs {
   orders: boolean;
   history: boolean;
   plan: boolean;
+  /** Rekomendasi entry. */
+  hint: boolean;
   magnet: boolean;
 }
 export const DEFAULTS: ChartPrefs = {
@@ -51,14 +54,15 @@ export const DEFAULTS: ChartPrefs = {
   orders: true,
   history: true,
   plan: true,
+  hint: true,
   magnet: true,
 };
-const KEY = "nyxtrade.chart";
+const keyOf = (space: Space) => `nyxtrade.${space}chart`;
 /** Isi yang tersimpan bisa berasal dari versi lama, jadi setiap nilai diperiksa. */
-export function loadPrefs(): ChartPrefs {
+export function loadPrefs(space: Space = ""): ChartPrefs {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<ChartPrefs>;
-    const flag = (k: "orders" | "history" | "plan" | "magnet") => (typeof v[k] === "boolean" ? v[k] : DEFAULTS[k]);
+    const v = JSON.parse(localStorage.getItem(keyOf(space)) ?? "{}") as Partial<ChartPrefs>;
+    const flag = (k: "orders" | "history" | "plan" | "hint" | "magnet") => (typeof v[k] === "boolean" ? v[k] : DEFAULTS[k]);
     return {
       tf: TIMEFRAMES.includes(v.tf!) ? v.tf! : DEFAULTS.tf,
       series: SERIES.includes(v.series!) ? v.series! : DEFAULTS.series,
@@ -69,15 +73,16 @@ export function loadPrefs(): ChartPrefs {
       orders: flag("orders"),
       history: flag("history"),
       plan: flag("plan"),
+      hint: flag("hint"),
       magnet: flag("magnet"),
     };
   } catch {
     return DEFAULTS;
   }
 }
-export function savePrefs(p: ChartPrefs): boolean {
+export function savePrefs(p: ChartPrefs, space: Space = ""): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    localStorage.setItem(keyOf(space), JSON.stringify(p));
     return true;
   } catch {
     return false;

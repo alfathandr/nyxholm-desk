@@ -15,6 +15,7 @@ import { publicApi, type GuestBoard, type GuestInstrument, type GuestPosition, t
 import { ownerOf, plain, SYMBOL_NAME, SYMBOLS, symbolOf, usd } from "./desk/base";
 import { candlesOf, dayStats } from "./desk/market";
 import { EXIT, indexAt } from "./desk/orders";
+import type { Signal } from "./desk/signal";
 import { clock, duration, lot, price, rMultiple, tone, toNumber, percent } from "./format";
 
 const text = (v: number | null | undefined) => (v == null ? null : String(v));
@@ -240,7 +241,12 @@ export const tradeRows = (b: GuestBoard): (TradeRowProps & { id: string })[] =>
     .map(({ at: _, ...t }) => t);
 
 /** Penanda entry hanya digambar bila waktu bukanya dikirim. */
-export function chartOf(b: GuestBoard, s: Symbol4, candles: Candle[]): { orders: ChartOrder[]; markers: ChartMarker[] } {
+export function chartOf(
+  b: GuestBoard,
+  s: Symbol4,
+  candles: Candle[],
+  past = false,
+): { orders: ChartOrder[]; markers: ChartMarker[] } {
   const mine = at(b.positions, s);
   const orders = mine.map((p): ChartOrder => {
     const [sl, tp] = [toNumber(p.stopLoss), toNumber(p.takeProfit)];
@@ -260,13 +266,30 @@ export function chartOf(b: GuestBoard, s: Symbol4, candles: Candle[]): { orders:
     };
   });
   const timed = new Set(mine.filter((p) => p.openedAt).map((p) => p.id));
-  return {
-    orders,
-    markers: orders
-      .filter((o) => timed.has(o.id))
-      .map((o) => ({ at: o.at, side: o.side, bot: o.bot, kind: "entry", orderId: o.id })),
-  };
+  const closed = (past ? at(b.trades, s) : []).flatMap((t): ChartMarker[] => {
+    const i = indexAt(candles, Date.parse(t.closedAt) / 1000);
+    return i < 0 ? [] : [{ at: i, side: t.side, bot: ownerOf(t), kind: "exit", pnl: usd(t.pnlUsd) }];
+  });
+  const entries = orders
+    .filter((o) => timed.has(o.id))
+    .map((o): ChartMarker => ({ at: o.at, side: o.side, bot: o.bot, kind: "entry", orderId: o.id }));
+  return { orders, markers: [...closed, ...entries] };
 }
+
+/** Sinyal dari server. Undefined berarti server belum menyediakannya, jadi tombolnya tidak ditampilkan. */
+export function signalFrom(r: PublicChartResponse | undefined): Signal | null | undefined {
+  const v = r?.recommendation;
+  if (!v) return v;
+  const [entry, sl, tp] = [toNumber(v.entryPrice), toNumber(v.stopLoss), toNumber(v.takeProfit)];
+  if (entry === null || sl === null) return null;
+  return { side: v.side, entry, sl, tp, at: Date.parse(v.openedAt) / 1000, state: v.outcome };
+}
+
+/** Kontrak standar per lot. Uang di chart tamu memakai USD dan akun standar, tidak ada hubungannya dengan akun pemilik. */
+const CONTRACT: Record<Symbol4, number> = { XAUUSD: 100, BTCUSD: 1, ETHUSD: 1, EURUSD: 100_000 };
+export const GUEST_LOT = 0.01;
+export const guestMoney = (s: Symbol4, side: "buy" | "sell", entry: number, exit: number): string =>
+  usd((side === "buy" ? exit - entry : entry - exit) * GUEST_LOT * CONTRACT[s]);
 
 export function liveOf(b: GuestBoard, now: number): AiLiveState {
   const symbol = symbolOf(b.activeInstrument) ?? "XAUUSD";

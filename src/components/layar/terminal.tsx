@@ -7,7 +7,6 @@ import {
   ChartBotFilter,
   ChartToolbar,
   Delta,
-  DrawingTools,
   Icon,
   IconButton,
   IndicatorList,
@@ -49,12 +48,13 @@ import {
   useInstruments,
   useLimits,
   usePositions,
+  useSignal,
   useStatus,
 } from "@/lib/desk/data";
-import type { DrawTool } from "@/lib/desk/drawings";
 import { layersOf } from "@/lib/desk/layers";
 import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
+import { settle, signalNote } from "@/lib/desk/signal";
 import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { lot, price } from "@/lib/format";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
@@ -64,24 +64,17 @@ import { Monitor } from "./monitor";
 import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
-import { DrawLayer, useDrawings } from "./draw-layer";
+import { useChartTools } from "./chart-tools";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
 import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
 
-type Tool = DrawTool | "cursor";
 type Extra = "indicator" | "calendar" | "settings";
 const NO_POSITION = <Empty>Tidak ada posisi terbuka. Buka dari tombol Buy atau Sell.</Empty>;
 const NO_ORDER = <Empty>Tidak ada order limit atau stop yang menunggu.</Empty>;
 const BOOK_NOTE = "Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness.";
 const EXTRA: Record<Extra, string> = { indicator: "Indikator", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
-
-const HINT: Partial<Record<Tool, string>> = {
-  "ob-bull": "Tekan harga entry, atau tarik untuk menentukan jaraknya.",
-  "ob-bear": "Tekan harga entry, atau tarik untuk menentukan jaraknya.",
-  measure: "Tarik dari harga awal ke harga akhir.",
-};
 
 /** Semua keadaan chart, dipakai ketiga layout. `only` untuk layar pantau, yang menampilkan beberapa instrumen sekaligus. */
 export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
@@ -91,7 +84,6 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const prefs = tf ? { ...saved, tf } : saved;
   useEffect(() => setPrefs(loadPrefs()), []);
   const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
-  const [tool, setTool] = useState<Tool>("cursor");
   const i = useInstruments().find((x) => x.symbol === sym)!;
   const desk = useDesk();
   const chart = useChart(sym, prefs.tf);
@@ -101,12 +93,15 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const book = useBook(sym, i.active && isCrypto(sym));
   const pending = usePending();
   const plan = usePlan();
-  const drawings = useDrawings(sym);
+  const draw = useChartTools(sym, { magnet: prefs.magnet, onMagnet: () => up({ magnet: !prefs.magnet }), say });
+  const signal = useSignal(i, prefs.hint);
   /* Lot order cepat. Dipakai juga oleh penggaris dan order block. */
   const [chosen, setChosen] = useState<{ sym: Symbol4; lot: number } | null>(null);
   const size = chosen?.sym === sym ? chosen.lot : (specOf(desk, sym)?.volumeMin ?? 0.01);
   const setSize = (v: number) => setChosen({ sym, lot: v });
   const { candles, full } = chart;
+  const found = signal.data?.signal;
+  const hint = useMemo(() => found && settle(found, candles, i.quote), [found, candles, i.quote]);
   const { on } = prefs;
 
   const all = useMemo(
@@ -165,29 +160,20 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          overlay={(g) => (
-            <DrawLayer
-              g={g}
-              candles={candles}
-              step={SECONDS[prefs.tf]}
-              digits={i.digits}
-              list={drawings.list}
-              tool={tool === "cursor" ? null : tool}
-              magnet={prefs.magnet}
-              lot={lot(size)}
-              money={(side, entry, exit) => {
+          overlay={(g) =>
+            draw.layer(g, {
+              candles,
+              step: SECONDS[prefs.tf],
+              digits: i.digits,
+              lot: lot(size),
+              money: (side, entry, exit) => {
                 const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
                 return v === null ? null : cash(desk, v);
-              }}
-              onAdd={(d) => {
-                drawings.add(d);
-                setTool("cursor");
-              }}
-              onChange={drawings.change}
-              onRemove={drawings.remove}
-              onDone={() => setTool("cursor")}
-            />
-          )}
+              },
+              signal: prefs.hint && hint?.state === "open" ? hint : null,
+              note: prefs.hint ? signalNote(hint, signal.isError) : null,
+            })
+          }
         />
       ) : (
         <div style={{ height, display: "grid", placeItems: "center" }}>
@@ -196,25 +182,6 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
       )}
     </Load>
   );
-  const tools = (layout: "horizontal" | "vertical") => {
-    const try_ = (ok: boolean) => ok || say("Belum ada gambar di chart ini.");
-    return (
-      <DrawingTools
-        layout={layout}
-        tool={tool}
-        onTool={(k) => {
-          const next = k === tool ? "cursor" : (k as Tool);
-          setTool(next);
-          if (HINT[next]) say(HINT[next], true);
-        }}
-        magnet={prefs.magnet}
-        onMagnet={() => up({ magnet: !prefs.magnet })}
-        onUndo={() => try_(drawings.undo())}
-        onRedo={() => (drawings.redo() ? true : say("Tidak ada gambar untuk diulangi."))}
-        onClear={() => try_(drawings.clear())}
-      />
-    );
-  };
   const toolbar = {
     style: () => {
       const series = SERIES[(SERIES.indexOf(prefs.series) + 1) % SERIES.length]!;
@@ -222,6 +189,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
       say(`Tipe chart: ${SERIES_NAME[series]}.`);
     },
     plan: () => up({ plan: !prefs.plan }),
+    hint: () => up({ hint: !prefs.hint }),
     save: () => say(savePrefs(prefs) ? "Layout chart tersimpan di perangkat ini." : "Layout chart gagal disimpan."),
     camera: () => say("Menyimpan gambar chart belum tersedia di versi ini."),
   };
@@ -232,10 +200,9 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     up,
     sel,
     view,
-    tools,
+    tools: draw.tools,
+    stopTool: draw.stop,
     toolbar,
-    tool,
-    setTool,
     size,
     setSize,
     indicators: INDICATORS.filter((q) => on[q.id]).length,
@@ -463,6 +430,12 @@ const ChartSettings = ({ t }: { t: T }) => (
       onChange={(history) => t.up({ history })}
     />
     <Switch label="Rencana AI di chart" hint="Garis titik kuning" checked={t.prefs.plan} onChange={(plan) => t.up({ plan })} />
+    <Switch
+      label="Rekomendasi entry di chart"
+      hint="Kotak entry, SL, dan TP. Tidak mengirim order"
+      checked={t.prefs.hint}
+      onChange={(hint) => t.up({ hint })}
+    />
   </>
 );
 
@@ -537,7 +510,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   };
   const leaveDraw = () => {
     setDraw(!draw);
-    t.setTool("cursor");
+    t.stopTool();
   };
   const close = () => setSheet(null);
   return (
@@ -584,7 +557,9 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
             <ChartToolbar
               timeframe={prefs.tf}
               onTimeframe={(tf) => t.up({ tf: tf as TradingTimeframe })}
-              active={[...(draw ? ["draw"] : []), ...(prefs.plan ? ["plan"] : [])]}
+              active={[...(draw ? ["draw"] : []), ...(prefs.plan ? ["plan"] : []), ...(prefs.hint ? ["hint"] : [])]}
+              hint
+              hide={["camera"]}
               onTool={use}
               indicatorCount={t.indicators}
             />
@@ -729,7 +704,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
   const use = (k: string) => {
     if (k === "draw") {
       setDraw(!draw);
-      return t.setTool("cursor");
+      return t.stopTool();
     }
     if (k === "fullscreen") {
       setFull(!full);
@@ -871,6 +846,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
               active={[
                 ...(draw ? ["draw"] : []),
                 ...(prefs.plan ? ["plan"] : []),
+                ...(prefs.hint ? ["hint"] : []),
                 ...(full ? ["fullscreen"] : []),
                 ...(full && panel && view === "ai" ? ["ai"] : []),
                 ...(extra ? [extra] : []),
@@ -878,6 +854,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
               onTool={use}
               indicatorCount={t.indicators}
               aiPanel={full}
+              hint
             />
           </div>
           {desktop ? <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} /> : null}

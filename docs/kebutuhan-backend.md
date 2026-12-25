@@ -129,3 +129,11 @@ Pemilik memilih host sendiri di root (24 Desember 2026). Selama ini belum ada, g
 - **Berkas**: `apps/gateway/internal/config/config.go:44`, `:146-174`, `apps/gateway/internal/middleware/middleware.go:138-168`, `apps/gateway/internal/httpapi/router.go:125`, `apps/gateway/internal/server/wiring.go:205`, `:498`, `apps/gateway/internal/auth/passkeys.go:66-70`.
 
 Tahap 1 sudah ada di gateway sejak 25 Desember 2026 (`NYX_EXTRA_ORIGINS`, PR 137 di repo Nyxholm). Tahap 2 belum ada, dan disusun dari membaca kode saja.
+
+## KB-16 Rekomendasi entry dan Whale Walls untuk tamu
+
+- **Yang sudah ada**: chart pemilik memakai `POST /v1/trading/python-bots/{botId}/backtest`, yang membaca setelan bot tersimpan dan tidak bergantung pada status bot. Rute itu butuh sesi pemilik.
+- **Kebutuhan**: field `recommendation` dan `whaleWalls` di `GET /v1/public/trading/chart`, ditambah rute baca `GET /v1/trading/python-bots/{botId}/signal` yang berlaku untuk semua bot. Kontraknya di `docs/prompt-backend-rekomendasi.md`.
+- **Alasan**: chart tamu dipakai untuk analisa dan harus punya indikator yang sama dengan chart pemilik. Selama field-nya belum dikirim, tombol dan indikatornya tidak tampil di chart tamu.
+- **Risiko**: sedang. Penghitungan harus di-cache per candle M5 supaya tamu tidak membebani engine, dan nama bot, lot, serta mode tidak boleh ikut terkirim.
+- **Berkas**: `app/pybots/lab.py:384`, `app/api/public.py`, `apps/gateway/internal/server/trading_public.go`.

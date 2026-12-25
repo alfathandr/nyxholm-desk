@@ -287,3 +287,5 @@ a.nx-btn,a.nx-iconbtn{text-decoration:none}a.nx-btn-primary,a.nx-btn-primary:hov
 .nx-sk-chart{display:flex;flex-direction:column;justify-content:space-around;padding:0 4px}
 .nx-sk-feed{display:flex;flex-direction:column;gap:var(--space-2);height:100%}.nx-sk-feed>.nx-sk{background:var(--surface-1)}
 .nx-hero .nx-sk{background:color-mix(in srgb,var(--on-hero) 26%,transparent)}.nx-hero-chip .nx-sk{background:color-mix(in srgb,var(--on-hero-chip) 28%,transparent);margin:2px 0}.nx-hero .num-hero .nx-sk{margin:7px 0}
+.nx-hintnote{position:absolute;left:6px;max-width:calc(100% - 130px);margin:0;display:flex;flex-wrap:wrap;column-gap:10px;pointer-events:none;color:var(--text-muted);font-size:11px;line-height:14px;font-weight:500}
+.nx-chartbox.is-dense .nx-hintnote{font-size:10px;line-height:12px}

@@ -88,6 +88,34 @@ export interface BotOrderHold {
   suspectedPositions: { positionId: string; volume: number; openPrice: number }[];
 }
 
+/** `POST /python-bots/{botId}/backtest`. Server memakai setelan bot yang tersimpan, dan `config` hanya berlaku di permintaan ini. */
+export interface BacktestBody {
+  instrument: string;
+  fromTs?: string;
+  toTs?: string;
+  /** Dalam satuan harga. Tanpa ini server memakai 2 pip. */
+  assumedSpread?: number;
+  maxHoldMinutes?: number;
+  config?: Record<string, unknown>;
+}
+export interface BacktestTrade {
+  side: "buy" | "sell";
+  entry: number;
+  stopLoss: number;
+  takeProfit: number | null;
+  exitPrice: number;
+  outcome: "tp" | "sl" | "timeout";
+  heldMinutes: number;
+  openedAt: string;
+}
+export interface BacktestResult {
+  botId: string;
+  instrument: string;
+  trades: number;
+  /** Terlama dulu, maksimum 50. */
+  sample: BacktestTrade[];
+}
+
 export interface BotsOverview {
   engineMode: string;
   activeInstrument: string;
