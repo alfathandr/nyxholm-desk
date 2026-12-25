@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useChartTools } from "@/components/layar/chart-tools";
+import { MonitorFrame, type UsePane } from "@/components/layar/monitor-frame";
 import { useRoom } from "@/components/layar/room";
 import { InstrumentTabs } from "@/components/ui/account";
 import { AiDrawer, AiFeed, AiPlanCard } from "@/components/ui/ai";
@@ -15,13 +17,35 @@ import { BASE_PATH } from "@/lib/config";
 import { planRows } from "@/lib/desk/ai";
 import { symbolOf } from "@/lib/desk/base";
 import { calendar } from "@/lib/desk/calendar";
-import { DEFAULTS, INDICATORS, SERIES, type ChartPrefs, type IndicatorId } from "@/lib/desk/chart-prefs";
+import {
+  DEFAULTS,
+  INDICATORS,
+  loadPrefs,
+  savePrefs,
+  SERIES,
+  SERIES_NAME,
+  type ChartPrefs,
+  type IndicatorId,
+} from "@/lib/desk/chart-prefs";
 import { layersOf } from "@/lib/desk/layers";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
-import { candlesOf, timeLabels, TIMEFRAMES, withPrice } from "@/lib/desk/market";
+import { candlesOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf, withPrice } from "@/lib/desk/market";
 import { countBy } from "@/lib/desk/orders";
-import { clock, price, toNumber } from "@/lib/format";
-import { chartOf, decisionsOf, instruments, lastWord, liveOf, positionRows, tradeRows, type Board } from "@/lib/tamu";
+import { settle, signalNote } from "@/lib/desk/signal";
+import { clock, lot, price, toNumber } from "@/lib/format";
+import {
+  chartOf,
+  decisionsOf,
+  GUEST_LOT,
+  guestMoney,
+  signalFrom,
+  instruments,
+  lastWord,
+  liveOf,
+  positionRows,
+  tradeRows,
+  type Board,
+} from "@/lib/tamu";
 import { useGuestChat } from "./chat";
 import { Failed, GuestPill, Login, Notice, pathOf, Stale, useBoard, useGuestChart, useNow } from "./data";
 import styles from "./tamu.module.css";
@@ -30,17 +54,21 @@ type Extra = "indicator" | "calendar" | "settings";
 const EXTRA: Record<Extra, string> = { indicator: "Indikator", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
 type Side = "ai" | "pos" | "plan";
 const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", plan: "Rencana" };
-/** Whale Walls memakai order book, yang tidak dibuka untuk tamu. */
-const LAYERS = INDICATORS.filter((i) => i.id !== "wall");
 const PROMPTS = ["Kondisi pasar sekarang", "Posisi terbuka"];
 const Empty = ({ children }: { children: ReactNode }) => <div className="caption ly-empty">{children}</div>;
 
-function useGuest(sym: Symbol4) {
+type Say = (text: string, long?: boolean) => void;
+const silent: Say = () => {};
+/** `only` untuk layar pantau, yang timeframe-nya diatur per kotak. */
+function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const board = useBoard();
-  const [prefs, setPrefs] = useState<ChartPrefs>(DEFAULTS);
+  const [saved, setPrefs] = useState<ChartPrefs>(DEFAULTS);
+  const prefs = only ? { ...saved, tf: only } : saved;
+  useEffect(() => setPrefs(loadPrefs("tamu.")), []);
   const [focus, setFocus] = useState<string | null>(null);
   const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
   const { tf, on } = prefs;
+  const draw = useChartTools(sym, { magnet: prefs.magnet, onMagnet: () => up({ magnet: !prefs.magnet }), say, space: "tamu." });
   const query = useGuestChart(sym, tf);
   /* Server yang belum mengenal parameter instrument selalu menjawab dengan instrumen aktif. */
   const data = symbolOf(query.data?.instrument) === sym ? query.data : undefined;
@@ -52,8 +80,8 @@ function useGuest(sym: Symbol4) {
   const view = board.data && instruments(board.data).find((i) => i.symbol === sym);
   const digits = view?.digits ?? data?.items.at(-1)?.close.split(".")[1]?.length ?? 2;
   const drawn = useMemo(
-    () => (board.data ? chartOf(board.data, sym, candles) : { orders: [], markers: [] }),
-    [board.data, sym, candles],
+    () => (board.data ? chartOf(board.data, sym, candles, prefs.history) : { orders: [], markers: [] }),
+    [board.data, sym, candles, prefs.history],
   );
   const seen = (b: ChartOrder["bot"]) => b === "unknown" || prefs.bots.includes(b);
   const orders = prefs.orders ? drawn.orders.filter((o) => seen(o.bot)) : [];
@@ -71,6 +99,11 @@ function useGuest(sym: Symbol4) {
   }, [data, digits]);
   const quote = data?.quote;
   const spread = quote ? price(Number(quote.ask) - Number(quote.bid), digits) : "-";
+  /* Whale Walls dan rekomendasi muncul begitu server mengirimnya (KB-16). */
+  const walls = data?.whaleWalls;
+  const layersHere = INDICATORS.filter((q) => q.id !== "wall" || walls);
+  const sent = signalFrom(data);
+  const hint = sent && settle(sent, candles, quote ? { bid: Number(quote.bid), ask: Number(quote.ask) } : null);
   const volume = candles.some((c) => c.v);
   const lines: NonNullable<PriceChartProps["lines"]> =
     sel || !prefs.plan || !plan
@@ -92,13 +125,32 @@ function useGuest(sym: Symbol4) {
         {...layers}
         volume={on.vol && volume}
         vpvr={on.vpvr && volume}
-        walls={[]}
+        walls={on.wall && walls ? wallsOf({ supported: true, whaleWalls: walls }) : []}
         lines={lines}
         orders={orders}
-        markers={drawn.markers.filter((m) => orders.some((o) => o.id === m.orderId))}
+        markers={drawn.markers.filter((m) => (m.orderId ? orders.some((o) => o.id === m.orderId) : seen(m.bot)))}
         focus={sel?.id ?? null}
         onFocus={setFocus}
-        footer={<ChartBotFilter compact value={prefs.bots} onChange={(bots) => up({ bots })} counts={countBy(drawn.orders)} />}
+        footer={
+          <ChartBotFilter
+            compact
+            value={prefs.bots}
+            onChange={(bots) => up({ bots })}
+            counts={countBy(drawn.orders)}
+            {...(board.data?.limited ? {} : { history: prefs.history, onHistory: (history: boolean) => up({ history }) })}
+          />
+        }
+        overlay={(g) =>
+          draw.layer(g, {
+            candles,
+            step: SECONDS[tf],
+            digits,
+            lot: lot(GUEST_LOT),
+            money: (side, entry, exit) => guestMoney(sym, side, entry, exit),
+            signal: prefs.hint && hint?.state === "open" ? hint : null,
+            note: prefs.hint && sent !== undefined ? signalNote(hint, false) : null,
+          })
+        }
       />
     ) : query.data || query.isError ? (
       <div style={{ height, display: "grid", placeItems: "center" }}>
@@ -120,7 +172,26 @@ function useGuest(sym: Symbol4) {
         <Sk w="100%" h={height - 24} />
       </div>
     );
-  return { sym, board, query, data, view, digits, prefs, up, focus, setFocus, sel, plan, chart };
+  return {
+    sym,
+    board,
+    query,
+    data,
+    view,
+    digits,
+    prefs,
+    up,
+    say,
+    focus,
+    setFocus,
+    sel,
+    plan,
+    chart,
+    tools: draw.tools,
+    stopTool: draw.stop,
+    layers: layersHere,
+    hinted: sent !== undefined,
+  };
 }
 type G = ReturnType<typeof useGuest>;
 
@@ -185,7 +256,7 @@ function Calendar({ g }: { g: G }) {
 }
 const Indicators = ({ g }: { g: G }) => (
   <IndicatorList
-    items={LAYERS.map((q) => ({ ...q, on: g.prefs.on[q.id] }))}
+    items={g.layers.map((q) => ({ ...q, on: g.prefs.on[q.id] }))}
     onToggle={(id) => g.up({ on: { ...g.prefs.on, [id]: !g.prefs.on[id as IndicatorId] } })}
   />
 );
@@ -198,6 +269,22 @@ const Settings = ({ g }: { g: G }) => (
       onChange={(orders) => g.up({ orders })}
     />
     <Switch label="Rencana AI di chart" hint="Garis titik kuning" checked={g.prefs.plan} onChange={(plan) => g.up({ plan })} />
+    {g.board.data?.limited ? null : (
+      <Switch
+        label="Tampilkan riwayat order"
+        hint="Penanda order yang ditutup hari ini"
+        checked={g.prefs.history}
+        onChange={(history) => g.up({ history })}
+      />
+    )}
+    {g.hinted ? (
+      <Switch
+        label="Rekomendasi entry di chart"
+        hint="Kotak entry, SL, dan TP"
+        checked={g.prefs.hint}
+        onChange={(hint) => g.up({ hint })}
+      />
+    ) : null}
   </>
 );
 
@@ -266,18 +353,39 @@ const Back = () => (
 );
 /** Tombol alat yang sama di semua layout. */
 const basic = (g: G): Record<string, () => void> => ({
-  style: () => g.up({ series: SERIES[(SERIES.indexOf(g.prefs.series) + 1) % SERIES.length]! }),
+  style: () => {
+    const series = SERIES[(SERIES.indexOf(g.prefs.series) + 1) % SERIES.length]!;
+    g.up({ series });
+    g.say(`Tipe chart: ${SERIES_NAME[series]}.`);
+  },
   plan: () => g.up({ plan: !g.prefs.plan }),
+  hint: () => g.up({ hint: !g.prefs.hint }),
+  save: () => g.say(savePrefs(g.prefs, "tamu.") ? "Layout chart tersimpan di perangkat ini." : "Layout chart gagal disimpan."),
 });
-const lit = (g: G) => LAYERS.filter((q) => g.prefs.on[q.id]).length;
+const shown = (g: G, draw: boolean) => [
+  ...(draw ? ["draw"] : []),
+  ...(g.prefs.plan ? ["plan"] : []),
+  ...(g.prefs.hint ? ["hint"] : []),
+];
+const lit = (g: G) => g.layers.filter((q) => g.prefs.on[q.id]).length;
 const late = (g: G) => (g.board.isError && g.board.data ? <Stale at={clock(g.board.dataUpdatedAt, true)} /> : null);
 
 function Mobile({ g, height }: { g: G; height: number }) {
   const [full, setFull] = useState(false);
   const [sheet, setSheet] = useState<Extra | null>(null);
+  const [draw, setDraw] = useState(false);
+  const toggle = () => {
+    setDraw(!draw);
+    g.stopTool();
+  };
   const v = g.view;
-  const use = (k: string) => (k === "fullscreen" ? setFull(true) : k in EXTRA ? setSheet(k as Extra) : basic(g)[k]?.());
-  const tall = full ? Math.max(260, height - 204) : Math.max(260, Math.min(424, height - 220));
+  const use = (k: string) => {
+    if (k === "draw") return toggle();
+    if (k === "fullscreen") return setFull(true);
+    if (k in EXTRA) return setSheet(k as Extra);
+    basic(g)[k]?.();
+  };
+  const tall = full ? Math.max(260, height - 204 - (draw ? 60 : 0)) : Math.max(260, Math.min(424, height - 220));
   return (
     <main className="ly-term">
       <div className="ly-term-scroll" style={{ paddingBottom: "calc(88px + env(safe-area-inset-bottom))" }}>
@@ -294,6 +402,7 @@ function Mobile({ g, height }: { g: G; height: number }) {
             />
             <span style={{ display: "flex" }}>
               <IconButton variant="ghost" icon="indicator" label="Indikator" onClick={() => setSheet("indicator")} />
+              <IconButton variant="ghost" icon="draw" label="Alat gambar" active={draw} onClick={toggle} />
               <IconButton variant="ghost" icon="close" label="Keluar layar penuh" onClick={() => setFull(false)} />
             </span>
           </div>
@@ -312,16 +421,18 @@ function Mobile({ g, height }: { g: G; height: number }) {
               </div>
             </header>
             <ChartToolbar
-              readOnly
+              hint={g.hinted}
+              hide={["camera"]}
               timeframe={g.prefs.tf}
               onTimeframe={(tf) => g.up({ tf: tf as TradingTimeframe })}
-              active={g.prefs.plan ? ["plan"] : []}
+              active={shown(g, draw)}
               onTool={use}
               indicatorCount={lit(g)}
             />
           </>
         )}
         {late(g)}
+        {draw ? g.tools("horizontal") : null}
         <div className="ly-chart" style={{ flex: "none" }}>
           {g.chart(tall, full)}
         </div>
@@ -359,11 +470,12 @@ function Mobile({ g, height }: { g: G; height: number }) {
 }
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
-function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
+function Wide({ g, setSym, onMulti }: { g: G; setSym: (s: Symbol4) => void; onMulti: () => void }) {
   const screen = useScreen();
   const desktop = screen.layout === "desktop";
   const port = !desktop && !screen.land;
   const [full, setFull] = useState(false);
+  const [draw, setDraw] = useState(desktop);
   const [panel, setPanel] = useState(true);
   const [extra, setExtra] = useState<Extra | null>(null);
   const [picked, setSide] = useState<Side>("ai");
@@ -379,6 +491,10 @@ function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
     g.setFocus(null);
   };
   const use = (k: string) => {
+    if (k === "draw") {
+      setDraw(!draw);
+      return g.stopTool();
+    }
     if (k === "fullscreen") {
       setFull(!full);
       return setPanel(true);
@@ -399,7 +515,7 @@ function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
       ? h - 132
       : Math.max(320, 476 + Math.round((h - 900) * 0.7))
     : port
-      ? Math.max(280, full ? (open ? h - 628 : h - 140) : h - 694)
+      ? Math.max(280, (full ? (open ? h - 628 : h - 140) : h - 694) - (draw ? 60 : 0))
       : Math.max(260, full ? h - 140 : h - 204);
   const fills = desktop ? full : !port;
   const [ref, height] = useRoom(fills, guess);
@@ -509,11 +625,12 @@ function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
               ) : null}
               <div className="nx-grow">
                 <ChartToolbar
-                  readOnly
+                  hint={g.hinted}
+                  hide={["camera"]}
                   timeframe={g.prefs.tf}
                   onTimeframe={(tf) => g.up({ tf: tf as TradingTimeframe })}
                   active={[
-                    ...(g.prefs.plan ? ["plan"] : []),
+                    ...shown(g, draw),
                     ...(full ? ["fullscreen"] : []),
                     ...(full && open ? ["ai"] : []),
                     ...(extra ? [extra] : []),
@@ -523,8 +640,13 @@ function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
                   aiPanel={full}
                 />
               </div>
+              {desktop && items.length > 1 ? (
+                <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} />
+              ) : null}
             </div>
-            <div ref={ref} className={fills ? "ly-fill" : undefined} style={{ display: "flex", minHeight: 0 }}>
+            {draw && port ? g.tools("horizontal") : null}
+            <div ref={ref} className={fills ? "ly-fill" : undefined} style={{ display: "flex", gap: 8, minHeight: 0 }}>
+              {draw && !port ? g.tools("vertical") : null}
               <div className="ly-chart">{g.chart(height, true)}</div>
             </div>
             {desktop && !full ? (
@@ -586,10 +708,27 @@ function Wide({ g, setSym }: { g: G; setSym: (s: Symbol4) => void }) {
   );
 }
 
+const usePane: UsePane = (sym, tf) => {
+  const { view, chart } = useGuest(sym, silent, tf);
+  return {
+    price: view?.price ?? "-",
+    change: view?.change ?? "-",
+    tone: view?.tone ?? "flat",
+    view: (height) => chart(height, true),
+  };
+};
+
 export function GuestChart({ start }: { start: Symbol4 }) {
   const screen = useScreen();
   const [sym, pick] = useState(start);
-  const g = useGuest(sym);
+  const [toast, setToast] = useState<{ text: string; ms: number } | null>(null);
+  const [multi, setMulti] = useState(false);
+  useEffect(() => {
+    const t = toast && setTimeout(() => setToast(null), toast.ms);
+    return () => clearTimeout(t ?? undefined);
+  }, [toast]);
+  const say = useCallback<Say>((text, long) => setToast({ text, ms: long ? 6000 : 3000 }), []);
+  const g = useGuest(sym, say);
   const setSym = (s: Symbol4) => {
     if (s === sym) return;
     pick(s);
@@ -612,13 +751,24 @@ export function GuestChart({ start }: { start: Symbol4 }) {
           <h1 className="title">{sym}</h1>
           <Failed error={g.board.error} again={() => void g.board.refetch()} />
         </main>
+      ) : multi && screen.layout === "desktop" ? (
+        <div className="ly-frame">
+          <div className="ly-main">
+            <MonitorFrame usePane={usePane} space="tamu." end={<GuestPill />} onOpen={setSym} onClose={() => setMulti(false)} />
+          </div>
+        </div>
       ) : mobile ? (
         <div className="ly-body">
           <Mobile g={g} height={screen.height} />
         </div>
       ) : (
-        <Wide g={g} setSym={setSym} />
+        <Wide g={g} setSym={setSym} onMulti={() => setMulti(true)} />
       )}
+      {toast ? (
+        <div role="status" className="label ly-toast">
+          {toast.text}
+        </div>
+      ) : null}
     </div>
   );
 }

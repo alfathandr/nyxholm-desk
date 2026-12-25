@@ -2,6 +2,7 @@
 import type { Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { SYMBOLS } from "./base";
+import type { Space } from "./drawings";
 import { TIMEFRAMES } from "./market";
 
 export const LAYOUTS = [
@@ -17,11 +18,11 @@ export interface MonitorState {
   /** Selalu keempat instrumen, masing-masing sekali. Yang tampil adalah yang paling depan. */
   panes: { sym: Symbol4; tf: TradingTimeframe }[];
 }
-const KEY = "nyxtrade.pantau";
-export function loadMonitor(): MonitorState {
+const keyOf = (space: Space) => `nyxtrade.${space}pantau`;
+export function loadMonitor(space: Space = ""): MonitorState {
   let v: Partial<MonitorState> = {};
   try {
-    v = (JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}) as Partial<MonitorState>;
+    v = (JSON.parse(localStorage.getItem(keyOf(space)) ?? "{}") ?? {}) as Partial<MonitorState>;
   } catch {
     /* Isi rusak: pakai bawaan. */
   }
@@ -34,9 +35,9 @@ export function loadMonitor(): MonitorState {
     panes: [...kept, ...SYMBOLS.filter((s) => !seen.has(s)).map((sym) => ({ sym, tf: "M5" as const }))],
   };
 }
-export function saveMonitor(s: MonitorState): void {
+export function saveMonitor(s: MonitorState, space: Space = ""): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(keyOf(space), JSON.stringify(s));
   } catch {
     /* Penyimpanan penuh atau dimatikan: susunan tetap ada sampai halaman ditutup. */
   }

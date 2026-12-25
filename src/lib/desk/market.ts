@@ -1,7 +1,7 @@
 /** Candle, perubahan hari ini, dan lapisan analisa chart. */
 import type { Candle, ChartLevel, PriceChartProps, Symbol4, Tone } from "@/components/ui/types";
 import type { WatchChartResponse } from "@/lib/api/types/bots";
-import type { TradingOrderBookResponse } from "@/lib/api/types/market";
+import type { TradingOrderBookResponse, TradingOrderBookWhaleWall } from "@/lib/api/types/market";
 import type { TradingCandlesResponse, TradingCandlesWithStructures, TradingTimeframe } from "@/lib/api/types/trading";
 import { clock, EMPTY, percent, price, toNumber } from "@/lib/format";
 import { type Quote } from "./base";
@@ -135,7 +135,9 @@ export function nearLevels(levels: ChartLevel[], last: number | null, digits: nu
 
 const compact = (v: number) =>
   v >= 1e6 ? `$${price(v / 1e6, 1)} jt` : v >= 1000 ? `$${price(v / 1000, 0)} rb` : `$${price(v, 0)}`;
-export const wallsOf = (r: TradingOrderBookResponse | undefined): NonNullable<PriceChartProps["walls"]> =>
+export const wallsOf = (
+  r: { supported: boolean; whaleWalls?: Pick<TradingOrderBookWhaleWall, "side" | "price" | "notionalUsd">[] } | undefined,
+): NonNullable<PriceChartProps["walls"]> =>
   (r?.supported ? (r.whaleWalls ?? []) : []).map((w) => ({
     side: w.side === "bid" ? "buy" : "sell",
     price: Number(w.price),

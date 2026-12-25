@@ -96,18 +96,21 @@ export function ChartToolbar({
   indicatorCount,
   readOnly,
   aiPanel,
+  hint,
+  hide = [],
 }: ChartToolbarProps) {
   const all: [string, string][] = [
     ["indicator", "Indikator"],
     ["style", "Tipe chart"],
     ["draw", "Alat gambar"],
     ["plan", "Rencana AI"],
+    ...(hint ? [["hint", "Rekomendasi Entry"] as [string, string]] : []),
     ["calendar", "Kalender ekonomi"],
     ["save", "Simpan layout"],
     ["camera", "Simpan gambar"],
     ["settings", "Pengaturan chart"],
   ];
-  const T = all.filter(([k]) => !readOnly || !["save", "draw", "camera"].includes(k));
+  const T = all.filter(([k]) => !readOnly || !["save", "draw", "camera"].includes(k)).filter(([k]) => !hide.includes(k));
   return (
     <div className="nx-toolbar" role="toolbar" aria-label="Alat chart">
       <Segmented
@@ -162,6 +165,7 @@ const TOOLS: [string, string][] = [
   ["ob-bear", "Order block bearish"],
   ["measure", "Pengukur jarak"],
 ];
+const PROFILE: [string, string] = ["frvp", "Fixed Range Volume Profile"];
 export function DrawingTools({
   tool = "cursor",
   onTool = () => {},
@@ -171,10 +175,11 @@ export function DrawingTools({
   onRedo,
   onClear,
   layout = "horizontal",
+  profile,
 }: DrawingToolsProps) {
   return (
     <div className={cx("nx-draw", `nx-draw-${layout}`)} role="toolbar" aria-label="Alat gambar">
-      {TOOLS.map(([k, l]) => (
+      {(profile ? [...TOOLS, PROFILE] : TOOLS).map(([k, l]) => (
         <IconButton key={k} variant="ghost" icon={k} label={l} active={k === tool} onClick={() => onTool(k)} />
       ))}
       <span className="nx-sep" aria-hidden />

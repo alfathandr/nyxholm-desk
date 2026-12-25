@@ -1,5 +1,7 @@
 import { request, type SendOptions } from "./http";
 import type {
+  BacktestBody,
+  BacktestResult,
   BotAuditItem,
   BotChartActivity,
   BotExposure,
@@ -38,6 +40,10 @@ export const botsApi = {
     q: { botId?: string; mode?: BotRunMode; since?: string; until?: string; limit?: number; cursor?: string },
     s?: Signal,
   ) => get<{ items: BotTrade[]; nextCursor: string | null }>("/trades", s, q),
+
+  /** Hitungan ulang atas candle lama. Tidak membuka posisi, tidak mengubah setelan, dan tidak terpengaruh status bot. */
+  backtest: (bot: PythonBotId, body: BacktestBody, s?: Signal) =>
+    request<BacktestResult>(`${B}/${bot}/backtest`, { method: "POST", body, ...(s ? { signal: s } : {}) }),
 
   start: (bot: PythonBotId, executionMode: BotRunMode, confirmLive: boolean, key: string) =>
     write<BotSummary>("POST", `/${bot}/start`, { executionMode, confirmLive }, key),

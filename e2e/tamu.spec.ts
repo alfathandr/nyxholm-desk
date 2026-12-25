@@ -21,7 +21,11 @@ const today = async (page: Page) => {
   await page.route("**/v1/public/trading/chart?*", async (r) => {
     const u = new URL(r.request().url());
     u.searchParams.delete("instrument");
-    await r.fulfill({ response: await r.fetch({ url: u.href }) }).catch(() => undefined);
+    const res = await r.fetch({ url: u.href });
+    const json = await res.json();
+    delete json.recommendation;
+    delete json.whaleWalls;
+    await r.fulfill({ response: res, json }).catch(() => undefined);
   });
 };
 
@@ -115,6 +119,12 @@ test("server sekarang: hanya instrumen aktif, tanpa riwayat dan chat, tanpa angk
   await expect(row).toContainText("4.478,95");
   await expect(row).not.toContainText("$");
   await expect(page.getByText("Tunggu uji ulang 4.478")).toBeVisible();
+  /* Rekomendasi dan Whale Walls menunggu server (KB-16). */
+  await expect(page.getByRole("button", { name: "Rekomendasi Entry" })).toHaveCount(0);
+  await expect(page.getByText("Rekomendasi Entry")).toHaveCount(0);
+  await page.getByRole("button", { name: "Indikator", exact: true }).click();
+  await expect(page.getByText("Volume per harga")).toBeVisible();
+  await expect(page.getByText("Whale Walls")).toHaveCount(0);
   await page.goto(at("/tamu/btcusd"));
   await expect(page.getByText("Chart BTCUSD belum dibuka untuk tamu.")).toBeVisible();
   await expect(page.locator(".ly-chart canvas")).toHaveCount(0);
@@ -192,7 +202,6 @@ test("ponsel: lembar, layar penuh, dan laci AI", async ({ page }) => {
     await page.getByRole("button", { name, exact: true }).click();
     const sheet = page.getByRole("dialog", { name });
     await expect(sheet).toBeVisible();
-    await expect(sheet).not.toContainText("Whale Walls");
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
   }
@@ -224,4 +233,51 @@ test("instrumen tanpa data harga: kartu tetap rapi, tanpa angka karangan dan tan
   await expect(page.locator(".nx-market")).toHaveCount(4);
   await expect(page.locator(".nx-market .num-lg").first()).toHaveText("-");
   expect(errors).toEqual([]);
+});
+
+test("chart tamu punya alat gambar, rekomendasi, Whale Walls, dan layar pantau", async ({ page }) => {
+  const calls = v1(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(at("/tamu/btcusd"));
+  await expect(page.locator(".ly-chart canvas").first()).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(page.locator("[data-signal]")).toContainText("Rekomendasi Entry · Buy");
+  await expect(page.getByText(/^Wall \$/).first()).toBeVisible();
+  const b = (await page.locator(".nx-chart").first().boundingBox())!;
+  const drag = async (name: string, x: number, dx: number) => {
+    await page.getByRole("toolbar", { name: "Alat gambar" }).getByRole("button", { name }).click();
+    await page.mouse.move(b.x + x, b.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(b.x + x + dx, b.y + 120, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag("Fixed Range Volume Profile", 80, 200);
+  await expect(page.locator('[data-drawing="frvp"]')).toContainText("POC");
+  await drag("Order block bullish", 340, 220);
+  /* Uang memakai lot contoh, bukan ukuran akun pemilik. */
+  await expect(page.locator('[data-drawing="ob-bull"]')).toContainText("0,01 lot");
+  await page.getByRole("button", { name: "Simpan layout" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "tersimpan" })).toBeVisible();
+  const kept = await page.evaluate(() => Object.keys(localStorage).sort());
+  expect(kept).toEqual(["nyxtrade.tamu.chart", "nyxtrade.tamu.gambar.BTCUSD"]);
+  await page.reload();
+  await expect(page.locator("[data-drawing]")).toHaveCount(2);
+  await page.getByRole("button", { name: "Pantau beberapa instrumen" }).click();
+  await page.getByRole("button", { name: "Empat kotak" }).click();
+  await expect(page.locator("[data-pane]")).toHaveCount(4);
+  await expect(page.locator("[data-pane] canvas")).not.toHaveCount(0);
+  await page.getByRole("button", { name: "Tutup layar pantau" }).click();
+  await expect(page.locator("[data-pane]")).toHaveCount(0);
+  expect(calls.every((c) => c.startsWith("GET /v1/public/trading/"))).toBe(true);
+});
+
+test("ponsel: alat gambar tamu juga ada di layar penuh", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(at("/tamu/xauusd"));
+  await page.getByRole("button", { name: "Alat gambar" }).click();
+  await expect(page.getByRole("toolbar", { name: "Alat gambar" })).toBeVisible();
+  await page.getByRole("button", { name: "Layar penuh" }).click();
+  await expect(page.getByRole("toolbar", { name: "Alat gambar" })).toBeVisible();
+  await page.getByRole("button", { name: "Keluar layar penuh" }).click();
+  await expect(page.getByRole("heading", { name: "Posisi terbuka" })).toBeVisible();
 });

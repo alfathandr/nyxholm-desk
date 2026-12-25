@@ -183,7 +183,7 @@ test("pantau beberapa instrumen: susunan, tukar letak, dan tersimpan", async ({ 
   await page.getByRole("button", { name: "Pantau beberapa instrumen" }).click();
   await expect(panes).toHaveCount(4);
   expect(await order()).toEqual(kept);
-  expect(writes.filter((w) => !w.includes("ws-ticket"))).toEqual([]);
+  expect(writes.filter((w) => !/ws-ticket|\/backtest$/.test(w))).toEqual([]);
 });
 
 test("label order block tidak keluar dari kotak yang sempit", async ({ page }) => {
@@ -195,4 +195,81 @@ test("label order block tidak keluar dari kotak yang sempit", async ({ page }) =
   const entry = (await plan.locator("text", { hasText: "Buy" }).boundingBox())!;
   const right = (await plan.locator('[data-grip="right"] circle').last().boundingBox())!;
   expect(entry.x + entry.width).toBeLessThan(right.x + right.width);
+});
+
+test("Fixed Range Volume Profile: rentang ditarik, digeser, tersimpan, dan dihapus", async ({ page }) => {
+  const b = await open(page);
+  await tool(page, "Fixed Range Volume Profile");
+  /* Satu ketukan bukan rentang. */
+  await page.mouse.click(b.x + 120, b.y + 200);
+  const box = page.locator('[data-drawing="frvp"]');
+  await expect(box).toHaveCount(0);
+  await drag(page, b.x + 380, b.y + 220, -260, 10);
+  await expect(box).toHaveCount(1);
+  for (const name of ["VAH", "POC", "VAL"]) await expect(box.locator("text", { hasText: name })).toHaveText(/\d/);
+  const y = async (name: string) => (await box.locator("text", { hasText: name }).boundingBox())!.y;
+  expect(await y("VAH")).toBeLessThan(await y("POC"));
+  expect(await y("POC")).toBeLessThan(await y("VAL"));
+  const poc = await box.locator("text", { hasText: "VAH" }).textContent();
+  const grip = (await box.locator('[data-grip="b"]').boundingBox())!;
+  await drag(page, grip.x + grip.width / 2, grip.y + grip.height / 2, 250, 0);
+  expect(await box.locator("text", { hasText: "VAH" }).textContent()).not.toBe(poc);
+  await page.reload();
+  await expect(box).toHaveCount(1);
+  await box.locator("rect").nth(3).click();
+  await page.getByRole("button", { name: "Hapus Fixed Range Volume Profile" }).click();
+  await expect(box).toHaveCount(0);
+});
+
+test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bisa disembunyikan", async ({ page }) => {
+  const writes: { path: string; body: unknown }[] = [];
+  page.on(
+    "request",
+    (r) =>
+      r.method() !== "GET" &&
+      /trading/.test(r.url()) &&
+      !r.url().includes("ws-ticket") &&
+      writes.push({ path: new URL(r.url()).pathname, body: r.postDataJSON() }),
+  );
+  await page.route("**/v1/trading/python-bots?*", async (r) => {
+    const res = await r.fetch();
+    const list = await res.json();
+    for (const b of list.items) Object.assign(b, { enabled: false, paused: false, status: "OFF" });
+    await r.fulfill({ response: res, json: { ...list, killSwitchActive: true } });
+  });
+  await open(page);
+  const box = page.locator("[data-signal]");
+  await expect(box).toHaveCount(1);
+  await expect(box).toContainText(/Rekomendasi Entry · Buy [\d.,]+ · 1 : \d/);
+  await expect(box).toContainText(/TP · [\d.,]+ · \+\$/);
+  await expect(box).toContainText(/SL · [\d.,]+ · -\$/);
+  await expect(box).not.toContainText("Hunter");
+  expect(writes.map((w) => w.path)).toEqual(["/v1/trading/python-bots/mm_hunter/backtest"]);
+  expect(writes[0]!.body).toMatchObject({ instrument: "XAUUSD", maxHoldMinutes: 240 });
+  await page.getByRole("button", { name: "Rekomendasi Entry" }).click();
+  await expect(box).toHaveCount(0);
+  await page.getByRole("button", { name: "Rekomendasi Entry" }).click();
+  await expect(box).toHaveCount(1);
+  expect(writes).toHaveLength(1);
+});
+
+test("rekomendasi entry: setelan bot yang berubah dihitung ulang, dan keadaan tanpa sinyal dijelaskan", async ({ page }) => {
+  let revision = 1;
+  let calls = 0;
+  await page.route("**/v1/trading/python-bots?*", async (r) => {
+    const res = await r.fetch();
+    const list = await res.json();
+    for (const b of list.items) b.configRevision = revision;
+    await r.fulfill({ response: res, json: list });
+  });
+  await page.route("**/backtest", (r) =>
+    ++calls === 1
+      ? r.fulfill({ json: { botId: "mm_hunter", instrument: "XAUUSD", trades: 0, sample: [] } })
+      : r.fulfill({ status: 409, contentType: "application/problem+json", body: '{"code":"no_history"}' }),
+  );
+  await open(page);
+  await expect(page.getByText("Rekomendasi Entry: menunggu setup")).toBeVisible();
+  revision = 2;
+  await expect(page.getByText("Rekomendasi Entry: server belum bisa menghitung")).toBeVisible({ timeout: 40_000 });
+  expect(calls).toBe(2);
 });

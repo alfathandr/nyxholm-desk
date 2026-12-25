@@ -111,6 +111,15 @@ export interface PublicActivity {
   planVisuals?: TradingAiPlanVisual[] | null;
   latestPlanCycle?: number | null;
 }
+/** Rekomendasi entry terakhir, tanpa nama bot, lot, dan alasan. Kontrak KB-16. */
+export interface PublicSignal {
+  side: "buy" | "sell";
+  entryPrice: string;
+  stopLoss: string;
+  takeProfit: string | null;
+  openedAt: string;
+  outcome: "open" | "tp" | "sl" | "expired";
+}
 export interface PublicChartResponse extends Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> {
   instrument: string;
   timeframe: TradingTimeframe;
@@ -118,6 +127,10 @@ export interface PublicChartResponse extends Pick<TradingCandlesWithStructures, 
   quote?: TradingQuote | null;
   economicCalendar?: TradingEconomicCalendar;
   activity?: PublicActivity | null;
+  /** Null berarti belum ada sinyal. Tidak ada berarti server belum menyediakannya. */
+  recommendation?: PublicSignal | null;
+  /** Whale Walls untuk BTCUSD dan ETHUSD (KB-16). */
+  whaleWalls?: { side: "bid" | "ask"; price: string; notionalUsd: string }[];
 }
 
 async function get(path: string, init: RequestInit): Promise<Response> {

@@ -175,6 +175,8 @@ export async function startMock(port = 0): Promise<MockServer> {
       return {
         ...chart,
         activity,
+        recommendation: sample.publicSignal(sym),
+        ...(sym === "BTCUSD" || sym === "ETHUSD" ? { whaleWalls: sample.orderBook(sym).whaleWalls ?? [] } : {}),
         quote: sym === s.instrument ? quote() : sample.quote(sym, sample.MARKET[sym].last, Date.now(), maxAge),
       };
     }
@@ -204,6 +206,8 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "python-bots/instruments/specs")) return { accountProfile: "raw_spread", items: sample.specs() };
       if (is("GET", "python-bots/trades"))
         return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
+      if (is("POST", "python-bots/*/backtest") && sample.isSym(String(body["instrument"])))
+        return sample.backtest(p[1]!, String(body["instrument"]) as sample.Sym);
       if (is("GET", "python-bots/audit")) {
         const id = q.get("botId");
         return { items: sample.audit().filter((a) => !id || a.botId === id) };

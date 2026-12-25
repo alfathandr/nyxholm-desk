@@ -152,6 +152,7 @@ Rumus turunan yang dipakai berulang:
 | POC, VAH, VAL, pPOC | `structures.volumeProfile` | Belum ada, KB-8 |
 | Whale Walls | S14 `whaleWalls` | Belum ada, KB-8 |
 | Rencana AI | S7 `planVisuals` | Disembunyikan |
+| Rekomendasi entry | `POST /python-bots/{botId}/backtest`, sekali per candle M5 | Sama |
 | Posisi, entry, exit | S3, S9 | S3, S9 (`chart-activity` menerima instrumen apa pun) |
 | Pending order | S4, tanpa nama pembuat, KB-10 | S4 |
 | Label tren ("Bullish kuat") | Belum ada, KB-3 | Belum ada |
@@ -171,7 +172,7 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | `AI`, `DAI`, `TAI`, `TLAI` | `/ai` | Feed, log dengan filter bot, HUD, rencana |
 | `Masuk`, `DMasuk`, `TMasuk`, `TLMasuk` | `/login` | `/v1/auth/*`. Harga dan garis di panel: Belum ada tanpa login. Memakai P1 bila chart publik aktif (instrumen aktif saja), selain itu panel polos |
 | `Tamu`, `DTamu`, `TTamu`, `TLTamu` | `/tamu` | Sudah dibuat dari `GET /v1/public/trading/board` (KB-1). Selama belum ada, satu kartu dari chart publik |
-| `TamuChart`, `DTamuChart`, `TTamuChart`, `TLTamuChart` | `/tamu/[symbol]` | Sudah dibuat dari `GET /v1/public/trading/chart` dan `board`. Lot, PnL, R, nama bot tampil `-` dan riwayat disembunyikan sampai KB-1. Chat tampil setelah KB-11. Whale Walls tidak ada karena order book tidak dibuka untuk tamu |
+| `TamuChart`, `DTamuChart`, `TTamuChart`, `TLTamuChart` | `/tamu/[symbol]` | Sudah dibuat dari `GET /v1/public/trading/chart` dan `board`. Lot, PnL, R, nama bot tampil `-` dan riwayat disembunyikan sampai KB-1. Chat tampil setelah KB-11. Alat gambar dan layar pantau sama dengan chart pemilik. Rekomendasi entry dan Whale Walls tampil setelah KB-16 |
 
 ## 5. Dialog dan bagian tanpa komponen sendiri
 
