@@ -8,6 +8,7 @@ import { useChart, useInstruments } from "@/lib/desk/data";
 import { lastPriceAt } from "@/lib/desk/link";
 import { analysisOf, nearLevels, timeLabels, type InstrumentView } from "@/lib/desk/market";
 import { useBotViews, useNow } from "@/lib/desk/views";
+import { UI_ZOOM } from "@/lib/desk/layout";
 import { clock } from "@/lib/format";
 import { Hud } from "./ai-parts";
 import { BotRows, Calendar } from "./cards";
@@ -26,7 +27,7 @@ function Area({ sym, height, digits, volume }: { sym: Symbol4; height: number; d
         <PriceChart
           key={sym}
           candles={candles}
-          height={height}
+          height={Math.round(height * UI_ZOOM)}
           digits={digits}
           series="area"
           bars={BARS}

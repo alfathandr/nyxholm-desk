@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { screenOf } from "@/lib/desk/layout";
-import { indexOfTime, snap, timeOfIndex } from "@/lib/desk/drawings";
+import { priceTicks, timeTicks } from "@/components/ui/chart-math";
+import { indexOfTime, planOf, pull, shift, snap, timeOfIndex, type Drawing } from "@/lib/desk/drawings";
 
 const at = (t: number) => ({ t, o: 10, h: 12, l: 9, c: 11 });
 /* Ada celah akhir pekan antara candle ketiga dan keempat. */
@@ -39,4 +40,37 @@ it("layout mengikuti lebar, dan ponsel miring tetap memakai layout mobile", () =
     "desktop",
     "mobile",
   ]);
+});
+
+describe("order block sebagai rencana entry", () => {
+  const [a, b] = [
+    { t: 100, p: 50 },
+    { t: 200, p: 40 },
+  ];
+  it("tarikan ke arah rugi menetapkan SL, ke arah untung menetapkan TP", () => {
+    expect(planOf("ob-bull", a, b, 1)).toMatchObject({ sl: 40, tp: 70, a: { p: 50 } });
+    expect(planOf("ob-bear", a, b, 1)).toMatchObject({ sl: 55, tp: 40 });
+    expect(planOf("ob-bear", a, { t: 200, p: 50 }, 3)).toMatchObject({ sl: 53, tp: 44 });
+  });
+  it("SL dan TP tidak bisa ditarik melewati entry, dan entry tetap di antaranya", () => {
+    const d: Drawing = { id: "x", ...planOf("ob-bull", a, b, 1) };
+    expect(pull(d, "sl", { t: 0, p: 60 }, 0.5).sl).toBe(49.5);
+    expect(pull(d, "tp", { t: 0, p: 10 }, 0.5).tp).toBe(50.5);
+    expect(pull(d, "a", { t: 150, p: 90 }, 0.5)).toMatchObject({ a: { t: 150, p: 69.5 }, sl: 40, tp: 70 });
+    expect(pull(d, "right", { t: 50, p: 0 }, 0.5).b.t).toBe(100);
+    expect(shift(d, (t) => t + 10, 5)).toMatchObject({ a: { t: 110, p: 55 }, sl: 45, tp: 75 });
+  });
+});
+
+describe("skala chart", () => {
+  it("harga bulat dan jam bulat", () => {
+    expect(priceTicks(4461.3, 4482.9, 5)).toEqual([4465, 4470, 4475, 4480]);
+    /* 25 Desember 2026 00:00 WIB = 24 Desember 17:00 UTC. */
+    const t0 = Date.parse("2026-12-24T16:00:00Z") / 1000;
+    const m5 = Array.from({ length: 36 }, (_, i) => ({ t: t0 + i * 300, o: 1, h: 1, l: 1, c: 1 }));
+    expect(timeTicks(m5, 7, 0, 36).map((q) => [q.text, q.day])).toEqual([
+      ["25 Des", true],
+      ["01:00", false],
+    ]);
+  });
 });

@@ -1,4 +1,8 @@
 /* Tata letak layar. Nilai grid disalin dari docs/desain/ui/D*.dc.html dan T*.dc.html. */
+/* Seluruh aplikasi diperkecil 8% (UI_ZOOM di lib/desk/layout.ts). Chart dikembalikan ke skala penuh supaya letak kursor
+   sama dengan letak candle, dan target sentuh di layar sentuh tetap 44 px setelah diperkecil. */
+.ly{zoom:.92}.ly .nx-chart{zoom:calc(1/.92)}
+@media(pointer:coarse){.ly{--touch:48px}}
 .ly{position:fixed;inset:0;overflow:hidden;background:var(--canvas);color:var(--text);font-family:var(--font-sans)}
 .ly a{color:var(--text);text-decoration:none}.ly a.nx-nav-item:not(.is-active){color:var(--text-muted)}
 @media(hover:hover){.ly a:hover{color:var(--accent)}}
@@ -12,11 +16,11 @@
 .ly-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .ly-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;min-height:28px;padding:0 4px}
 .ly-head-48{min-height:48px}
-.is-tab .ly-head{min-height:44px}
+.is-tab .ly-head{min-height:var(--touch)}
 .ly-more{display:inline-flex;align-items:center;gap:4px;min-height:var(--control-dense);margin:-4px 0}
-.is-tab .ly-more{min-height:44px;margin:0}
+.is-tab .ly-more{min-height:var(--touch);margin:0}
 .is-mob .ly-head{min-height:0;padding:12px 4px 0}
-.is-mob .ly-more{min-height:44px;margin:-12px 0}
+.is-mob .ly-more{min-height:var(--touch);margin:-12px 0}
 .ly-empty{background:var(--surface-1);border-radius:var(--radius-xl);padding:24px 16px;text-align:center;color:var(--text-muted)}
 .ly-empty .nx-btn{margin-top:12px}
 .ly-stale{padding:0 4px;color:var(--warn)}
@@ -27,7 +31,7 @@
 .ly-rail-end{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:8px}
 .ly-kill{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--down)}
 .is-tab .ly-kill{margin-top:8px}
-.ly-alert{display:flex;flex:none;align-items:center;justify-content:center;gap:12px;min-height:44px;padding:4px 16px;border-radius:var(--radius-lg);background:var(--warn-soft);color:var(--warn);text-align:center}
+.ly-alert{display:flex;flex:none;align-items:center;justify-content:center;gap:12px;min-height:var(--touch);padding:4px 16px;border-radius:var(--radius-lg);background:var(--warn-soft);color:var(--warn);text-align:center}
 .is-mob>.ly-body>.ly-alert{margin:max(8px,env(safe-area-inset-top)) 12px 0}
 .ly-alert.is-info{background:var(--info-soft);color:var(--info);gap:8px}.ly-alert.is-info>span{margin-right:4px}
 .is-mob>.ly-body>.ly-alert~.ly-alert{margin-top:8px}
@@ -49,7 +53,7 @@
 .ly-sheet-card{margin:0;border-radius:var(--radius-hero);background:var(--surface-1);overflow:clip}
 .ly-sheet-title{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:8px 8px 4px 20px;background:var(--surface-1)}
 .ly-row{padding:10px 0;border-top:1px solid var(--line)}
-.ly-audit{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+.ly-audit{display:grid;grid-template-columns:var(--touch) minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
 .is-mob .ly-audit{grid-template-columns:52px minmax(0,1fr)}
 .ly-chart{flex:1;min-width:0;background:var(--surface-1);border-radius:var(--radius-xl);padding:8px 4px 4px 8px}
 .is-mob .ly-chart{padding:8px 4px 4px}
@@ -61,7 +65,7 @@
 
 .d-home,.d-pasar,.d-bot,.d-ai{display:grid;gap:12px;flex:1;min-height:0}
 .d-home{grid-template-columns:minmax(0,1fr) 432px}.d-pasar{grid-template-columns:336px minmax(0,1fr) 348px}.d-bot{grid-template-columns:minmax(0,1fr) 360px 288px}.d-ai{grid-template-columns:360px minmax(0,1fr) 428px}
-@container (max-width:1380px){.d-home{grid-template-columns:minmax(0,1fr) 388px}.d-pasar{grid-template-columns:280px minmax(0,1fr) 300px}.d-bot{grid-template-columns:minmax(0,1fr) 360px;overflow-y:auto;scrollbar-width:thin}.d-bot>*{overflow:visible}.d-bot{grid-auto-rows:max-content;align-content:start}.d-pasar .nx-irow-spark{display:none}.d-pasar .nx-irow{grid-template-columns:44px minmax(0,1fr) auto}.d-bot>:last-child{grid-column:1/-1}.d-ai{grid-template-columns:320px minmax(0,1fr) 380px}}
+@container (max-width:1380px){.d-home{grid-template-columns:minmax(0,1fr) 388px}.d-pasar{grid-template-columns:280px minmax(0,1fr) 300px}.d-bot{grid-template-columns:minmax(0,1fr) 360px;overflow-y:auto;scrollbar-width:thin}.d-bot>*{overflow:visible}.d-bot{grid-auto-rows:max-content;align-content:start}.d-pasar .nx-irow-spark{display:none}.d-pasar .nx-irow{grid-template-columns:var(--touch) minmax(0,1fr) auto}.d-bot>:last-child{grid-column:1/-1}.d-ai{grid-template-columns:320px minmax(0,1fr) 380px}}
 
 .is-port .nx-itab>.num-md{display:none}.is-port .nx-itab-main{margin-right:0}.is-port .nx-itabs{gap:4px}.is-port .nx-itab{padding:0 7px;gap:6px}.is-port .nx-topbar{gap:6px}.is-port .nx-topbar .nx-profile-btn{padding:4px 12px}
 .t-home,.t-pasar,.t-bot,.t-ai{display:grid;gap:12px;flex:1;min-height:0}
@@ -103,3 +107,19 @@
 /* Nama akun: di ponsel boleh dua baris, supaya akun yang dipakai tetap terbaca. */
 .nx-profile-opt .nx-profile-text>*{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:430px){.nx-profile-btn.on-hero{gap:6px;padding:4px 10px 4px 14px}.nx-profile-btn.on-hero .label{font-size:13px;line-height:16px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.is-mob .nx-live .caption{white-space:normal}}
+
+.ly-monitor-bar{display:flex;flex:none;align-items:center;gap:12px;padding:0 4px}
+.ly-monitor{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.ly-monitor.is-cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ly-monitor.is-rows{grid-template-rows:repeat(2,minmax(0,1fr))}
+.ly-monitor.is-cols3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ly-monitor.is-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+.ly-monitor.is-main-side{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+.ly-monitor.is-main-side>:first-child{grid-row:1/3}
+.ly-pane{display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:var(--radius-xl);background:var(--surface-1);container-type:inline-size}
+.ly-pane.is-target{box-shadow:inset 0 0 0 2px var(--accent)}
+.ly-pane>header{display:flex;flex:none;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px 6px 0}
+.ly-pane-grip{display:grid;place-items:center;width:32px;height:var(--touch);touch-action:none;cursor:grab;color:var(--text-muted)}
+.ly-pane .ly-pane-price{flex:1 0 auto;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.ly-pane>.ly-chart{padding-top:0}
+@container (max-width:600px){.ly-pane-price .nx-delta{display:none}}

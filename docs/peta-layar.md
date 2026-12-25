@@ -166,6 +166,7 @@ Instrumen yang hanya dilihat selalu diberi keterangan "Hanya dilihat" dan tombol
 | `Pasar`, `DPasar`, `TPasar`, `TLPasar` | `/pasar` | Instrumen dan chart area S11; level terdekat dari S10 (hanya instrumen aktif); kalender S10; bot S8; HUD S7 |
 | `Terminal`, `DTerminal`, `TTerminal`, `TLTerminal` | `/terminal` | Chart bagian 3; order cepat dan tiket; posisi, order, riwayat; AI, rencana, bot, book |
 | `LayarPenuh` | `/terminal` (keadaan layar penuh) | Sama dengan Terminal, feed AI tetap ada |
+| - (permintaan pemilik, K37) | `/terminal` (layar pantau, desktop) | Chart tiap instrumen: S10 dan S9 untuk instrumen aktif, S11 untuk yang lain. Floating dari akun |
 | `Bot`, `DBot`, `TBot`, `TLBot` | `/bot` | BotCard, BotSettings, posisi milik bot, RiskGuard, log audit S16 |
 | `AI`, `DAI`, `TAI`, `TLAI` | `/ai` | Feed, log dengan filter bot, HUD, rencana |
 | `Masuk`, `DMasuk`, `TMasuk`, `TLMasuk` | `/login` | `/v1/auth/*`. Harga dan garis di panel: Belum ada tanpa login. Memakai P1 bila chart publik aktif (instrumen aktif saja), selain itu panel polos |

@@ -97,6 +97,10 @@ describe("posisi dan order", () => {
     expect(o).toMatchObject({ slMoney: "-$15,50", tpMoney: "+$38,10", slKind: "sl", mode: "demo_sim" });
     expect(o!.at).toBeGreaterThan(95);
     expect(o!.plan!.map((p) => p.kind)).toEqual(["be", "trail"]);
+    const act = mock.chartActivity("XAUUSD", [gold]);
+    act.positions[0]!.exitPlan![0]!.done = true;
+    /* Target yang sudah kena tidak ikut digambar. */
+    expect(chartOrders(desk, "XAUUSD", [gold], act, candles)[0]!.plan!.map((p) => p.kind)).toEqual(["trail"]);
   });
   it("posisi virtual Shadow ikut tampil", () => {
     const a = mock.chartActivity("XAUUSD", [gold]);

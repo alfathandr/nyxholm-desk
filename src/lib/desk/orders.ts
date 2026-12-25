@@ -86,14 +86,14 @@ function planOf(d: Desk, p: TradingPosition, levels: ExitLevel[]): OrderPlanLeve
   const worth = (at: number, volume: number | string) =>
     valueAt(d, { symbol: p.instrument, side: p.side, entry: p.openPrice, price: at, volume });
   return levels.flatMap((l) => {
-    if (l.kind === "partial_skipped") return [];
+    /* Target yang sudah kena tidak ditampilkan. Hasilnya sudah terlihat dari letak SL sekarang. */
+    if (l.done || l.kind === "partial_skipped") return [];
     const lock = l.newStopLoss === null ? null : worth(l.newStopLoss, p.volume);
     const part = l.kind === "partial" && l.closeVolume ? worth(l.price, l.closeVolume) : null;
     return [
       {
         kind: l.kind,
         price: l.price,
-        done: l.done,
         estimated: l.estimated,
         ...(lock === null ? {} : { locks: cash(d, lock) }),
         ...(part === null ? {} : { money: cash(d, part) }),

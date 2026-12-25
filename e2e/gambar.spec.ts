@@ -1,0 +1,187 @@
+import { expect, test, type Page } from "@playwright/test";
+import { at } from "./base";
+
+const open = async (page: Page, w = 1440, h = 900) => {
+  await page.setViewportSize({ width: w, height: h });
+  await page.goto(at("/terminal"));
+  await expect(page.locator(".ly-chart canvas").first()).toBeVisible();
+  await page.waitForTimeout(600);
+  return (await page.locator(".nx-chart").first().boundingBox())!;
+};
+const drag = async (page: Page, x: number, y: number, dx: number, dy: number) => {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 6 });
+  await page.mouse.up();
+};
+const tool = (page: Page, name: string) =>
+  page.getByRole("toolbar", { name: "Alat gambar" }).getByRole("button", { name }).click();
+
+test("penggaris menghitung uang dari lot yang dipasang", async ({ page }) => {
+  const b = await open(page);
+  await tool(page, "Pengukur jarak");
+  await drag(page, b.x + 200, b.y + 300, 200, -120);
+  const ruler = page.locator('[data-drawing="measure"]');
+  await expect(ruler).toContainText(/\+\$[\d.,]+ · Buy 0,01 lot/);
+  const [first, move] = await Promise.all([
+    ruler.locator("text").first().textContent(),
+    ruler.locator("text").nth(1).textContent(),
+  ]);
+  const num = (s: string) => Number(/[\d.]+,\d+/.exec(s)![0].replaceAll(".", "").replace(",", "."));
+  /* XAUUSD: 0,01 lot kali kontrak 100 sama dengan jarak harganya dalam USD. */
+  expect(num(first!)).toBeCloseTo(num(move!), 1);
+  await page.getByRole("button", { name: "Tambah lot" }).first().click();
+  await expect(ruler).toContainText("0,02 lot");
+  await page.mouse.click(b.x + 100, b.y + 100);
+  await expect(ruler).toHaveCount(0);
+  /* Ke bawah berarti Sell, dan nilainya tetap peluang untung. */
+  await tool(page, "Pengukur jarak");
+  await drag(page, b.x + 200, b.y + 200, 200, 120);
+  await expect(ruler).toContainText(/\+\$[\d.,]+ · Sell/);
+  await page.keyboard.press("Escape");
+  await expect(ruler).toHaveCount(0);
+});
+
+for (const [name, side, kind] of [
+  ["Order block bullish", "Buy", "ob-bull"],
+  ["Order block bearish", "Sell", "ob-bear"],
+] as const)
+  test(`${name}: kotak TP dan SL bisa ditarik, dipindah, dan dihapus`, async ({ page }) => {
+    const b = await open(page);
+    await tool(page, name);
+    await page.mouse.click(b.x + 250, b.y + 230);
+    const plan = page.locator(`[data-drawing="${kind}"]`);
+    const text = (head: string) => plan.locator("text", { hasText: head }).textContent();
+    await expect(plan).toContainText(new RegExp(`${side} .*0,01 lot · 1 : 2,0`));
+    expect(await text("TP")).toContain("+$");
+    expect(await text("SL")).toContain("-$");
+    const [tp, sl] = [plan.locator('[data-grip="tp"]'), plan.locator('[data-grip="sl"]')];
+    const y = async (l: typeof tp) => (await l.boundingBox())!.y;
+    expect((await y(tp)) < (await y(sl))).toBe(side === "Buy");
+
+    const before = [await text("TP"), await text("SL")];
+    const grab = async (l: typeof tp, dx: number, dy: number) => {
+      const q = (await l.boundingBox())!;
+      await drag(page, q.x + q.width / 2, q.y + q.height / 2, dx, dy);
+    };
+    await grab(sl, 0, side === "Buy" ? 25 : -25);
+    expect(await text("TP")).toBe(before[0]);
+    expect(await text("SL")).not.toBe(before[1]);
+    await grab(tp, 0, side === "Buy" ? -20 : 20);
+    expect(await text("TP")).not.toBe(before[0]);
+    const right = plan.locator('[data-grip="right"]');
+    const wide = (await right.boundingBox())!.x;
+    await grab(right, 80, 0);
+    expect((await right.boundingBox())!.x).toBeGreaterThan(wide + 60);
+
+    /* Memindahkan seluruh rencana tidak mengubah jaraknya. */
+    const money = (s: string | null) => /[+-]\$[\d.,]+/.exec(s!)![0];
+    const kept = money(await text("TP"));
+    const from = (await plan.locator('[data-grip="a"]').boundingBox())!;
+    await drag(page, from.x + 50, from.y + from.height / 2 + 4, 60, 10);
+    expect((await plan.locator('[data-grip="a"]').boundingBox())!.x).toBeGreaterThan(from.x + 40);
+    expect(money(await text("TP"))).toBe(kept);
+
+    await page.reload();
+    await expect(plan).toHaveCount(1);
+    await plan.locator("rect").last().click();
+    await page.getByRole("button", { name: `Hapus ${name}` }).click();
+    await expect(plan).toHaveCount(0);
+  });
+
+test("skala harga manual membuat chart bebas digeser, Auto mengembalikannya", async ({ page }) => {
+  const b = await open(page);
+  const auto = page.getByRole("button", { name: "Skala harga otomatis" });
+  await expect(auto).toHaveCount(0);
+  await tool(page, "Garis horizontal");
+  await page.mouse.click(b.x + 200, b.y + 200);
+  const line = page.locator('[data-drawing="hline"] line');
+  const y = async () => Number(await line.getAttribute("y1"));
+  await page.mouse.click(b.x + 120, b.y + 330);
+  const start = await y();
+  await drag(page, b.x + 300, b.y + 300, 0, 60);
+  expect(Math.abs((await y()) - start)).toBeLessThan(3);
+  await drag(page, b.x + b.width - 25, b.y + 150, 0, 60);
+  await expect(auto).toBeVisible();
+  const free = await y();
+  await drag(page, b.x + 300, b.y + 300, 0, 60);
+  expect((await y()) - free).toBeCloseTo(60, 0);
+  await auto.click();
+  await expect(auto).toHaveCount(0);
+  /* Label level di atas candle tetap bisa ditekan. */
+  await page.locator(".nx-lv").first().click();
+  await expect(page.locator(".nx-lv.is-on")).toHaveCount(1);
+});
+
+test("pantau beberapa instrumen: susunan, tukar letak, dan tersimpan", async ({ page }) => {
+  const writes: string[] = [];
+  page.on(
+    "request",
+    (r) => r.method() !== "GET" && /trading|bots/.test(r.url()) && writes.push(`${r.method()} ${new URL(r.url()).pathname}`),
+  );
+  await open(page);
+  await page.getByRole("button", { name: "Pantau beberapa instrumen" }).click();
+  const panes = page.locator("[data-pane]");
+  const box = async (i: number) => (await panes.nth(i).boundingBox())!;
+  const order = () => panes.evaluateAll((l) => l.map((e) => (e as HTMLElement).dataset["pane"]));
+  await page.getByRole("button", { name: "Kiri dan kanan" }).click();
+  await expect(panes).toHaveCount(2);
+  expect((await box(1)).x).toBeGreaterThan((await box(0)).x + 300);
+  await page.getByRole("button", { name: "Atas dan bawah" }).click();
+  expect((await box(1)).y).toBeGreaterThan((await box(0)).y + 200);
+  await page.getByRole("button", { name: "Empat kotak" }).click();
+  await expect(panes).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
+    await expect(panes.nth(i).locator("canvas").first()).toBeVisible();
+    const b = await box(i);
+    expect(b.y + b.height).toBeLessThanOrEqual(900);
+  }
+  /* Isi kepala kotak tidak bertumpuk, juga di layar desktop tersempit. */
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const name of ["Satu besar, dua di samping", "Tiga kolom", "Empat kotak"]) {
+    await page.getByRole("button", { name }).click();
+    await page.waitForTimeout(300);
+    const bad = await panes.evaluateAll((l) =>
+      l.flatMap((p) => {
+        const out: string[] = [];
+        const r = [...p.querySelectorAll("header > *")].map((e) => e.getBoundingClientRect());
+        r.forEach((x, i) =>
+          r.slice(i + 1).forEach((y, k) => {
+            if (x.right > y.left + 1 && y.right > x.left + 1 && x.bottom > y.top + 1 && y.bottom > x.top + 1)
+              out.push(`${i}-${i + 1 + k}`);
+          }),
+        );
+        const price = p.querySelector(".ly-pane-price")!;
+        if (price.scrollWidth > price.clientWidth + 1) out.push("harga");
+        const [box, chart] = [p.getBoundingClientRect(), p.querySelector(".nx-chart")!.getBoundingClientRect()];
+        if (chart.bottom > box.bottom + 1 || chart.right > box.right + 1) out.push(`chart keluar ${chart.bottom - box.bottom}`);
+        return out;
+      }),
+    );
+    expect(bad, name).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const [a, b] = await order();
+  await panes.nth(0).getByTitle("Tarik untuk memindahkan").hover();
+  await page.mouse.down();
+  const to = await box(1);
+  await page.mouse.move(to.x + 200, to.y + 200, { steps: 5 });
+  await page.mouse.up();
+  expect((await order()).slice(0, 2)).toEqual([b, a]);
+  /* Memilih instrumen yang sudah tampil menukar letaknya, tidak menggandakan. */
+  await panes
+    .nth(0)
+    .getByRole("radio", { name: "EUR" })
+    .or(panes.nth(0).getByRole("button", { name: "EUR", exact: true }))
+    .first()
+    .click();
+  expect(new Set(await order()).size).toBe(4);
+  const kept = await order();
+  await page.getByRole("button", { name: "Tutup layar pantau" }).click();
+  await expect(panes).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Pantau beberapa instrumen" }).click();
+  await expect(panes).toHaveCount(4);
+  expect(await order()).toEqual(kept);
+  expect(writes.filter((w) => !w.includes("ws-ticket"))).toEqual([]);
+});

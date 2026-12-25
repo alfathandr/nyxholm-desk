@@ -17,7 +17,7 @@ import { symbolOf } from "@/lib/desk/base";
 import { calendar } from "@/lib/desk/calendar";
 import { DEFAULTS, INDICATORS, SERIES, type ChartPrefs, type IndicatorId } from "@/lib/desk/chart-prefs";
 import { layersOf } from "@/lib/desk/layers";
-import { useScreen } from "@/lib/desk/layout";
+import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { candlesOf, timeLabels, TIMEFRAMES, withPrice } from "@/lib/desk/market";
 import { countBy } from "@/lib/desk/orders";
 import { clock, price, toNumber } from "@/lib/format";
@@ -81,7 +81,7 @@ function useGuest(sym: Symbol4) {
       <PriceChart
         key={`${sym}-${tf}`}
         candles={candles}
-        height={height}
+        height={Math.round(height * UI_ZOOM)}
         digits={digits}
         series={prefs.series}
         wheelZoom={wheelZoom}
