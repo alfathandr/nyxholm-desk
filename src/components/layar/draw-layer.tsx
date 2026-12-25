@@ -250,7 +250,7 @@ export function DrawLayer({
     <text
       x={Math.max(4, Math.min(nx, g.width - 4 - text.length * CHAR))}
       y={Math.min(g.height - 5, Math.max(g.top + 12, ny))}
-      className="nx-axis nx-note"
+      className="nx-axis nx-drawnote"
       style={{ fill, pointerEvents: "none" }}
     >
       {text}
