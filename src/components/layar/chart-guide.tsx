@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BOTS, IconButton } from "@/components/ui/base";
+import { BOTS, Icon, IconButton } from "@/components/ui/base";
 import { botVar, glyph, LEVEL } from "@/components/ui/chart-math";
 import type { BotId, ChartGeometry, ChartLevel } from "@/components/ui/types";
 import type { ChartPrefs, IndicatorId } from "@/lib/desk/chart-prefs";
@@ -29,6 +29,14 @@ const maker = (b: BotId): Row => [
   </svg>,
   BOTS[b].name,
   1,
+];
+
+const HINT: Row = [
+  <i key="hint">
+    <Icon name="hint" size={12} />
+  </i>,
+  "Rekomendasi",
+  4,
 ];
 
 const SIGNS: [title: string, rows: Row[], of?: IndicatorId][] = [
@@ -116,17 +124,23 @@ export function ChartGuide({
   g,
   open,
   on,
+  hint,
+  aside,
   onOpen,
 }: {
   g: ChartGeometry;
   open: boolean;
   on: ChartPrefs["on"];
+  /** Rekomendasi Entry menyala. */
+  hint: boolean;
+  /** Tombolnya di kiri, karena kotak rekomendasi sedang tampil di kanan. */
+  aside: boolean;
   onOpen: (open: boolean) => void;
 }) {
   const place = { top: g.top + 4, left: g.plot - 8 };
   if (!open)
     return (
-      <div className="nx-guide-btn" style={place}>
+      <div className="nx-guide-btn" style={aside ? { ...place, left: 48 } : place}>
         <IconButton variant="ghost" icon="info" label="Tampilkan legenda" onClick={() => onOpen(true)} />
       </div>
     );
@@ -169,7 +183,7 @@ export function ChartGuide({
         <span>Pengaruh ke harga: 5 sangat kuat, 1 tidak ada</span>
         <IconButton variant="ghost" icon="close" label="Sembunyikan legenda" onClick={() => onOpen(false)} />
       </header>
-      <div>{part(SIGNS)}</div>
+      <div>{part(hint ? SIGNS.map((s) => (s[0] === "Penanda order" ? [s[0], [...s[1], HINT]] : s)) : SIGNS)}</div>
       {levels.length ? (
         <>
           <hr />

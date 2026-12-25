@@ -475,12 +475,14 @@ function Chart({
     H - 9,
     19,
   );
-  const groups = so ? [] : groupLevels(levels, Y, top, H, Math.floor((zone - 24) / 6.1));
+  const x0 = so ? Math.max(0, Math.min(X(so.at) - step / 2, P - 20)) : 0;
+  /* Label rencana berada di kiri kotaknya, supaya nama level di kanan tetap terbaca. Bila tidak ada tempat, tetap di kanan. */
+  const beside = !!so && x0 >= chars * (dense ? 5.6 : 6.6) + 34;
+  const groups = so && !beside ? [] : groupLevels(levels, Y, top, H, Math.floor((zone - 24) / 6.1));
   const vp = vpvr ? volumeByPrice(shown) : [];
   const vw = (zone - 4) * 0.95;
   const wallMax = Math.max(1, ...walls.map((q) => q.size));
   const inside = (y: number) => y >= top - 2 && y <= H;
-  const x0 = so ? Math.max(0, Math.min(X(so.at) - step / 2, P - 20)) : 0;
   const hc = hover ? candles[Math.min(N - 1, Math.max(0, hover.i))] : undefined;
   const lc = hc || last;
   const chg = lc.c - lc.o;
@@ -557,8 +559,10 @@ function Chart({
             ),
           })),
         ]
+      : orders.map(orderTag)),
+    ...(so && !beside
+      ? []
       : [
-          ...orders.map(orderTag),
           ...walls.map((l, i) => ({
             key: "w" + i,
             h: 16,
@@ -619,7 +623,10 @@ function Chart({
     const far = spare.reduce((p, q) => (Math.abs(q.y - Y(last.c)) > Math.abs(p.y - Y(last.c)) ? q : p));
     shownTags.splice(shownTags.indexOf(far), 1);
   }
-  const left = stack(shownTags, top + 9, H - 9, dense ? 18 : 21);
+  const mine = (t: { key: string }) => beside && lv.some((l) => l.key === t.key);
+  const column = (of: typeof tags) => stack(of, top + 9, H - 9, dense ? 18 : 21);
+  const plan = column(shownTags.filter(mine));
+  const left = column(shownTags.filter((t) => !mine(t)));
 
   /* Nama di dekat penanda. Bila beberapa order masuk di candle yang berdekatan, namanya disusun menjauh.
      Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
@@ -782,7 +789,7 @@ function Chart({
                     stroke={`var(${v})`}
                     strokeDasharray={d}
                     strokeWidth={sw}
-                    opacity={so ? 0.12 : l.swept ? 0.2 : l.kind === "poc" ? 0.65 : 0.4}
+                    opacity={so && !beside ? 0.12 : so ? 0.2 : l.swept ? 0.2 : l.kind === "poc" ? 0.65 : 0.4}
                   />
                 );
               })}
@@ -1085,6 +1092,7 @@ function Chart({
           </button>
         ) : null}
         {left.map((t) => t.node({ top: t.ty, right: axisW + 4 }))}
+        {plan.map((t) => t.node({ top: t.ty, right: w - x0 + 6 }))}
         {overlay?.({
           x: X,
           y: Y,
@@ -1095,6 +1103,7 @@ function Chart({
           height: H,
           top,
           patterns: so ? [] : shapes,
+          focused: !!so,
         })}
       </div>
       {controls || footer ? (

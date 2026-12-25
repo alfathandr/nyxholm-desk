@@ -308,6 +308,8 @@ export interface ChartGeometry {
   plot: number;
   height: number;
   top: number;
+  /** Rencana satu order sedang dibuka. */
+  focused?: boolean;
 }
 export interface ChartPattern {
   at: number;

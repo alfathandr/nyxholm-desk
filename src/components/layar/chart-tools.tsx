@@ -56,6 +56,7 @@ export function useChartTools(
       money: (side: "buy" | "sell", entry: number, exit: number) => string | null;
       signal: Signal | ShownSetup | null;
       note: string | null;
+      onHide?: () => void;
     },
   ) => (
     <DrawLayer

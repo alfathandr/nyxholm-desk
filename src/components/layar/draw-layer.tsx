@@ -91,6 +91,7 @@ export function DrawLayer({
   money,
   signal,
   note: status,
+  onHide,
   onAdd,
   onChange,
   onRemove,
@@ -106,10 +107,12 @@ export function DrawLayer({
   magnet: boolean;
   /** Lot yang sedang dipasang, sudah berupa teks. */
   lot: string;
-  /** Rekomendasi entry yang masih berjalan, dan keterangan saat tidak ada. */
   /** Rekomendasi entry, atau setup dari pola candle yang ditekan. */
   signal?: Signal | ShownSetup | null;
+  /** Keterangan saat tidak ada kotak yang tampil. */
   note?: string | null;
+  /** Menutup kotak rekomendasi. */
+  onHide?: () => void;
   /** Untung atau rugi dalam mata uang akun dengan lot itu. Null bila server belum mengirim datanya. */
   money: (side: "buy" | "sell", entry: number, exit: number) => string | null;
   onAdd: (d: Drawing) => void;
@@ -314,10 +317,10 @@ export function DrawLayer({
     );
   };
   /**
-   * Rekomendasi memakai kotak yang sama dengan order block, tepinya putus-putus. Labelnya di kiri kotak, karena di kanan
-   * ada nama level dan harga.
+   * Rekomendasi memakai kotak yang sama dengan order block, tepinya putus-putus. Namanya di atas atau di bawah
+   * kotak supaya tidak menutupi candle, dan label SL serta TP di kirinya, karena di kanan ada nama level dan harga.
    */
-  const signalShape = (s: Signal | ShownSetup): ReactNode => {
+  const signalShape = (s: Signal | ShownSetup, part: "box" | "close" = "box"): ReactNode => {
     const setup = "be" in s ? s : null;
     const { l, r, entry, sl, tp, boxes } = zones(
       {
@@ -332,9 +335,6 @@ export function DrawLayer({
     const rr = s.tp === null ? null : riskReward(s.side, s.entry, s.sl, s.tp);
     const act = `${s.side === "buy" ? "Buy" : "Sell"} ${f(s.entry)}`;
     const ratio = rr === null ? "" : ` · 1 : ${price(rr, 1)}`;
-    const name = setup
-      ? [`${setup.name} ${f(s.entry)}${ratio}`, act]
-      : [`${HINT_NAME} · ${act}${ratio}`, `Rekomendasi ${act}`, act];
     const be = setup ? g.y(setup.be) : null;
     /* Label tidak saling menimpa saat jaraknya sempit. */
     const apart = (y: number) => (y < entry ? Math.min(y, entry - 15) : Math.max(y, entry + 15));
@@ -355,6 +355,27 @@ export function DrawLayer({
       const cash = money(s.side, s.entry, p);
       return [...(cash ? [`${head} · ${f(p)} · ${cash}`] : []), `${head} · ${f(p)}`];
     };
+    const [high, low] = [Math.min(entry, sl, tp ?? entry), Math.max(entry, sl, tp ?? entry)];
+    const close = !setup && onHide;
+    const size = (v: string) => v.length * 5.8 + 8;
+    const head = setup ? setup.name : HINT_NAME;
+    const tail = setup ? `${f(s.entry)}${ratio}` : `${act}${ratio}`;
+    /* Satu baris bila muat dari tepi kiri kotak, selain itu dua baris supaya tidak melebar ke kiri. */
+    const one = `${head}${setup ? " " : " · "}${tail}`;
+    const title = Math.max(l, 4) + size(one) + (close ? 34 : 0) <= g.plot ? [one] : [head, tail];
+    const tall = title.length * 13;
+    const wide = Math.max(size(title[0]!) + (close ? 34 : 0), size(title[1] ?? ""));
+    const room = { up: high - 12 - tall > g.top, down: low + 12 + tall < g.height };
+    /* Kartu setup berada di sisi SL, jadi namanya di sisi TP. */
+    const up = setup && s.side === "sell" ? !room.down && room.up : room.up || !room.down;
+    const ny = Math.min(g.height + 8 - tall, Math.max(g.top + 12, up ? high + 1 - tall : low + 21));
+    const nx = Math.max(4, Math.min(l, g.plot - wide));
+    if (part === "close")
+      return close ? (
+        <div className="nx-hintclose" style={{ left: nx + size(title[0]!) - 14, top: ny - 26 }}>
+          <IconButton variant="ghost" icon="close" label={`Tutup ${HINT_NAME}`} onClick={onHide} />
+        </div>
+      ) : null;
     return (
       <g {...(setup ? { "data-setup": s.side } : { "data-signal": s.side })}>
         {boxes}
@@ -367,7 +388,11 @@ export function DrawLayer({
               : null}
           </>
         ) : null}
-        {beside(name, entry)}
+        {title.map((v, i) => (
+          <text key={v} x={nx} y={ny + i * 13} className="nx-axis nx-drawnote" style={{ fill: "var(--text)" }}>
+            {v}
+          </text>
+        ))}
         {tp === null || s.tp === null ? null : beside(line("TP", s.tp), apart(tp), "var(--up)")}
         {beside(line("SL", s.sl), apart(sl), "var(--down)", left)}
       </g>
@@ -585,6 +610,8 @@ export function DrawLayer({
   const cursor = (d: Drawing, k: Grip) => (d.tool === "frvp" ? "ew-resize" : (CURSOR[k] ?? "grab"));
 
   const live = (d: Drawing) => (drag?.from.id === d.id ? drag.now : d);
+  /* Saat rencana order dibuka, kotaknya tidak ditumpuk dengan rekomendasi. */
+  const box = signal && !g.focused ? signal : null;
   const bar = chosen && !drag ? bounds(chosen) : null;
   return (
     <>
@@ -597,7 +624,7 @@ export function DrawLayer({
         role="img"
         aria-label={`${list.length} gambar di chart`}
       >
-        {signal ? signalShape(signal) : null}
+        {box ? signalShape(box) : null}
         {list.map((s) => {
           const d = live(s);
           return (
@@ -642,6 +669,7 @@ export function DrawLayer({
           />
         ) : null}
       </svg>
+      {box && !tool ? signalShape(box, "close") : null}
       {status ? (
         <p className="nx-hintnote nx-num" style={{ top: g.top + 2 }}>
           {status.split(" · ").map((v) => (

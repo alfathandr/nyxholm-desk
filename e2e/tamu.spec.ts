@@ -122,7 +122,7 @@ test("server sekarang: hanya instrumen aktif, tanpa riwayat dan chat, tanpa angk
   await expect(row).not.toContainText("$");
   await expect(page.getByText("Tunggu uji ulang 4.478")).toBeVisible();
   /* Rekomendasi dan Whale Walls menunggu server (KB-16). */
-  await expect(page.getByRole("button", { name: "Rekomendasi Entry" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Rekomendasi Entry", exact: true })).toHaveCount(0);
   await expect(page.getByText("Rekomendasi Entry")).toHaveCount(0);
   await page.getByRole("button", { name: "Indikator", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Panel AI" }).getByText("VPVR")).toBeVisible();
@@ -243,7 +243,7 @@ test("chart tamu punya alat gambar, rekomendasi, Whale Walls, dan layar pantau",
   await page.goto(at("/tamu/btcusd"));
   await expect(page.locator(".ly-chart canvas").first()).toBeVisible();
   await page.waitForTimeout(600);
-  await expect(page.locator("[data-signal]")).toContainText("Rekomendasi Entry · Buy");
+  await expect(page.locator("[data-signal]")).toContainText(/Rekomendasi Entry( · )?Buy/);
   await expect(page.getByText(/^Wall \$/).first()).toBeVisible();
   const b = (await page.locator(".nx-chart").first().boundingBox())!;
   const drag = async (name: string, x: number, dx: number) => {
