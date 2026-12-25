@@ -23,6 +23,27 @@ const deploy = (context: BrowserContext, version: string) =>
 const checkUpdate = (page: Page) =>
   page.evaluate(async () => void (await (await navigator.serviceWorker.getRegistration())!.update()));
 
+/**
+ * Chromium kadang melewatkan perintah offline untuk service worker yang baru menyala, sehingga halaman tetap diambil dari server.
+ * Test baru lanjut setelah service worker sendiri tidak bisa menjangkau server.
+ */
+const goOffline = async (context: BrowserContext) => {
+  const [worker] = context.serviceWorkers();
+  await expect
+    .poll(async () => {
+      await context.setOffline(true);
+      return worker!.evaluate(
+        (path) =>
+          fetch(path, { cache: "no-store" }).then(
+            () => "tersambung",
+            () => "offline",
+          ),
+        at("/login"),
+      );
+    })
+    .toBe("offline");
+};
+
 test("syarat pemasangan Chromium terpenuhi dan semua ikon ada", async ({ page, context, request }) => {
   await open(page);
   const cdp = await context.newCDPSession(page);
@@ -69,7 +90,7 @@ test("tidak ada /v1 dan halaman di Cache Storage, dan sw.js tidak disimpan peran
 
 test("halaman offline muncul, lalu Coba lagi kembali ke halaman yang sama", async ({ page, context }) => {
   await open(page, "/terminal");
-  await context.setOffline(true);
+  await goOffline(context);
   await page.goto(at("/terminal"));
   await expect(page.getByRole("heading", { name: "Anda sedang offline" })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -85,7 +106,7 @@ test("offline saat aplikasi terbuka: aksi terkunci dan tidak ada yang dikirim se
   await open(page, "/terminal");
   const buy = page.getByRole("group", { name: "Order cepat" }).getByRole("button", { name: /^Buy/ });
   await expect(buy).toBeEnabled();
-  await context.setOffline(true);
+  await goOffline(context);
   await expect(buy).toBeDisabled();
   await buy.click({ force: true });
   const sent: string[] = [];
@@ -138,7 +159,9 @@ test("halaman yang sudah memakai versi baru mengaktifkannya tanpa bertanya", asy
   await expect(banner(page)).toBeVisible();
   await context.clearCookies({ name: "uji_versi" });
   await checkUpdate(page);
-  await expect.poll(async () => (await page.evaluate(() => caches.keys())).filter((k) => k === "nyxtrade-aset-versi1")).toEqual([]);
+  await expect
+    .poll(async () => (await page.evaluate(() => caches.keys())).filter((k) => k === "nyxtrade-aset-versi1"))
+    .toEqual([]);
   await expect(banner(page)).toBeHidden();
 });
 
@@ -151,7 +174,7 @@ test("pulih setelah seluruh cache dihapus, dan tetap jalan tanpa service worker"
   await expect.poll(async () => (await cached(page)).some((c) => c.path.endsWith("/offline.html"))).toBe(true);
 
   await wipe();
-  await context.setOffline(true);
+  await goOffline(context);
   await page.goto(at("/terminal"));
   await expect(page.getByText("Anda sedang offline.")).toBeVisible();
   await context.setOffline(false);
@@ -171,7 +194,9 @@ test.describe("ajakan memasang", () => {
     await page.evaluate(() => {
       const w = window as unknown as { tampil: number };
       w.tampil = 0;
-      window.dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => void w.tampil++ }));
+      window.dispatchEvent(
+        Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => void w.tampil++ }),
+      );
     });
     await button.click();
     expect(await page.evaluate(() => (window as unknown as { tampil: number }).tampil)).toBe(1);
@@ -181,7 +206,8 @@ test.describe("ajakan memasang", () => {
     const context = await browser.newContext({
       baseURL: "http://localhost:3100",
       viewport: { width: 390, height: 844 },
-      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1",
     });
     const page = await context.newPage();
     await page.goto(at());
