@@ -468,7 +468,7 @@ function Chart({
       { price: last.c, col: lastCol, soft: false },
     ]
       .map((t) => ({ ...t, y: Y(t.price) }))
-      .filter((t) => t.y > -4 && t.y < H + 4),
+      .filter((t) => t.y > top - 4 && t.y < H + 4),
     top + 9,
     H - 9,
     19,
@@ -584,7 +584,7 @@ function Chart({
                   className={cx("nx-lv nx-num", on && "is-on", g.swept && "is-swept")}
                   style={{ ...st, color: `var(${g.v})`, maxWidth: on ? undefined : zone - 2 }}
                   aria-expanded={on}
-                  aria-label={`${on ? "" : `${g.arrow ? g.arrow + " " : ""}${g.text}: `}${g.items
+                  aria-label={`${on ? "" : `${g.text}: `}${g.items
                     .map((q) => `${q.label} ${nf(q.price, digits)}${q.swept ? " swept" : ""}`)
                     .join(" ")}`}
                   onClick={(e) => {
@@ -593,17 +593,14 @@ function Chart({
                   }}
                 >
                   {on ? (
-                    g.items.map((q) => (
-                      <span key={q.label}>
+                    g.items.map((q, i) => (
+                      <span key={i}>
                         <b>{q.label}</b> {nf(q.price, digits)}
                         {q.swept ? " swept" : ""}
                       </span>
                     ))
                   ) : (
-                    <span>
-                      {g.arrow ? g.arrow + " " : ""}
-                      {g.text}
-                    </span>
+                    <span>{g.text}</span>
                   )}
                 </button>
               );
@@ -628,7 +625,7 @@ function Chart({
   /* Label order di kanan bisa menjorok ke dalam chart. Lebarnya diperkirakan dari jumlah hurufnya. */
   const pills = new Map(orders.map((o) => ["o" + o.id, W - (`${SHORT[o.bot]} ${o.pnl}`.length * 6.6 + 40)]));
   const marks = markers
-    .filter((m) => m.at >= off && m.at < last1)
+    .filter((m) => m.at >= off && m.at < last1 && markY(m) > top + 6)
     .map((m) => {
       const ex = m.kind === "exit";
       const away = (m.side === "buy") !== ex ? 1 : -1;
@@ -647,6 +644,41 @@ function Chart({
       }
       return { m, ex, label, x, y, dy };
     });
+  /* Pola candle, yang terkonfirmasi ditempatkan lebih dulu. Tanda yang berhimpit bergeser menjauh, yang gagal dilepas. */
+  const rank = { ok: 0, wait: 1, fail: 2 };
+  const placed: { x: number; y: number }[] = marks.map((m) => ({ x: m.x, y: m.y }));
+  const shapes = patterns
+    .filter((q) => q.at >= off && q.at < last1)
+    .sort((p, q) => rank[p.state ?? "wait"] - rank[q.state ?? "wait"])
+    .flatMap((q) => {
+      const c = candles[q.at]!;
+      const away = q.side === "buy" ? 1 : -1;
+      const x = X(q.at);
+      let y = away > 0 ? Y(c.l) + 12 : Y(c.h) - 12;
+      const busy = () =>
+        placed.some((m) => Math.hypot(m.x - x, m.y - y) < 15) ||
+        named.some((m) => Math.abs(m.x - x) < m.half + 8 && Math.abs(m.y - 4 - y) < 13);
+      if (q.state === "fail" && busy()) return [];
+      for (let k = 0; k < 4 && busy(); k++) y += away * 16;
+      if (y < top + 8 || y > H - 8) return [];
+      placed.push({ x, y });
+      return [{ q, x, y, dy: away > 0 ? 19 : -11, text: null as string | null }];
+    });
+  for (const s of shapes) {
+    if (s.q.state !== "ok" || !s.q.text || so || step <= 4.5) continue;
+    const half = s.q.text.length * 3.4;
+    const y = s.y + s.dy;
+    if (
+      y > top + 10 &&
+      y < H - 4 &&
+      !named.some((k) => Math.abs(k.x - s.x) < k.half + half && Math.abs(k.y - y) < 13) &&
+      !placed.some((k) => Math.abs(k.x - s.x) < half + 8 && Math.abs(k.y - y + 4) < 12) &&
+      !left.some((k) => s.x + half > (pills.get(k.key) ?? W) && Math.abs(k.ty - y + 4) < 20)
+    ) {
+      s.text = s.q.text;
+      named.push({ x: s.x, y, half });
+    }
+  }
   /* Nama zona mengalah pada penanda, namanya, dan label order. Isi zonanya tetap digambar. */
   const zoneFree = (x: number, y: number, label = "") => {
     const end = x + label.length * 6.4;
@@ -805,18 +837,20 @@ function Chart({
               <path key={i} d={lineP(e.data)} fill="none" stroke={`var(--chart-ema-${e.speed})`} strokeWidth="1.5" />
             ))}
             <line x1="0" x2={W} y1={Y(last.c)} y2={Y(last.c)} stroke={lastCol} strokeDasharray="1 3" />
-            {lines.map((l, i) => (
-              <line
-                key={i}
-                x1="0"
-                x2={W}
-                y1={Y(l.price)}
-                y2={Y(l.price)}
-                stroke={`var(${LINE[l.kind][0]})`}
-                strokeDasharray={LINE[l.kind][1]}
-                strokeWidth="1.3"
-              />
-            ))}
+            {lines
+              .filter((l) => inside(Y(l.price)))
+              .map((l, i) => (
+                <line
+                  key={i}
+                  x1="0"
+                  x2={W}
+                  y1={Y(l.price)}
+                  y2={Y(l.price)}
+                  stroke={`var(${LINE[l.kind][0]})`}
+                  strokeDasharray={LINE[l.kind][1]}
+                  strokeWidth="1.3"
+                />
+              ))}
             {lv.map((l) => (
               <line
                 key={l.key}
@@ -830,19 +864,21 @@ function Chart({
                 opacity={l.done ? 0.55 : 1}
               />
             ))}
-            {orders.map((o) => (
-              <line
-                key={o.id}
-                x1={Math.max(0, X(o.at))}
-                x2={W}
-                y1={Y(o.entry)}
-                y2={Y(o.entry)}
-                opacity={so && o.id !== sel ? 0.25 : 1}
-                stroke={botVar(o.bot)}
-                strokeWidth={o.id === sel ? 2.2 : 1.4}
-                strokeDasharray={o.mode === "shadow" ? "4 3" : undefined}
-              />
-            ))}
+            {orders
+              .filter((o) => inside(Y(o.entry)))
+              .map((o) => (
+                <line
+                  key={o.id}
+                  x1={Math.max(0, X(o.at))}
+                  x2={W}
+                  y1={Y(o.entry)}
+                  y2={Y(o.entry)}
+                  opacity={so && o.id !== sel ? 0.25 : 1}
+                  stroke={botVar(o.bot)}
+                  strokeWidth={o.id === sel ? 2.2 : 1.4}
+                  strokeDasharray={o.mode === "shadow" ? "4 3" : undefined}
+                />
+              ))}
             {marks.map(({ m, ex, label, x, y, dy }, i) => (
               <g key={i} transform={`translate(${x} ${y})`} opacity={so && m.orderId !== sel ? 0.3 : 1}>
                 <path
@@ -859,28 +895,28 @@ function Chart({
                 ) : null}
               </g>
             ))}
-            {patterns
-              .filter((q) => q.at >= off && q.at < last1)
-              .map((q, i) => {
-                const c = candles[q.at]!;
-                const b = q.side === "buy";
-                const y = b ? Y(c.l) + 12 : Y(c.h) - 12;
-                const col = `var(--${b ? "up" : "down"})`;
-                return (
-                  <g key={i} opacity={so ? 0.2 : 1}>
-                    <circle cx={X(q.at)} cy={y} r="7" fill="var(--surface-3)" stroke={col} />
-                    <text
-                      x={X(q.at)}
-                      y={y + 3.5}
-                      textAnchor="middle"
-                      className="nx-axis"
-                      style={{ fontSize: 10, fontWeight: 700, fill: col }}
-                    >
-                      {q.label[0]}
+            {shapes.map(({ q, x, y, dy, text }) => {
+              const col = `var(--chart-candle-${q.side === "buy" ? "up" : "down"})`;
+              return (
+                <g key={`${q.at}${q.side}`} data-pattern={q.state} opacity={so ? 0.2 : q.state === "fail" ? 0.35 : 1}>
+                  <circle cx={x} cy={y} r="7" fill={q.state === "ok" ? col : "var(--surface-3)"} stroke={col} />
+                  <text
+                    x={x}
+                    y={y + 3.5}
+                    textAnchor="middle"
+                    className="nx-axis"
+                    style={{ fontSize: 10, fontWeight: 700, fill: q.state === "ok" ? "var(--canvas)" : col }}
+                  >
+                    {q.label[0]}
+                  </text>
+                  {text ? (
+                    <text x={x} y={y + dy} textAnchor="middle" className="nx-axis nx-mklabel" style={{ fill: col }}>
+                      {text}
                     </text>
-                  </g>
-                );
-              })}
+                  ) : null}
+                </g>
+              );
+            })}
             {hc && hover && !so ? (
               <g stroke="var(--text-muted)" strokeDasharray="3 3">
                 <line x1={X(hover.i)} x2={X(hover.i)} y1={top} y2={H} />

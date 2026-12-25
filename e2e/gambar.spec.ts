@@ -273,3 +273,63 @@ test("rekomendasi entry: setelan bot yang berubah dihitung ulang, dan keadaan ta
   await expect(page.getByText("Rekomendasi Entry: server belum bisa menghitung")).toBeVisible({ timeout: 40_000 });
   expect(calls).toBe(2);
 });
+
+test("banyak EQH: label tidak tertinggal saat di-zoom, dan level di luar layar tidak ditumpuk", async ({ page }) => {
+  await page.route(/\/v1\/trading\/candles/, async (r) => {
+    const res = await r.fetch();
+    const json = await res.json();
+    const z = json.structures.liquidityZones[0];
+    json.structures.liquidityZones = Array.from({ length: 24 }, (_, i) => {
+      const price = z.price - 20 + i * 4;
+      return { ...z, price, zoneLow: price, zoneHigh: price, status: i % 2 ? "swept_rejected" : "untested" };
+    });
+    await r.fulfill({ response: res, json });
+  });
+  const b = await open(page);
+  const labels = page.locator(".nx-lv", { hasText: "EQH" });
+  await expect(labels.first()).toBeVisible();
+  const start = await labels.count();
+  /* Rentang harga dibuka lalu ditutup lagi beberapa kali. */
+  for (const dy of [90, 120, -60, -150, 80]) {
+    await drag(page, b.x + b.width - 25, b.y + 200, 0, dy);
+    const [n, y] = await labels.evaluateAll((l) => [l.length, l.map((e) => (e as HTMLElement).style.top)]);
+    expect(new Set(y as string[]).size).toBe(n);
+    expect(n).toBeLessThanOrEqual(24);
+  }
+  await page.getByRole("button", { name: "Skala harga otomatis" }).click();
+  await expect(labels).toHaveCount(start);
+  await expect(page.locator(".nx-lv", { hasText: /[↑↓]/ })).toHaveCount(0);
+});
+
+test("legenda simbol bisa disembunyikan dan pilihannya diingat", async ({ page }) => {
+  await open(page);
+  const guide = page.getByRole("region", { name: "Legenda chart" });
+  await expect(guide).toContainText("Hammer");
+  await expect(guide).toContainText("Terkonfirmasi Buy");
+  await page.getByRole("button", { name: "Sembunyikan legenda" }).click();
+  await expect(guide).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Tampilkan legenda" })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await page.getByRole("button", { name: "Tampilkan legenda" }).click();
+  await expect(guide).toBeVisible();
+  /* Di ponsel tertutup sejak awal. */
+  await page.evaluate(() => localStorage.clear());
+  await open(page, 390, 844);
+  await expect(page.getByRole("button", { name: "Tampilkan legenda" })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await page.getByRole("button", { name: "Tampilkan legenda" }).click();
+  /* Tidak ada tulisan yang terpotong. */
+  expect(await guide.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight])).toEqual([0, 0]);
+});
+
+test("pola candle: huruf saat menunggu, nama dan arah setelah terkonfirmasi, pudar saat gagal", async ({ page }) => {
+  await open(page);
+  const all = page.locator("[data-pattern]");
+  await expect(all.first()).toBeVisible();
+  for (const kind of ["ok", "fail"]) {
+    const list = page.locator(`[data-pattern="${kind}"]`);
+    for (const text of await list.allTextContents())
+      expect(text).toMatch(kind === "ok" ? /^[SETH]((Sweep|Engulfing|Tweezer|Hammer|Star) (Buy|Sell))?$/ : /^[SETH]$/);
+  }
+});

@@ -24,7 +24,7 @@ export const INDICATORS = [
   { id: "pivot", group: TOP, name: "Pivot Fibonacci harian", detail: "P, R1 sampai R3, S1 sampai S3", on: true },
   { id: "fvg", group: MID, name: "Fair Value Gap", detail: "Zona aktif", on: true },
   { id: "liq", group: MID, name: "Zona likuiditas", detail: "EQH, EQL, PDH, PDL, sesi", on: true },
-  { id: "pat", group: MID, name: "Pola candle", detail: "Tweezer, Sweep", on: true },
+  { id: "pat", group: MID, name: "Pola candle", detail: "Sweep, Engulfing, Tweezer, Hammer", on: true },
   { id: "vp", group: MID, name: "Volume Profile", detail: "POC, VAH, VAL, pPOC", on: true },
   { id: "vpvr", group: MID, name: "VPVR", detail: "24 baris", on: true },
   { id: "wall", group: MID, name: "Whale Walls", detail: "BTCUSD dan ETHUSD", on: true },
@@ -45,6 +45,8 @@ export interface ChartPrefs {
   /** Rekomendasi entry. */
   hint: boolean;
   magnet: boolean;
+  /** Legenda simbol. Kosong berarti belum dipilih: tampil di layar lebar, tertutup di ponsel. */
+  guide: boolean | null;
 }
 export const DEFAULTS: ChartPrefs = {
   tf: "M5",
@@ -56,6 +58,7 @@ export const DEFAULTS: ChartPrefs = {
   plan: true,
   hint: true,
   magnet: true,
+  guide: null,
 };
 const keyOf = (space: Space) => `nyxtrade.${space}chart`;
 /** Isi yang tersimpan bisa berasal dari versi lama, jadi setiap nilai diperiksa. */
@@ -75,11 +78,14 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
       plan: flag("plan"),
       hint: flag("hint"),
       magnet: flag("magnet"),
+      guide: typeof v.guide === "boolean" ? v.guide : null,
     };
   } catch {
     return DEFAULTS;
   }
 }
+/** Legenda diingat langsung, tanpa ikut menyimpan pilihan lain yang belum disimpan. */
+export const saveGuide = (guide: boolean, space: Space = ""): boolean => savePrefs({ ...loadPrefs(space), guide }, space);
 export function savePrefs(p: ChartPrefs, space: Space = ""): boolean {
   try {
     localStorage.setItem(keyOf(space), JSON.stringify(p));

@@ -307,6 +307,16 @@ export interface ChartGeometry {
   height: number;
   top: number;
 }
+export interface ChartPattern {
+  at: number;
+  side: "buy" | "sell";
+  /** Huruf pertamanya menjadi tanda di chart. */
+  label: string;
+  /** Hasil candle konfirmasi. Tanpa ini hanya hurufnya yang tampil. */
+  state?: "wait" | "ok" | "fail";
+  /** Tulisan setelah terkonfirmasi, misalnya "Sweep Buy". */
+  text?: string;
+}
 export interface PriceChartProps {
   candles: Candle[];
   height?: number;
@@ -329,7 +339,7 @@ export interface PriceChartProps {
   zones?: { from: number; top: number; bottom: number; label: string }[];
   vpvr?: boolean;
   levels?: ChartLevel[];
-  patterns?: { at: number; side: "buy" | "sell"; label: string }[];
+  patterns?: ChartPattern[];
   walls?: { side: "buy" | "sell"; price: number; size: number; label: string }[];
   events?: { at: number; label: string }[];
   smas?: (number | null)[][];

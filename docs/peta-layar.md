@@ -153,6 +153,7 @@ Rumus turunan yang dipakai berulang:
 | Whale Walls | S14 `whaleWalls` | Belum ada, KB-8 |
 | Rencana AI | S7 `planVisuals` | Disembunyikan |
 | Rekomendasi entry | `POST /python-bots/{botId}/backtest`, sekali per candle M5 | Sama |
+| Pola candle | Sweep dan Tweezer dari `structures.patternMarkers`, Engulfing dan Hammer dari candle (`src/lib/desk/patterns.ts`) | Sama |
 | Posisi, entry, exit | S3, S9 | S3, S9 (`chart-activity` menerima instrumen apa pun) |
 | Pending order | S4, tanpa nama pembuat, KB-10 | S4 |
 | Label tren ("Bullish kuat") | Belum ada, KB-3 | Belum ada |

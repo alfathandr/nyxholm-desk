@@ -1,4 +1,5 @@
 /** Candle, perubahan hari ini, dan lapisan analisa chart. */
+import type { Found } from "./patterns";
 import type { Candle, ChartLevel, PriceChartProps, Symbol4, Tone } from "@/components/ui/types";
 import type { WatchChartResponse } from "@/lib/api/types/bots";
 import type { TradingOrderBookResponse, TradingOrderBookWhaleWall } from "@/lib/api/types/market";
@@ -74,7 +75,8 @@ export interface Analysis {
   liquidity: ChartLevel[];
   profile: ChartLevel[];
   zones: NonNullable<PriceChartProps["zones"]>;
-  patterns: NonNullable<PriceChartProps["patterns"]>;
+  /** Sweep dan Tweezer dari server. */
+  patterns: Found[];
 }
 /** Semua lapisan ini hanya dikirim untuk instrumen aktif. */
 export function analysisOf(
@@ -106,7 +108,7 @@ export function analysisOf(
     })),
     patterns: (s?.patternMarkers ?? []).flatMap((m) => {
       const i = indexAt(candles, m.time);
-      return i < 0 ? [] : [{ at: i, side: m.side, label: m.label }];
+      return i < 0 ? [] : [{ at: i, side: m.side, kind: m.kind.startsWith("tweezer") ? "tweezer" : "sweep" }];
     }),
   };
 }

@@ -145,7 +145,6 @@ export interface LevelGroup {
   key: string;
   y: number;
   items: ChartLevel[];
-  arrow?: string;
   v: string;
   swept: boolean;
   text: string;
@@ -160,31 +159,32 @@ export function shortList(a: string[], fit: number): string {
   return (a[0] ?? "") + (a.length > 1 ? ` +${a.length - 1}` : "");
 }
 
-/** Level yang berjarak kurang dari satu baris digabung dalam satu label. Yang di luar layar dikumpulkan di tepi dengan panah. */
+/** Level yang berjarak kurang dari satu baris digabung dalam satu label. Yang di luar layar tidak ditampilkan. */
 export function groupLevels(levels: ChartLevel[], Y: (p: number) => number, top: number, H: number, fit: number): LevelGroup[] {
-  const seen = levels.map((l) => ({ ...l, y: Y(l.price) })).sort((a, b) => a.y - b.y);
-  const up = seen.filter((l) => l.y < top);
-  const dn = seen.filter((l) => l.y > H);
-  const out: { items: typeof seen; y: number; arrow?: string }[] = [];
-  for (const l of seen.filter((q) => q.y >= top && q.y <= H)) {
+  const seen = levels
+    .map((l) => ({ ...l, y: Y(l.price) }))
+    .filter((l) => l.y >= top && l.y <= H)
+    .sort((a, b) => a.y - b.y);
+  const out: { items: typeof seen; y: number }[] = [];
+  for (const l of seen) {
     const g = out[out.length - 1];
     if (g && l.y - g.items[0]!.y < 15) g.items.push(l);
     else out.push({ items: [l], y: 0 });
   }
   for (const g of out) g.y = g.items.reduce((s, l) => s + l.y, 0) / g.items.length;
-  if (up.length) out.unshift({ items: up.reverse(), y: top + 8, arrow: "\u2191" });
-  if (dn.length) out.push({ items: dn, y: H - 8, arrow: "\u2193" });
+  const used = new Map<string, number>();
   return out.map((g) => {
+    /* Nama saja tidak cukup: beberapa EQH bisa tampil bersamaan, dan label kembar tertinggal di layar. */
+    const id = `${g.items[0]!.label}@${g.items[0]!.price}`;
+    const again = used.get(id) ?? 0;
+    used.set(id, again + 1);
     const s = [...g.items].sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind));
     return {
       ...g,
-      key: g.items.map((l) => l.label).join(),
+      key: again ? `${id}#${again}` : id,
       v: LEVEL[s[0]!.kind][0],
       swept: s.every((l) => l.swept),
-      text: shortList(
-        s.map((l) => l.label),
-        g.arrow ? fit - 3 : fit,
-      ),
+      text: shortList([...new Set(s.map((l) => l.label))], fit),
     };
   });
 }
