@@ -1,0 +1,144 @@
+"""Unified Market-Data Gateway (Vibe-Trading pattern) for XAU/USD live ticks & candles.
+
+Responsibilities:
+- Owns the single authoritative latest TickSnapshot with explicit provenance & staleness.
+- Fans out ticks to DemoSimulator, frontend WebSocket subscribers, and Layer 1 Quant filter.
+- Aggregates live ticks into bounded M1 / M5 / M15 / H1 / H4 OHLC candle ring buffers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from decimal import Decimal
+
+from app.domain import TickSnapshot, fmt_price
+from app.instruments import get_instrument_profile
+from app.schemas.trading import Timeframe, TradingCandle, TradingCandlesResponse
+
+TIMEFRAME_SECONDS: dict[Timeframe, int] = {
+    "M1": 60,
+    "M5": 300,
+    "M15": 900,
+    "H1": 3600,
+    "H4": 14400,
+}
+
+TickListener = Callable[[TickSnapshot], Awaitable[None]]
+
+
+@dataclass(slots=True)
+class _Bar:
+    bucket: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    ticks: int = 1
+
+
+class MarketDataGateway:
+    """Single shared market-data fanout and live OHLC aggregator."""
+
+    def __init__(self, instrument: str = "XAUUSD", max_bars: int = 1000) -> None:
+        self.instrument = instrument
+        self._max_bars = max_bars
+        self._default_point_digits: int = get_instrument_profile(instrument).point_digits
+        self._latest: TickSnapshot | None = None
+        self._listeners: list[TickListener] = []
+        self._queues: set[asyncio.Queue[TickSnapshot]] = set()
+        self._bars: dict[Timeframe, deque[_Bar]] = {
+            tf: deque(maxlen=max_bars) for tf in TIMEFRAME_SECONDS
+        }
+
+    def reset(self, instrument: str, point_digits: int | None = None) -> None:
+        """Switch active instrument and clear latest tick and aggregated OHLC bars."""
+        self.instrument = instrument
+        self._latest = None
+        self._default_point_digits = (
+            point_digits
+            if point_digits is not None
+            else get_instrument_profile(instrument).point_digits
+        )
+        for ring in self._bars.values():
+            ring.clear()
+
+    @property
+    def latest_tick(self) -> TickSnapshot | None:
+        return self._latest
+
+    @property
+    def feed_source(self) -> str:
+        if self._latest is None:
+            return "disconnected"
+        return self._latest.source
+
+    def add_listener(self, listener: TickListener) -> None:
+        self._listeners.append(listener)
+
+    def subscribe_queue(self, maxsize: int = 64) -> asyncio.Queue[TickSnapshot]:
+        q: asyncio.Queue[TickSnapshot] = asyncio.Queue(maxsize=maxsize)
+        self._queues.add(q)
+        return q
+
+    def unsubscribe_queue(self, q: asyncio.Queue[TickSnapshot]) -> None:
+        self._queues.discard(q)
+
+    async def publish_tick(self, tick: TickSnapshot) -> None:
+        """Ingest one live tick, update OHLC buckets, and fan out to subscribers."""
+        self._latest = tick
+        self._update_bars(tick)
+
+        for listener in list(self._listeners):
+            await listener(tick)
+
+        for q in list(self._queues):
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                q.put_nowait(tick)
+            except asyncio.QueueFull:
+                pass
+
+    def _update_bars(self, tick: TickSnapshot) -> None:
+        ts = int(tick.source_timestamp.timestamp())
+        price = tick.bid
+        for tf, sec in TIMEFRAME_SECONDS.items():
+            bucket = (ts // sec) * sec
+            ring = self._bars[tf]
+            if ring and ring[-1].bucket == bucket:
+                bar = ring[-1]
+                if price > bar.high:
+                    bar.high = price
+                if price < bar.low:
+                    bar.low = price
+                bar.close = price
+                bar.ticks += 1
+            elif not ring or bucket > ring[-1].bucket:
+                ring.append(_Bar(bucket=bucket, open=price, high=price, low=price, close=price))
+
+    def get_candles(self, timeframe: Timeframe, count: int = 200) -> TradingCandlesResponse:
+        ring = self._bars[timeframe]
+        digits = self._latest.point_digits if self._latest else self._default_point_digits
+        sliced = list(ring)[-count:]
+        return TradingCandlesResponse(
+            instrument=self.instrument,
+            timeframe=timeframe,
+            source=self.feed_source,
+            items=[
+                TradingCandle(
+                    time=b.bucket,
+                    open=fmt_price(b.open, digits),
+                    high=fmt_price(b.high, digits),
+                    low=fmt_price(b.low, digits),
+                    close=fmt_price(b.close, digits),
+                    volume=str(b.ticks),
+                )
+                for b in sliced
+            ],
+        )

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nyxholm.local/schemas/strategy-profiles.schema.json",
+  "title": "StrategyDocument",
+  "description": "Satu record dokumen strategi (general atau profile akun).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "scope", "profileKey", "title", "version", "markdown", "updatedAt", "updatedBy", "source"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifier unik record."
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["general", "profile"]
+    },
+    "profileKey": {
+      "type": ["string", "null"],
+      "enum": ["standard_cent", "standard", "pro", "raw_spread", "zero", null],
+      "description": "Null untuk scope general. Wajib terisi untuk scope profile."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "markdown": {
+      "type": "string",
+      "minLength": 1
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedBy": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "enum": ["seed", "user", "mcp_proposal"]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "scope": { "const": "general" } }, "required": ["scope"] },
+      "then": { "properties": { "profileKey": { "type": "null" } } }
+    },
+    {
+      "if": { "properties": { "scope": { "const": "profile" } }, "required": ["scope"] },
+      "then": { "properties": { "profileKey": { "type": "string" } } }
+    }
+  ]
+}

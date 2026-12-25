@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "unit": "USD per 1.0 standard lot (cent account: USD per 1.0 lot, dikonversi engine ke USC)",
+  "usage": "Fallback engine jika komisi live broker tidak tersedia. Nilai live selalu menang.",
+  "profiles": {
+    "standard_cent": {
+      "default": { "perSide": 0.0, "roundTrip": 0.0 },
+      "symbols": {
+        "XAUUSDc": { "perSide": 0.0, "roundTrip": 0.0 },
+        "BTCUSDc": { "perSide": 0.0, "roundTrip": 0.0 },
+        "ETHUSDc": { "perSide": 0.0, "roundTrip": 0.0 }
+      }
+    },
+    "standard": {
+      "default": { "perSide": 0.0, "roundTrip": 0.0 },
+      "symbols": {
+        "XAUUSD": { "perSide": 0.0, "roundTrip": 0.0 },
+        "XAUUSDm": { "perSide": 0.0, "roundTrip": 0.0 },
+        "BTCUSD": { "perSide": 0.0, "roundTrip": 0.0 },
+        "BTCUSDm": { "perSide": 0.0, "roundTrip": 0.0 },
+        "ETHUSD": { "perSide": 0.0, "roundTrip": 0.0 },
+        "ETHUSDm": { "perSide": 0.0, "roundTrip": 0.0 }
+      }
+    },
+    "pro": {
+      "default": { "perSide": 0.0, "roundTrip": 0.0 },
+      "symbols": {
+        "XAUUSD": { "perSide": 0.0, "roundTrip": 0.0 },
+        "BTCUSD": { "perSide": 0.0, "roundTrip": 0.0 },
+        "ETHUSD": { "perSide": 0.0, "roundTrip": 0.0 }
+      }
+    },
+    "raw_spread": {
+      "default": { "perSide": 3.5, "roundTrip": 7.0, "note": "Batas maksimum untuk major FX" },
+      "symbols": {
+        "XAUUSD": { "perSide": 3.5, "roundTrip": 7.0, "note": "maksimum" },
+        "XAUUSDr": { "perSide": 3.5, "roundTrip": 7.0, "note": "maksimum" },
+        "BTCUSD": { "perSide": 2.0, "roundTrip": 4.0 },
+        "BTCUSDr": { "perSide": 2.0, "roundTrip": 4.0 },
+        "ETHUSD": { "perSide": 0.25, "roundTrip": 0.5 },
+        "ETHUSDr": { "perSide": 0.25, "roundTrip": 0.5 },
+        "EURUSD": { "perSide": 3.5, "roundTrip": 7.0, "note": "maksimum, major FX" },
+        "GBPUSD": { "perSide": 3.5, "roundTrip": 7.0, "note": "maksimum, major FX" },
+        "USDJPY": { "perSide": 3.5, "roundTrip": 7.0, "note": "maksimum, major FX" }
+      }
+    },
+    "zero": {
+      "default": { "perSide": 0.05, "roundTrip": 0.1, "note": "Forex mulai dari 0.05 per sisi; pakai nilai live jika ada" },
+      "symbols": {
+        "XAUUSD": { "perSide": 5.5, "roundTrip": 11.0 },
+        "XAUUSDz": { "perSide": 5.5, "roundTrip": 11.0 },
+        "BTCUSD": { "perSide": 4.375, "roundTrip": 8.75 },
+        "BTCUSDz": { "perSide": 4.375, "roundTrip": 8.75 },
+        "ETHUSD": { "perSide": 0.5, "roundTrip": 1.0 },
+        "ETHUSDz": { "perSide": 0.5, "roundTrip": 1.0 },
+        "EURUSD": { "perSide": 0.05, "roundTrip": 0.1, "note": "mulai dari" },
+        "GBPUSD": { "perSide": 0.05, "roundTrip": 0.1, "note": "mulai dari" },
+        "USDJPY": { "perSide": 0.05, "roundTrip": 0.1, "note": "mulai dari" }
+      }
+    }
+  }
+}
