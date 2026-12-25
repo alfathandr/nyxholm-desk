@@ -216,7 +216,7 @@ test("Fixed Range Volume Profile: rentang ditarik, digeser, tersimpan, dan dihap
   expect(await box.locator("text", { hasText: "VAH" }).textContent()).not.toBe(poc);
   await page.reload();
   await expect(box).toHaveCount(1);
-  await box.locator("rect").nth(3).click();
+  await box.locator("rect").last().click();
   await page.getByRole("button", { name: "Hapus Fixed Range Volume Profile" }).click();
   await expect(box).toHaveCount(0);
 });
@@ -231,7 +231,7 @@ test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bis
       !r.url().includes("ws-ticket") &&
       writes.push({ path: new URL(r.url()).pathname, body: r.postDataJSON() }),
   );
-  await page.route("**/v1/trading/python-bots?*", async (r) => {
+  await page.route(/\/v1\/trading\/python-bots(\?.*)?$/, async (r) => {
     const res = await r.fetch();
     const list = await res.json();
     for (const b of list.items) Object.assign(b, { enabled: false, paused: false, status: "OFF" });
@@ -256,7 +256,7 @@ test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bis
 test("rekomendasi entry: setelan bot yang berubah dihitung ulang, dan keadaan tanpa sinyal dijelaskan", async ({ page }) => {
   let revision = 1;
   let calls = 0;
-  await page.route("**/v1/trading/python-bots?*", async (r) => {
+  await page.route(/\/v1\/trading\/python-bots(\?.*)?$/, async (r) => {
     const res = await r.fetch();
     const list = await res.json();
     for (const b of list.items) b.configRevision = revision;

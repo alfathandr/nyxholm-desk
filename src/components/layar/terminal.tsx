@@ -170,7 +170,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
                 const v = valueAt(desk, { symbol: sym, side, entry, price: exit, volume: size });
                 return v === null ? null : cash(desk, v);
               },
-              signal: hint?.state === "open" ? hint : null,
+              signal: prefs.hint && hint?.state === "open" ? hint : null,
               note: prefs.hint ? signalNote(hint, signal.isError) : null,
             })
           }
