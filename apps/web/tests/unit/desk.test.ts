@@ -295,7 +295,7 @@ describe("akun, performa, dan bot", () => {
         ...mm,
         sizingWarnings: [{ instrument: "BTCUSD", level: "blocked", minLot: 0.01, riskPerTradeUsd: 10, lastRequiredRiskUsd: 13 }],
       } as BotSummary).warning,
-    ).toBe("Lot minimum BTCUSD butuh risiko $13,00 per trade. Batas Anda $10,00. Ubah batasnya di Nyxholm.");
+    ).toBe("Lot minimum BTCUSD butuh risiko $13,00 per trade. Batas Anda $10,00. Naikkan di Lot dan risiko bila sesuai rencana Anda.");
   });
   it("batas risiko hanya yang dikirim backend", () => {
     expect(riskItems(desk, mock.riskLimits(), 2, mock.exposure())).toEqual([
