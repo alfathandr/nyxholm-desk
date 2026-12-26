@@ -20,7 +20,6 @@ from app.accounts import (
     GatewayCredentialSource,
     env_credentials,
 )
-from app.backtest.wiring import BacktestWiring
 from app.bot.autopilot import AIAutopilotRunner
 from app.bot.autopilot_schedule import evaluate_schedule_window
 from app.bot.quant import compute_fibonacci_pivots
@@ -388,9 +387,8 @@ class TradingRuntime:
         )
         # WhatsApp/desk events name the bot that owns the position or acted (botId/botName).
         self.notifier.bot_fields_fn = self._notification_bot_fields
-        self.backtest = BacktestWiring(self)
-        # Two-lane LLM gate: live Autopilot/Hermes calls use ``high()``, backtests ``low()``.
-        self.llm_priority_gate = self.backtest.gate
+        # Autopilot LLM calls run one at a time.
+        self.llm_gate = asyncio.Semaphore(1)
 
         # Wire live tick fan-out into Demo Simulator (SL/TP, pending fills, Stop-Out)
         self.market_data.add_listener(self._on_tick)
@@ -1641,7 +1639,6 @@ class TradingRuntime:
         """Start the AI Autopilot loop (auto-resumes if persisted ON) and connect Exness."""
         await self._resolve_startup_account()
         self.autopilot.start_background_loop()
-        self.backtest.start()
         await self.pybots.start()
         if self._demo_swap_task is None or self._demo_swap_task.done():
             self._demo_swap_task = asyncio.create_task(
@@ -1683,7 +1680,6 @@ class TradingRuntime:
             self._exness_connect_task = None
         await self.autopilot.stop_background_loop()
         await self.pybots.stop()
-        await self.backtest.stop()
         await self.notifier.drain()
         if self.ws_client is not None:
             await self.ws_client.stop()

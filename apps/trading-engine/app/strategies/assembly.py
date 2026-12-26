@@ -17,7 +17,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain import utc_now
 from app.strategies.runtime_vars import RuntimeVars
+from app.timeutil import WIB
 
 SECTION_GENERAL = "General Strategy"
 SECTION_PROFILE = "Active Account Profile Strategy"
@@ -114,21 +116,26 @@ def render_live_section(rv: RuntimeVars) -> str:
 
 
 def session_playbook_from_runtime(rt: Any) -> str | None:
-    """Layer 4 text from ``runtime.research`` (``ResearchWiring``), or ``None`` when absent.
+    """Layer 4 text: corrections of the last self audits that are still valid (24h), or ``None``.
 
-    The research module may be missing (unit tests, engine without lifespan); a read failure
-    never blocks the cycle because the Hard Risk Guard still enforces every limit.
+    The desk may be missing (unit tests); a read failure never blocks the cycle because the
+    Hard Risk Guard still enforces every limit.
     """
-    research = getattr(rt, "research", None)
-    render = getattr(research, "playbook_section_markdown", None)
-    if not callable(render):
+    desk = getattr(getattr(rt, "autopilot", None), "desk", None)
+    if desk is None:
         return None
     try:
-        text = render()
+        rules = desk.snapshot().active_playbook_corrections(utc_now())
     except Exception as exc:
         logger.warning("Playbook sesi tidak terbaca, Layer 4 dikosongkan: %s", exc)
         return None
-    return text if isinstance(text, str) and text.strip() else None
+    if not rules:
+        return None
+    lines = ["## Active 24h Session Playbook", ""]
+    for rule in rules:
+        until = rule.expires_at.astimezone(WIB).strftime("%d %b %H:%M WIB")
+        lines.append(f"- {rule.text} (sumber: audit, berlaku sampai {until})")
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)

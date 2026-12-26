@@ -1,4 +1,4 @@
-"""Python Ratchet: one-way SL+ profit lock shared by the live guard and the backtester.
+"""Python Ratchet: one-way SL+ profit lock shared by the live guard and the profit profiles.
 
 Pure and deterministic: no I/O, no clock, no broker calls. The caller feeds ticks and applies
 the returned SL; this module never touches the order book.
@@ -23,7 +23,7 @@ Integration API (wired into the live runtime by the orchestrator):
 * ``validate_tp_release(...)``: coupled TP-release rule; removing/extending TP is rejected
   unless the SL is at least the lock floor for the current peak (``required_sl``).
 * ``true_be_price(...)`` and the money/price helpers; ``curve_lock(...)`` is the shared curve
-  core that ``app.backtest.risk.RatchetConfig`` delegates to.
+  core.
 * MANUAL positions are a no-op unless ``manual_ratchet_allowed`` is set.
 """
 

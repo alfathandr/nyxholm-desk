@@ -22,7 +22,6 @@ from app.ledger import season as season_ledger
 from app.notifications import (
     EVENT_DEFAULTS,
     TradeNotifier,
-    daily_journal_event,
     normalize_event_payload,
 )
 from app.runtime import TradingRuntime
@@ -44,7 +43,6 @@ NEW_EVENT_TYPES = (
     "llm_timeout",
     "router_fallback",
     "bucket_low",
-    "daily_journal",
 )
 
 
@@ -130,7 +128,6 @@ async def test_notifier_fills_account_severity_and_category_for_every_event(tmp_
     notifier.account_id_fn = lambda: "gw-acc-7"
     for name in NEW_EVENT_TYPES:
         notifier.emit({"event": name, "mode": "demo_sim", "instrument": "XAUUSD", "reason": "x"})
-    notifier.emit(daily_journal_event(wib_date="2026-12-13", summary="2 trade AI, net +$1.20"))
     # Explicit values win; an invalid severity falls back to the event default.
     notifier.emit({"event": "feed_stale", "severity": "warning", "accountId": "gw-other"})
     notifier.emit({"event": "order_rejected", "severity": "LOUD"})
@@ -158,9 +155,7 @@ async def test_notifier_fills_account_severity_and_category_for_every_event(tmp_
     for name in ("feed_stale", "order_rejected", "requote", "llm_timeout", "router_fallback"):
         assert by_event[name][0]["category"] == "system_health"
     assert by_event["bucket_low"][0]["category"] == "system_health"
-    journal = by_event["daily_journal"][0]
     assert journal["category"] == "daily_report" and journal["severity"] == "info"
-    assert "2026-12-13 WIB" in by_event["daily_journal"][1]["reason"]
     assert by_event["feed_stale"][0]["severity"] == "critical"
     assert by_event["feed_stale"][1]["severity"] == "warning"
     assert by_event["feed_stale"][1]["accountId"] == "gw-other"

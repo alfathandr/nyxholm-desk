@@ -14,8 +14,6 @@ from app.api.accounts import router as accounts_router
 from app.api.public import router as public_router
 from app.api.router import router as trading_router
 from app.api.strategies import router as strategies_router
-from app.backtest import build_backtest_router
-from app.backtest.wiring import LazyBacktestService, build_sync_router
 from app.config import Settings
 from app.exness.errors import (
     ExnessAuthError,
@@ -23,12 +21,8 @@ from app.exness.errors import (
     ExnessRateLimitError,
     ExnessTradingRuleError,
 )
-from app.mcp.trading_server import build_mcp_trading_router
-from app.mcp.wiring import AppStateMcpProvider
 from app.pybots.api import request_validation_problem
 from app.pybots.api import router as python_bots_router
-from app.research.api import build_research_router
-from app.research.wiring import LazyResearchService, ResearchWiring, active_key_resolver
 from app.runtime import TradingRuntime
 
 logger = logging.getLogger("nyxholm.trading")
@@ -65,17 +59,11 @@ def create_app(
             cfg.instrument,
             cfg.real_account_configured,
         )
-        research = ResearchWiring(rt)
-        research.install()
-        application.state.research = research
         if auto_connect_exness:
             await rt.start()
-        research.start()
         try:
             yield
         finally:
-            await research.stop()
-            application.state.research = None
             await rt.stop()
             logger.info("trading-engine stopped")
 
@@ -89,7 +77,6 @@ def create_app(
     )
     application.state.settings = cfg
     application.state.runtime = TradingRuntime(cfg) if eager else None
-    application.state.research = None
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(
@@ -151,17 +138,6 @@ def create_app(
     application.include_router(trading_router)
     application.include_router(public_router)
     application.include_router(strategies_router)
-    application.include_router(build_backtest_router(LazyBacktestService(application)))
-    application.include_router(build_sync_router(application))
-    application.include_router(
-        build_research_router(
-            LazyResearchService(application),  # type: ignore[arg-type]
-            account_key_fn=active_key_resolver(application),
-        )
-    )
-    # MCP publik lewat Gateway (token Bearer, scope di header X-Nyx-Mcp-*). Route lama ``/mcp``
-    # tanpa token dan tanpa scope tidak lagi dipasang: Gateway dan deploy tidak memakainya.
-    application.include_router(build_mcp_trading_router(AppStateMcpProvider(application)))
     return application
 
 

@@ -19,7 +19,6 @@ KEY = "EXN-EVT-FAKE-KEY-3a91"
 SECRET = "EXN-EVT-FAKE-SECRET-77c0"  # noqa: S105 - nilai palsu untuk uji redaksi
 ACTIVE_SECRET = "EXN-ACTIVE-FAKE-SECRET-12ab"  # noqa: S105 - nilai palsu
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJlLXBhbHN1"
-MCP_TOKEN = "nyx_mcp_" + "Q" * 40
 PHONE = "081234567890"
 
 
@@ -60,7 +59,7 @@ async def test_emitted_event_masks_secrets_phone_and_tokens(
             "price": "2650.12",
             "reason": (
                 f"Broker menolak: kunci {KEY} rahasia {ACTIVE_SECRET}. Hubungi {PHONE}. "
-                f"Sesi {JWT}. Token {MCP_TOKEN}. Authorization: Bearer abcdefgh12345678"
+                f"Sesi {JWT}.. Authorization: Bearer abcdefgh12345678"
             ),
             "apiSecret": SECRET,
             "detail": {"sessionToken": JWT, "note": f"WA {PHONE}"},
@@ -71,7 +70,7 @@ async def test_emitted_event_masks_secrets_phone_and_tokens(
     assert len(captured) == 1
     body = captured[0]
     raw = json.dumps(body)
-    for leaked in (KEY, SECRET, ACTIVE_SECRET, JWT, MCP_TOKEN, PHONE, "abcdefgh12345678"):
+    for leaked in (KEY, SECRET, ACTIVE_SECRET, JWT, PHONE, "abcdefgh12345678"):
         assert leaked not in raw
         assert leaked not in caplog.text
     assert "0812******90" in body["reason"]

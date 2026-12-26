@@ -1,5 +1,4 @@
-"""Trading Desk vs plan alignment: self audit persistence, research journal context, AI timeout
-text and simulator SL fills.
+"""Trading Desk vs plan alignment: self audit persistence, AI timeout text and simulator SL fills.
 
 Every order goes to the demo simulator (``demo_sim``); no live broker is involved and no
 request leaves the process (the Gateway bridge is stubbed).
@@ -11,19 +10,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import time_machine
 
 from app.ai import client as ai_client
-from app.backtest.bars import Bar
-from app.backtest.storage import MarketStore
 from app.bot.state_machine import BotState
-from app.research.journal import ResearchJournalService, validate_hypothesis
-from app.research.wiring import ResearchWiring
 from app.schemas.trading import TradingAutopilotUpdateRequest, TradingOpenPositionRequest
-from app.timeutil import WIB
+from app.strategies.assembly import session_playbook_from_runtime
 from tests.test_demo_simulator import _make_sim
 from tests.test_demo_simulator import _tick as _sim_tick
 from tests.test_desk_risk_scenarios import _capture_events, _open, _runtime, _tick
@@ -60,8 +55,6 @@ def _reply(rt: Any, payload: dict[str, Any]) -> None:
 async def test_execution_error_correction_survives_wib_midnight(tmp_path: Path) -> None:
     """An audit at 23:50 WIB keeps its correction for the state machine's 24 jam, not 10 menit."""
     rt = _runtime(tmp_path)
-    research = ResearchWiring(rt, db_path=":memory:")
-    research.install()
     await _two_ai_losses(rt)
     _reply(
         rt,
@@ -80,190 +73,26 @@ async def test_execution_error_correction_survives_wib_midnight(tmp_path: Path) 
     sm_expiry = snap.playbook_corrections[-1].expires_at
     assert sm_expiry == AUDIT_AT + timedelta(hours=24)
 
-    key = research.account_key()
-    svc = research.service
-    # 00:30 WIB the next day: the old day-end cap would already have dropped the rule.
-    rules = svc.active_playbook(key, AUDIT_AT + timedelta(minutes=40))
-    assert [r["ruleMd"] for r in rules] == ["Tunggu 15 menit setelah SL sebelum entry searah."]
-    assert rules[0]["source"] == "audit"
-    assert datetime.fromisoformat(rules[0]["expiresAt"]) == sm_expiry
-    assert svc.active_playbook(key, sm_expiry + timedelta(seconds=1)) == []
-
-    (audit,) = svc.store.list_self_audits(key)
-    assert audit["classification"] == "EXECUTION_ERROR"
-    assert audit["aiSummary"] == "Entry ulang 4 menit setelah SL."
-    assert audit["playbookCorrection"] == "Tunggu 15 menit setelah SL sebelum entry searah."
-    assert datetime.fromisoformat(audit["expiresAtWib"]) == sm_expiry.astimezone(WIB)
-    assert audit["diagnostic"]["cooldownUntil"]
-    assert audit["diagnostic"]["consecutiveAiLosses"] == 2
+    # 00:30 WIB the next day the correction is still in Layer 4 of the prompt.
+    with time_machine.travel(AUDIT_AT + timedelta(minutes=40), tick=False):
+        text = session_playbook_from_runtime(rt)
+    assert text is not None
+    assert "Tunggu 15 menit setelah SL sebelum entry searah." in text
+    assert "berlaku sampai 16 Dec 23:50 WIB" in text
+    with time_machine.travel(sm_expiry + timedelta(seconds=1), tick=False):
+        assert session_playbook_from_runtime(rt) is None
 
 
 @pytest.mark.asyncio
 async def test_regime_mismatch_audit_is_recorded_without_playbook_rule(tmp_path: Path) -> None:
     rt = _runtime(tmp_path)
-    research = ResearchWiring(rt, db_path=":memory:")
-    research.install()
     await _two_ai_losses(rt)
     _reply(rt, {"classification": "REGIME_MISMATCH", "reasoning": "Rezim range, CI 58."})
     desk = rt.autopilot.desk
     assert await desk.run_deep_task(rt.autopilot._invoke_ai_detailed, AUDIT_AT) == (
         "REGIME_MISMATCH"
     )
-    key = research.account_key()
-    (audit,) = research.service.store.list_self_audits(key)
-    assert audit["classification"] == "REGIME_MISMATCH"
-    assert audit["aiSummary"] == "Rezim range, CI 58."
-    assert audit["playbookCorrection"] is None and audit["expiresAtWib"] is None
-    assert research.service.active_playbook(key, AUDIT_AT) == []
-
-
-def test_sink_keeps_market_noise_out_of_playbook() -> None:
-    rt = SimpleNamespace(active_credentials=None, active_mode="demo_sim", autopilot=None)
-    research = ResearchWiring(rt, db_path=":memory:")  # type: ignore[arg-type]
-    audit = research.playbook_sink(
-        "Noise pasar",
-        {"classification": "MARKET_NOISE", "reasoning": "Spike berita 1 menit", "source": "x"},
-    )
-    assert audit["classification"] == "MARKET_NOISE" and audit["playbookCorrection"] is None
-    assert research.service.active_playbook("default", AUDIT_AT) == []
-
-
-def test_journal_expiry_is_capped_at_24h() -> None:
-    import sqlite3
-
-    svc = ResearchJournalService(sqlite3.connect(":memory:"), now_fn=lambda: AUDIT_AT)
-    svc.record_self_audit(
-        "a",
-        trigger="self_audit",
-        classification="EXECUTION_ERROR",
-        diagnostic={},
-        ai_summary="x",
-        playbook_correction="Koreksi sementara",
-        now=AUDIT_AT,
-        expires_at=AUDIT_AT + timedelta(days=3),
-    )
-    (rule,) = svc.active_playbook("a", AUDIT_AT)
-    assert datetime.fromisoformat(rule["expiresAt"]) == AUDIT_AT + timedelta(hours=24)
-
-
-# ------------------------------------------------------------------------------------------------
-# Point 5: research journal context
-# ------------------------------------------------------------------------------------------------
-
-
-def _research_rt(store: MarketStore, *, bridge: str = "http://gw.test") -> Any:
-    def no_adapter() -> Any:
-        raise RuntimeError("adapter tidak tersedia di tes")
-
-    return SimpleNamespace(
-        settings=SimpleNamespace(db_path=":memory:", gateway_ai_bridge_url=bridge),
-        active_credentials=None,
-        active_mode="demo_sim",
-        market_data=SimpleNamespace(instrument="BTCUSD"),
-        backtest=SimpleNamespace(store=store),
-        autopilot=SimpleNamespace(desk=SimpleNamespace(playbook_rule_sink=None)),
-        active_adapter=no_adapter,
-    )
-
-
-@pytest.mark.asyncio
-async def test_context_reads_gateway_desk_events_and_every_traded_instrument(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.backtest.wiring import DEFAULT_ACCOUNT_KEY
-    from app.mcp.provider import GatewayBridge
-
-    store = MarketStore(":memory:")
-    base = int(datetime(2026, 12, 15, 9, 0, tzinfo=UTC).timestamp())  # 16:00 WIB, London
-    for sym, px in (("XAUUSD", 3700.0), ("BTCUSD", 45100.0)):
-        store.upsert_candles(
-            DEFAULT_ACCOUNT_KEY,
-            sym,
-            "M15",
-            [Bar(base + i * 900, px, px + 2, px - 2, px + 1) for i in range(3)],
-        )
-    seen: list[dict[str, Any]] = []
-
-    async def fake_events(self: Any, params: dict[str, Any]) -> Any:
-        seen.append(params)
-        return {
-            "events": [
-                {"id": "e1", "event": "cooldown_started", "category": "audit_cooldown"},
-                {"id": "e2", "event": "llm_timeout", "category": "system_health"},
-            ],
-            "nextCursor": "",
-        }
-
-    monkeypatch.setattr(GatewayBridge, "desk_events", fake_events)
-    rt = _research_rt(store)
-    research = ResearchWiring(rt, db_path=":memory:")
-    trades = [
-        {"instrument": "XAUUSD", "netPnl": -3.46},
-        {"instrument": "BTCUSDm", "netPnl": -0.76},
-    ]
-
-    async def paired(_day: str) -> list[dict[str, Any]]:
-        return trades
-
-    monkeypatch.setattr(research, "_paired_trades", paired)
-    ctx = await research.context_provider("default", "2026-12-15")
-
-    assert seen == [{"dateWib": "2026-12-15", "limit": 200}]
-    assert [e["id"] for e in ctx["deskEvents"]] == ["e1", "e2"]
-    candles = ctx["candlesBySession"]
-    assert candles["symbols"] == ["XAUUSD", "BTCUSD"]
-    assert set(candles["bySymbol"]) == {"XAUUSD", "BTCUSD"}
-    assert candles["bySymbol"]["XAUUSD"]["london"]["bars"] == 3
-    assert candles["bySymbol"]["BTCUSD"]["london"]["open"] == 45100.0
-    assert "_notes" not in candles
-
-
-def test_mixed_hypothesis_is_not_a_bare_failure() -> None:
-    raw = {
-        "title": "Sweep low Asia lalu reversal London",
-        "conditions": ["Sweep low Asia 3300.50 antara 14:00-15:00 WIB"],
-        "trigger": "Close M5 di atas low yang disapu",
-        "invalidation": "Close M5 di bawah 3299.00",
-        "expectedTarget": "3312.00",
-        "outcome": "failed",
-        "wins": 2,
-        "losses": 1,
-    }
-    clean, reason = validate_hypothesis(raw)
-    assert reason is None and clean is not None
-    assert clean["outcome"] == "valid"
-    assert clean["evidence"].startswith("Hasil campuran: menang 2 / kalah 1")
-
-    worse, _ = validate_hypothesis({**raw, "wins": 1, "losses": 3})
-    assert worse is not None and worse["outcome"] == "failed"
-    assert "menang 1 / kalah 3" in worse["evidence"]
-
-
-@pytest.mark.asyncio
-async def test_merged_mixed_hypothesis_keeps_win_loss_counts() -> None:
-    import sqlite3
-
-    svc = ResearchJournalService(sqlite3.connect(":memory:"), now_fn=lambda: AUDIT_AT)
-    hyp = {
-        "title": "Sweep low Asia lalu reversal London",
-        "conditions": ["Sweep low Asia 3300.50 antara 14:00-15:00 WIB"],
-        "trigger": "Close M5 di atas low yang disapu",
-        "invalidation": "Close M5 di bawah 3299.00",
-        "expectedTarget": "3312.00",
-        "outcome": "failed",
-        "wins": 1,
-        "losses": 2,
-    }
-
-    def llm(**_kw: Any) -> dict[str, Any]:
-        return {"summary": "x", "hypotheses": [hyp], "model": "mock"}
-
-    journal = await svc.generate("a", "2026-12-15", llm, context={"trades": []})
-    (h,) = journal["hypotheses"]
-    last = h["history"][-1]
-    assert (last["wins"], last["losses"], last["outcome"]) == (1, 2, "failed")
-    assert "menang 1 / kalah 2" in last["note"]
-    assert h["stats"]["tradeWins"] == 1 and h["stats"]["tradeLosses"] == 2
+    assert session_playbook_from_runtime(rt) is None
 
 
 # ------------------------------------------------------------------------------------------------
@@ -616,19 +445,6 @@ def test_migration_moves_stored_money_profile_to_r(tmp_path: Path) -> None:
     # One-off: the owner can choose USD again and it sticks.
     store.update_risk_limits(lim.model_copy(update={"ratchet_profile": "USD"}))
     assert TradingStore(db).get_risk_limits().ratchet_profile == "USD"
-
-
-def test_mcp_estimate_follows_active_r_curve() -> None:
-    from app.mcp.provider import estimate_ratchet
-    from app.risk.desk_settings import ratchet_curve
-    from app.schemas.trading import TradingRiskLimits
-
-    curve = ratchet_curve(TradingRiskLimits.model_validate({}), "USD", units_per_usd=1.0)
-    assert estimate_ratchet(2.45, "USD", curve=curve, risk_money=2.86)["phase"] == "BREATHING"
-    tick = estimate_ratchet(2.90, "USD", curve=curve, risk_money=2.86)
-    assert tick["phase"] == "TICK_RATCHET" and tick["lockedProfit"] is not None
-    # Without a curve the shared money curve still answers (MCP callers without a desk).
-    assert estimate_ratchet(2.2, "USD")["phase"] == "TICK_RATCHET"
 
 
 @pytest.mark.asyncio

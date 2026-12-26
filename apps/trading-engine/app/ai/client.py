@@ -31,14 +31,12 @@ class AIInvokeMeta(TypedDict):
 ROLE_FAST_SCANNER = "fast_scanner_and_guard"
 ROLE_SESSION_GAMEPLAN = "session_gameplan_and_flip"
 ROLE_DEEP_AUDIT = "deep_audit_and_reeval"
-ROLE_DAILY_RESEARCH = "daily_research_journal"
 # Client-side HTTP timeout per role when the gateway router config is unavailable: the role's
 # per-model timeout plus room for the gateway's fallback attempts.
 ROLE_CLIENT_TIMEOUT_DEFAULTS: dict[str, float] = {
     ROLE_FAST_SCANNER: 60.0,
     ROLE_SESSION_GAMEPLAN: 120.0,
     ROLE_DEEP_AUDIT: 240.0,
-    ROLE_DAILY_RESEARCH: 300.0,
 }
 LEGACY_CLIENT_TIMEOUT = 110.0
 ROLE_TIMEOUT_MARGIN_SECONDS = 15.0

@@ -6,14 +6,12 @@ import random
 
 import pytest
 
-from app.backtest.risk import RatchetConfig
 from app.risk.ratchet import (
     PositionGuardState,
     RatchetCurve,
     RatchetPhase,
     RatchetPosition,
     TickInput,
-    curve_lock,
     on_tick,
     round_protective,
     rt_commission_price,
@@ -76,22 +74,6 @@ def test_cent_curve_scales_to_usc() -> None:
     assert cent.lock_money_for_peak(150, None) == pytest.approx(50)
     assert cent.lock_money_for_peak(500, None) == pytest.approx(325)
     assert cent.is_big_runner(1000, None) and not cent.is_big_runner(999, None)
-
-
-def test_backtest_ratchet_config_shares_curve_core() -> None:
-    cfg = RatchetConfig(enabled=True)
-    for peak in (0.5, 1.0, 1.6, 2.2, 3.5, 7.0):
-        expected = curve_lock(
-            peak,
-            cfg.steps,
-            breathing=cfg.breathing_r,
-            extend_beyond_last=False,
-            big_runner_at=cfg.big_runner_r,
-            runner_trail=cfg.runner_trail_r,
-        )
-        assert cfg.lock_for(peak) == expected
-    assert cfg.lock_for(3.5) == pytest.approx(2.5)
-    assert RatchetConfig(enabled=False).lock_for(5.0) is None
 
 
 def test_true_be_includes_round_trip_commission_for_raw_and_zero() -> None:

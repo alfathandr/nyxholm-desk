@@ -9,15 +9,65 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
-from app.backtest.bars import Bar
 from app.bot.quant import compute_atr, compute_trend_bias
+from app.schemas.trading import TradingCandle
 
 SL_TIGHT_RATIO = 0.8
 SPREAD_HEAVY_RATIO = 0.15
 CHOPPY_CI = 61.8
 WHIPSAW_HIGH = 0.55
+
+
+@dataclass(slots=True)
+class Bar:
+    ts: int
+    o: float
+    h: float
+    lo: float
+    c: float
+    volume: float = 0.0
+    spread: float | None = None
+    _tc: TradingCandle | None = field(default=None, repr=False, compare=False)
+
+    def candle(self, digits: int = 5) -> TradingCandle:
+        """Cached quant-compatible candle (volume kept so VWAP/VP weight by tick volume)."""
+        if self._tc is None:
+            self._tc = TradingCandle(
+                time=self.ts,
+                open=f"{self.o:.{digits}f}",
+                high=f"{self.h:.{digits}f}",
+                low=f"{self.lo:.{digits}f}",
+                close=f"{self.c:.{digits}f}",
+                volume=str(int(self.volume)) if self.volume > 0 else None,
+            )
+        return self._tc
+
+
+def resample(bars: Sequence[Bar], tf_seconds: int) -> list[Bar]:
+    """Aggregate sorted lower-TF bars into ``tf_seconds`` buckets aligned to the epoch."""
+    out: list[Bar] = []
+    cur: Bar | None = None
+    for b in bars:
+        bucket = (b.ts // tf_seconds) * tf_seconds
+        if cur is None or cur.ts != bucket:
+            if cur is not None:
+                out.append(cur)
+            cur = Bar(bucket, b.o, b.h, b.lo, b.c, b.volume, b.spread)
+            continue
+        if b.h > cur.h:
+            cur.h = b.h
+        if b.lo < cur.lo:
+            cur.lo = b.lo
+        cur.c = b.c
+        cur.volume += b.volume
+        if b.spread is not None:
+            cur.spread = b.spread if cur.spread is None else max(cur.spread, b.spread)
+    if cur is not None:
+        out.append(cur)
+    return out
 
 
 def choppiness_index(bars: Sequence[Bar], n: int = 14) -> float | None:
@@ -155,4 +205,11 @@ def run_diagnostic(
     }
 
 
-__all__ = ["run_diagnostic", "choppiness_index", "whipsaw_index", "two_way_ratio"]
+__all__ = [
+    "Bar",
+    "choppiness_index",
+    "resample",
+    "run_diagnostic",
+    "two_way_ratio",
+    "whipsaw_index",
+]

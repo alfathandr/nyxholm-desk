@@ -12,7 +12,7 @@ import httpx
 from app.config import Settings
 from app.domain import utc_now
 from app.ledger.pairing import enrich_close_event
-from app.mcp.schemas import REDACTED, is_secret_key, scrub_text
+from app.redaction import REDACTED, is_secret_key, scrub_text
 
 logger = logging.getLogger("nyxholm.trading.notifications")
 
@@ -49,7 +49,6 @@ EVENT_DEFAULTS: dict[str, tuple[str, str]] = {
     "router_fallback": (CATEGORY_SYSTEM_HEALTH, "warning"),
     "llm_all_failed": (CATEGORY_SYSTEM_HEALTH, "critical"),
     "bucket_low": (CATEGORY_SYSTEM_HEALTH, "warning"),
-    "daily_journal": (CATEGORY_DAILY_REPORT, "info"),
 }
 _PREFIX_DEFAULTS: tuple[tuple[str, tuple[str, str]], ...] = (
     ("ratchet_", (CATEGORY_RATCHET, "warning")),
@@ -108,7 +107,7 @@ def scrub_event_payload(value: Any, secrets: tuple[str, ...], key: str = "") -> 
     """Mask secrets before an event leaves the engine (WhatsApp, desk_events, logs).
 
     Secret-named keys are replaced, known secret literals are removed from every string and
-    free-text fields also lose phone numbers, MCP tokens, Bearer values and JWTs. Ids, prices
+    free-text fields also lose phone numbers, Bearer values and JWTs. Ids, prices
     and timestamps in structured fields are left untouched.
     """
     if isinstance(value, dict):
@@ -131,35 +130,6 @@ def scrub_event_payload(value: Any, secrets: tuple[str, ...], key: str = "") -> 
                 text = text.replace(lit, REDACTED)
         return text
     return value
-
-
-def daily_journal_event(
-    *,
-    wib_date: str,
-    summary: str,
-    instrument: str | None = None,
-    mode: str | None = None,
-    net_pnl: str | None = None,
-    currency: str | None = None,
-) -> dict[str, Any]:
-    """Payload for the ``daily_journal`` desk event (Jurnal Riset Harian, 23:55 WIB).
-
-    The research journal service calls ``TradeNotifier.emit(daily_journal_event(...))`` after
-    it stores the day's journal; ``summary`` is its short Indonesian summary.
-    """
-    body: dict[str, Any] = {
-        "event": "daily_journal",
-        "category": CATEGORY_DAILY_REPORT,
-        "severity": "info",
-        "reason": f"Jurnal riset {wib_date} WIB: {summary}".strip(),
-        "instrument": instrument or "",
-        "mode": mode or "",
-    }
-    if net_pnl is not None:
-        body["netPnl"] = net_pnl
-    if currency:
-        body["currency"] = currency
-    return body
 
 
 class TradeNotifier:

@@ -53,16 +53,10 @@ CREATE INDEX IF NOT EXISTS idx_season_archive_acc ON season_archive(account_key,
 _ARCHIVE_TABLES: tuple[tuple[str, str], ...] = (
     ("autopilotLogs", "autopilot_logs"),
     ("tradeJournal", "trade_journal"),
-    ("selfAudits", "self_audits"),
-    ("sessionPlaybook", "session_playbook"),
-    ("researchJournals", "research_journals"),
-    ("hypotheses", "hypotheses"),
 )
 RESET_ACTIONS: tuple[str, ...] = (
     "autopilot_logs",
     "trade_journal",
-    "self_audits",
-    "session_playbook_deactivated",
     "loss_streak",
     "analysis_memory",
 )
@@ -150,22 +144,10 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 
 # Tables whose rows carry ``mode`` and ``account_key``: a reset only touches the active scope.
 _MODE_SCOPED_TABLES: frozenset[str] = frozenset({"autopilot_logs", "trade_journal"})
-# Research tables carry the research account key (``app.research.wiring.research_account_key``).
-_RESEARCH_SCOPED_TABLES: frozenset[str] = frozenset(
-    {"self_audits", "session_playbook", "research_journals", "hypotheses"}
-)
 
 
-def _scope_where(
-    table: str, mode: str, account_key: str, research_key: str | None = None
-) -> tuple[str, tuple[Any, ...]]:
-    """Row filter for one reset: real mode only its own account, demo only non-real rows.
-
-    Research tables are filtered by the research account key of the active account, so a reset
-    on account A never archives or clears research data of account B.
-    """
-    if table in _RESEARCH_SCOPED_TABLES:
-        return "account_key = ?", (research_key or "",)
+def _scope_where(table: str, mode: str, account_key: str) -> tuple[str, tuple[Any, ...]]:
+    """Row filter for one reset: real mode only its own account, demo only non-real rows."""
     if table not in _MODE_SCOPED_TABLES:
         return "1 = 1", ()
     if mode == "real":
@@ -257,9 +239,6 @@ async def reset_season(
     mode = adapter.mode
     account = await adapter.get_account(rt.market_data.latest_tick)
     account_key = rt.season_account_key(account)
-    from app.research.wiring import research_account_key
-
-    research_key = research_account_key(rt)
     prev_season = current_season_id(store, account_key)
     next_season = prev_season + 1
 
@@ -289,7 +268,7 @@ async def reset_season(
                 conn,
                 table,
                 MAX_ARCHIVED_LOG_ROWS if table == "autopilot_logs" else None,
-                _scope_where(table, mode, store.active_account_key, research_key),
+                _scope_where(table, mode, store.active_account_key),
             )
         kpis = summary.get("kpis") if isinstance(summary, dict) else None
         brief = {
@@ -319,19 +298,14 @@ async def reset_season(
                 json.dumps(payload, default=str),
             ),
         )
-        for table in ("autopilot_logs", "trade_journal", "self_audits"):
+        for table in ("autopilot_logs", "trade_journal"):
             if _table_exists(conn, table):
                 w_sql, w_args = _scope_where(
-                    table, mode, store.active_account_key, research_key
+                    table, mode, store.active_account_key
                 )
                 cleared[table] = conn.execute(
                     f"DELETE FROM {table} WHERE {w_sql}", w_args  # noqa: S608 - fixed names
                 ).rowcount
-        if _table_exists(conn, "session_playbook"):
-            cleared["session_playbook_deactivated"] = conn.execute(
-                "UPDATE session_playbook SET active = 0 WHERE active = 1 AND account_key = ?",
-                (research_key,),
-            ).rowcount
         if clear_local_tx_cache:
             if _table_exists(conn, "chart_activity"):
                 cleared["chart_activity"] = conn.execute(

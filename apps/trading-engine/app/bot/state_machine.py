@@ -82,7 +82,7 @@ PROTECTIVE_STATES = frozenset(
     }
 )
 ENTRY_STATES = frozenset({BotState.ACTIVE_SCAN, BotState.WAITING_ZONE, BotState.IN_POSITION})
-# WIB clock session opens, aligned with app.backtest.bars.wib_session.
+# WIB clock session opens.
 SESSION_OPENS_WIB: tuple[tuple[str, int], ...] = (("asia", 6), ("london", 14), ("newyork", 19))
 SessionOpens = Callable[[date], tuple[tuple[str, int], ...]]
 

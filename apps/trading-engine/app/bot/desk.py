@@ -16,15 +16,14 @@
   zones, position opens/closes, heartbeats, WIB rollover, overrides and model failures are fed
   through ``feed``; every state change emits an ``audit_cooldown`` desk event. ``llm_gate``
   replaces the fixed cadence and ``entry_block_reason`` gates AI entries.
-* Self audit / re-evaluation: ``run_deep_task`` runs the 0-token diagnostic backtest and one
+* Self audit / re-evaluation: ``run_deep_task`` runs the 0-token diagnostic and one
   ``deep_audit_and_reeval`` AI call, then feeds ``AuditResult`` / ``ReevalResult``.
-  ``EXECUTION_ERROR`` corrections go to the injectable ``playbook_rule_sink``.
+  ``EXECUTION_ERROR`` corrections reach the prompt for 24h (Layer 4).
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
 import re
@@ -146,7 +145,7 @@ CREATE TABLE IF NOT EXISTS desk_machine_snapshot (
 
 AUDIT_SYSTEM_PROMPT = (
     "Kamu auditor desk trading Nyxholm. Dua trade AI Autopilot terakhir rugi beruntun. "
-    "Baca kedua trade dan diagnostik backtest (0 token) lalu klasifikasikan penyebabnya: "
+    "Baca kedua trade dan diagnostik candle (0 token) lalu klasifikasikan penyebabnya: "
     "MARKET_NOISE (setup valid, pasar sedang acak/whipsaw), REGIME_MISMATCH (taktik tidak cocok "
     "dengan rezim pasar saat ini), atau EXECUTION_ERROR (kesalahan eksekusi/aturan: SL terlalu "
     "sempit, entry mengejar harga, melawan bias HTF, spread tinggi). Balas SATU objek JSON saja: "
@@ -161,16 +160,7 @@ REEVAL_SYSTEM_PROMPT = (
     '{"healthy": true|false, "reasoning": string}.'
 )
 
-PlaybookRuleSink = Callable[[str, Mapping[str, Any]], Any]
 DeepInvoke = Callable[..., Awaitable[AIInvokeMeta]]
-
-
-def _default_playbook_sink(text: str, context: Mapping[str, Any]) -> None:
-    logger.warning(
-        "Hasil self audit belum tersimpan (modul riset belum terhubung): %s | %s",
-        text,
-        dict(context),
-    )
 
 
 def _f(raw: Any) -> float | None:
@@ -255,11 +245,9 @@ class AutopilotDesk:
         self,
         runtime: TradingRuntime,
         *,
-        playbook_rule_sink: PlaybookRuleSink | None = None,
         sm_config: StateMachineConfig | None = None,
     ) -> None:
         self._rt = runtime
-        self.playbook_rule_sink: PlaybookRuleSink = playbook_rule_sink or _default_playbook_sink
         self.sm_config = sm_config or StateMachineConfig(session_opens=wib_session_opens)
         self._snapshots: dict[str, MachineSnapshot] = {}
         self._ratchet: dict[tuple[str, str], PositionGuardState] = {}
@@ -1733,7 +1721,6 @@ class AutopilotDesk:
         return list(reversed(out))
 
     def _diagnostic(self, hours: int, failed: list[dict[str, Any]]) -> dict[str, Any]:
-        symbol = self._rt.market_data.instrument
         trades = [
             {
                 "side": t.get("side"),
@@ -1748,20 +1735,10 @@ class AutopilotDesk:
             for t in failed
             if _f(t.get("entryPrice")) is not None
         ]
-        service = getattr(getattr(self._rt, "backtest", None), "service", None)
-        diag_fn = getattr(service, "diagnostic_backtest", None)
-        if callable(diag_fn):
-            try:
-                result = diag_fn(symbol, hours, trades)
-                if isinstance(result, dict):
-                    return result
-            except Exception as exc:
-                logger.info("Backtest diagnostic unavailable, using live candles: %s", exc)
         return self._live_diagnostic(hours, trades)
 
     def _live_diagnostic(self, hours: int, trades: list[dict[str, Any]]) -> dict[str, Any]:
-        from app.backtest.bars import Bar, resample
-        from app.backtest.diagnostic import run_diagnostic
+        from app.bot.diagnostic import Bar, resample, run_diagnostic
 
         md = self._rt.market_data
         profile = get_instrument_profile(md.instrument)
@@ -1880,64 +1857,7 @@ class AutopilotDesk:
             effort=str(meta.get("effort") or "") or None,
         )
         self.feed(AuditResult(audit_cls, note), now)
-        # Every audit result is persisted (classification, reason, time); only EXECUTION_ERROR
-        # carries a temporary playbook correction, with the expiry the state machine applied.
-        after = self.snapshot(now)
-        expires_at: datetime | None = None
-        text = reasoning or f"Audit AI: {audit_cls.value}"
-        if audit_cls == AuditClass.EXECUTION_ERROR:
-            text = correction or reasoning or "Koreksi eksekusi dari audit AI"
-            if after.playbook_corrections:
-                expires_at = after.playbook_corrections[-1].expires_at
-        await self._store_playbook(
-            text,
-            failed,
-            diag,
-            classification=audit_cls.value,
-            reasoning=reasoning,
-            correction=text if audit_cls == AuditClass.EXECUTION_ERROR else None,
-            expires_at=expires_at,
-            cooldown_until=after.until,
-            consecutive_losses=after.consecutive_ai_losses,
-        )
         return audit_cls.value
-
-    async def _store_playbook(
-        self,
-        text: str,
-        failed: list[dict[str, Any]],
-        diag: Mapping[str, Any],
-        *,
-        classification: str = "EXECUTION_ERROR",
-        reasoning: str = "",
-        correction: str | None = None,
-        expires_at: datetime | None = None,
-        cooldown_until: datetime | None = None,
-        consecutive_losses: int | None = None,
-    ) -> None:
-        context = {
-            "accountId": self.account_id(),
-            "instrument": self._rt.market_data.instrument,
-            "source": "self_audit",
-            "classification": classification,
-            "reasoning": reasoning,
-            "playbookCorrection": correction,
-            "failedTradeIds": [t.get("positionId") for t in failed],
-            "failedInstruments": sorted(
-                {str(t.get("instrument")) for t in failed if t.get("instrument")}
-            ),
-            "consecutiveAiLosses": consecutive_losses,
-            "cooldownUntil": cooldown_until.isoformat() if cooldown_until else None,
-            "expiresAt": expires_at.isoformat() if expires_at else None,
-            "expiresInHours": 24,
-            "diagnosticFlags": diag.get("flagCounts") if isinstance(diag, Mapping) else None,
-        }
-        try:
-            res = self.playbook_rule_sink(text, context)
-            if inspect.isawaitable(res):
-                await res
-        except Exception as exc:
-            logger.warning("Playbook correction sink failed: %s", exc)
 
     async def _reevaluate(self, invoke: DeepInvoke, now: datetime) -> str:
         recent = [dict(t) for t in list(self._recent_ai_trades)[-3:]]
@@ -2033,7 +1953,6 @@ __all__ = [
     "AUDIT_SYSTEM_PROMPT",
     "REEVAL_SYSTEM_PROMPT",
     "AutopilotDesk",
-    "PlaybookRuleSink",
     "SizingOutcome",
     "parse_json_object",
 ]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +11,6 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.domain import TickSnapshot
@@ -322,22 +320,6 @@ async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Pat
             (now,),
         )
 
-    # market.db content that a reset must never touch.
-    rt.backtest.store.insert_snapshot(
-        "default", "XAUUSD", {"ts": 1_700_000_000, "bid": 1.0, "ask": 1.1, "spread": 0.1}
-    )
-    market_db = tmp_path / "market.db"
-
-    def market_counts() -> tuple[int, int]:
-        with sqlite3.connect(market_db) as c:
-            return (
-                c.execute("SELECT COUNT(*) FROM market_candles").fetchone()[0],
-                c.execute("SELECT COUNT(*) FROM market_snapshots").fetchone()[0],
-            )
-
-    before_market = market_counts()
-    assert before_market[1] == 1
-
     async with _client(app) as client:
         before_hist = (await client.get("/v1/trading/history?limit=50")).json()["items"]
         assert before_hist
@@ -382,81 +364,3 @@ async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Pat
         # The previous season is still reachable explicitly.
         old = (await client.get("/v1/trading/performance/summary?seasonId=1")).json()
         assert old["seasonId"] == 1 and old["kpis"]["trades"] == 2
-
-    assert market_counts() == before_market
-
-
-def test_backtest_router_mounted_and_runtime_lifecycle(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path))
-    rt = app.state.runtime
-    assert not rt.backtest.running
-    with TestClient(app) as client:
-        assert rt.backtest.recorder.running
-        assert rt.llm_priority_gate is rt.backtest.gate
-        assert rt.backtest.service.priority is rt.backtest.gate
-        assert rt.backtest.service.llm_invoke is not None
-        assert client.get("/v1/trading/backtest/reports").json() == {"items": []}
-        cov = client.get("/v1/trading/backtest/data-coverage?symbol=XAUUSD")
-        assert cov.status_code == 200
-        synced = client.post("/v1/trading/backtest/sync")
-        assert synced.status_code == 200
-        assert synced.json()["status"] == "skipped"
-        assert synced.json()["reason"] == "no_exness_credentials"
-    assert not rt.backtest.running
-    assert (tmp_path / "market.db").exists()
-
-
-@pytest.mark.asyncio
-async def test_candle_sync_now_stores_bars_with_active_rest_client(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
-    calls: list[tuple[str, str]] = []
-
-    class FakeRest:
-        instrument_spec = SimpleNamespace(instrument="XAUUSDm")
-
-        async def get_candles(self, instrument: str, timeframe: str, *, from_ts: Any, to_ts: Any):
-            calls.append((instrument, timeframe))
-            start = int(from_ts.timestamp()) // 3600 * 3600
-            return [
-                {"time": start + i * 3600, "open": 1, "high": 2, "low": 0.5, "close": 1.5,
-                 "volume": 3}
-                for i in range(2)
-            ]
-
-    rt.real = SimpleNamespace(rest=FakeRest())  # type: ignore[assignment]
-    rt._symbol_map = {}
-    out = await rt.backtest.sync_now(days=1)
-    assert out["status"] == "ok" and {r["timeframe"] for r in out["reports"]} == {
-        "M1", "M5", "M15", "H1", "H4"
-    }
-    assert {c[0] for c in calls} == {"XAUUSDm"}
-    cov = rt.backtest.service.data_coverage("XAUUSD", "default")
-    assert cov is not None
-    rt.real = None
-
-
-@pytest.mark.asyncio
-async def test_backtest_llm_bridge_uses_replay_task_role(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
-    seen: dict[str, Any] = {}
-
-    async def fake_invoke(settings: Any, system_prompt: str, user_payload: str, **kw: Any) -> Any:
-        seen.update(kw, system=system_prompt, payload=user_payload)
-        return {
-            "content": '{"action":"hold"}',
-            "providerLabel": "x",
-            "engineType": "bridge",
-            "modelName": "m1",
-            "latencyMs": 1,
-            "usage": {"input": 5, "output": 2, "total": 7},
-        }
-
-    monkeypatch.setattr("app.backtest.wiring.invoke_ai_detailed", fake_invoke)
-    result = await rt.backtest._llm_invoke(
-        role="backtrade_replay_agent", system_prompt="sys", payload={"bar": 1}
-    )
-    assert seen["task_role"] == "backtrade_replay_agent"
-    assert json.loads(seen["payload"]) == {"bar": 1}
-    assert result["usage"] == {"inputTokens": 5, "outputTokens": 2}

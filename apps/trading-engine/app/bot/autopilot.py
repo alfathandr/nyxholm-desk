@@ -3116,12 +3116,11 @@ class AIAutopilotRunner:
     async def _invoke_ai_detailed(
         self, system_prompt: str, user_payload: str, *, task_role: str | None = None
     ) -> AIInvokeMeta:
-        """Live LLM call for ``task_role``; takes the high-priority lane of the shared gate."""
+        """Live LLM call for ``task_role``; one call at a time."""
         task_role = task_role or self._cycle_task_role
-        gate = getattr(self._rt, "llm_priority_gate", None)
-        high = getattr(gate, "high", None)
-        if callable(high):
-            async with high():
+        gate = getattr(self._rt, "llm_gate", None)
+        if gate is not None:
+            async with gate:
                 return await self._invoke_ai_unlocked(system_prompt, user_payload, task_role)
         return await self._invoke_ai_unlocked(system_prompt, user_payload, task_role)
 
