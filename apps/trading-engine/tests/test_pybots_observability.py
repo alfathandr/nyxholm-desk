@@ -10,11 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.exness.errors import ExnessError
-from app.main import create_app
 from app.pybots import insights, recovery
 from app.pybots import orchestrator as orch
-from app.pybots.config import effective_config, resolved_behaviour
 from app.schemas.trading import TradingOpenPositionRequest
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots_e import _open, _setup
 from tests.test_pybots_recovery import _age_orders, _broker, _deal, _live_row, _status
@@ -170,7 +169,7 @@ async def test_release_checks_deals_and_operation_status(
             return self.answer
 
     rest = Rest()
-    monkeypatch.setattr(rt.demo, "rest", rest, raising=False)
+    monkeypatch.setattr(type(rt.demo), "rest", rest)
     monkeypatch.setattr(rt.demo, "_normalize_operation_payload", lambda d: d, raising=False)
     [order] = eng.store.unknown_orders()
     eng.store.set_order_operation(order["client_order_id"], "op-9")
@@ -229,35 +228,12 @@ async def test_attribution_is_recorded_and_shown(tmp_path: Path) -> None:
     assert last["commentReturned"] in (True, False)
 
 
-@pytest.mark.parametrize(
-    ("patch", "active"),
-    [({"htfAlignmentMode": "prefer"}, True), ({"htfAlignmentMode": "off"}, False)],
-)
-def test_hyper_scalper_resolved_behaviour(tmp_path: Path, patch: dict, active: bool) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
-    with TestClient(app) as client:
-        eng = app.state.runtime.pybots
-        cfg, _ = eng.config("hyper_scalper")
-        cfg = cfg.model_copy(
-            update={
-                "strategy": {**cfg.strategy, "requireHtfAlignment": True, **patch},
-                "instruments": [],
-            }
-        )
-        out = resolved_behaviour(cfg, effective_config(cfg, "XAUUSD", "standard_cent"))
-        assert out["htfFilter"]["active"] is active
-        assert out["breakEven"]["activeOnProfitTarget"] is True  # built-in, beEnabled false
-        assert out["scanning"]["active"] is False
-        body = client.get("/v1/trading/python-bots/hyper_scalper/effective-config").json()
-        assert "resolved" in body
-
-
 def test_build_flags_and_bot_health_over_http(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GIT_COMMIT", "abc123")
     monkeypatch.setenv("BUILD_TIME", "2026-12-23T01:00:00Z")
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         for path in ("health", "capabilities"):
             body = client.get(f"/v1/trading/python-bots/{path}").json()
@@ -280,7 +256,7 @@ def test_build_flags_and_bot_health_over_http(
 
 
 def test_old_database_gains_the_new_columns(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app):
         store = app.state.runtime.pybots.store
         with store._store.connect() as conn:  # noqa: SLF001

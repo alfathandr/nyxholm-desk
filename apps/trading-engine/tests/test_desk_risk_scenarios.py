@@ -1,6 +1,6 @@
 """Risk desk scenarios on the demo simulator: 03:16 WIB reversal, audit flow, Big Runner, L2.
 
-Every order goes to the demo simulator (``demo_sim``); no live broker is involved.
+Every order goes to the demo simulator; no live broker is involved.
 """
 
 from __future__ import annotations
@@ -18,11 +18,8 @@ from app.bot.state_machine import BotState, LlmRole
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.runtime import TradingRuntime
-from app.schemas.trading import (
-    TradingAutopilotUpdateRequest,
-    TradingDemoProfileUpdate,
-    TradingOpenPositionRequest,
-)
+from app.schemas.trading import TradingAutopilotUpdateRequest, TradingOpenPositionRequest
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -60,7 +57,7 @@ def _tick(bid: str, spread: str = "0.20", at: datetime | None = None) -> TickSna
 
 
 def _runtime(tmp_path: Path, **limits: Any) -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.demo.update_profile(
         TradingDemoProfileUpdate(
             initialBalance="100.00", accountType="standard", leverage=2000, swapFree=True

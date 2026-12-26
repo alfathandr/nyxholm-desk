@@ -655,7 +655,7 @@ class AIAutopilotRunner:
         async with self._journal_sync_lock:
             adapter = self._rt.active_adapter()
             history = await _safe_history(adapter, limit=50)
-            rate = self._rt.account_rate_for_mode(adapter.mode)
+            rate = self._rt.account_rate()
             if not history.items or rate is None:
                 return 0
 
@@ -1971,22 +1971,6 @@ class AIAutopilotRunner:
                 pass
         return cancel_reason
 
-    def prepare_demo_pending_validation(
-        self, tick: TickSnapshot
-    ) -> Callable[[TradingOrder], str | None] | None:
-        if self._rt.kill_switch.is_halted() or not self._rt.store.get_autopilot_config().enabled:
-            return None
-
-        now = utc_now()
-        age_ref = max(now, tick.source_timestamp)
-        blackout = self._rt.economic_calendar.cached_active_blackout(now)
-        blackout_reason = f"news_blackout:{blackout.name}" if blackout is not None else None
-
-        def validate(order: TradingOrder) -> str | None:
-            return self._pending_cancel_reason(order, tick, age_ref, blackout_reason)
-
-        return validate
-
     def record_pending_reap_feedback(
         self,
         *,
@@ -2838,27 +2822,11 @@ class AIAutopilotRunner:
             plan["postTimeout"] = True
         return len(self._armed_plans), 0
 
-    async def on_tick(
-        self, tick: TickSnapshot, *, pending_validated: bool = False
-    ) -> list[str]:
+    async def on_tick(self, tick: TickSnapshot) -> list[str]:
         if self._rt.kill_switch.is_halted():
             return []
         cfg = self._rt.store.get_autopilot_config()
         if not cfg.enabled:
-            if (
-                self._rt.active_mode == "demo_sim"
-                and self._trade_context_by_pos_id
-                and not self._tick_lock.locked()
-            ):
-                async with self._tick_lock:
-                    rate = self._rt.account_rate_for_mode("demo_sim")
-                    assert rate is not None
-                    for pos in await self._rt.demo.list_positions(tick):
-                        try:
-                            pnl_dec = parse_decimal(pos.floating_pnl) / rate
-                            self._update_trade_context_on_tick(pos, pnl_dec)
-                        except ValueError:
-                            pass
             return []
         if self._tick_lock.locked():
             # A ratchet pass is awaiting the broker: keep the floating peak of this tick so the
@@ -2898,10 +2866,10 @@ class AIAutopilotRunner:
             if prev_guard != self._active_guard_mode or self._active_open_positions != prev_count:
                 await self._broadcast_state()
 
-            reaped = [] if pending_validated else await self._reap_stale_pending_orders(tick, cfg)
+            reaped = await self._reap_stale_pending_orders(tick, cfg)
 
             fast_actions: list[str] = []
-            rate = self._rt.account_rate_for_mode(adapter.mode) if positions else None
+            rate = self._rt.account_rate() if positions else None
             if positions:
                 self._armed_plans = []
                 tick_canon = normalize_instrument(tick.instrument)
@@ -3001,13 +2969,12 @@ class AIAutopilotRunner:
                     if track.initial_sl_dist is not None and ZERO < track.initial_sl_dist < unit
                     else unit
                 )
-                cs_fn = getattr(self._rt, "contract_size_for_mode", None)
-                active_mode = getattr(self._rt, "active_mode", "demo_sim")
+                cs_fn = getattr(self._rt, "contract_size", None)
                 same_inst = (
                     normalize_instrument(self._rt.market_data.instrument) == tick_canon
                 )
                 cs = (
-                    cs_fn(active_mode)
+                    cs_fn()
                     if callable(cs_fn) and same_inst
                     else profile.contract_size
                 )

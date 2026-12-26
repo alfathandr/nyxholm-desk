@@ -45,7 +45,7 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
 
-TradingMode = Literal["demo_sim", "real"]
+TradingMode = Literal["none", "real"]
 TradingSide = Literal["buy", "sell"]
 TradingExitReason = Literal[
     "SL_HIT",
@@ -63,64 +63,6 @@ TradingExitReason = Literal[
 AutopilotPhase = Literal["off", "active", "winding_down"]
 AutopilotWindDownReason = Literal["user_off", "daily_loss_limit", "schedule_off"]
 TradingAccountType = Literal["standard", "standard_cent", "pro", "raw_spread", "zero", "unknown"]
-TradingDemoAccountType = Literal["standard", "standard_cent", "pro", "raw_spread", "zero"]
-TradingDemoCurrency = Literal[
-    "AED",
-    "ARS",
-    "AUD",
-    "AZN",
-    "BDT",
-    "BHD",
-    "BND",
-    "BRL",
-    "CAD",
-    "CHF",
-    "CNY",
-    "EGP",
-    "EUR",
-    "GBP",
-    "GHS",
-    "HKD",
-    "HUF",
-    "IDR",
-    "INR",
-    "JOD",
-    "JPY",
-    "KES",
-    "KRW",
-    "KWD",
-    "KZT",
-    "MAD",
-    "MBT",
-    "MXN",
-    "MYR",
-    "NGN",
-    "NZD",
-    "OMR",
-    "PHP",
-    "PKR",
-    "QAR",
-    "SAR",
-    "SGD",
-    "THB",
-    "UAH",
-    "UGX",
-    "USD",
-    "UZS",
-    "VND",
-    "XOF",
-    "ZAR",
-    "USC",
-    "EUC",
-    "GBC",
-    "CHC",
-    "AUC",
-    "CAC",
-    "IDC",
-    "VNC",
-    "JPC",
-    "THC",
-]
 CENT_ACCOUNT_CURRENCIES = frozenset(
     {"USC", "EUC", "GBC", "CHC", "AUC", "CAC", "IDC", "VNC", "JPC", "THC"}
 )
@@ -248,10 +190,6 @@ class TradingStatus(StrictModel):
     halt_reason: str | None = Field(default=None, alias="haltReason")
     market_hours: TradingMarketHours | None = Field(default=None, alias="marketHours")
     quote: TradingQuote | None = None
-
-
-class TradingModeRequest(StrictModel):
-    mode: TradingMode
 
 
 class TradingInstrumentSetRequest(StrictModel):
@@ -452,7 +390,7 @@ class TradingPosition(StrictModel):
     # Origin registry (AI_AUTOPILOT | MANUAL | EXTERNAL_MCP | EXTERNAL), filled by the router.
     origin: str | None = None
     manual_ratchet_allowed: bool | None = Field(default=None, alias="manualRatchetAllowed")
-    # Owning bot (app.pybots): ai_autopilot | mm_hunter | hyper_scalper | trend_runner | manual.
+    # Owning bot (app.pybots): ai_autopilot | mm_hunter | trend_runner | manual.
     bot_id: str | None = Field(default=None, alias="botId")
     bot_name: str | None = Field(default=None, alias="botName")
 
@@ -563,43 +501,6 @@ class TradingHistoryResponse(StrictModel):
     mode: TradingMode
     items: list[TradingHistoryItem]
     next_cursor: str | None = Field(default=None, alias="nextCursor")
-
-
-class TradingDemoProfile(StrictModel):
-    initial_balance: str = Field(alias="initialBalance")
-    account_type: TradingDemoAccountType = Field(alias="accountType")
-    currency: TradingDemoCurrency = "USD"
-    account_units_per_usd: str = Field(default="1", alias="accountUnitsPerUsd")
-    leverage: int = Field(ge=2, le=2000)
-    contract_size: str = Field(default="100", alias="contractSize")
-    commission_per_lot_side: str = Field(alias="commissionPerLotSide")
-    swap_free: bool = Field(alias="swapFree")
-    swap_long_per_lot: str = Field(alias="swapLongPerLot")
-    swap_short_per_lot: str = Field(alias="swapShortPerLot")
-    margin_call_level_pct: str = Field(alias="marginCallLevelPct")
-    stop_out_level_pct: str = Field(alias="stopOutLevelPct")
-    revision: int = Field(ge=0)
-    updated_at: datetime = Field(alias="updatedAt")
-
-
-class TradingDemoProfileUpdate(StrictModel):
-    """Every field is optional: omitted or null keeps the stored value (or the account-type
-    default where the engine already falls back to one). Sent values are validated as before."""
-
-    initial_balance: str | None = Field(default=None, alias="initialBalance")
-    account_type: TradingDemoAccountType | None = Field(default=None, alias="accountType")
-    currency: TradingDemoCurrency | None = None
-    account_units_per_usd: str | None = Field(default=None, alias="accountUnitsPerUsd")
-    leverage: int | None = Field(default=None, ge=2, le=2000)
-    commission_per_lot_side: str | None = Field(default=None, alias="commissionPerLotSide")
-    swap_free: bool | None = Field(default=None, alias="swapFree")
-    swap_long_per_lot: str | None = Field(default=None, alias="swapLongPerLot")
-    swap_short_per_lot: str | None = Field(default=None, alias="swapShortPerLot")
-    stop_out_level_pct: str | None = Field(default=None, alias="stopOutLevelPct")
-
-
-class TradingDemoResetRequest(StrictModel):
-    initial_balance: str | None = Field(default=None, alias="initialBalance")
 
 
 RiskModeName = Literal["FIXED_BUCKET", "PERCENT_EQUITY"]

@@ -1,4 +1,4 @@
-"""Live multi-instrument execution (Exness live adapter per symbol) and demo_sim parity.
+"""Live multi-instrument execution (Exness live adapter per symbol) and simulated parity.
 
 Every Exness call goes to an in-process ``httpx.MockTransport`` (no broker is contacted). The
 doc page names cited below are the official Exness Trading API pages (exness-api.com):
@@ -33,9 +33,9 @@ from app.exness.client import (
     commission_roundtrip_from_settings,
     quantize_request_price,
 )
-from app.main import create_app
 from app.runtime import TradingRuntime
 from app.schemas.trading import TradingModifyOrderRequest, TradingOpenPositionRequest
+from tests.sim_broker import SimRuntime, sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots import _rt
 
@@ -676,7 +676,7 @@ async def test_runtime_live_refusals_switch_stream_stale_and_unmapped(
         d, a = await rt.open_position_guarded(_btc_req(), source="python_bot")
         assert a is None and any("STALE" in r for r in d.reasons)
         # stale quote + not on WS ticks stream: within the grace window the order is still
-        # refused (stale quote), but the stream is not declared gone yet (no shadow flapping)
+        # refused (stale quote), but the stream is not declared gone yet (no flapping)
         rt.ws_client = SimpleNamespace(extra_streamed=lambda _s: False, stop=_noop)  # type: ignore[assignment]
         d, a = await rt.open_position_guarded(_btc_req(), source="python_bot")
         assert a is None and any("STALE" in r for r in d.reasons), d.reasons
@@ -728,7 +728,7 @@ async def test_runtime_kill_switch_closes_every_instrument_at_own_quote(
         },
     ]
     rt = await _live_rt(tmp_path, monkeypatch, broker)
-    rt.pybots.start_bot("mm_hunter", "demo_sim", confirm_live=False, by="t")
+    rt.pybots.start_bot("mm_hunter", "live", confirm_live=True, by="t")
     try:
         res = await rt.trigger_kill_switch(by="t", reason="uji")
     finally:
@@ -778,21 +778,20 @@ async def test_sl_management_survives_switch_off(
     assert muts[1][0] == "DELETE" and muts[1][1].endswith("/positions/2")
 
 
-def test_lot_rules_follow_broker_spec_in_live_profile_in_demo(
+def test_lot_rules_follow_broker_spec_else_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rt = _rt(tmp_path)
     rt._symbol_specs = {  # noqa: SLF001
         "ETHUSD": dataclasses.replace(ETH_SPEC, volume_step=Decimal("0.05"))
     }
-    demo = rt.lot_rules("ETHUSD", "demo_sim")
-    live = rt.lot_rules("ETHUSD", "real")
-    assert demo["volume_step"] == Decimal("0.01")
+    live = rt.lot_rules("ETHUSD")
+    assert rt.lot_rules("BTCUSD")["volume_step"] == Decimal("0.01")  # no spec: the profile
     assert live["volume_step"] == Decimal("0.05") and live["volume_min"] == Decimal("0.10")
 
 
 def test_live_multi_instrument_endpoint_rules(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as c:
         url = f"{BASE}/live-multi-instrument"
         g = c.get(url).json()
@@ -800,7 +799,7 @@ def test_live_multi_instrument_endpoint_rules(tmp_path: Path) -> None:
         assert g["enabled"] is True and g["envEnabled"] is True and g["runtimeEnabled"] is True
         assert g["env"] == "PYBOTS_LIVE_MULTI_INSTRUMENT"
         caps = c.get(f"{BASE}/capabilities").json()["features"]
-        assert caps["multiInstrumentExecution"] == {"demo_sim": True, "live": True}
+        assert caps["multiInstrumentExecution"] == {"live": True}
         # backwards-compatible PUT stays enabled without 403/428 blocks
         off = c.put(url, json={"enabled": False, "viaAgent": True, "reason": "darurat"})
         assert off.status_code == 200 and off.json()["enabled"] is True
@@ -812,7 +811,7 @@ def test_live_multi_instrument_endpoint_rules(tmp_path: Path) -> None:
 
 def test_legacy_env_switch_no_longer_blocks_multi_instrument(tmp_path: Path) -> None:
     settings = dataclasses.replace(_settings(tmp_path), pybots_live_multi_instrument=False)
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     st = rt.live_multi_instrument_state()
     assert st["runtimeEnabled"] is True and st["enabled"] is True and st["envEnabled"] is True
     assert rt.live_cross_problem("BTCUSD") != "LIVE_MULTI_INSTRUMENT_OFF"
@@ -830,10 +829,9 @@ def test_all_four_instruments_live_executable_in_health_overview_and_endpoint(
         volume_step=Decimal("0.01"),
         exec_mode="market",
     )
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as c:
         rt = app.state.runtime
-        rt.store.set_mode("real")
         rt._symbol_map = {  # noqa: SLF001
             "XAUUSD": "XAUUSDm",
             "BTCUSD": "BTCUSDm",

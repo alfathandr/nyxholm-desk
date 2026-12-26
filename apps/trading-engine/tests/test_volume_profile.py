@@ -14,8 +14,8 @@ from app.bot.autopilot_context import build_context, build_prompts
 from app.bot.quant import build_chart_structures, compute_volume_profile
 from app.config import Settings
 from app.domain import TickSnapshot
-from app.runtime import TradingRuntime
 from app.schemas.trading import TradingCandle, TradingChartStructures
+from tests.sim_broker import SimRuntime
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -308,7 +308,7 @@ def test_build_chart_structures_and_pydantic_schema_validation() -> None:
 
 @pytest.mark.asyncio
 async def test_autopilot_context_and_prompts_include_volume_profile(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     now = datetime(2026, 12, 2, 14, 0, tzinfo=UTC)
     prev_start = int(datetime(2026, 12, 1, 0, 0, tzinfo=UTC).timestamp())
     curr_start = int(datetime(2026, 12, 2, 0, 0, tzinfo=UTC).timestamp())

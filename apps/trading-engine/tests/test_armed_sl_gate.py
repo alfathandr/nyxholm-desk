@@ -21,6 +21,7 @@ from app.schemas.trading import (
     TradingCandlesResponse,
     TradingRiskLimits,
 )
+from tests.sim_broker import SimRuntime, sim_app
 
 D = Decimal
 
@@ -125,7 +126,7 @@ def _tick(bid: str, spread: str = "0.20") -> TickSnapshot:
 
 
 def test_store_defaults_partial_merge_and_instrument_override(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     base = rt.store.get_risk_limits()
     assert base.min_sl_spread_multiplier == 0 and base.min_sl_atr_multiplier == 0
     assert base.min_live_rr == 0 and base.block_armed_on_llm_timeout is False
@@ -193,9 +194,8 @@ def test_schema_rejects_invalid_values() -> None:
 
 
 def test_http_get_put_contract_returns_422_on_invalid(tmp_path: Path) -> None:
-    from app.main import create_app
-
-    with TestClient(create_app(_settings(tmp_path), auto_connect_exness=False)) as client:
+    
+    with TestClient(sim_app(_settings(tmp_path), auto_connect_exness=False)) as client:
         body = client.get("/v1/trading/risk-limits").json()
         for key, default in (("minSlSpreadMultiplier", 0), ("minSlAtrMultiplier", 0),
                              ("minSlAtrTimeframe", "M5"), ("minLiveRr", 0),
@@ -230,7 +230,7 @@ def _bars(bar_ts: int) -> list[TradingCandle]:
 
 
 async def _armed_rt(tmp_path: Path, extra: dict[str, object]) -> tuple[TradingRuntime, int]:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         TradingRiskLimits.model_validate(
             {"maxLotPerTrade": "0.01", "maxOpenPositions": 1, "maxDailyLossUsd": "10.00",
@@ -301,7 +301,7 @@ async def test_block_armed_on_llm_timeout_flag(tmp_path: Path) -> None:
 
 
 def test_put_is_full_merge_including_legacy_global_fields(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     _put(rt, maxDailyLossUsd="7.50", maxOpenPositions=3, maxQuoteAgeMs=4000,
          maxRiskPerTradeUsd="2.50", breathingR=0.8)
     _put(rt, minLiveRr=1.0)  # unrelated partial PUT must not reset anything

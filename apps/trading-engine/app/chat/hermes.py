@@ -572,7 +572,7 @@ class HermesTradingChat:
             # literally at (or too close to) openPrice, bump it to trueBreakevenPrice
             # when live price has enough clearance so hitting BE covers platform fees.
             be_auto_note = ""
-            rate = rt.account_rate_for_mode(rt.active_mode) if target_pos is not None else None
+            rate = rt.account_rate() if target_pos is not None else None
             if (
                 sl is not None
                 and target_pos is not None
@@ -594,10 +594,9 @@ class HermesTradingChat:
                         spread_usd=quote.spread_usd,
                         commission_usd=comm,
                         swap_usd=swap,
-                        contract_size=rt.contract_size_for_mode(rt.active_mode),
+                        contract_size=rt.contract_size(),
                         point_digits=quote.point_digits,
                         account_type=rt.active_account_type(),
-                        close_commission_usd=rt.close_commission_usd_for_mode(rt.active_mode, vol),
                         instrument=target_pos.instrument,
                     )
                     pos_profile = get_instrument_profile(quote.instrument)

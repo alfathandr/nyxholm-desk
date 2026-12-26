@@ -47,7 +47,7 @@ class _Adapter:
         account = await self._real.get_account(rt.market_data.latest_tick)
         if view.is_active:
             return account
-        size = rt.contract_size_for_instrument(self.mode, view.instrument)
+        size = rt.contract_size_for_instrument(view.instrument)
         return account.model_copy(update={"contract_size": str(size)})
 
     async def list_positions(self, quote: Any = None) -> list[Any]:
@@ -136,19 +136,12 @@ class GuardView:
     def active_adapter(self) -> Any:
         return _Adapter(self)
 
-    def contract_size_for_mode(self, mode: str) -> Decimal:
-        return self.runtime.contract_size_for_instrument(mode, self.instrument)
+    def contract_size(self) -> Decimal:
+        return self.runtime.contract_size_for_instrument(self.instrument)
 
-    def close_commission_usd_for_mode(
-        self, mode: str, volume: Decimal, instrument: str | None = None
-    ) -> Decimal | None:
-        return self.runtime.close_commission_usd_for_mode(
-            mode, volume, instrument=instrument or self.instrument
-        )
-
-    def _guard_spec(self, mode: Any, contract_size: str, *, instrument: str | None = None) -> Any:
+    def _guard_spec(self, contract_size: str, *, instrument: str | None = None) -> Any:
         return self.runtime._guard_spec(  # noqa: SLF001
-            mode, contract_size, instrument=instrument or self.instrument
+            contract_size, instrument=instrument or self.instrument
         )
 
     async def daily_pivot(self) -> Any:

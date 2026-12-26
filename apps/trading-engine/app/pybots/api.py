@@ -189,7 +189,7 @@ class ResetDailyBody(_Body):
 
 
 class StartBody(_Body):
-    executionMode: Literal["shadow", "demo_sim", "live"] | None = None
+    executionMode: Literal["live"] | None = None
     confirmLive: bool = False
     updatedBy: str | None = Field(None, max_length=40)
 
@@ -471,8 +471,8 @@ async def trades(
     cursor: str | None = Query(None, max_length=200),
 ) -> Any:
     try:
-        if mode is not None and mode not in ("shadow", "demo_sim", "live"):
-            raise LifecycleError(422, "invalid_mode", "mode harus shadow|demo_sim|live")
+        if mode is not None and mode != "live":
+            raise LifecycleError(422, "invalid_mode", "mode harus live")
         return insights.trades(
             _engine(request),
             bot_id=botId,

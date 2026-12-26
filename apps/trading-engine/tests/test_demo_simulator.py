@@ -9,18 +9,16 @@ from pathlib import Path
 import pytest
 
 from app.domain import TickSnapshot, TradingAdapter
-from app.ledger.reconciler import reconcile_demo_ledger
 from app.ledger.store import OptimisticConcurrencyError, TradingStore
 from app.market_data.gateway import MarketDataGateway
 from app.schemas.trading import (
     TradingCandle,
     TradingCandlesResponse,
-    TradingDemoProfileUpdate,
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
-from app.simulator.engine import DemoSimulatorAdapter
+from tests.sim_broker import DemoSimulatorAdapter, TradingDemoProfileUpdate, reconcile_demo_ledger
 
 
 def _tick(bid: str, ask: str, *, digits: int = 2) -> TickSnapshot:
@@ -441,7 +439,7 @@ async def test_demo_candles_volume_updates_live_and_sltp_cancels_prior_and_reset
     # 3. WIB day rollover in get_account and on_tick: 16:59 UTC = 23:59 WIB, +2 min = 00:01 WIB
     day1 = datetime(2026, 5, 1, 16, 59, 0, tzinfo=UTC)
     day2 = day1 + timedelta(minutes=2)
-    monkeypatch.setattr("app.simulator.engine.utc_now", lambda: day1)
+    monkeypatch.setattr("tests.sim_broker.utc_now", lambda: day1)
     sim.reset_demo()
     t_day1 = TickSnapshot(
         instrument="XAUUSD",
@@ -469,41 +467,30 @@ async def test_demo_candles_volume_updates_live_and_sltp_cancels_prior_and_reset
     acct_day1 = await sim.get_account(t_loss)
     assert Decimal(acct_day1.daily_drawdown_pct) > Decimal("0")
 
-    monkeypatch.setattr("app.simulator.engine.utc_now", lambda: day2)
+    monkeypatch.setattr("tests.sim_broker.utc_now", lambda: day2)
     acct_day2 = await sim.get_account(t_loss)
     assert acct_day2.daily_drawdown_pct == "0.00"
-    assert store.get_demo_profile_row()["day_start_date"] == "2026-05-02"
+    assert sim.get_demo_profile_row()["day_start_date"] == "2026-05-02"
 
     day3 = day2 + timedelta(days=1)
-    monkeypatch.setattr("app.simulator.engine.utc_now", lambda: day3)
+    monkeypatch.setattr("tests.sim_broker.utc_now", lambda: day3)
     await sim.on_tick(t_loss)
-    assert store.get_demo_profile_row()["day_start_date"] == "2026-05-03"
+    assert sim.get_demo_profile_row()["day_start_date"] == "2026-05-03"
 
-    # 4. reset_demo deletes trade_journal rows for mode='demo_sim' without touching 'real'
+    # 4. reset_demo deletes trade_journal rows for the account
     store.record_trade_journal_entry(
         {
-            "id": "demo_sim:d1",
-            "mode": "demo_sim",
+            "id": "real:d1",
+            "mode": "real",
             "side": "buy",
             "volume": "0.01",
             "pnlUsd": 1.25,
             "closedAt": day3.isoformat(),
         }
     )
-    store.record_trade_journal_entry(
-        {
-            "id": "real:r1",
-            "mode": "real",
-            "side": "sell",
-            "volume": "0.01",
-            "pnlUsd": 2.00,
-            "closedAt": day3.isoformat(),
-        }
-    )
-    assert len(store.list_trade_journal("demo_sim")) == 1
-    sim.reset_demo()
-    assert store.list_trade_journal("demo_sim") == []
     assert len(store.list_trade_journal("real")) == 1
+    sim.reset_demo()
+    assert store.list_trade_journal("real") == []
 
 
 @pytest.mark.asyncio
@@ -519,7 +506,7 @@ async def test_idr_profile_converts_account_money_and_preserves_usd_quotes(tmp_p
     )
     profile = sim.update_profile(update)
     assert profile.initial_balance == "320001.00"
-    assert TradingStore(tmp_path / "trading.db").get_demo_profile().currency == "IDR"
+    assert sim.get_demo_profile().currency == "IDR"
     await sim.open_position(
         TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="2490.00"),
         _tick("2500.00", "2500.20"),

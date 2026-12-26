@@ -133,7 +133,7 @@ class InstrumentProfile:
         return tuple(f"{self.symbol}{suffix}" for suffix in _EXNESS_SUFFIXES)
 
     def effective_contract_size(self, account_type: str = "standard") -> Decimal:
-        """Return standard or cent contract size for demo simulation."""
+        """Return standard or cent contract size of an account type."""
         if account_type == "standard_cent" and self.supports_cent:
             return self.cent_contract_size
         return self.contract_size
@@ -706,34 +706,6 @@ def effective_exness_leverage(
     if hmr_active:
         lev = min(lev, profile.hmr_max_leverage)
     return max(2, lev)
-
-
-def is_demo_hmr_window(
-    symbol: str | None,
-    now: datetime | None = None,
-    *,
-    calendar_blackout: bool = False,
-) -> bool:
-    """True when Exness HMR applies in demo_sim (news blackout, pre-weekend close, reopen)."""
-    if calendar_blackout:
-        return True
-    profile = get_instrument_profile(symbol)
-    if profile.is_24x7:
-        return False
-    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
-    ny_now = now_utc.astimezone(_NY_TZ)
-    wd = ny_now.weekday()
-    hr = ny_now.hour
-    # Friday 14:00-17:00 NY (3 hours before weekend close)
-    if wd == 4 and 14 <= hr < 17:
-        return True
-    # First hour after Sunday reopen
-    if wd == 6:
-        if profile.symbol == "XAUUSD" and 18 <= hr < 19:
-            return True
-        if profile.symbol != "XAUUSD" and 17 <= hr < 18:
-            return True
-    return False
 
 
 def value_per_price_unit(

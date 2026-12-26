@@ -35,6 +35,7 @@ from app.ledger.origins import (
     normalize_origin_filter,
 )
 from app.ledger.store import OptimisticConcurrencyError
+from app.no_account import NoAccountError
 from app.public_chart import PublicChartActivity
 from app.runtime import TradingRuntime
 from app.schemas.trading import (
@@ -45,9 +46,6 @@ from app.schemas.trading import (
     TradingCandle,
     TradingCandlesResponse,
     TradingChartStructures,
-    TradingDemoProfile,
-    TradingDemoProfileUpdate,
-    TradingDemoResetRequest,
     TradingHistoryResponse,
     TradingInstrumentRiskLimits,
     TradingInstrumentSetRequest,
@@ -56,7 +54,6 @@ from app.schemas.trading import (
     TradingKillSwitchResetResult,
     TradingKillSwitchResult,
     TradingMode,
-    TradingModeRequest,
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
     TradingOperationAck,
@@ -104,14 +101,6 @@ def _problem(status: int, code: str, title: str, detail: str | None = None) -> J
 @router.get("/status", response_model=TradingStatus, response_model_by_alias=True)
 async def get_status(request: Request) -> TradingStatus:
     return _rt(request).get_status()
-
-
-@router.put("/mode", response_model=TradingStatus, response_model_by_alias=True)
-async def set_mode(request: Request, body: TradingModeRequest) -> Any:
-    try:
-        return _rt(request).set_mode(body.mode)
-    except ValueError as exc:
-        return _problem(409, "mode_switch_blocked", "Mode switch rejected", str(exc))
 
 
 @router.put("/instrument", response_model=TradingStatus, response_model_by_alias=True)
@@ -345,6 +334,8 @@ async def open_position(
         )
     except OptimisticConcurrencyError as exc:
         return _problem(409, "stale_version", "Concurrent ledger modification", str(exc))
+    except NoAccountError:
+        raise
     except ValueError as exc:
         return _problem(422, "trading_rule_rejected", "Order validation failed", str(exc))
 
@@ -389,6 +380,8 @@ async def close_position(
         return _problem(404, "position_not_found", "Open position not found")
     except OptimisticConcurrencyError as exc:
         return _problem(409, "stale_version", "Concurrent ledger modification", str(exc))
+    except NoAccountError:
+        raise
     except ValueError as exc:
         return _problem(422, "trading_rule_rejected", "Close validation failed", str(exc))
 
@@ -426,6 +419,8 @@ async def place_order(
         )
     except KeyError:
         return _problem(404, "position_not_found", "Target position not found")
+    except NoAccountError:
+        raise
     except ValueError as exc:
         return _problem(422, "trading_rule_rejected", "Order validation failed", str(exc))
 
@@ -461,6 +456,8 @@ async def modify_order(
         )
     except KeyError:
         return _problem(404, "order_not_found", "Active order not found")
+    except NoAccountError:
+        raise
     except ValueError as exc:
         return _problem(422, "trading_rule_rejected", "Order modify failed", str(exc))
 
@@ -494,6 +491,8 @@ async def cancel_order(
         )
     except KeyError:
         return _problem(404, "order_not_found", "Active order not found")
+    except NoAccountError:
+        raise
     except ValueError as exc:
         return _problem(422, "trading_rule_rejected", "Order cancel failed", str(exc))
 
@@ -568,38 +567,6 @@ async def get_performance_summary(
     except ValueError as exc:
         return _problem(422, "invalid_origin", "Invalid origin filter", str(exc))
     return await _rt(request).performance_summary(season_id=season_id, origin=origin)
-
-
-@router.get("/demo/profile", response_model=TradingDemoProfile, response_model_by_alias=True)
-async def get_demo_profile(request: Request) -> TradingDemoProfile:
-    return _rt(request).demo.get_profile()
-
-
-@router.put("/demo/profile", response_model=TradingDemoProfile, response_model_by_alias=True)
-async def update_demo_profile(request: Request, body: TradingDemoProfileUpdate) -> Any:
-    try:
-        return _rt(request).demo.update_profile(body)
-    except OptimisticConcurrencyError as exc:
-        return _problem(409, "stale_version", "Concurrent profile update", str(exc))
-    except ValueError as exc:
-        return _problem(422, "invalid_profile", "Invalid demo profile settings", str(exc))
-
-
-@router.post("/demo/reset", response_model=TradingDemoProfile, response_model_by_alias=True)
-async def reset_demo(
-    request: Request,
-    body: TradingDemoResetRequest | None = None,
-    cascadeBotDailyState: bool = False,  # noqa: N803 - nama query publik
-) -> Any:
-    try:
-        profile = _rt(request).demo.reset_demo(body)
-        if cascadeBotDailyState:
-            _rt(request).pybots.cascade_demo_reset()
-        return profile
-    except OptimisticConcurrencyError as exc:
-        return _problem(409, "stale_version", "Concurrent demo reset", str(exc))
-    except ValueError as exc:
-        return _problem(422, "invalid_profile", "Invalid initial balance", str(exc))
 
 
 @router.get("/risk-limits", response_model=TradingRiskLimits, response_model_by_alias=True)

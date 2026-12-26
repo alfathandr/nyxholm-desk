@@ -21,6 +21,7 @@ from app.bot.quant import (
 )
 from app.public_chart import _normalize_instrument, _public_commentary
 from app.schemas.trading import TradingAutopilotConfig, TradingCandle
+from tests.sim_broker import SimRuntime
 
 
 def _make_candles(
@@ -350,10 +351,9 @@ def test_autopilot_run_cycle_skips_when_market_closed(tmp_path) -> None:
 
     from app.config import Settings
     from app.domain import TickSnapshot
-    from app.runtime import TradingRuntime
     from app.schemas.trading import TradingAccount
 
-    rt = TradingRuntime(
+    rt = SimRuntime(
         Settings(
             env="test",
             log_level="INFO",
@@ -404,7 +404,6 @@ def test_autopilot_run_cycle_skips_when_market_closed(tmp_path) -> None:
             list_positions=AsyncMock(return_value=[]),
             list_orders=AsyncMock(return_value=[]),
         )
-        rt.store.set_mode("real")
         await rt.market_data.publish_tick(
             TickSnapshot(
                 instrument="EURUSD",

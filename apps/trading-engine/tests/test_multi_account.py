@@ -336,7 +336,6 @@ async def test_account_switch_reloads_symbols_and_isolates_limits_and_autopilot(
         assert view["symbols"] == ["XAUUSDc", "BTCUSDc"]
         assert view["connectionStatus"] == "connected" and view["feedStale"] is True
         assert "apiKey" not in json.dumps(view) and "111" not in json.dumps(view)
-        rt.set_mode("real")
         assert rt.get_status().supported_instruments == ["XAUUSD", "BTCUSD"]
 
         rt.store.update_risk_limits(
@@ -416,10 +415,6 @@ def test_backfill_migration_assigns_existing_rows_and_isolates_queries(tmp_path:
         {"id": "tj-old", "mode": "real", "instrument": "XAUUSD", "side": "buy",
          "volume": "0.01", "pnlUsd": 1.5}
     )
-    store.record_trade_journal_entry(
-        {"id": "tj-demo", "mode": "demo_sim", "instrument": "XAUUSD", "side": "sell",
-         "volume": "0.01", "pnlUsd": -1.0}
-    )
     result = store.activate_account_scope("env:123")
     assert result["changed"] is True and result["backfilled"] == 2
     with store.connect() as conn:
@@ -430,12 +425,12 @@ def test_backfill_migration_assigns_existing_rows_and_isolates_queries(tmp_path:
         mig = conn.execute(
             "SELECT 1 FROM schema_migrations WHERE name = 'account_key_backfill_v1'"
         ).fetchone()
-    assert keys == {"tj-old": "env:123", "tj-demo": None} and mig is not None
+    assert keys == {"tj-old": "env:123"} and mig is not None
     assert [a["client_request_id"] for a in store.list_unresolved_pending_actions()] == ["cid-old"]
 
     store.activate_account_scope("acc-b")
     assert store.list_unresolved_pending_actions() == []
-    assert [j["id"] for j in store.list_trade_journal()] == ["tj-demo"]
+    assert store.list_trade_journal() == []
     store.record_trade_journal_entry(
         {"id": "tj-b", "mode": "real", "instrument": "XAUUSD", "side": "buy",
          "volume": "0.01", "pnlUsd": 2.0}
@@ -663,7 +658,6 @@ async def test_partial_close_respects_broker_min_lot(tmp_path: Path) -> None:
         return [position]
 
     rt.real.list_positions = positions  # type: ignore[method-assign]
-    rt.set_mode("real")
     quote = TickSnapshot(
         instrument="ETHUSDm", bid=Decimal("3010.00"), ask=Decimal("3010.50"), point_digits=2,
         source_timestamp=datetime.now(UTC), observed_at=datetime.now(UTC), source="exness_ws",

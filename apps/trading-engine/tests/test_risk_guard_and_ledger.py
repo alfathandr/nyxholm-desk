@@ -12,9 +12,8 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.domain import TickSnapshot, compute_true_breakeven
 from app.ledger.audit import LedgerCorruptionError, compute_record_hash
-from app.ledger.reconciler import DeltaKind, reconcile_broker_state, reconcile_demo_ledger
+from app.ledger.reconciler import DeltaKind, reconcile_broker_state
 from app.ledger.store import TradingStore
-from app.main import create_app
 from app.risk.guard import (
     HardRiskGuard,
     RiskEvaluationInput,
@@ -22,6 +21,7 @@ from app.risk.guard import (
 )
 from app.risk.halt import DualKillSwitch
 from app.schemas.trading import TradingAccount, TradingRiskLimits
+from tests.sim_broker import sim_app
 
 
 def _fresh_tick(
@@ -52,7 +52,7 @@ def _account(
     leverage: int = 500,
 ) -> TradingAccount:
     return TradingAccount(
-        mode="demo_sim",
+        mode="real",
         accountType="standard",
         currency="USD",
         leverage=leverage,
@@ -116,19 +116,7 @@ def test_sqlite_wal_mode_and_hash_chain_tamper_detection(tmp_path: Path) -> None
     assert "prev_hash_mismatch" in (res_b.reason or "")
 
 
-def test_independent_reconciler_catches_balance_tampering_and_broker_ambiguity(
-    tmp_path: Path,
-) -> None:
-    store = TradingStore(tmp_path / "trading.db")
-    assert reconcile_demo_ledger(store).ok is True
-
-    # Tamper stored balance directly in SQLite without a matching deal
-    with store.transaction() as conn:
-        conn.execute("UPDATE demo_profile SET balance = '5000.00' WHERE id = 1")
-    report = reconcile_demo_ledger(store)
-    assert report.ok is False
-    assert any("balance_mismatch" in d for d in report.discrepancies)
-
+def test_independent_reconciler_catches_broker_ambiguity() -> None:
     # Broker startup reconciliation: unresolved mid-order + unknown fill -> MUST halt
     broker_rep = reconcile_broker_state(
         unresolved_actions=[{"client_request_id": "cid-lost", "operation_id": "op-99"}],
@@ -232,7 +220,7 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
 
 def test_api_end_to_end_guarded_open_and_kill_switch_flattens_positions(tmp_path: Path) -> None:
     cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     with TestClient(app) as client:
@@ -273,12 +261,6 @@ def test_api_end_to_end_guarded_open_and_kill_switch_flattens_positions(tmp_path
 def test_micro_20_defaults_and_idempotent_upgrade_migration(tmp_path: Path) -> None:
     """Verify $20 defaults (0.01 lot, max 2 pos, $2 daily loss) and user customizability."""
     fresh = TradingStore(tmp_path / "fresh.db")
-    prof = fresh.get_demo_profile()
-    assert prof.initial_balance == "20.00"
-    assert prof.account_type == "standard"
-    assert prof.leverage == 2000
-    assert prof.swap_free is True
-
     lim = fresh.get_risk_limits()
     assert lim.max_lot_per_trade == "0.01"
     assert lim.max_open_positions == 2
@@ -356,7 +338,7 @@ def test_compute_true_breakeven_standard_vs_commission_accounts() -> None:
     assert be_comm == Decimal("3650.23")
 
 
-def test_guard_bid_ask_sl_validation_min_floor_le_spread_margin_and_deals_index(
+def test_guard_bid_ask_sl_validation_min_floor_le_spread_margin(
     tmp_path: Path,
 ) -> None:
     store = TradingStore(tmp_path / "trading.db")
@@ -369,14 +351,6 @@ def test_guard_bid_ask_sl_validation_min_floor_le_spread_margin_and_deals_index(
         maxDailyLossUsd="10.00",
         maxQuoteAgeMs=5000,
     )
-
-    # Verify idx_demo_deals_timestamp exists in SQLite
-    with store.connect() as conn:
-        idx = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'index' "
-            "AND name = 'idx_demo_deals_timestamp'"
-        ).fetchone()
-        assert idx is not None
 
     q = _fresh_tick(bid="2650.00", ask="2650.20")
 

@@ -147,7 +147,7 @@ _MODE_SCOPED_TABLES: frozenset[str] = frozenset({"autopilot_logs", "trade_journa
 
 
 def _scope_where(table: str, mode: str, account_key: str) -> tuple[str, tuple[Any, ...]]:
-    """Row filter for one reset: real mode only its own account, demo only non-real rows."""
+    """Row filter for one reset: only the rows of its own account."""
     if table not in _MODE_SCOPED_TABLES:
         return "1 = 1", ()
     if mode == "real":

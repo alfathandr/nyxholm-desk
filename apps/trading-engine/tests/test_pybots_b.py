@@ -10,13 +10,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
 from app.pybots import insights, lab
 from app.pybots.api import _stamp
 from app.pybots.config import ConfigError, in_windows, validate_config
 from app.pybots.indicators import Bar
 from app.pybots.orchestrator import LifecycleError
 from app.pybots.strategies import EntrySignal, Skip
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots import (
     _capture_notifications,
@@ -33,7 +33,7 @@ BASE = "/v1/trading/python-bots"
 
 
 def _client(tmp_path: Path) -> Any:
-    return TestClient(create_app(_settings(tmp_path), auto_connect_exness=False))
+    return TestClient(sim_app(_settings(tmp_path), auto_connect_exness=False))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -54,7 +54,7 @@ def test_live_risk_loosening_needs_confirm_everywhere(tmp_path: Path) -> None:
         {"risk": {"riskPerTradeUsd": 0.5}},
         {"risk": {"maxDailyLossUsd": 2.0}},
         {"risk": {"enableDailyLossHalt": False}},
-        {"risk": {"dailyHaltAppliesToExecutionModes": ["demo_sim"]}},
+        {"risk": {"dailyHaltAppliesToExecutionModes": []}},
     ):
         with pytest.raises(LifecycleError) as ei:
             eng.update_config("mm_hunter", patch, reason="x", updated_by="hermes")
@@ -105,7 +105,7 @@ def test_risk_loosened_detects_every_weaker_setting() -> None:
             "maxDailyLossUsd": 3.0,
             "riskPerTradeUsd": 0.9,
             "enableDailyLossHalt": False,
-            "dailyHaltAppliesToExecutionModes": ["demo_sim"],
+            "dailyHaltAppliesToExecutionModes": [],
         }
     )
     new = validate_config("mm_hunter", raw).risk
@@ -120,16 +120,6 @@ def test_risk_loosened_detects_every_weaker_setting() -> None:
     ):
         assert key in found, key
     assert risk_loosened(new, old) == [] or "maxLot" not in " ".join(risk_loosened(new, old))
-
-
-def test_loosening_is_free_for_shadow_and_demo(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    _start(rt, "mm_hunter", "demo_sim")
-    out = eng.update_config(
-        "mm_hunter", {"risk": {"riskPerTradeUsd": 0.9}}, reason="demo", updated_by="hermes"
-    )
-    assert out["diff"]
 
 
 def test_mode_cannot_change_through_put_config(tmp_path: Path) -> None:
@@ -150,7 +140,7 @@ def test_mode_cannot_change_through_put_config(tmp_path: Path) -> None:
         body = r.json()
         assert body["ignored"]["keys"] == ["executionMode", "enabled"]
         d = c.get(f"{BASE}/mm_hunter?fields=executionMode,enabled").json()
-        assert d["executionMode"] == "shadow" and d["enabled"] is False
+        assert d["executionMode"] == "off" and d["enabled"] is False
 
 
 def test_pause_status_and_resume_all_with_confirmation(tmp_path: Path) -> None:
@@ -163,7 +153,6 @@ def test_pause_status_and_resume_all_with_confirmation(tmp_path: Path) -> None:
         assert r.status_code == 409 and r.json()["code"] == "confirmation_required"
         r = c.post(f"{BASE}/resume-all", json={"reason": "lanjut", "confirm": True})
         assert r.status_code == 200 and sorted(r.json()["resumed"]) == [
-            "hyper_scalper",
             "mm_hunter",
             "trend_runner",
         ]
@@ -184,11 +173,11 @@ async def test_exposure_combines_bots_with_net_direction_and_risk(tmp_path: Path
     rt = _rt(tmp_path)
     rt.pybots.update_config  # noqa: B018 - engine exists
     await _open_side(rt, "mm_hunter", "buy", 1)
-    await _open_side(rt, "hyper_scalper", "buy", 2)
+    await _open_side(rt, "trend_runner", "buy", 2)
     out = await insights.exposure(rt.pybots)
     [xau] = [i for i in out["items"] if i["instrument"] == "XAUUSD"]
     assert xau["longLots"] == pytest.approx(0.02) and xau["netDirection"] == "long"
-    assert {o["owner"] for o in xau["owners"]} == {"mm_hunter", "hyper_scalper"}
+    assert {o["owner"] for o in xau["owners"]} == {"mm_hunter", "trend_runner"}
     assert xau["riskToSlUsd"] == pytest.approx(0.02 * 100 * 2.0 * 1.0, rel=0.05)
     assert out["limits"]["maxCombinedInstrumentRiskUsd"] is not None
 
@@ -223,8 +212,8 @@ def _closed(
     pnl: float,
     n: int,
     *,
-    reason: str = "shadow TP kena",
-    mode: str = "demo_sim",
+    reason: str = "TP kena",
+    mode: str = "live",
     minutes_ago: int = 0,
     side: str = "buy",
 ) -> None:
@@ -250,7 +239,7 @@ def _closed(
                 "opened_at": (now - timedelta(minutes=3)).isoformat(),
                 "closed_at": (now - timedelta(seconds=i)).isoformat(),
                 "close_price": 3654.0 if pnl > 0 else 3648.0,
-                "close_reason": reason if pnl > 0 else "shadow SL kena",
+                "close_reason": reason if pnl > 0 else "SL kena",
                 "net_pnl_usd": pnl,
                 "fees_usd": 0.02,
                 "best_price": 3652.0,
@@ -370,7 +359,7 @@ def test_audit_pagination_filters_and_summary(tmp_path: Path) -> None:
         )
     for i in range(3):
         st.audit("mm_hunter", "SIGNAL_SKIPPED", f"c{i}", skip_reason="BLOCKED_COOLDOWN")
-    st.audit("hyper_scalper", "SIGNAL_EXECUTED", "ok", instrument="XAUUSD")
+    st.audit("trend_runner", "SIGNAL_EXECUTED", "ok", instrument="XAUUSD")
     kw: dict[str, Any] = {
         "bot_id": "mm_hunter",
         "instrument": None,
@@ -395,7 +384,7 @@ def test_audit_pagination_filters_and_summary(tmp_path: Path) -> None:
     mm = next(b for b in summ["bots"] if b["botId"] == "mm_hunter")
     assert mm["skipReasons"]["BLOCKED_SPREAD_RATIO"] == 7
     assert mm["skipReasons"]["BLOCKED_COOLDOWN"] == 3
-    hs = next(b for b in summ["bots"] if b["botId"] == "hyper_scalper")
+    hs = next(b for b in summ["bots"] if b["botId"] == "trend_runner")
     assert hs["eventTypes"]["SIGNAL_EXECUTED"] == 1
 
 
@@ -421,9 +410,9 @@ async def test_blocked_signals_resolve_with_hypothetical_outcome(tmp_path: Path)
     assert q is not None
     win = EntrySignal("buy", q.ask, q.ask - 2.0, q.ask + 4.0, "t", bar_ts=11)
     lose = EntrySignal("buy", q.ask, q.ask - 2.0, q.ask + 4.0, "t", bar_ts=12)
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "demo_sim", win, "BLOCKED_SPREAD_RATIO")
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "demo_sim", win, "BLOCKED_SPREAD_RATIO")  # dupe
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "demo_sim", lose, "BLOCKED_SPREAD_RATIO")
+    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", win, "BLOCKED_SPREAD_RATIO")
+    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", win, "BLOCKED_SPREAD_RATIO")  # dupe
+    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", lose, "BLOCKED_SPREAD_RATIO")
     rows = eng.store.virtual_rows(kind="blocked")
     assert len(rows) == 2
     # price runs to the TP: both hypothetical trades win
@@ -453,7 +442,7 @@ async def test_blocked_signal_sl_outcome(tmp_path: Path) -> None:
     assert q is not None
     sig = EntrySignal("sell", q.bid, q.bid + 2.0, q.bid - 4.0, "t", bar_ts=21)
     lab.record_blocked(
-        eng, "hyper_scalper", "XAUUSD", "demo_sim", sig, "BLOCKED_CONFLICT_DIRECTION"
+        eng, "trend_runner", "XAUUSD", "live", sig, "BLOCKED_CONFLICT_DIRECTION"
     )
     await rt.market_data.publish_tick(_tick("3655.000"))
     await eng.hub.quote("XAUUSD")
@@ -467,7 +456,7 @@ def test_blocked_signals_rest_and_health(tmp_path: Path) -> None:
         r = c.get(f"{BASE}/blocked-signals")
         assert r.status_code == 200 and r.json()["summary"] == []
         h = c.get(f"{BASE}/health").json()
-        assert h["status"] in ("ok", "degraded") and len(h["bots"]) == 3
+        assert h["status"] in ("ok", "degraded") and len(h["bots"]) == 2
         b = h["bots"][0]
         assert {
             "lastCycleAt",
@@ -488,9 +477,9 @@ def test_notifications_name_the_bot_for_halt_and_error(tmp_path: Path) -> None:
         rt = _rt(tmp_path)
         sent = _capture_notifications(rt)
         rt.pybots._notify(
-            "hyper_scalper",
+            "trend_runner",
             "bot_error",
-            mode="demo_sim",
+            mode="live",
             instrument=None,  # noqa: SLF001
             reason="boom",
         )
@@ -507,8 +496,8 @@ def test_notifications_name_the_bot_for_halt_and_error(tmp_path: Path) -> None:
 
     sent = asyncio.run(go())
     by_event = {p["event"]: p for p in sent}
-    assert by_event["bot_error"]["botName"] == "Hyper Scalper"
-    assert by_event["bot_error"]["botId"] == "hyper_scalper"
+    assert by_event["bot_error"]["botName"] == "Trend Runner"
+    assert by_event["bot_error"]["botId"] == "trend_runner"
     assert by_event["cooldown_bot_day_halted"]["botName"] == "MM Hunter"
     assert all(p["botName"] != "python_bot" for p in sent)
 
@@ -520,7 +509,7 @@ def test_quote_stats_report_age_percentiles_and_stale_pct(tmp_path: Path) -> Non
     eng = rt.pybots
     for age, stale in ((100, False), (200, False), (3000, True), (150, False)):
         eng._count_quote(
-            "hyper_scalper",
+            "trend_runner",
             "XAUUSD",  # noqa: SLF001
             SimpleNamespace(stale=stale, quote=object(), quoteAgeMs=age),
         )
@@ -542,8 +531,8 @@ async def test_sizing_warning_explains_level_and_survives_restart(tmp_path: Path
     q = await eng.hub.quote("XAUUSD")
     assert q is not None
     sig = EntrySignal("buy", q.ask, q.ask - 5.0, q.ask + 8.0, "t", bar_ts=31)  # needs $5 at 0.01
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "demo_sim", sig, "BLOCKED_MIN_LOT_RISK")
-    eng.store.count_skip("mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", "demo_sim")
+    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", sig, "BLOCKED_MIN_LOT_RISK")
+    eng.store.count_skip("mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", "live")
     eng._min_lot_block.clear()  # noqa: SLF001 - as after a restart
     cfg, _ = eng.config("mm_hunter")
     [w] = [x for x in eng.sizing_warnings("mm_hunter", cfg) if x["instrument"] == "XAUUSD"]
@@ -626,7 +615,7 @@ def test_account_binding_blocks_other_accounts_and_cent_units_show(tmp_path: Pat
 
     rt = _rt(tmp_path)
     eng = rt.pybots
-    _start(rt, "mm_hunter", "demo_sim")
+    _start(rt, "mm_hunter", "live")
     info = eng.account_info()
     assert info["key"] and info["usdToAccountUnit"] in (1, 100)
     eng.update_config(
@@ -696,7 +685,7 @@ def test_manual_blackout_calendar_crud_and_matching(tmp_path: Path) -> None:
             "label": "NFP",
             "startAt": (now - timedelta(minutes=5)).isoformat(),
             "endAt": (now + timedelta(minutes=30)).isoformat(),
-            "botIds": ["hyper_scalper"],
+            "botIds": ["trend_runner"],
             "instruments": ["XAUUSD"],
             "updatedBy": "owner",
         }
@@ -704,15 +693,15 @@ def test_manual_blackout_calendar_crud_and_matching(tmp_path: Path) -> None:
         assert r.status_code == 200, r.text
         bid = r.json()["id"]
         eng = c.app.state.runtime.pybots
-        assert insights.active_manual_blackout(eng, "hyper_scalper", "XAUUSD")["label"] == "NFP"
+        assert insights.active_manual_blackout(eng, "trend_runner", "XAUUSD")["label"] == "NFP"
         assert insights.active_manual_blackout(eng, "mm_hunter", "XAUUSD") is None
-        assert insights.active_manual_blackout(eng, "hyper_scalper", "EURUSD") is None
+        assert insights.active_manual_blackout(eng, "trend_runner", "EURUSD") is None
         bad = c.post(f"{BASE}/blackouts", json={**body, "endAt": body["startAt"]})
         assert bad.status_code == 422
         assert len(c.get(f"{BASE}/blackouts").json()["items"]) == 1
         assert c.delete(f"{BASE}/blackouts/{bid}").status_code == 200
         assert c.delete(f"{BASE}/blackouts/{bid}").status_code == 404
-        assert insights.active_manual_blackout(eng, "hyper_scalper", "XAUUSD") is None
+        assert insights.active_manual_blackout(eng, "trend_runner", "XAUUSD") is None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -921,7 +910,7 @@ def test_mandate_stop_condition_pauses_on_losses(tmp_path: Path) -> None:
     with _client(tmp_path) as c:
         m = _mandate(c, stopIfNetPnlBelowUsd=-2.0)
         rt = c.app.state.runtime
-        _insert_loss(rt, "mm_hunter", "demo_sim", -3.0)
+        _insert_loss(rt, "mm_hunter", "live", -3.0)
         r = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 20}}, mandateId=m["id"])
         assert r.status_code == 403 and "syarat berhenti" in r.json()["title"]
         assert c.get(f"{BASE}/mandates/{m['id']}").json()["status"] == "paused"
@@ -975,7 +964,7 @@ def _fake_entry(ctx: Any) -> EntrySignal | Skip:
 
 
 @pytest.mark.asyncio
-async def test_shadow_compare_runs_candidate_next_to_active(
+async def test_experiment_runs_candidate_next_to_active(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.pybots.strategies import StrategyContext
@@ -1002,8 +991,8 @@ async def test_shadow_compare_runs_candidate_next_to_active(
         )
         active = _fake_entry(ctx)  # active config (maxAdx 26) -> Skip
         assert isinstance(active, Skip)
-        lab.shadow_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)
-        lab.shadow_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)  # deduped per bar
+        lab.run_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)
+        lab.run_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)  # deduped per bar
     rep = lab.experiment_report(eng, exp["id"], min_sample=1)
     assert rep["variants"]["active"]["signals"] == 0
     assert rep["variants"]["candidate"]["signals"] == 3

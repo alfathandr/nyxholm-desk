@@ -15,7 +15,6 @@ from app.config import Settings
 from app.domain import InstrumentSpec, TickSnapshot
 from app.instruments import is_gold_variant, pending_orders_allowed
 from app.ledger.store import TradingStore
-from app.main import create_app
 from app.risk.guard import HardRiskGuard, RiskEvaluationInput
 from app.risk.halt import DualKillSwitch
 from app.schemas.trading import (
@@ -31,6 +30,7 @@ from app.strategies.runtime_vars import (
     resolve_profile_key,
 )
 from app.strategies.store import StrategyStore, StrategyVersionConflict
+from tests.sim_broker import sim_app
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -68,7 +68,7 @@ def _tick(bid: str, spread: str = "0.20", instrument: str = "XAUUSD", digits: in
 
 def _account() -> TradingAccount:
     return TradingAccount(
-        mode="demo_sim",
+        mode="real",
         accountType="standard",
         currency="USD",
         leverage=500,
@@ -231,7 +231,7 @@ def test_store_never_persists_pending_permission_for_gold(tmp_path: Path) -> Non
 async def test_total_lot_cap_blocks_second_order_and_receipt_has_limits_version(
     tmp_path: Path,
 ) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"max_open_positions": 3, "max_daily_loss_usd": "20.00"}
@@ -285,7 +285,7 @@ def test_pending_actions_record_limits_version(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_api_rejects_manual_gold_limit_order(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     decision, ack = await rt.place_order_guarded(
         TradingPlaceOrderRequest(
@@ -315,7 +315,7 @@ def test_seed_is_idempotent_and_never_overwrites_user_rows(tmp_path: Path) -> No
 
 
 def test_strategy_endpoints_contracts(tmp_path: Path) -> None:
-    with TestClient(create_app(_settings(tmp_path), auto_connect_exness=False)) as client:
+    with TestClient(sim_app(_settings(tmp_path), auto_connect_exness=False)) as client:
         listing = client.get("/v1/trading/strategies").json()
         assert listing["general"]["scope"] == "general"
         assert listing["general"]["profileKey"] is None
@@ -399,7 +399,7 @@ def test_strategy_endpoints_contracts(tmp_path: Path) -> None:
 
 
 def test_seed_preview_for_gold_strips_pending_permissions(tmp_path: Path) -> None:
-    with TestClient(create_app(_settings(tmp_path), auto_connect_exness=False)) as client:
+    with TestClient(sim_app(_settings(tmp_path), auto_connect_exness=False)) as client:
         body = client.get("/v1/trading/strategies/preview?profileKey=standard_cent").json()
         text = body["compiledPrompt"]
         assert "Crypto cent: pending hanya jika" not in text

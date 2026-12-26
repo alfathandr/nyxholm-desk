@@ -25,7 +25,8 @@ from app.ai.client import (
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.runtime import TradingRuntime
-from app.schemas.trading import TradingDemoProfileUpdate, TradingOpenPositionRequest
+from app.schemas.trading import TradingOpenPositionRequest
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate
 
 
 def _settings(tmp_path: Path, *, bridge: str = "", hermes: str = "") -> Settings:
@@ -63,7 +64,7 @@ def _tick(bid: str, spread: str = "0.20") -> TickSnapshot:
 
 
 def _runtime(tmp_path: Path, **kw: str) -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path, **kw))
+    rt = SimRuntime(_settings(tmp_path, **kw))
     rt.demo.update_profile(
         TradingDemoProfileUpdate(
             initialBalance="100.00", accountType="standard", leverage=2000, swapFree=True

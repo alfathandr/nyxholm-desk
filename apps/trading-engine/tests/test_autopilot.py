@@ -13,13 +13,13 @@ from fastapi.testclient import TestClient
 from app.bot import autopilot_context
 from app.config import Settings
 from app.domain import TickSnapshot
-from app.main import create_app
 from app.schemas.trading import (
     TradingAutopilotUpdateRequest,
     TradingCandle,
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.sim_broker import sim_app
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -58,7 +58,7 @@ def _tick(bid: str, spread: str = "0.20") -> TickSnapshot:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_pending_entry_reserves_market_entry_slot(tmp_path: Path):
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     await rt.market_data.publish_tick(_tick("3500"))
     limits = rt.store.get_risk_limits().model_copy(
         update={"max_open_positions": 1, "allow_pending_orders": True}
@@ -81,7 +81,7 @@ async def test_pending_entry_reserves_market_entry_slot(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_autopilot_uses_only_closed_bars_for_structure(tmp_path: Path, monkeypatch):
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     now = datetime(2026, 12, 1, 10, 5, tzinfo=UTC)
     timestamp = int(now.timestamp())
 
@@ -113,7 +113,7 @@ async def test_autopilot_uses_only_closed_bars_for_structure(tmp_path: Path, mon
 @pytest.mark.asyncio
 async def test_autopilot_full_ai_discretion_open_be_sl_plus_remove_tp_and_close(tmp_path: Path):
     """AI opens BUY, moves SL to BE, raises SL+, removes TP to let profit run, then closes."""
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     # The tick Ratchet is on by default; switch it off so every SL move here is the AI's own.
@@ -228,7 +228,7 @@ async def test_autopilot_full_ai_discretion_open_be_sl_plus_remove_tp_and_close(
 @pytest.mark.asyncio
 async def test_user_off_enters_winding_down_and_stops_when_positions_finish(tmp_path: Path):
     """Pressing OFF with open positions keeps Autopilot managing them until all close."""
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     await rt.autopilot.start()
@@ -293,7 +293,7 @@ async def test_user_off_enters_winding_down_and_stops_when_positions_finish(tmp_
 @pytest.mark.asyncio
 async def test_daily_loss_limit_triggers_reanalysis_wind_down(tmp_path: Path):
     """Hitting $2 daily loss enters daily_loss_limit wind-down so AI re-analyses open positions."""
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     await rt.autopilot.start()
@@ -333,7 +333,7 @@ async def test_daily_loss_limit_triggers_reanalysis_wind_down(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_public_actions_resets_and_three_digit_spread(tmp_path: Path):
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     tick = TickSnapshot(
         instrument="XAUUSD", bid=Decimal("3500.000"), ask=Decimal("3500.200"),
         point_digits=3, source_timestamp=datetime.now(UTC), observed_at=datetime.now(UTC),
@@ -359,20 +359,20 @@ async def test_public_actions_resets_and_three_digit_spread(tmp_path: Path):
     rt.autopilot.set_decision_fn(decide)
     log = await rt.autopilot.run_cycle_once()
     assert log is not None
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
+    public = rt.chart_activity.snapshot("real", "XAUUSD", [])
     assert [item.kind for item in public.actions] == ["open"]
     assert public.chat_actions[log.cycle_number] == public.actions
     deal = (await rt.active_adapter().list_history()).items[0]
     assert Decimal(deal.spread_usd) == Decimal("0.20")
     assert Decimal(deal.spread_points) == Decimal("200")
 
-    assert "ledger" in rt.store.reset_view("demo_sim", "ledger")
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
+    assert "ledger" in rt.store.reset_view("real", "ledger")
+    public = rt.chart_activity.snapshot("real", "XAUUSD", [])
     assert not public.actions
     assert public.chat_actions[log.cycle_number]
-    rt.store.reset_view("demo_sim", "chat")
-    assert not rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).decisions
-    assert not rt.store.get_view_resets("real")
+    rt.store.reset_view("real", "chat")
+    assert not rt.chart_activity.snapshot("real", "XAUUSD", []).decisions
+    assert set(rt.store.get_view_resets("real")) == {"chat", "ledger"}
     assert (await rt.active_adapter().list_history()).items[0].id == deal.id
     updated = TickSnapshot(
         instrument="XAUUSD", bid=Decimal("3501.000"), ask=Decimal("3501.200"),
@@ -389,7 +389,7 @@ async def test_public_actions_resets_and_three_digit_spread(tmp_path: Path):
 
 
 def test_autopilot_rest_api_and_safety_belt_lot_cap(tmp_path: Path):
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     with TestClient(app) as client:
         st = client.get("/v1/trading/autopilot/state")
@@ -406,7 +406,7 @@ def test_autopilot_rest_api_and_safety_belt_lot_cap(tmp_path: Path):
         assert started.json()["config"]["enabled"] is True
 
         # Persists across restart
-        app2 = create_app(_settings(tmp_path), auto_connect_exness=False)
+        app2 = sim_app(_settings(tmp_path), auto_connect_exness=False)
         assert app2.state.runtime.autopilot.get_state().phase == "active"
 
         # Safety belt rejects lot > 0.01 even if AI emits 0.50
@@ -442,12 +442,12 @@ def test_autopilot_rest_api_and_safety_belt_lot_cap(tmp_path: Path):
 def test_public_chart_switch_persists_and_requires_boolean(tmp_path: Path):
     settings = _settings(tmp_path)
     endpoint = "/v1/trading/autopilot/public-chart"
-    with TestClient(create_app(settings, auto_connect_exness=False)) as client:
+    with TestClient(sim_app(settings, auto_connect_exness=False)) as client:
         assert client.get(endpoint).json() == {"enabled": True}
         assert client.put(endpoint, json={"enabled": "false"}).status_code == 422
         assert client.put(endpoint, json={"enabled": False}).json() == {"enabled": False}
 
-    with TestClient(create_app(settings, auto_connect_exness=False)) as client:
+    with TestClient(sim_app(settings, auto_connect_exness=False)) as client:
         assert client.get(endpoint).json() == {"enabled": False}
         assert client.put(endpoint, json={"enabled": True}).json() == {"enabled": True}
 
@@ -462,7 +462,7 @@ async def test_stop_and_daily_loss_wind_down_cancel_resting_pending_orders(tmp_p
     assert get_instrument_profile("XAUUSD").urgent_price_move == Decimal("1.20")
     assert URGENT_TRIGGER_COOLDOWN_SECONDS == 15
 
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
@@ -531,7 +531,7 @@ async def test_stop_and_daily_loss_wind_down_cancel_resting_pending_orders(tmp_p
 def test_autopilot_config_accepts_long_preset_strategy_prompt(tmp_path: Path):
     settings = _settings(tmp_path)
     long_prompt = "XAU/USD Pro Liquidity + Volume + Runner " + ("A" * 2600)
-    with TestClient(create_app(settings, auto_connect_exness=False)) as client:
+    with TestClient(sim_app(settings, auto_connect_exness=False)) as client:
         res = client.put(
             "/v1/trading/autopilot/config",
             json={"intervalSeconds": 300, "strategyPrompt": long_prompt},
@@ -542,14 +542,14 @@ def test_autopilot_config_accepts_long_preset_strategy_prompt(tmp_path: Path):
 
 
 def test_copy_session_log_pages_include_only_selected_session(tmp_path: Path):
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     store = app.state.runtime.store
-    session = store.start_autopilot_session("demo_sim")
+    session = store.start_autopilot_session("real")
     other = store.start_autopilot_session("real")
 
     def record(owner: str, index: int):
         store.record_autopilot_cycle(
-            mode="demo_sim", provider_label="test", status="ok", price_bid=None, price_ask=None,
+            mode="real", provider_label="test", status="ok", price_bid=None, price_ask=None,
             analysis=f"Cycle {index} " + "a" * 2400, actions=[{"action": "hold"}],
             receipts=["result"], session_id=owner,
         )

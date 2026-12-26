@@ -241,6 +241,8 @@ class _BarCache:
 class AutopilotDesk:
     """Runtime glue around the pure ratchet / sizing / state-machine modules."""
 
+    ratchet_cooldown_seconds = RATCHET_REAL_COOLDOWN_SECONDS
+
     def __init__(
         self,
         runtime: TradingRuntime,
@@ -280,9 +282,7 @@ class AutopilotDesk:
                 return str(fn())
             except Exception as exc:  # pragma: no cover - defensive
                 logger.debug("Origin account key unavailable: %s", exc)
-        if self._rt.active_mode == "real":
-            return self._rt.store.active_account_key or "real"
-        return "demo"
+        return self._rt.store.active_account_key or "real"
 
     def gateway_account_id(self) -> str | None:
         """Gateway Exness account id of the active credentials (desk event ``accountId``)."""
@@ -466,19 +466,8 @@ class AutopilotDesk:
     # ------------------------------------------------------------------------------------------
 
     def _currency(self, mode: str) -> str:
-        if mode == "real":
-            fn = getattr(self._rt, "_real_currency", None)
-            cur = str(fn() if callable(fn) else "USD").upper()
-            return cur or "USD"
-        # Demo account: the profile carries the real ISO currency (EUR, JPY, IDR, USC, ...).
-        try:
-            cur = str(self._rt.demo.get_profile().currency or "").strip().upper()
-        except Exception:
-            cur = ""
-        if cur:
-            return cur
-        rate = self._rt.account_rate_for_mode(mode)
-        return "USC" if rate is not None and rate >= Decimal("100") else "USD"
+        fn = getattr(self._rt, "_real_currency", None)
+        return str(fn() if callable(fn) else "USD").upper() or "USD"
 
     def emit(self, event: str, *, severity: str, category: str, **fields: Any) -> None:
         # accountId is the gateway account id (registry id), never the internal origin key:
@@ -957,14 +946,14 @@ class AutopilotDesk:
     # ------------------------------------------------------------------------------------------
 
     def contract_spec(self, mode: str, instrument: str, point_digits: int) -> ContractSpec | None:
-        rate = self._rt.account_rate_for_mode(mode)
+        rate = self._rt.account_rate()
         if rate is None:
             return None
-        cs = self._rt.contract_size_for_mode(mode)
+        cs = self._rt.contract_size()
         profile = get_instrument_profile(instrument)
         tick_size = Decimal(1).scaleb(-point_digits)
         vol_min, vol_max, vol_step = profile.volume_min, profile.volume_max, profile.volume_step
-        if mode == "real" and getattr(self._rt, "real", None) is not None:
+        if getattr(self._rt, "real", None) is not None:
             spec = self._rt.real.rest.instrument_spec
             vol_min, vol_max, vol_step = spec.volume_min, spec.volume_max, spec.volume_step
         return ContractSpec(
@@ -980,7 +969,7 @@ class AutopilotDesk:
     def curve(self, mode: str, instrument: str) -> RatchetCurve:
         limits = self._rt.store.get_risk_limits(instrument=instrument)
         try:
-            rate = self._rt.account_rate_for_mode(mode)
+            rate = self._rt.account_rate()
         except Exception:
             rate = None
         return ratchet_curve(
@@ -1007,8 +996,8 @@ class AutopilotDesk:
                 initial_sl = sl
         vol = float(pos.volume)
         open_comm = abs(_f(getattr(pos, "commission", 0)) or 0.0)
-        close_usd = self._rt.close_commission_usd_for_mode(mode, Decimal(str(pos.volume)))
-        close_comm = float(close_usd * rate) if close_usd is not None else open_comm
+        # Exness reports no exit commission in advance: the opening one stands in for it.
+        close_comm = open_comm
         return RatchetPosition(
             ticket=str(pos.id),
             side=pos.side,
@@ -1034,7 +1023,7 @@ class AutopilotDesk:
         executed: list[str] = []
         account = self.account_id()
         gw_account = self.gateway_account_id()
-        rate = self._rt.account_rate_for_mode(mode)
+        rate = self._rt.account_rate()
         if rate is None:
             return executed
         tick_canon = normalize_instrument(tick.instrument)
@@ -1122,7 +1111,7 @@ class AutopilotDesk:
                     continue
                 if mode == "real":
                     last = self._last_ratchet_at.get(str(pos.id), 0.0)
-                    if now_mono - last < RATCHET_REAL_COOLDOWN_SECONDS:
+                    if now_mono - last < self.ratchet_cooldown_seconds:
                         self._store_ratchet_state(
                             _keep_applied(state, decision.state), account=account
                         )
@@ -1194,7 +1183,7 @@ class AutopilotDesk:
         if inst != normalize_instrument(tick.instrument) or origin == "PYTHON_BOT":
             return None
         spec = self.contract_spec(mode, inst, tick.point_digits)
-        rate = self._rt.account_rate_for_mode(mode)
+        rate = self._rt.account_rate()
         if spec is None or rate is None:
             return None
         cfg = self._rt.store.get_autopilot_config()
@@ -1269,7 +1258,7 @@ class AutopilotDesk:
         those dropped ticks (sync, no I/O) and raises only the in-memory peak; the next pass
         moves the SL from it. Returns the number of peaks raised.
         """
-        rate = self._rt.account_rate_for_mode(mode)
+        rate = self._rt.account_rate()
         if rate is None or not self._ratchet_positions:
             return 0
         tick_canon = normalize_instrument(tick.instrument)
@@ -1396,7 +1385,7 @@ class AutopilotDesk:
             return TpReleaseOutcome(proposed_sl, True, None)
         origin = self.position_origin(pos.id, getattr(pos, "comment", None))
         allowed_manual = self.manual_ratchet_allowed(pos.id)
-        rate = self._rt.account_rate_for_mode(mode)
+        rate = self._rt.account_rate()
         spec = self.contract_spec(mode, normalize_instrument(pos.instrument), quote.point_digits)
         if rate is None or spec is None:
             return TpReleaseOutcome(proposed_sl, True, None)
@@ -1468,9 +1457,8 @@ class AutopilotDesk:
             return SizingOutcome(None, "sl_missing", "Sizing menolak setup tanpa SL")
         sl_dist = abs(entry - sl)
         spread = float(quote.spread_price)
-        rate = rt.account_rate_for_mode(adapter.mode) or Decimal(1)
-        close_usd = rt.close_commission_usd_for_mode(adapter.mode, Decimal("1"))
-        rt_comm_per_lot = float(close_usd * rate * 2) if close_usd is not None else 0.0
+        rate = rt.account_rate() or Decimal(1)
+        rt_comm_per_lot = 0.0
         cost_per_lot = spread * spec.value_per_price_per_lot + rt_comm_per_lot
         cost_price = (
             cost_per_lot / spec.value_per_price_per_lot if spec.value_per_price_per_lot else 0
@@ -1571,8 +1559,7 @@ class AutopilotDesk:
             d = 1 if p.side == "buy" else -1
             vol = float(p.volume)
             open_comm = abs(_f(getattr(p, "commission", 0)) or 0.0)
-            close_usd = self._rt.close_commission_usd_for_mode(mode, Decimal(str(p.volume)))
-            close_comm = float(close_usd * rate) if close_usd is not None else open_comm
+            close_comm = open_comm
             swap = abs(_f(getattr(p, "swap", 0)) or 0.0)
             be = true_be_price(
                 float(p.open_price),

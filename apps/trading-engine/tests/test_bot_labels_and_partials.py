@@ -245,7 +245,7 @@ async def test_demo_partial_close_reports_the_remainder(tmp_path: Path) -> None:
     assert (ev["volume"], ev["remainingVolume"]) == ("0.01", "0.02")
     assert Decimal(ev["floatingPnl"]) == pytest.approx(Decimal(before.floating_pnl) * 2 / 3, abs=1)
     # the bot's own record follows, so its next partial TP is sized from what is open
-    rt.pybots.store.update_state("mm_hunter", execution_mode="demo_sim")
+    rt.pybots.store.update_state("mm_hunter", execution_mode="live")
     await rt.pybots._manage("mm_hunter", rt.pybots.store.get_state("mm_hunter"))
     assert (rt.pybots.store.position(row["id"]) or {})["volume"] == pytest.approx(0.02)
 

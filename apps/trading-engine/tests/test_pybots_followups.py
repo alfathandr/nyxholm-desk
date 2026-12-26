@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
 from app.pybots import indicators as ind
 from app.pybots import orchestrator as orch
 from app.pybots import recovery
@@ -25,6 +24,7 @@ from app.pybots.strategies import (
 )
 from app.risk.guard import equity_pct_reason
 from app.schemas.trading import TradingOpenPositionRequest
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots import _ctx, _flat_bars, _mm_bars, _regime, _rt, _signal
 from tests.test_pybots_e import TFS, _open, _setup, _sig
@@ -117,7 +117,7 @@ def test_loosening_on_a_live_bot_needs_confirmation(
 
 
 def test_global_guard_pct_option(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         url = "/v1/trading/risk-limits"
         assert client.get(url).json().get("maxRiskPctOfEquity") is None

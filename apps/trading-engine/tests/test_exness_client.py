@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from datetime import UTC, datetime, timedelta
@@ -29,12 +30,14 @@ from app.exness.signing import (
     build_signed_headers,
     load_ed25519_private_key,
 )
+from app.no_account import NoAccountError
 from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingCandle,
     TradingCandlesResponse,
     TradingOpenPositionRequest,
 )
+from tests.sim_broker import SimRuntime
 
 
 def _b64url_decode(val: str) -> bytes:
@@ -392,11 +395,11 @@ async def test_exness_real_adapter_get_candles_parses_iso_and_epoch_sorted() -> 
 
 
 @pytest.mark.asyncio
-async def test_demo_sim_backfills_historical_candles_and_merges_live_ticks(
+async def test_simulator_backfills_historical_candles_and_merges_live_ticks(
     tmp_path: Path,
 ) -> None:
     cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    rt = TradingRuntime(cfg)
+    rt = SimRuntime(cfg)
 
     bucket_prev = 1764204300
     bucket_cur = 1764205200  # 2025-11-27T01:00:00Z (multiple of 900s)
@@ -490,18 +493,14 @@ async def test_demo_sim_backfills_historical_candles_and_merges_live_ticks(
     assert [c.time for c in fallback.items] == [bucket_cur, bucket_next]
 
 
-def test_demo_sim_runs_cleanly_without_exness_secrets_and_blocks_real_switch(
-    tmp_path: Path,
-) -> None:
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    rt = TradingRuntime(cfg)
+def test_engine_without_an_exness_account_runs_and_refuses_orders(tmp_path: Path) -> None:
+    rt = TradingRuntime(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}))
     status = rt.get_status()
-    assert status.mode == "demo_sim"
+    assert status.mode == "none"
     assert status.real_account_configured is False
     assert status.exness_connected is False
-
-    with pytest.raises(ValueError, match="not configured"):
-        rt.set_mode("real")
+    with pytest.raises(NoAccountError, match="Hubungkan akun Exness"):
+        asyncio.run(rt.active_adapter().get_account(None))
 
 
 @pytest.mark.asyncio
@@ -767,62 +766,6 @@ async def test_real_idr_uses_broker_equity_and_reads_today_realized_pnl() -> Non
         assert (await adapter_without_rate.get_account(tick)).account_units_per_usd is None
         (position_without_rate,) = await adapter_without_rate.list_positions(tick)
         assert position_without_rate.floating_pnl is None
-    finally:
-        await rest.aclose()
-
-
-@pytest.mark.asyncio
-async def test_demo_guard_uses_profile_contract_instead_of_connected_real_contract(
-    tmp_path: Path,
-) -> None:
-    from app.domain import InstrumentSpec
-    from app.schemas.trading import TradingDemoProfileUpdate
-
-    rt = TradingRuntime(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}))
-    rest = ExnessRestClient(
-        discovery_base_url="https://api.exness.com",
-        api_key="test-key",
-        private_key=Ed25519PrivateKey.generate(),
-        account_id="12345678",
-    )
-    rt.real = ExnessRealAdapter(rest)
-    rest._instrument_spec = InstrumentSpec(instrument="XAUUSDc", contract_size=Decimal(1))
-    rt.market_data.instrument = "XAUUSDc"
-    now = datetime.now(UTC)
-    await rt.market_data.publish_tick(
-        TickSnapshot(
-            instrument="XAUUSDc",
-            bid=Decimal("2500.00"),
-            ask=Decimal("2500.20"),
-            point_digits=2,
-            source_timestamp=now,
-            observed_at=now,
-            source="exness_ws",
-        )
-    )
-    req = TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="2490.00")
-    profile = TradingDemoProfileUpdate(
-        initialBalance="0.50", accountType="standard", leverage=2000, swapFree=True
-    )
-    try:
-        rt.demo.update_profile(profile)
-        decision, ack = await rt.open_position_guarded(req)
-        assert not decision.allowed
-        assert any(reason.startswith("INSUFFICIENT_FREE_MARGIN") for reason in decision.reasons)
-        assert ack is None
-
-        rt.demo.update_profile(
-            profile.model_copy(
-                update={
-                    "account_type": "standard_cent",
-                    "currency": "USC",
-                    "initial_balance": "50.00",
-                }
-            )
-        )
-        decision, ack = await rt.open_position_guarded(req)
-        assert decision.allowed
-        assert ack is not None and ack.status == "confirmed"
     finally:
         await rest.aclose()
 

@@ -22,21 +22,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _live_commission_roundtrip_usd(rt: TradingRuntime, mode: str) -> Decimal | None:
-    """Commission the engine actually charges: the demo profile in demo mode.
-
-    The Exness REST spec exposes no per-lot commission, so real mode returns ``None`` and the
-    caller falls back to ``commission_fallback.json``.
-    """
-    if mode != "demo_sim":
-        return None
-    try:
-        side = parse_decimal(rt.store.get_demo_profile().commission_per_lot_side)
-    except (ValueError, KeyError, TypeError):
-        return None
-    return side * Decimal("2") if side >= 0 else None
-
-
 async def build_live_runtime_vars(
     rt: TradingRuntime,
     *,
@@ -53,7 +38,7 @@ async def build_live_runtime_vars(
     limits = rt.store.get_risk_limits(instrument=canon)
     profile = get_instrument_profile(canon)
     if canon == active:
-        spec = rt._guard_spec(adapter.mode, account.contract_size)  # noqa: SLF001
+        spec = rt._guard_spec(account.contract_size)  # noqa: SLF001
         broker_symbol = spec.instrument if adapter.mode == "real" else canon
         contract_size: Decimal | None = spec.contract_size
         volume_min: Decimal | None = spec.volume_min
@@ -85,7 +70,6 @@ async def build_live_runtime_vars(
         volume_step=volume_step,
         point_digits=digits,
         live_spread=quote.spread_price if quote is not None else None,
-        live_commission_roundtrip_usd=_live_commission_roundtrip_usd(rt, adapter.mode),
         allow_pending_config=allow_pending_config,
     )
 

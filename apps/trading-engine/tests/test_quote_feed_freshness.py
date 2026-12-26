@@ -181,7 +181,7 @@ async def test_no_live_stream_only_after_the_grace_window(
     monkeypatch.setattr(rt, "broker_spec", lambda _c: object())
     rt.ws_client = _fake_ws(connected=False, subscribed=False, tick_age_ms=None)
     rt._instrument_quotes.pop("ETHUSD", None)  # noqa: SLF001
-    assert rt.live_cross_problem("ETHUSD") is None  # blip: stays executable (no shadow)
+    assert rt.live_cross_problem("ETHUSD") is None  # blip: stays executable
     rt._no_stream_since["ETHUSD"] -= runtime_mod.WS_STREAM_GRACE_SECONDS + 1  # noqa: SLF001
     assert rt.live_cross_problem("ETHUSD") == "NO_LIVE_STREAM:ETHUSD"
     rt.ws_client.state["age"] = 300

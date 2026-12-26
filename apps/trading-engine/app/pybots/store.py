@@ -4,13 +4,13 @@ Tables:
   python_bot_configs            current config JSON + revision per bot
   python_bot_config_revisions   every revision (snapshot, diff, who, why) for history/rollback
   python_bot_runtime_state      enabled / mode / paused / cooldown / day halt (survives restarts)
-  python_bot_positions          every bot position (shadow, demo_sim, live) with ownership and
+  python_bot_positions          every bot position with ownership and
                                 entry metadata; closed rows are the trade history
   python_bot_orders             idempotency ledger keyed by clientOrderId (UNKNOWN tracking)
   python_bot_audit_logs         decision log for Hermes and the UI
   python_bot_skip_counts        hourly skip-reason counters (audit rows are throttled)
   python_bot_coordination       cross-bot policy
-Views: python_bot_shadow_trades (mode = shadow), python_bot_trades (closed rows).
+View: python_bot_trades (closed rows).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS python_bot_config_revisions (
 CREATE TABLE IF NOT EXISTS python_bot_runtime_state (
     bot_id TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
-    execution_mode TEXT NOT NULL DEFAULT 'shadow',
+    execution_mode TEXT NOT NULL DEFAULT 'off',
     paused INTEGER NOT NULL DEFAULT 0,
     cooldown_until TEXT,
     daily_halted_day TEXT,
@@ -238,8 +238,6 @@ CREATE TABLE IF NOT EXISTS python_bot_blackouts (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-CREATE VIEW IF NOT EXISTS python_bot_shadow_trades AS
-    SELECT * FROM python_bot_positions WHERE mode = 'shadow';
 CREATE VIEW IF NOT EXISTS python_bot_trades AS
     SELECT * FROM python_bot_positions WHERE status = 'closed';
 """
@@ -430,7 +428,7 @@ class PyBotStore:
         if row is None:
             return {
                 "enabled": False,
-                "execution_mode": "shadow",
+                "execution_mode": "off",
                 "paused": False,
                 "cooldown_until": None,
                 "daily_halted_day": None,
@@ -728,10 +726,10 @@ class PyBotStore:
         return [dict(r) for r in rows]
 
     def last_attributed(self, bot_id: str) -> dict[str, Any] | None:
-        """Newest non-shadow position of the bot that carries attribution evidence."""
+        """Newest position of the bot that carries attribution evidence."""
         with self._store.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM python_bot_positions WHERE bot_id = ? AND mode != 'shadow' AND "
+                "SELECT * FROM python_bot_positions WHERE bot_id = ? AND "
                 "attribution_json IS NOT NULL ORDER BY opened_at DESC LIMIT 1",
                 (bot_id,),
             ).fetchone()

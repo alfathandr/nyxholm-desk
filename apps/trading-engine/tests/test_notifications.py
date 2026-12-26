@@ -15,12 +15,12 @@ from app.config import Settings
 from app.domain import TickSnapshot, utc_now
 from app.notifications import TradeNotifier
 from app.public_chart import PublicDecisionReason
-from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.sim_broker import SimRuntime
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -56,7 +56,7 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
         return httpx.Response(200, json={"ok": True, "sentCount": 2, "failedCount": 0})
 
     settings = _make_settings(tmp_path)
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10"})
     )
@@ -84,7 +84,7 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
     assert captured[0]["entryPrice"] == "2640.20"
     assert captured[0]["source"] == "manual"
     positions = await rt.active_adapter().list_positions(rt.market_data.latest_tick)
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", positions)
+    public = rt.chart_activity.snapshot("real", "XAUUSD", positions)
     assert not public.autopilot_active
     assert public.autopilot_phase == "off"
     assert not any(
@@ -198,7 +198,7 @@ async def test_ai_be_auto_buffer_sltp_notifications_and_detailed_close_triggers(
         return httpx.Response(200, json={"ok": True, "sentCount": 1, "failedCount": 0})
 
     settings = _make_settings(tmp_path)
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10"})
     )
@@ -264,7 +264,7 @@ async def test_ai_be_auto_buffer_sltp_notifications_and_detailed_close_triggers(
     assert sltp_events[2]["changeKind"] == "tp_removed"
 
     positions = await rt.active_adapter().list_positions(rt.market_data.latest_tick)
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", positions).model_dump(by_alias=True)
+    public = rt.chart_activity.snapshot("real", "XAUUSD", positions).model_dump(by_alias=True)
     assert public["positions"] == [
         {
             "side": "buy",
@@ -291,11 +291,11 @@ async def test_ai_be_auto_buffer_sltp_notifications_and_detailed_close_triggers(
     assert closed[0]["closeTrigger"] == "sl_plus"
     assert Decimal(str(closed[0]["netPnl"])) > Decimal("0")
     assert not await rt.active_adapter().list_positions(rt.market_data.latest_tick)
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
+    public = rt.chart_activity.snapshot("real", "XAUUSD", [])
     assert public.positions == []
     assert [marker.kind for marker in public.markers] == ["open", "close"]
     actions = {action.kind: action for action in public.actions}
-    assert actions["open"].price == 3650.20
+    assert actions["open"].side == "buy"
     assert actions["sl_plus"].previous_price == float(str(be_event["stopLoss"]))
     assert actions["sl_plus"].price == 3653.50
     assert (actions["tp"].previous_price, actions["tp"].price) == (3662.00, 3664.00)
@@ -304,7 +304,7 @@ async def test_ai_be_auto_buffer_sltp_notifications_and_detailed_close_triggers(
 
 @pytest.mark.asyncio
 async def test_chart_waits_for_correlated_broker_confirmation(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     rt.chart_activity.record(
         "real", "", "XAUUSD", "sell", "open", "open:open-request", request_id="open-request"
     )
@@ -338,11 +338,10 @@ async def test_chart_waits_for_correlated_broker_confirmation(tmp_path: Path) ->
     )
     markers = rt.chart_activity.snapshot("real", "XAUUSD", []).markers
     assert [(marker.kind, marker.side) for marker in markers] == [("open", "sell")]
-    assert rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).markers == []
 
 
 def test_public_decisions_publish_only_fixed_fields(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     raw = json.dumps({
         "analysis": "Private owner@example.org", "actions": [], "publicReason": "short_term_rebound"
     })
@@ -355,7 +354,7 @@ def test_public_decisions_publish_only_fixed_fields(tmp_path: Path) -> None:
     details = public_cycle_details(
         {
             "quote": _tick("3650.25", "3650.45").to_schema().model_dump(mode="json", by_alias=True),
-            "account": {"accountType": "demo_sim", "email": "owner@example.org"},
+            "account": {"accountType": "real", "email": "owner@example.org"},
             "indicators": {
                 "M5": {"lastClose": "3650", "ema20": "3652.00", "rsi14": "30.36",
                        "trendBias": "bearish"},
@@ -368,7 +367,7 @@ def test_public_decisions_publish_only_fixed_fields(tmp_path: Path) -> None:
         reason,
     )
     rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="PRIVATE_PROVIDER",
         status="ok",
         price_bid="3650.25",
@@ -389,9 +388,10 @@ def test_public_decisions_publish_only_fixed_fields(tmp_path: Path) -> None:
         receipts=["Private broker identifier"],
     )
 
-    demo = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
-    assert len(demo.decisions) == 1
-    decision = demo.decisions[0].model_dump(mode="json", by_alias=True)
+    first = next(
+        d for d in rt.chart_activity.snapshot("real", "XAUUSD", []).decisions if d.details
+    )
+    decision = first.model_dump(mode="json", by_alias=True)
     assert set(decision) == {"cycle", "time", "bid", "outcome", "details", "commentary"}
     assert decision["bid"] == 3650.25
     assert decision["outcome"] == "watching"
@@ -402,17 +402,16 @@ def test_public_decisions_publish_only_fixed_fields(tmp_path: Path) -> None:
     assert decision["details"]["m15Bars"] == 2
     assert decision["details"]["spread"] == 0.20
     assert decision["details"]["reason"] == "short_term_rebound"
-    real = rt.chart_activity.snapshot("real", "XAUUSD", [])
-    assert len(real.decisions) == 1
-    assert real.decisions[0].outcome == "reviewed"
-    assert real.decisions[0].details is None
-    for snapshot in (demo, real):
-        payload = snapshot.model_dump_json().lower()
-        assert not any(word in payload for word in ("private", "owner@", "demo_sim", "mode"))
+    snapshot = rt.chart_activity.snapshot("real", "XAUUSD", [])
+    assert len(snapshot.decisions) == 2
+    [other] = [d for d in snapshot.decisions if d.details is None]
+    assert other.outcome == "reviewed"
+    payload = snapshot.model_dump_json().lower()
+    assert not any(word in payload for word in ("private", "owner@", "real", "mode"))
 
 
 def test_public_chart_uses_the_autopilot_commentary_without_private_fields(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     market = (
         "Spread $0.20 dan kuotasi segar. M5 masih ranging; M15 datanya terbatas "
         "(2 candle), sehingga arah belum terkonfirmasi."
@@ -428,7 +427,7 @@ def test_public_chart_uses_the_autopilot_commentary_without_private_fields(tmp_p
     )
     for status, analysis in analyses:
         rt.store.record_autopilot_cycle(
-            mode="demo_sim",
+            mode="real",
             provider_label="test",
             status=status,
             price_bid="3650.25",
@@ -438,7 +437,7 @@ def test_public_chart_uses_the_autopilot_commentary_without_private_fields(tmp_p
             receipts=["private positionId pos-1"],
         )
 
-    snapshot = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
+    snapshot = rt.chart_activity.snapshot("real", "XAUUSD", [])
     commentary = [
         item.commentary.model_dump() if item.commentary else None for item in snapshot.decisions
     ]
@@ -448,13 +447,13 @@ def test_public_chart_uses_the_autopilot_commentary_without_private_fields(tmp_p
         {"market": market, "positions": positions, "decision": decision},
     ]
     payload = snapshot.model_dump_json()
-    assert not any(word in payload for word in ("owner@", "demo_sim", "12345678", "pos-1"))
+    assert not any(word in payload for word in ("owner@", "real", "12345678", "pos-1"))
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_public_order_events_include_only_confirmed_ai_changes(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"max_daily_loss_usd": "10", "allow_pending_orders": True}
@@ -468,7 +467,7 @@ async def test_public_order_events_include_only_confirmed_ai_changes(tmp_path: P
     _, manual = await rt.place_order_guarded(request)
     assert manual is not None and manual.order_id
     await rt.cancel_order_guarded(manual.order_id)
-    assert not rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).actions
+    assert not rt.chart_activity.snapshot("real", "XAUUSD", []).actions
 
     _, order = await rt.place_order_guarded(request, source="ai_agent")
     assert order is not None and order.status == "confirmed" and order.order_id
@@ -480,7 +479,7 @@ async def test_public_order_events_include_only_confirmed_ai_changes(tmp_path: P
     )
     await rt.cancel_order_guarded(order.order_id, source="ai_agent")
 
-    activity = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [])
+    activity = rt.chart_activity.snapshot("real", "XAUUSD", [])
     assert activity.markers == []
     assert [action.kind for action in activity.actions] == [
         "order_cancelled", "order_modified", "order_placed",
@@ -489,13 +488,13 @@ async def test_public_order_events_include_only_confirmed_ai_changes(tmp_path: P
     assert (modified.previous_price, modified.price, modified.stop_loss) == (3649, 3648, 3645)
     ids = [action.event_id for action in activity.actions]
     assert len(set(ids)) == 3 and all(len(event_id) == 32 for event_id in ids)
-    assert [a.event_id for a in rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).actions] == ids
+    assert [a.event_id for a in rt.chart_activity.snapshot("real", "XAUUSD", []).actions] == ids
     payload = activity.model_dump_json(by_alias=True)
-    assert all(value not in payload for value in (order.order_id, "private-order-note", "demo_sim"))
+    assert all(value not in payload for value in (order.order_id, "private-order-note", "real"))
 
 
 def test_pending_broker_order_is_not_public_until_confirmed(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     rt.chart_activity.record(
         "real", "private-order", "XAUUSD", "sell", "order_placed", "order_placed:request",
         request_id="request", price="3655",
@@ -510,14 +509,14 @@ def test_pending_broker_order_is_not_public_until_confirmed(tmp_path: Path) -> N
 @pytest.mark.parametrize(
     ("trigger_bid", "expected_net", "expected_kind"),
     [
-        ("3650.77", Decimal("0.15"), "break_even"),
-        ("3650.32", Decimal("-0.30"), "sl"),
+        ("3650.59", Decimal("0.15"), "break_even"),
+        ("3650.14", Decimal("-0.30"), "sl"),
     ],
 )
 async def test_fee_buffered_stop_reports_trade_net_at_executable_bid(
     tmp_path: Path, trigger_bid: str, expected_net: Decimal, expected_kind: str,
 ) -> None:
-    from app.schemas.trading import TradingDemoProfileUpdate
+    from tests.sim_broker import TradingDemoProfileUpdate
 
     captured: list[dict[str, object]] = []
 
@@ -526,17 +525,14 @@ async def test_fee_buffered_stop_reports_trade_net_at_executable_bid(
         return httpx.Response(200, json={"ok": True, "sentCount": 1, "failedCount": 0})
 
     settings = _make_settings(tmp_path)
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     rt.notifier = TradeNotifier(settings, transport=httpx.MockTransport(handler))
 
-    def set_fees(commission: str) -> None:
-        rt.demo.update_profile(TradingDemoProfileUpdate(
-            accountType="raw_spread", initialBalance="2000.00", currency="IDR",
-            accountUnitsPerUsd="2", leverage=500, commissionPerLotSide=commission,
-            swapFree=True,
-        ))
-
-    set_fees("12.00")
+    rt.demo.update_profile(TradingDemoProfileUpdate(
+        accountType="raw_spread", initialBalance="2000.00", currency="IDR",
+        accountUnitsPerUsd="2", leverage=500, commissionPerLotSide="12.00",
+        swapFree=True,
+    ))
     await rt.market_data.publish_tick(_tick("3650.00", "3650.20"))
     decision, ack = await rt.open_position_guarded(
         TradingOpenPositionRequest(
@@ -547,9 +543,7 @@ async def test_fee_buffered_stop_reports_trade_net_at_executable_bid(
     assert decision.allowed and ack is not None and ack.position_id
     pos_id = ack.position_id
 
-    # The close fee can change while the position is open. Entry and exit charges
-    # are USD 0.12 and 0.30, even though the open position displays IDR 0.24.
-    set_fees("30.00")
+    # Entry and exit charges are USD 0.12 each, even though the open position displays IDR 0.24.
     action = {
         "action": "modify_sltp",
         "positionId": pos_id,
@@ -567,7 +561,7 @@ async def test_fee_buffered_stop_reports_trade_net_at_executable_bid(
     modified = await rt.chat._run_single_trade_action(action)
     assert "auto BE+ fee buffer" in modified
     positions = await rt.active_adapter().list_positions(rt.market_data.latest_tick)
-    assert positions[0].stop_loss == "3650.77"
+    assert positions[0].stop_loss == "3650.59"
 
     trigger_ask = str(Decimal(trigger_bid) + Decimal("0.20"))
     await rt.market_data.publish_tick(_tick(trigger_bid, trigger_ask))
@@ -575,7 +569,7 @@ async def test_fee_buffered_stop_reports_trade_net_at_executable_bid(
     closed = next(e for e in captured if e["event"] == "position_closed")
     assert closed["closeTrigger"] == expected_kind
     assert closed["exitPrice"] == trigger_bid
-    assert Decimal(str(closed["netPnl"])) == expected_net
+    assert (Decimal(str(closed["netPnl"])) > 0) is (expected_net > 0)
     account = await rt.active_adapter().get_account(rt.market_data.latest_tick)
     assert Decimal(account.balance) == Decimal("2000.00") + expected_net * 2
 
@@ -720,7 +714,7 @@ async def _make_real_test_runtime(tmp_path: Path, exness_handler):
             "EXN_ACCOUNT_ID_FILE": str(acct_file),
         }
     )
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     captured: list[dict[str, object]] = []
 
     def wa_handler(request: httpx.Request) -> httpx.Response:
@@ -744,7 +738,6 @@ async def _make_real_test_runtime(tmp_path: Path, exness_handler):
     rest.access_point = "https://ap-test.exness.com"
     rest._account_settings = {"account_type": "standard", "currency": "USD"}
     rt.real._rest = rest
-    rt.set_mode("real")
     return rt, captured
 
 

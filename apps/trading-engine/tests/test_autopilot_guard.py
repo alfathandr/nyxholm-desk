@@ -21,6 +21,7 @@ from app.pybots.config import config_schema, default_config, validate_config
 from app.pybots.orchestrator import PyBotsEngine
 from app.pybots.store import PyBotStore
 from app.runtime import TradingRuntime
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _tick
 from tests.test_pybots import _flat_bars, _open_demo, _rt
 
@@ -63,11 +64,11 @@ async def _setup(
         with rt.store.transaction() as conn:
             conn.execute("UPDATE demo_positions SET volume = ?", (f"{volume:.2f}",))
         eng.store.update_position(row["id"], volume=volume, initial_volume=volume)
-    held = timedelta(minutes=0 if bot == "hyper_scalper" else 10)  # inside its time stop
+    held = timedelta(minutes=10)  # inside its time stop
     opened = (datetime.now(UTC) - held).isoformat()
     eng.store.update_position(row["id"], opened_at=opened, best_price=PRICE)
     await rt.market_data.publish_tick(_tick(f"{PRICE:.3f}"))
-    eng.store.update_state(bot, execution_mode="demo_sim", enabled=True)
+    eng.store.update_state(bot, execution_mode="live", enabled=True)
     llm = Llm()
     rt.autopilot.set_decision_fn(llm)
     eng.guard.readback_delay = 0.0
@@ -265,7 +266,7 @@ async def test_never_moves_the_stop_away_or_past_the_price(tmp_path: Path, sl: s
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bot", ["mm_hunter", "hyper_scalper", "trend_runner"])
+@pytest.mark.parametrize("bot", ["mm_hunter", "trend_runner"])
 async def test_take_profit_changes_stick_next_to_the_scripts(tmp_path: Path, bot: str) -> None:
     rt, row, llm = await _setup(tmp_path, bot=bot)
 
@@ -323,13 +324,13 @@ async def test_ai_partial_keeps_the_bots_own_partial_and_be(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_ai_tp_change_does_not_postpone_the_bots_rules(tmp_path: Path) -> None:
-    rt, row, llm = await _setup(tmp_path, bot="hyper_scalper")
+    rt, row, llm = await _setup(tmp_path, bot="mm_hunter")
     dist = row["take_profit"] - row["open_price"]
     llm.actions = [_act(row, "modify_sltp", takeProfit=f"{row['open_price'] + 4 * dist:.3f}")]
-    await _step(rt, bot="hyper_scalper")
+    await _step(rt, bot="mm_hunter")
     assert _row(rt, row)["take_profit"] > row["take_profit"]
     await rt.market_data.publish_tick(_tick(f"{row['open_price'] + 0.9 * dist:.3f}"))
-    await _scripts(rt, "hyper_scalper")
+    await _scripts(rt, "mm_hunter")
     assert _row(rt, row)["stop_loss"] > row["open_price"]
 
 
@@ -662,10 +663,9 @@ def test_old_guardian_block_is_dropped_and_the_config_kept(tmp_path: Path) -> No
 def test_http_contract(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
-    from app.main import create_app
     from tests.test_execution_and_momentum_hardening import _settings
 
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     base = "/v1/trading/python-bots"
     off = {
         "enabled": False, "watching": 0, "lastReviewAt": None, "waiting": None,
@@ -674,7 +674,7 @@ def test_http_contract(tmp_path: Path) -> None:
     with TestClient(app) as client:
         bots = client.get(base).json()
         items = bots["items"] if isinstance(bots, dict) else bots
-        assert [b["aiAutopilot"] for b in items] == [off] * 3
+        assert [b["aiAutopilot"] for b in items] == [off] * 2
         r = client.put(f"{base}/{BOT}/ai-autopilot", json={"enabled": True})
         assert r.status_code == 200 and r.json()["botId"] == BOT
         assert r.json()["aiAutopilot"] == {**off, "enabled": True, "autoSlPlus": True}

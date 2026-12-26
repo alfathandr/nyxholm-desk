@@ -16,8 +16,8 @@ from app.bot.autopilot_context import build_context, build_prompts
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.orderbook import CryptoOrderBookClient, summary_for_ai
-from app.runtime import TradingRuntime
 from app.schemas.trading import TradingAutopilotConfig
+from tests.sim_broker import SimRuntime
 
 
 def _settings(tmp_path: Path, *, instrument: str = "BTCUSD") -> Settings:
@@ -269,7 +269,7 @@ def test_router_orderbook_endpoint_and_aliases(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=_sample_binance_btc())
 
-    rt = TradingRuntime(_settings(tmp_path, instrument="BTCUSD"))
+    rt = SimRuntime(_settings(tmp_path, instrument="BTCUSD"))
     rt.orderbook = CryptoOrderBookClient(
         rt.settings, transport=httpx.MockTransport(handler)
     )
@@ -311,7 +311,7 @@ async def test_autopilot_context_injects_orderbook_for_btcusd_and_omits_for_xauu
     cfg = TradingAutopilotConfig(enabled=True)
 
     # 1. BTCUSD runtime -> ctx["orderBook"] present & build_prompts mentions orderBook
-    btc_rt = TradingRuntime(_settings(tmp_path / "btc", instrument="BTCUSD"))
+    btc_rt = SimRuntime(_settings(tmp_path / "btc", instrument="BTCUSD"))
     btc_rt.orderbook = CryptoOrderBookClient(
         btc_rt.settings, transport=httpx.MockTransport(handler)
     )
@@ -336,7 +336,7 @@ async def test_autopilot_context_injects_orderbook_for_btcusd_and_omits_for_xauu
     assert "exnessBasis" in btc_sys
 
     # 2. XAUUSD runtime -> ctx["orderBook"] omitted & build_prompts omits orderBook note
-    xau_rt = TradingRuntime(_settings(tmp_path / "xau", instrument="XAUUSD"))
+    xau_rt = SimRuntime(_settings(tmp_path / "xau", instrument="XAUUSD"))
     xau_rt.orderbook = CryptoOrderBookClient(
         xau_rt.settings, transport=httpx.MockTransport(handler)
     )

@@ -111,16 +111,6 @@ def test_generic_rules_follow_the_settings(side: str) -> None:
     assert _by_kind(plan)["be"]["price"] == pytest.approx(100 + 1.2 * d, abs=0.002)
 
 
-def test_hyper_scalper_builtin_be_and_trailing() -> None:
-    pos = _pos(take_profit=102.0)
-    levels = _by_kind(exit_plan(_context("hyper_scalper", {}, 100.0), "hyper_scalper", pos))
-    assert levels["be"]["price"] == pytest.approx(101.2, abs=0.002)  # beTriggerTpRatio 0.6
-    assert levels["trail"]["price"] == pytest.approx(101.3, abs=0.002)  # trailingArmTpRatio 0.65
-    assert levels["trail"]["newStopLoss"] == pytest.approx(100.715, abs=0.002)
-    off = _context("hyper_scalper", {"management": {"useBuiltInManagement": False}}, 100.0)
-    assert exit_plan(off, "hyper_scalper", pos) == []
-
-
 def test_trend_runner_partial_be_and_estimated_trailing() -> None:
     pos = _pos(volume=0.05, initial_volume=0.05, take_profit=106.0)
     plan = exit_plan(_context("trend_runner", {}, 100.0), "trend_runner", pos)
@@ -173,7 +163,7 @@ def test_random_settings_match_a_tick_by_tick_run() -> None:
     rnd = random.Random(7)  # noqa: S311
     checked = 0
     for _ in range(60):
-        bot = rnd.choice(["mm_hunter", "hyper_scalper", "trend_runner"])
+        bot = rnd.choice(["mm_hunter", "trend_runner"])
         side = rnd.choice(["buy", "sell"])
         d = 1 if side == "buy" else -1
         mg = {
@@ -321,13 +311,13 @@ async def test_autopilot_plan_follows_owner_switches(tmp_path: Path) -> None:
     assert kinds.count("partial") == 1 and "sl_plus" in kinds and kinds[-1] == "runner"
     assert next(lv for lv in plans[pid] if lv["kind"] == "partial")["closeVolume"] == 0.01
     configure(fast_profit_guard=False)
-    assert [lv["kind"] for lv in desk.exit_plan(pos, tick, mode="demo_sim") or []] == ["partial"]
+    assert [lv["kind"] for lv in desk.exit_plan(pos, tick, mode="real") or []] == ["partial"]
     configure(allow_close_position=False)
-    assert desk.exit_plan(pos, tick, mode="demo_sim") == []
+    assert desk.exit_plan(pos, tick, mode="real") == []
     configure(enabled=False, fast_profit_guard=True, allow_close_position=True)
-    assert desk.exit_plan(pos, tick, mode="demo_sim") == []
+    assert desk.exit_plan(pos, tick, mode="real") == []
     # TP1 filled: volume fell below the opening volume
     configure(enabled=True)
     half = pos.model_copy(update={"volume": str(Decimal("0.01"))})
-    plan = desk.exit_plan(half, tick, mode="demo_sim") or []
+    plan = desk.exit_plan(half, tick, mode="real") or []
     assert next(lv for lv in plan if lv["kind"] == "partial")["done"] is True

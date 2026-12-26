@@ -669,9 +669,6 @@ async def build_context(
             spread_usd=spread_usd,
             point_digits=point_digits,
             account_type=account.account_type,
-            close_commission_usd=rt.close_commission_usd_for_mode(
-                account.mode, parse_decimal(p.volume)
-            ),
         )
         for p in positions
     ]
@@ -708,10 +705,9 @@ async def build_context(
     except ValueError:
         ref_lot = profile.volume_min
     val_per_unit = profile.value_per_price_unit(ref_lot, contract_size=contract_size)
-    from app.strategies.service import _live_commission_roundtrip_usd
 
     try:
-        guard_spec = rt._guard_spec(adapter.mode, account.contract_size)  # noqa: SLF001
+        guard_spec = rt._guard_spec(account.contract_size)  # noqa: SLF001
         broker_symbol = guard_spec.instrument if adapter.mode == "real" else active_instrument
         spec_step: Decimal | None = guard_spec.volume_step
         spec_min: Decimal | None = guard_spec.volume_min
@@ -729,7 +725,6 @@ async def build_context(
         volume_step=spec_step,
         point_digits=point_digits,
         live_spread=quote.spread_price if quote is not None else None,
-        live_commission_roundtrip_usd=_live_commission_roundtrip_usd(rt, adapter.mode),
         allow_pending_config=cfg.allow_pending_orders,
     )
     if runtime_vars_sink is not None:
@@ -827,7 +822,7 @@ async def build_context(
             "maxTotalLots": runtime_vars.template_values()["maxTotalLots"],
             "riskLimitsVersion": runtime_vars.risk_limits_version,
             "exnessHmrActive": (
-                bool(rt.is_hmr_active(rt.active_instrument, mode=adapter.mode))
+                bool(rt.is_hmr_active(rt.active_instrument))
                 if callable(getattr(rt, "is_hmr_active", None))
                 else bool(getattr(rt, "hmr_active", False) and adapter.mode == "real")
             ),

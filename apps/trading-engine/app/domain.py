@@ -1,7 +1,7 @@
 """Core trading domain types, Decimal helpers, and unified TradingAdapter protocol.
 
-Both DemoSimulatorAdapter (mode=demo_sim) and ExnessRealAdapter (mode=real) implement
-TradingAdapter so switching modes never changes bot, risk guard, or UI logic.
+ExnessRealAdapter (mode ``real``) and NoAccountAdapter (mode ``none``) implement
+TradingAdapter so bot, risk guard and UI logic do not depend on which one is active.
 """
 
 from __future__ import annotations
@@ -298,7 +298,7 @@ class InstrumentSpec:
 
 @runtime_checkable
 class TradingAdapter(Protocol):
-    """Identical execution & query interface for demo_sim and real Exness accounts."""
+    """Execution & query interface of an attached Exness account (or none)."""
 
     @property
     def mode(self) -> TradingMode: ...

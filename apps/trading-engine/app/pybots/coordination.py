@@ -11,8 +11,7 @@ precise 422 (path, received, allowed).
 * ``allow_different_bot`` a bot may open the opposite side of a position owned by ANOTHER bot.
                           Its own opposite position still blocks it (no self-hedge).
 * ``allow_independent``   every bot is fully independent: opposite positions never block, even
-                          the bot's own. In demo_sim and shadow each bot's rows are recorded
-                          separately (hedging). On a NETTING real account the broker nets
+                          the bot's own (hedging accounts). On a NETTING account the broker nets
                           opposite orders into one position, so use ``allow_different_bot`` or
                           ``block_same_symbol`` there (the bridge cannot split a netted position).
 * ``priority_wins``       a bot is blocked only by an opposite position of a bot with HIGHER
@@ -32,8 +31,8 @@ OppositePolicy = Literal[
     "block_same_symbol", "allow_different_bot", "allow_independent", "priority_wins"
 ]
 StackingPolicy = Literal["max_combined_risk", "unlimited"]
-ModeName = Literal["shadow", "demo_sim", "live"]
-MODES: tuple[str, ...] = ("shadow", "demo_sim", "live")
+ModeName = Literal["live"]
+MODES: tuple[str, ...] = ("live",)
 
 OPPOSITE_POLICIES: tuple[str, ...] = (
     "block_same_symbol",
@@ -71,8 +70,8 @@ class CoordinationConfig(_Sec):
             "block_same_symbol: tidak ada bot boleh buka arah berlawanan dari posisi manapun di "
             "simbol yang sama. allow_different_bot: boleh melawan posisi BOT LAIN (posisi sendiri "
             "tetap memblokir). allow_independent: semua bot independen penuh, tidak saling atau "
-            "diri sendiri memblokir; demo_sim/shadow mencatat posisi per bot terpisah (hedging); "
-            "pada akun real NETTING broker menggabungkan order berlawanan, jadi jangan dipakai di "
+            "diri sendiri memblokir (akun hedging); "
+            "pada akun NETTING broker menggabungkan order berlawanan, jadi jangan dipakai di "
             "sana. priority_wins: hanya diblokir posisi berlawanan milik bot berprioritas lebih "
             "tinggi di botPriority."
         ),
@@ -96,11 +95,11 @@ class CoordinationConfig(_Sec):
     perExecutionModeOverrides: dict[ModeName, CoordinationModeOverride] = Field(
         default_factory=dict,
         description=(
-            "Override per mode eksekusi, mis. longgar di shadow/demo_sim dan ketat di live: "
+            "Override per mode eksekusi: "
             '{"live": {"oppositeDirectionPolicy": "block_same_symbol"}}.'
         ),
     )
-    botPriority: list[Literal["mm_hunter", "hyper_scalper", "trend_runner"]] = Field(
+    botPriority: list[Literal["mm_hunter", "trend_runner"]] = Field(
         default_factory=list,
         description=(
             "Urutan prioritas bot (pertama = tertinggi). Dipakai oppositeDirectionPolicy="

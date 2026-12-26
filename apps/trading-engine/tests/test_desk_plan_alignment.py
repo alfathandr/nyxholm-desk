@@ -1,6 +1,6 @@
 """Trading Desk vs plan alignment: self audit persistence, AI timeout text and simulator SL fills.
 
-Every order goes to the demo simulator (``demo_sim``); no live broker is involved and no
+Every order goes to the demo simulator; no live broker is involved and no
 request leaves the process (the Gateway bridge is stubbed).
 """
 
@@ -19,6 +19,7 @@ from app.ai import client as ai_client
 from app.bot.state_machine import BotState
 from app.schemas.trading import TradingAutopilotUpdateRequest, TradingOpenPositionRequest
 from app.strategies.assembly import session_playbook_from_runtime
+from tests.sim_broker import SimRuntime
 from tests.test_demo_simulator import _make_sim
 from tests.test_demo_simulator import _tick as _sim_tick
 from tests.test_desk_risk_scenarios import _capture_events, _open, _runtime, _tick
@@ -151,13 +152,12 @@ _SELL_PLAN: dict[str, Any] = {
 
 
 async def _armed_sell_runtime(tmp_path: Path, **cfg: Any) -> tuple[Any, float]:
-    """demo_sim runtime with a closed M5 bearish rejection off 3601-3603 and one armed sell."""
-    from app.runtime import TradingRuntime
+    """Runtime with a closed M5 bearish rejection off 3601-3603 and one armed sell."""
     from app.schemas.trading import TradingCandle, TradingCandlesResponse
     from tests.test_xau_pro_optimizations import _settings
     from tests.test_xau_pro_optimizations import _tick as _xau_tick
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     closed_bar_time = (int(datetime.now(UTC).timestamp()) // 300) * 300 - 300
     rt.market_data.get_candles = lambda tf, count=6: TradingCandlesResponse(  # type: ignore[method-assign]
         instrument="XAUUSD",
@@ -295,10 +295,9 @@ async def test_repeated_ai_timeout_cancels_armed_plans(tmp_path: Path) -> None:
 
 
 def test_timeout_streak_resets_after_a_successful_cycle(tmp_path: Path) -> None:
-    from app.runtime import TradingRuntime
     from tests.test_xau_pro_optimizations import _settings
 
-    ap = TradingRuntime(_settings(tmp_path)).autopilot
+    ap = SimRuntime(_settings(tmp_path)).autopilot
     ap._armed_plans = [{"side": "buy"}]
     assert ap._note_ai_timeout_for_armed_plans() == (1, 0)
     ap._ai_timeout_streak = 0  # what a successful AI cycle does

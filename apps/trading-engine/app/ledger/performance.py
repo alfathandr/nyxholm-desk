@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 ZERO = Decimal(0)
 HUNDRED = Decimal(100)
 DEFAULT_SEASON_ID = 1
-DEMO_ACCOUNT_KEY = "demo_sim"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS desk_baselines (

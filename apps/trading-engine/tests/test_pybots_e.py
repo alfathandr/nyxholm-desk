@@ -1,6 +1,6 @@
-"""Python bots, part E: demo_sim execution on every toggled instrument (not only the active one).
+"""Python bots, part E: execution on every toggled instrument (not only the active one).
 
-The engine's active instrument stays XAUUSD (AI Autopilot / manual). A demo_sim bot opens and
+The engine's active instrument stays XAUUSD (AI Autopilot / manual). A bot opens and
 manages BTCUSD / EURUSD positions with that instrument's own quote, contract spec and risk
 limits; live stays on the active instrument (the Exness live adapter is bound to one symbol).
 """
@@ -19,11 +19,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.domain import TickSnapshot, utc_now
-from app.main import create_app
 from app.pybots import orchestrator as orch
 from app.pybots.strategies import EntrySignal
 from app.runtime import TradingRuntime
 from app.schemas.trading import TradingOpenPositionRequest
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots import _flat_bars, _rt
 
@@ -58,7 +58,7 @@ async def _setup(tmp_path: Path) -> TradingRuntime:
     await rt.market_data.publish_tick(_tick("3650.000"))
     await _btc(rt)
     await _eur(rt)
-    rt.pybots.start_bot("mm_hunter", "demo_sim", confirm_live=False, by="t")
+    rt.pybots.start_bot("mm_hunter", "live", confirm_live=True, by="t")
     return rt
 
 
@@ -87,7 +87,7 @@ async def _open(
             instrument=inst,
             signal=_sig(side, entry, dist, bar_ts),
             volume=volume,
-            mode="demo_sim",
+            mode="live",
             quote=quote,
             contract_size=eng._contract_size(inst),  # noqa: SLF001
             config_revision=1,
@@ -156,7 +156,7 @@ async def test_scan_executes_signal_on_non_active_instrument(
     out = await eng._scan("mm_hunter", "BTCUSD", eng._state("mm_hunter"), dry_run=False)  # noqa: SLF001
     assert out["decision"] == "signal", out
     [row] = eng.store.open_positions(bot_id="mm_hunter")
-    assert row["instrument"] == "BTCUSD" and row["mode"] == "demo_sim"
+    assert row["instrument"] == "BTCUSD" and row["mode"] == "live"
     assert (await _demo_pos(rt, row["position_id"])).instrument == "BTCUSD"
     assert eng.store.audit_rows(event_type="SIGNAL_EXECUTED")
 
@@ -183,7 +183,7 @@ async def test_stale_quote_of_order_instrument_rejects_only_that_instrument(
     old = dataclasses.replace(_tick("3650.000"), observed_at=utc_now() - timedelta(seconds=30))
     await rt2.market_data.publish_tick(old)
     await _btc(rt2)
-    rt2.pybots.start_bot("mm_hunter", "demo_sim", confirm_live=False, by="t")
+    rt2.pybots.start_bot("mm_hunter", "live", confirm_live=True, by="t")
     assert (await _open(rt2, "BTCUSD", "buy", 40.0)).ok
     x = await _open(rt2, "XAUUSD", "buy", 2.0, bar_ts=2)
     assert not x.ok and "STALE_QUOTE" in x.message
@@ -317,7 +317,7 @@ async def test_reconcile_and_unknown_order_per_instrument(tmp_path: Path) -> Non
         bot_id="mm_hunter",
         instrument="EURUSD",
         side="buy",
-        mode="demo_sim",
+        mode="live",
         broker_cid=bcid,
     )
     eng.store.resolve_order(coid, "UNKNOWN", message="timeout")
@@ -375,11 +375,11 @@ async def test_conflict_sees_manual_position_on_non_active_instrument(tmp_path: 
         "manual-1",
     )
     sig = _sig("sell", 90000.0, 40.0)
-    blk = await eng._conflict("mm_hunter", "BTCUSD", "demo_sim", sig, 0.01, 1.0)  # noqa: SLF001
+    blk = await eng._conflict("mm_hunter", "BTCUSD", "live", sig, 0.01, 1.0)  # noqa: SLF001
     assert blk is not None and blk.reason == "BLOCKED_CONFLICT_DIRECTION"
     assert blk.payload["blockingPositionId"] == ack.position_id
     # another instrument is unaffected
-    assert await eng._conflict("mm_hunter", "EURUSD", "demo_sim", sig, 0.01, 1.0) is None  # noqa: SLF001
+    assert await eng._conflict("mm_hunter", "EURUSD", "live", sig, 0.01, 1.0) is None  # noqa: SLF001
 
 
 # ---------------------------------------------------------------------------------------------
@@ -390,41 +390,40 @@ async def test_conflict_sees_manual_position_on_non_active_instrument(tmp_path: 
 @pytest.mark.asyncio
 async def test_executable_instruments_in_summary_and_detail(tmp_path: Path) -> None:
     rt = await _setup(tmp_path)
+    rt._symbol_specs.pop("ETHUSD")  # noqa: SLF001
     eng = rt.pybots
     s = eng.summary("mm_hunter")
     assert s["executableInstruments"] == ["XAUUSD", "BTCUSD", "EURUSD"]
     assert list(s["nonExecutableReasons"]) == ["ETHUSD"]
-    assert s["nonExecutableReasons"]["ETHUSD"].startswith("BLOCKED_NO_DATA")
+    assert s["nonExecutableReasons"]["ETHUSD"].startswith("BLOCKED_SYMBOL_SPEC")
     assert eng.detail("mm_hunter")["executableInstruments"] == s["executableInstruments"]
-    eng.start_bot("mm_hunter", "shadow", confirm_live=False, by="t")
-    s = eng.summary("mm_hunter")
-    assert s["executableInstruments"] == ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"]
-    assert s["nonExecutableReasons"] == {}
     # live multi-instrument execution is always enabled for active bot instruments
     caps = eng.capabilities()["features"]["multiInstrumentExecution"]
-    assert caps == {"demo_sim": True, "live": True}
+    assert caps == {"live": True}
 
 
 def test_toggle_response_follows_new_rules(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as c:
         rt = app.state.runtime
         rt._instrument_quotes["BTCUSD"] = _q("BTCUSD", "90000.00", "90010.00", 2)  # noqa: SLF001
-        assert c.post(f"{BASE}/mm_hunter/start", json={"executionMode": "demo_sim"}).status_code
+        c.app.state.runtime._symbol_specs.pop("ETHUSD")  # noqa: SLF001
+        body = {"executionMode": "live", "confirmLive": True}
+        assert c.post(f"{BASE}/mm_hunter/start", json=body).status_code == 200
         url = f"{BASE}/mm_hunter/instruments"
         c.put(f"{url}/BTCUSD", json={"enabled": False})
         b = c.put(f"{url}/BTCUSD", json={"enabled": True}).json()
         assert b["tradableNow"] is True and b["note"] is None
         c.put(f"{url}/ETHUSD", json={"enabled": False})
         b = c.put(f"{url}/ETHUSD", json={"enabled": True}).json()
-        assert b["tradableNow"] is False and "BLOCKED_NO_DATA" in b["note"]
+        assert b["tradableNow"] is False and "BLOCKED_SYMBOL_SPEC" in b["note"]
         off = c.put(f"{url}/BTCUSD", json={"enabled": False}).json()
         assert off["tradableNow"] is False and off["note"] is None
         d = c.get(f"{BASE}/mm_hunter?includeSchema=false").json()
         assert "BTCUSD" not in d["executableInstruments"]
         assert "ETHUSD" in d["nonExecutableReasons"]
         caps = c.get(f"{BASE}/capabilities").json()
-        assert caps["features"]["multiInstrumentExecution"] == {"demo_sim": True, "live": True}
+        assert caps["features"]["multiInstrumentExecution"] == {"live": True}
 
 
 @pytest.mark.asyncio
@@ -435,6 +434,7 @@ async def test_live_off_active_instrument_needs_spec_and_stream(
     eng = rt.pybots
     monkeypatch.setattr(eng, "_engine_mode", lambda: "real")
     rt._symbol_map = {"XAUUSD": "XAUUSDm", "BTCUSD": "BTCUSDm"}  # noqa: SLF001
+    rt._symbol_specs = {"XAUUSD": rt._symbol_specs["XAUUSD"]}  # noqa: SLF001
     monkeypatch.setattr(rt, "tradable_instruments", lambda: ["XAUUSD", "BTCUSD"])
     assert eng.exec_block("live", "XAUUSD") is None
     # no separate multi-instrument switch: BTCUSD checks broker spec directly (fail closed)
@@ -500,6 +500,7 @@ async def test_rest_quote_poll_uses_real_bar_time_not_fetch_time(tmp_path: Path)
 
     rt.real = SimpleNamespace(rest=SimpleNamespace(get_candles=get_candles))  # type: ignore[assignment]
     rt._symbol_map = {"XAUUSD": "XAUUSDm", "BTCUSD": "BTCUSDm"}  # noqa: SLF001
+    rt._symbol_specs = {"XAUUSD": rt._symbol_specs["XAUUSD"]}  # noqa: SLF001
     try:
         assert rt.instrument_quote_source("BTCUSD") == "rest"
         q = await rt.refresh_instrument_quote("BTCUSD")

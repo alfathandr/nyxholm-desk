@@ -246,7 +246,7 @@ def test_wib_day_boundary_at_17_utc() -> None:
 
 def test_demo_realized_today_uses_wib_cutoff(tmp_path: Path) -> None:
     from app.market_data.gateway import MarketDataGateway
-    from app.simulator.engine import DemoSimulatorAdapter
+    from tests.sim_broker import DemoSimulatorAdapter
 
     store = TradingStore(tmp_path / "t.db")
     sim = DemoSimulatorAdapter(store, MarketDataGateway.__new__(MarketDataGateway))

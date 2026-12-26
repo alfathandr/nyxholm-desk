@@ -1,6 +1,6 @@
 """Live desk wiring: Python Ratchet, sizing/slots, desk state machine and the AI role router.
 
-Every order here goes to the demo simulator (``demo_sim``); no live broker is involved.
+Every order here goes to the demo simulator; no live broker is involved.
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ from app.schemas.trading import (
     TradingAutopilotUpdateRequest,
     TradingCandle,
     TradingCandlesResponse,
-    TradingDemoProfileUpdate,
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
 )
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate
 
 
 def _settings(tmp_path: Path, *, bridge: str = "") -> Settings:
@@ -65,7 +65,7 @@ def _tick(bid: str, spread: str = "0.20") -> TickSnapshot:
 
 
 def _runtime(tmp_path: Path, *, bridge: str = "") -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path, bridge=bridge))
+    rt = SimRuntime(_settings(tmp_path, bridge=bridge))
     rt.demo.update_profile(
         TradingDemoProfileUpdate(
             initialBalance="100.00",

@@ -1,19 +1,8 @@
-"""Exness-Mirrored Demo Simulator (mode=demo_sim) implementing TradingAdapter.
+"""Broker tiruan untuk test: akun Exness pura-pura yang menyimpan posisi di SQLite.
 
-Uses pure decimal.Decimal arithmetic conforming strictly to Exness's official formulas:
-- Contract size: 100 troy oz/lot (XAU/USD, calc_mode=cfd_leverage, ProfitRate=1.0)
-- Floating PnL: Buy = vol * (bid - open) * 100; Sell = vol * (open - ask) * 100
-- Used margin: net unhedged volume * 100 * open_price / leverage (0% when fully hedged)
-- Equity = balance + floating_pnl; Free Margin = equity - used_margin
-- Margin Level = (equity / used_margin) * 100 (None when used_margin == 0)
-- SL/TP triggers: Buy on Bid, Sell on Ask
-- SL/TP fills: a triggered SL/TP closes at market, at the price of the tick that crossed it
-  (Buy closes at that Bid, Sell at that Ask), not at the SL/TP level. When price gaps past
-  the level between two ticks the SL fill is worse than the SL (adverse gap slippage) and a
-  TP fill can be better than the TP; this mirrors Exness stop orders turning into market
-  orders. No extra random slippage is added.
-- Stop-Out liquidation: closes most-losing position first while margin_level <= stop_out_level_pct
-- Optimistic concurrency via demo_profile.revision on every balance/state mutation
+Asalnya simulator demo aplikasi lama. Aplikasi tidak lagi punya mode simulasi, jadi kode ini
+hanya dipakai test. ``SimRuntime`` memasangnya di tempat adapter Exness, sehingga jalur yang
+diuji adalah jalur akun yang terhubung (mode ``real``).
 """
 
 from __future__ import annotations
@@ -23,14 +12,22 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
+from fastapi import FastAPI
+from pydantic import Field
+
+from app.config import Settings
 from app.domain import (
     HUNDRED,
     Q2,
     ZERO,
+    InstrumentSpec,
     TickSnapshot,
     compute_hedged_used_margin,
     fmt_ledger_money,
@@ -42,23 +39,24 @@ from app.domain import (
 )
 from app.exness.requote import is_requote_execution_symbol, price_to_points
 from app.instruments import (
+    SUPPORTED_INSTRUMENTS,
     effective_exness_leverage,
     get_instrument_profile,
     normalize_instrument,
 )
-from app.ledger.pairing import CloseHint, annotate_history
-from app.ledger.performance import DEMO_ACCOUNT_KEY, clear_baselines_in_tx
-from app.ledger.store import ACCOUNT_TYPE_PRESETS, TradingStore
+from app.ledger.pairing import CloseHint, annotate_history, opposite_side
+from app.ledger.performance import clear_baselines_in_tx
+from app.ledger.store import OptimisticConcurrencyError, TradingStore
+from app.main import create_app
 from app.market_data.gateway import MarketDataGateway
+from app.runtime import TradingRuntime
 from app.schemas.trading import (
     CENT_ACCOUNT_CURRENCIES,
+    StrictModel,
     Timeframe,
     TradingAccount,
     TradingCandle,
     TradingCandlesResponse,
-    TradingDemoProfile,
-    TradingDemoProfileUpdate,
-    TradingDemoResetRequest,
     TradingHistoryItem,
     TradingHistoryResponse,
     TradingMode,
@@ -71,6 +69,7 @@ from app.schemas.trading import (
 )
 from app.timeutil import parse_ts, wib_date_str, wib_day_bounds_utc
 
+_NY_TZ = ZoneInfo("America/New_York")
 logger = logging.getLogger("nyxholm.trading.simulator")
 
 HistoricalCandlesProvider = Callable[
@@ -92,6 +91,390 @@ def _ledger_quantum(account_units_per_usd: Decimal) -> Decimal:
     )
 
 
+TradingDemoAccountType = Literal["standard", "standard_cent", "pro", "raw_spread", "zero"]
+TradingDemoCurrency = Literal[
+    "AED",
+    "ARS",
+    "AUD",
+    "AZN",
+    "BDT",
+    "BHD",
+    "BND",
+    "BRL",
+    "CAD",
+    "CHF",
+    "CNY",
+    "EGP",
+    "EUR",
+    "GBP",
+    "GHS",
+    "HKD",
+    "HUF",
+    "IDR",
+    "INR",
+    "JOD",
+    "JPY",
+    "KES",
+    "KRW",
+    "KWD",
+    "KZT",
+    "MAD",
+    "MBT",
+    "MXN",
+    "MYR",
+    "NGN",
+    "NZD",
+    "OMR",
+    "PHP",
+    "PKR",
+    "QAR",
+    "SAR",
+    "SGD",
+    "THB",
+    "UAH",
+    "UGX",
+    "USD",
+    "UZS",
+    "VND",
+    "XOF",
+    "ZAR",
+    "USC",
+    "EUC",
+    "GBC",
+    "CHC",
+    "AUC",
+    "CAC",
+    "IDC",
+    "VNC",
+    "JPC",
+    "THC",
+]
+
+class TradingDemoProfile(StrictModel):
+    initial_balance: str = Field(alias="initialBalance")
+    account_type: TradingDemoAccountType = Field(alias="accountType")
+    currency: TradingDemoCurrency = "USD"
+    account_units_per_usd: str = Field(default="1", alias="accountUnitsPerUsd")
+    leverage: int = Field(ge=2, le=2000)
+    contract_size: str = Field(default="100", alias="contractSize")
+    commission_per_lot_side: str = Field(alias="commissionPerLotSide")
+    swap_free: bool = Field(alias="swapFree")
+    swap_long_per_lot: str = Field(alias="swapLongPerLot")
+    swap_short_per_lot: str = Field(alias="swapShortPerLot")
+    margin_call_level_pct: str = Field(alias="marginCallLevelPct")
+    stop_out_level_pct: str = Field(alias="stopOutLevelPct")
+    revision: int = Field(ge=0)
+    updated_at: datetime = Field(alias="updatedAt")
+
+
+class TradingDemoProfileUpdate(StrictModel):
+    """Every field is optional: omitted or null keeps the stored value (or the account-type
+    default where the engine already falls back to one). Sent values are validated as before."""
+
+    initial_balance: str | None = Field(default=None, alias="initialBalance")
+    account_type: TradingDemoAccountType | None = Field(default=None, alias="accountType")
+    currency: TradingDemoCurrency | None = None
+    account_units_per_usd: str | None = Field(default=None, alias="accountUnitsPerUsd")
+    leverage: int | None = Field(default=None, ge=2, le=2000)
+    commission_per_lot_side: str | None = Field(default=None, alias="commissionPerLotSide")
+    swap_free: bool | None = Field(default=None, alias="swapFree")
+    swap_long_per_lot: str | None = Field(default=None, alias="swapLongPerLot")
+    swap_short_per_lot: str | None = Field(default=None, alias="swapShortPerLot")
+    stop_out_level_pct: str | None = Field(default=None, alias="stopOutLevelPct")
+
+
+class TradingDemoResetRequest(StrictModel):
+    initial_balance: str | None = Field(default=None, alias="initialBalance")
+
+
+ACCOUNT_TYPE_PRESETS: dict[TradingDemoAccountType, dict[str, str]] = {
+    "standard": {
+        "commission_per_lot_side": "0.00",
+        "margin_call_level_pct": "60.00",
+        "stop_out_level_pct": "0.00",
+    },
+    "standard_cent": {
+        "commission_per_lot_side": "0.00",
+        "margin_call_level_pct": "60.00",
+        "stop_out_level_pct": "0.00",
+    },
+    "pro": {
+        "commission_per_lot_side": "0.00",
+        "margin_call_level_pct": "30.00",
+        "stop_out_level_pct": "0.00",
+    },
+    "raw_spread": {
+        "commission_per_lot_side": "3.50",
+        "margin_call_level_pct": "30.00",
+        "stop_out_level_pct": "0.00",
+    },
+    "zero": {
+        "commission_per_lot_side": "5.50",
+        "margin_call_level_pct": "30.00",
+        "stop_out_level_pct": "0.00",
+    },
+}
+
+DEMO_ACCOUNT_KEY = "real"
+
+DEMO_SCHEMA = """
+CREATE TABLE IF NOT EXISTS demo_profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    initial_balance TEXT NOT NULL,
+    ledger_initial_balance TEXT,
+    balance TEXT NOT NULL,
+    account_type TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    account_units_per_usd TEXT NOT NULL DEFAULT '1',
+    leverage INTEGER NOT NULL,
+    contract_size TEXT NOT NULL DEFAULT '100',
+    commission_per_lot_side TEXT NOT NULL,
+    swap_free INTEGER NOT NULL DEFAULT 1,
+    swap_long_per_lot TEXT NOT NULL DEFAULT '-18.50',
+    swap_short_per_lot TEXT NOT NULL DEFAULT '4.20',
+    margin_call_level_pct TEXT NOT NULL DEFAULT '60.00',
+    stop_out_level_pct TEXT NOT NULL DEFAULT '0.00',
+    day_start_date TEXT NOT NULL,
+    day_start_equity TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS demo_positions (
+    id TEXT PRIMARY KEY,
+    instrument TEXT NOT NULL,
+    side TEXT NOT NULL,
+    volume TEXT NOT NULL,
+    initial_volume TEXT NOT NULL,
+    open_price TEXT NOT NULL,
+    stop_loss TEXT,
+    take_profit TEXT,
+    sltp_order_id TEXT,
+    commission TEXT NOT NULL DEFAULT '0.00',
+    swap TEXT NOT NULL DEFAULT '0.00',
+    state TEXT NOT NULL DEFAULT 'open',
+    comment TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS demo_orders (
+    id TEXT PRIMARY KEY,
+    position_id TEXT,
+    instrument TEXT NOT NULL,
+    order_type TEXT NOT NULL,
+    state TEXT NOT NULL,
+    side TEXT,
+    volume TEXT,
+    price TEXT,
+    stop_loss TEXT,
+    take_profit TEXT,
+    comment TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS demo_deals (
+    id TEXT PRIMARY KEY,
+    position_id TEXT,
+    order_id TEXT,
+    kind TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    side TEXT,
+    volume TEXT NOT NULL,
+    entry_price TEXT,
+    exit_price TEXT,
+    spread_usd TEXT,
+    spread_points TEXT,
+    commission TEXT NOT NULL DEFAULT '0.00',
+    swap TEXT NOT NULL DEFAULT '0.00',
+    net_pnl TEXT NOT NULL DEFAULT '0.00',
+    balance_delta TEXT NOT NULL DEFAULT '0.00',
+    reason TEXT,
+    timestamp TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_demo_deals_timestamp ON demo_deals(timestamp);
+"""
+
+DEMO_PROFILE_INSERT = """
+                INSERT OR IGNORE INTO demo_profile (
+                    id, initial_balance, balance, account_type, leverage, contract_size,
+                    commission_per_lot_side, swap_free, swap_long_per_lot, swap_short_per_lot,
+                    margin_call_level_pct, stop_out_level_pct, day_start_date, day_start_equity,
+                    revision, updated_at
+                ) VALUES (
+                    1, '20.00', '20.00', 'standard', 2000, '100',
+                    '0.00', 1, '-18.50', '4.20',
+                    '60.00', '0.00', ?, '20.00', 0, ?
+                )
+                """
+
+
+@dataclass(frozen=True, slots=True)
+class DemoReconciliationReport:
+    ok: bool
+    replayed_balance: Decimal
+    stored_balance: Decimal
+    floating_pnl: Decimal
+    replayed_equity: Decimal
+    used_margin: Decimal
+    free_margin: Decimal
+    discrepancies: list[str] = field(default_factory=list)
+
+
+def reconcile_demo_ledger(
+    store: TradingStore,
+    quote: TickSnapshot | None = None,
+) -> DemoReconciliationReport:
+    """Independently replay all demo_deals and open positions with Decimal arithmetic."""
+    with store.connect() as conn:
+        profile = conn.execute("SELECT * FROM demo_profile WHERE id = 1").fetchone()
+        deals = conn.execute("SELECT * FROM demo_deals ORDER BY rowid ASC").fetchall()
+        positions = conn.execute("SELECT * FROM demo_positions WHERE state = 'open'").fetchall()
+
+    initial_balance = parse_decimal(
+        profile["ledger_initial_balance"] or profile["initial_balance"],
+        name="ledger_initial_balance",
+    )
+    stored_balance = parse_decimal(profile["balance"], name="balance")
+    contract_size = parse_decimal(profile["contract_size"], name="contract_size")
+    leverage = Decimal(int(profile["leverage"]))
+
+    replayed_balance = initial_balance
+    for deal in deals:
+        delta = parse_decimal(deal["balance_delta"], name="balance_delta")
+        replayed_balance += delta
+
+    floating_pnl = ZERO
+    buy_vol = ZERO
+    sell_vol = ZERO
+    buy_notional = ZERO
+    sell_notional = ZERO
+
+    for pos in positions:
+        vol = parse_decimal(pos["volume"], name="volume")
+        open_p = parse_decimal(pos["open_price"], name="open_price")
+        side = str(pos["side"])
+        if side == "buy":
+            buy_vol += vol
+            buy_notional += vol * open_p
+            if quote is not None:
+                floating_pnl += vol * (quote.bid - open_p) * contract_size
+        else:
+            sell_vol += vol
+            sell_notional += vol * open_p
+            if quote is not None:
+                floating_pnl += vol * (open_p - quote.ask) * contract_size
+
+    # Exness hedged margin rule: fully hedged = 0% margin; partially hedged = net unhedged leg.
+    if buy_vol > sell_vol:
+        unhedged_vol = buy_vol - sell_vol
+        avg_open = buy_notional / buy_vol
+        used_margin = (unhedged_vol * contract_size * avg_open) / leverage
+    elif sell_vol > buy_vol:
+        unhedged_vol = sell_vol - buy_vol
+        avg_open = sell_notional / sell_vol
+        used_margin = (unhedged_vol * contract_size * avg_open) / leverage
+    else:
+        used_margin = ZERO
+
+    replayed_equity = replayed_balance + floating_pnl
+    free_margin = replayed_equity - used_margin
+
+    discrepancies: list[str] = []
+    if replayed_balance != stored_balance:
+        discrepancies.append(
+            f"balance_mismatch: replayed={fmt_ledger_money(replayed_balance)} "
+            f"stored={fmt_ledger_money(stored_balance)}"
+        )
+
+    return DemoReconciliationReport(
+        ok=len(discrepancies) == 0,
+        replayed_balance=replayed_balance,
+        stored_balance=stored_balance,
+        floating_pnl=floating_pnl,
+        replayed_equity=replayed_equity,
+        used_margin=used_margin,
+        free_margin=free_margin,
+        discrepancies=discrepancies,
+    )
+
+
+def is_demo_hmr_window(
+    symbol: str | None,
+    now: datetime | None = None,
+    *,
+    calendar_blackout: bool = False,
+) -> bool:
+    """True when Exness HMR applies in the simulator (news blackout, pre-weekend close, reopen)."""
+    if calendar_blackout:
+        return True
+    profile = get_instrument_profile(symbol)
+    if profile.is_24x7:
+        return False
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
+    ny_now = now_utc.astimezone(_NY_TZ)
+    wd = ny_now.weekday()
+    hr = ny_now.hour
+    # Friday 14:00-17:00 NY (3 hours before weekend close)
+    if wd == 4 and 14 <= hr < 17:
+        return True
+    # First hour after Sunday reopen
+    if wd == 6:
+        if profile.symbol == "XAUUSD" and 18 <= hr < 19:
+            return True
+        if profile.symbol != "XAUUSD" and 17 <= hr < 18:
+            return True
+    return False
+
+
+def value_per_price_unit(
+    symbol: str | None,
+    volume: Decimal,
+    contract_size: Decimal | None = None,
+) -> Decimal:
+    """Return USD PnL per 1.00 quote price unit move for ``symbol`` at ``volume`` lots."""
+    return get_instrument_profile(symbol).value_per_price_unit(
+        volume, contract_size=contract_size
+    )
+
+
+def pnl_usd(
+    symbol: str | None,
+    price_delta: Decimal,
+    volume: Decimal,
+    contract_size: Decimal | None = None,
+) -> Decimal:
+    """Return USD PnL magnitude for ``symbol`` given price movement and lot volume."""
+    return get_instrument_profile(symbol).pnl_usd(
+        price_delta, volume, contract_size=contract_size
+    )
+
+
+def price_distance_for_usd(
+    symbol: str | None,
+    target_usd: Decimal,
+    volume: Decimal,
+    contract_size: Decimal | None = None,
+) -> Decimal:
+    """Convert target USD into quote price distance for ``symbol``, quantized to point_digits."""
+    return get_instrument_profile(symbol).price_distance_for_usd(
+        target_usd, volume, contract_size=contract_size
+    )
+
+
+def spread_cost_usd(
+    symbol: str | None,
+    spread_price: Decimal,
+    volume: Decimal | None = None,
+    contract_size: Decimal | None = None,
+) -> Decimal:
+    """Return actual spread cost in USD for ``symbol`` at ``volume`` (defaults to volume_min)."""
+    return get_instrument_profile(symbol).spread_cost_usd(
+        spread_price, volume=volume, contract_size=contract_size
+    )
+
+
 class DemoSimulatorAdapter:
     """SQLite-backed Exness-Mirrored Demo Simulator with live-tick SL/TP & Stop-Out execution."""
 
@@ -103,6 +486,14 @@ class DemoSimulatorAdapter:
         historical_candles_ttl_seconds: float = 15.0,
     ) -> None:
         self._store = store
+        self._rest = SimRest(self)
+        self._snapshot_cache: dict[str, Any] | None = None
+        with store.transaction() as conn:
+            for stmt in DEMO_SCHEMA.split(";"):
+                if stmt.strip():
+                    conn.execute(stmt)
+            now_iso = utc_now().isoformat()
+            conn.execute(DEMO_PROFILE_INSERT, (wib_date_str(utc_now()), now_iso))
         self._market_data = market_data
         self._historical_candles_provider: HistoricalCandlesProvider | None = None
         self._historical_candles_ttl = historical_candles_ttl_seconds
@@ -114,7 +505,7 @@ class DemoSimulatorAdapter:
         # Set by the runtime: latest quote of any instrument (multi-instrument Python bots).
         # Positions of an instrument other than the ticked one are valued at their own quote.
         self.quote_lookup: Callable[[str], TickSnapshot | None] | None = None
-        # Set by the runtime: True when Exness HMR applies to an instrument in demo_sim.
+        # Set by the runtime: True when Exness HMR applies to an instrument in the simulator.
         self.hmr_provider: Callable[[str], bool] | None = None
         self.dynamic_leverage_enabled: bool = False
         self._margin_call_active: bool = False
@@ -282,19 +673,68 @@ class DemoSimulatorAdapter:
                     "swapShortPerLot": swap_short,
                 },
             )
-        return self._store.get_demo_profile()
+        return self.get_demo_profile()
 
     @property
     def mode(self) -> TradingMode:
-        return "demo_sim"
+        return "real"
+
+    def get_demo_profile_row(self) -> dict[str, Any]:
+        with self._store.connect() as conn:
+            row = conn.execute("SELECT * FROM demo_profile WHERE id = 1").fetchone()
+            return dict(row)
+
+    def get_demo_profile(self) -> TradingDemoProfile:
+        row = self.get_demo_profile_row()
+        return TradingDemoProfile(
+            initialBalance=fmt_money(
+                parse_decimal(row["initial_balance"]) * parse_decimal(row["account_units_per_usd"])
+            ),
+            accountType=row["account_type"],
+            currency=row["currency"],
+            accountUnitsPerUsd=row["account_units_per_usd"],
+            leverage=int(row["leverage"]),
+            contractSize=row["contract_size"],
+            commissionPerLotSide=row["commission_per_lot_side"],
+            swapFree=bool(row["swap_free"]),
+            swapLongPerLot=row["swap_long_per_lot"],
+            swapShortPerLot=row["swap_short_per_lot"],
+            marginCallLevelPct=row["margin_call_level_pct"],
+            stopOutLevelPct=row["stop_out_level_pct"],
+            revision=int(row["revision"]),
+            updatedAt=row["updated_at"],
+        )
+
+    def bump_demo_balance_optimistic(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        expected_revision: int,
+        new_balance: Decimal,
+    ) -> int:
+        """Atomically update demo balance only if revision matches (optimistic concurrency)."""
+        now_iso = utc_now().isoformat()
+        cur = conn.execute(
+            """
+            UPDATE demo_profile
+            SET balance = ?, revision = revision + 1, updated_at = ?
+            WHERE id = 1 AND revision = ?
+            """,
+            (fmt_ledger_money(new_balance), now_iso, expected_revision),
+        )
+        if cur.rowcount != 1:
+            raise OptimisticConcurrencyError(
+                f"Demo ledger revision conflict (expected_revision={expected_revision})"
+            )
+        return expected_revision + 1
 
     # -- Profile & Reset -----------------------------------------------------
 
     def get_profile(self) -> TradingDemoProfile:
-        return self._store.get_demo_profile()
+        return self.get_demo_profile()
 
     def close_commission_usd(self, volume: Decimal, instrument: str | None = None) -> Decimal:
-        profile = self._store.get_demo_profile_row()
+        profile = self.get_demo_profile_row()
         comm_side = (
             self._commission_side_for(profile, instrument)
             if instrument
@@ -313,7 +753,7 @@ class DemoSimulatorAdapter:
     ) -> TradingDemoProfile:
         # Nothing is mandatory: an omitted/null field keeps the stored value.
         if req.account_type is None or req.leverage is None or req.swap_free is None:
-            stored = self._store.get_demo_profile_row()
+            stored = self.get_demo_profile_row()
             req = req.model_copy(
                 update={
                     "account_type": req.account_type or stored["account_type"],
@@ -499,7 +939,7 @@ class DemoSimulatorAdapter:
                     "swapFree": req.swap_free,
                 },
             )
-        return self._store.get_demo_profile()
+        return self.get_demo_profile()
 
     def reset_demo(
         self,
@@ -552,15 +992,15 @@ class DemoSimulatorAdapter:
             conn.execute("DELETE FROM demo_positions")
             conn.execute("DELETE FROM demo_orders")
             conn.execute("DELETE FROM demo_deals")
-            conn.execute("DELETE FROM chart_activity WHERE mode = 'demo_sim'")
-            conn.execute("DELETE FROM trade_journal WHERE mode = 'demo_sim'")
+            conn.execute("DELETE FROM chart_activity WHERE mode = 'real'")
+            conn.execute("DELETE FROM trade_journal WHERE mode = 'real'")
             clear_baselines_in_tx(conn, DEMO_ACCOUNT_KEY)
             self._store._append_audit_in_tx(
                 conn,
                 "demo.ledger.reset",
                 {"initialBalance": fmt_ledger_money(new_bal), "revision": rev + 1},
             )
-        return self._store.get_demo_profile()
+        return self.get_demo_profile()
 
     # -- Calculations --------------------------------------------------------
 
@@ -650,8 +1090,7 @@ class DemoSimulatorAdapter:
         try:
             row = conn.execute(
                 "SELECT baseline_timestamp, baseline_balance FROM desk_baselines "
-                "WHERE account_key = ? AND season_id > 1 ORDER BY season_id DESC LIMIT 1",
-                (DEMO_ACCOUNT_KEY,),
+                "WHERE season_id > 1 ORDER BY season_id DESC LIMIT 1"
             ).fetchone()
         except sqlite3.OperationalError:  # desk_baselines not created yet
             return None
@@ -777,7 +1216,7 @@ class DemoSimulatorAdapter:
             metrics = self._compute_metrics(day_profile, open_pos, quote, realized_today)
         rate = parse_decimal(profile["account_units_per_usd"])
         return TradingAccount(
-            mode="demo_sim",
+            mode="real",
             accountType=profile["account_type"],
             currency=profile["currency"],
             accountUnitsPerUsd=profile["account_units_per_usd"],
@@ -903,7 +1342,7 @@ class DemoSimulatorAdapter:
             out.append(
                 TradingPosition(
                     id=row["id"],
-                    mode="demo_sim",
+                    mode="real",
                     instrument=row["instrument"],
                     side=row["side"],
                     volume=row["volume"],
@@ -987,7 +1426,7 @@ class DemoSimulatorAdapter:
             )
 
         new_balance = parse_decimal(profile["balance"]) - open_comm
-        self._store.bump_demo_balance_optimistic(
+        self.bump_demo_balance_optimistic(
             conn, expected_revision=rev, new_balance=new_balance
         )
 
@@ -1094,7 +1533,7 @@ class DemoSimulatorAdapter:
         op_id = f"sim-op-{uuid.uuid4().hex[:12]}"
         new_inst = str(req.instrument or quote.instrument)
         if requested_price is not None and req.deviation_points is not None:
-            prof_row = self._store.get_demo_profile_row()
+            prof_row = self.get_demo_profile_row()
             if (
                 str(prof_row["account_type"]) == "pro"
                 and is_requote_execution_symbol("pro", new_inst)
@@ -1108,7 +1547,7 @@ class DemoSimulatorAdapter:
                         operationId=op_id,
                         clientRequestId=client_request_id,
                         status="rejected",
-                        mode="demo_sim",
+                        mode="real",
                         reasonCode="REQUOTE",
                         message="REQUOTE: harga berubah melebihi deviation pada akun Pro",
                     )
@@ -1120,7 +1559,7 @@ class DemoSimulatorAdapter:
             operationId=op_id,
             clientRequestId=client_request_id,
             status="confirmed",
-            mode="demo_sim",
+            mode="real",
             positionId=pos_id,
             orderId=sltp_order_id,
         )
@@ -1178,7 +1617,7 @@ class DemoSimulatorAdapter:
         net_delta = _quant_money(gross_pnl - close_comm, quantum)
         new_balance = parse_decimal(profile["balance"]) + net_delta
 
-        self._store.bump_demo_balance_optimistic(
+        self.bump_demo_balance_optimistic(
             conn, expected_revision=rev, new_balance=new_balance
         )
 
@@ -1284,7 +1723,7 @@ class DemoSimulatorAdapter:
         reason: str = "manual_close",
     ) -> TradingOperationAck:
         if quote is None:
-            raise ValueError("Live quote is required to close demo_sim position")
+            raise ValueError("Live quote is required to close the position")
         op_id = f"sim-op-{uuid.uuid4().hex[:12]}"
         with self._store.transaction() as conn:
             row = conn.execute(
@@ -1318,7 +1757,7 @@ class DemoSimulatorAdapter:
             operationId=op_id,
             clientRequestId=client_request_id,
             status="confirmed",
-            mode="demo_sim",
+            mode="real",
             positionId=position_id,
         )
 
@@ -1326,7 +1765,7 @@ class DemoSimulatorAdapter:
     def _order_from_row(r: sqlite3.Row) -> TradingOrder:
         return TradingOrder(
             id=r["id"],
-            mode="demo_sim",
+            mode="real",
             positionId=r["position_id"],
             instrument=r["instrument"],
             orderType=r["order_type"],
@@ -1464,7 +1903,7 @@ class DemoSimulatorAdapter:
             operationId=op_id,
             clientRequestId=client_request_id,
             status="confirmed",
-            mode="demo_sim",
+            mode="real",
             positionId=req.position_id,
             orderId=order_id,
         )
@@ -1538,7 +1977,7 @@ class DemoSimulatorAdapter:
             operationId=op_id,
             clientRequestId=client_request_id,
             status="confirmed",
-            mode="demo_sim",
+            mode="real",
             orderId=order_id,
         )
 
@@ -1572,7 +2011,7 @@ class DemoSimulatorAdapter:
             operationId=op_id,
             clientRequestId=client_request_id,
             status="confirmed",
-            mode="demo_sim",
+            mode="real",
             orderId=order_id,
         )
 
@@ -1605,12 +2044,12 @@ class DemoSimulatorAdapter:
         items = [
             TradingHistoryItem(
                 id=r["id"],
-                mode="demo_sim",
+                mode="real",
                 kind=r["kind"],
                 positionId=r["position_id"],
                 orderId=r["order_id"],
                 instrument=r["instrument"],
-                side=r["side"],
+                side=r["side"] if r["kind"] == "open" else opposite_side(r["side"]),
                 volume=r["volume"],
                 entryPrice=r["entry_price"],
                 exitPrice=r["exit_price"],
@@ -1626,9 +2065,9 @@ class DemoSimulatorAdapter:
         ]
         hints = self.history_hint_provider() if self.history_hint_provider is not None else None
         # Demo close deals already carry the position side.
-        items = annotate_history(items, close_side_is_position_side=True, hints=hints)
+        items = annotate_history(items, close_side_is_position_side=False, hints=hints)
         return TradingHistoryResponse(
-            mode="demo_sim",
+            mode="real",
             items=items,
             nextCursor=str(offset + limit) if has_more else None,
         )
@@ -2003,7 +2442,7 @@ class DemoSimulatorAdapter:
                 ).fetchone()
                 if rem_after is None and post_bal < ZERO:
                     nbp_delta = _quant_money(-post_bal)
-                    self._store.bump_demo_balance_optimistic(
+                    self.bump_demo_balance_optimistic(
                         conn,
                         expected_revision=int(post_prof["revision"]),
                         new_balance=ZERO,
@@ -2104,7 +2543,7 @@ class DemoSimulatorAdapter:
                     ),
                 )
 
-            self._store.bump_demo_balance_optimistic(
+            self.bump_demo_balance_optimistic(
                 conn, expected_revision=rev, new_balance=balance + total_swap
             )
             self._store._append_audit_in_tx(
@@ -2113,3 +2552,135 @@ class DemoSimulatorAdapter:
                 {"totalSwap": fmt_ledger_money(total_swap), "tripleSwapDay": triple_swap_day},
             )
         return total_swap
+
+    # -- the rest of the Exness adapter the runtime reads -------------------------------------
+
+    @property
+    def rest(self) -> Any:
+        return self._rest
+
+    @property
+    def account_type(self) -> str:
+        return self.get_profile().account_type
+
+    @property
+    def account_rate(self) -> Decimal | None:
+        return parse_decimal(self.get_profile().account_units_per_usd)
+
+    def _account_currency(self) -> str:
+        return str(self.get_profile().currency)
+
+    def invalidate_cache(self) -> None:
+        """Nothing is cached: every read goes to SQLite."""
+
+    def clear_caches(self) -> None:
+        self.clear_candles_cache()
+
+    def apply_ws_event(self, event: dict[str, Any]) -> None:
+        """The simulated broker sends no WebSocket events."""
+
+    async def _get_snapshot_cached(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        account = await self.get_account(self._market_data.latest_tick)
+        self._snapshot_cache = {"account_state": {"balance": account.balance}}
+        return self._snapshot_cache
+
+
+class SimRest:
+    """The part of ``ExnessRestClient`` the runtime reads directly."""
+
+    access_point = "sim"
+    account_id = ""
+
+    def __init__(self, sim: DemoSimulatorAdapter) -> None:
+        self._sim = sim
+        self._instrument_spec: InstrumentSpec | None = None
+
+    @property
+    def _account_settings(self) -> dict[str, Any]:
+        return {"currency": self._sim._account_currency()}
+
+    @property
+    def instrument_spec(self) -> InstrumentSpec:
+        sim = self._sim
+        canon = normalize_instrument(sim._market_data.instrument)
+        spec = self._instrument_spec
+        if spec is not None and normalize_instrument(spec.instrument) == canon:
+            return spec
+        return dataclass_replace(
+            sim_spec(canon, sim.account_type),
+            contract_size=parse_decimal(sim.get_profile().contract_size),
+        )
+
+    async def resolve_instrument(self, canonical: str) -> str:
+        return canonical
+
+    async def get_instrument_conditions(self, symbol: str) -> InstrumentSpec:
+        self._instrument_spec = sim_spec(symbol, self._sim.account_type)
+        return self._instrument_spec
+
+    async def get_candles(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"candles": []}
+
+    async def aclose(self) -> None:
+        return None
+
+
+def sim_spec(instrument: str, account_type: str = "standard") -> InstrumentSpec:
+    prof = get_instrument_profile(instrument)
+    return InstrumentSpec(
+        instrument=prof.symbol,
+        point_digits=prof.point_digits,
+        contract_size=prof.effective_contract_size(account_type),
+        volume_min=prof.volume_min,
+        volume_max=prof.volume_max,
+        volume_step=prof.volume_step,
+    )
+
+
+class SimRuntime(TradingRuntime):
+    """The engine with the simulated broker attached as its Exness account."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.demo = DemoSimulatorAdapter(self.store, self.market_data)
+        self.demo.sync_instrument(self.active_instrument)
+        self.demo.quote_lookup = self.quote_for_instrument
+        self.demo.history_hint_provider = self.history_close_hints
+        # Tests publish a whole price path within milliseconds: no broker rate limits here.
+        self.autopilot.desk.ratchet_cooldown_seconds = 0.0
+        if self.real is None:
+            self.real = self.demo  # type: ignore[assignment]
+            for canon in SUPPORTED_INSTRUMENTS:
+                self._symbol_map[canon] = canon
+                self._symbol_specs[canon] = sim_spec(canon)
+
+    async def _on_tick(self, tick: TickSnapshot) -> None:
+        if self.real is self.demo:
+            self.autopilot._last_pending_reap_at = 0.0
+        if self.real is self.demo and await self.demo.on_tick(tick):
+            self._last_real_position_poll_at = 0.0  # a broker would push this over WebSocket
+        await super()._on_tick(tick)
+
+    async def ingest_instrument_quote(
+        self, tick: TickSnapshot, *, streamed: bool = False
+    ) -> list[dict[str, Any]]:
+        """Returns what the broker did on this tick, so a test can look at it."""
+        await super().ingest_instrument_quote(tick, streamed=streamed)
+        events: list[dict[str, Any]] = []
+        if self.real is self.demo and not self._is_active_instrument(tick.instrument):
+            events = await self.demo.on_tick(tick)
+            if events:
+                await self._poll_real_positions_for_closes(tick, force_refresh=True)
+        return events
+
+    async def set_instrument(self, instrument: str) -> Any:
+        status = await super().set_instrument(instrument)
+        self.demo.sync_instrument(self.active_instrument)
+        return status
+
+
+def sim_app(settings: Settings, **kwargs: Any) -> FastAPI:
+    """``create_app`` with the simulated broker attached."""
+    app = create_app(settings, **kwargs)
+    app.state.runtime = SimRuntime(settings)
+    return app

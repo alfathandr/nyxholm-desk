@@ -1,25 +1,18 @@
-"""Independent Decimal ledger reconciler and real-broker startup reconciler.
+"""Broker startup reconciler.
 
-Adopts the Vibe-Trading reconciliation invariants:
-1. Demo Ledger Reconciliation replays `initial_balance` + every immutable deal in `demo_deals`
-   using pure Decimal arithmetic independently of the simulator's mutator, verifying exact
-   consistency of balance, floating PnL, equity, used margin, and free margin.
-2. Broker Startup Reconciliation compares recorded `pending_actions` and local positions
-   against Exness snapshot truth, classifying deltas into MATCHED, ORPHAN_ORDER,
-   UNKNOWN_FILL, and MID_ORDER_AMBIGUOUS, halting automatically on real-money ambiguity
-   (enforcing the no-retry rule).
+Adopts the Vibe-Trading reconciliation invariants.
+Broker startup Reconciliation compares recorded `pending_actions` and local positions
+against Exness snapshot truth, classifying deltas into MATCHED, ORPHAN_ORDER,
+UNKNOWN_FILL, and MID_ORDER_AMBIGUOUS, halting automatically on real-money ambiguity
+(enforcing the no-retry rule).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from enum import StrEnum
 from typing import Any
-
-from app.domain import ZERO, TickSnapshot, fmt_ledger_money, parse_decimal
-from app.ledger.store import TradingStore
 
 
 class DeltaKind(StrEnum):
@@ -30,18 +23,6 @@ class DeltaKind(StrEnum):
 
 
 _HALTING_KINDS = frozenset({DeltaKind.UNKNOWN_FILL, DeltaKind.MID_ORDER_AMBIGUOUS})
-
-
-@dataclass(frozen=True, slots=True)
-class DemoReconciliationReport:
-    ok: bool
-    replayed_balance: Decimal
-    stored_balance: Decimal
-    floating_pnl: Decimal
-    replayed_equity: Decimal
-    used_margin: Decimal
-    free_margin: Decimal
-    discrepancies: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,84 +41,6 @@ class BrokerReconciliationReport:
     @property
     def should_halt(self) -> bool:
         return any(d.kind in _HALTING_KINDS for d in self.deltas)
-
-
-def reconcile_demo_ledger(
-    store: TradingStore,
-    quote: TickSnapshot | None = None,
-) -> DemoReconciliationReport:
-    """Independently replay all demo_deals and open positions with Decimal arithmetic."""
-    with store.connect() as conn:
-        profile = conn.execute("SELECT * FROM demo_profile WHERE id = 1").fetchone()
-        deals = conn.execute("SELECT * FROM demo_deals ORDER BY rowid ASC").fetchall()
-        positions = conn.execute("SELECT * FROM demo_positions WHERE state = 'open'").fetchall()
-
-    initial_balance = parse_decimal(
-        profile["ledger_initial_balance"] or profile["initial_balance"],
-        name="ledger_initial_balance",
-    )
-    stored_balance = parse_decimal(profile["balance"], name="balance")
-    contract_size = parse_decimal(profile["contract_size"], name="contract_size")
-    leverage = Decimal(int(profile["leverage"]))
-
-    replayed_balance = initial_balance
-    for deal in deals:
-        delta = parse_decimal(deal["balance_delta"], name="balance_delta")
-        replayed_balance += delta
-
-    floating_pnl = ZERO
-    buy_vol = ZERO
-    sell_vol = ZERO
-    buy_notional = ZERO
-    sell_notional = ZERO
-
-    for pos in positions:
-        vol = parse_decimal(pos["volume"], name="volume")
-        open_p = parse_decimal(pos["open_price"], name="open_price")
-        side = str(pos["side"])
-        if side == "buy":
-            buy_vol += vol
-            buy_notional += vol * open_p
-            if quote is not None:
-                floating_pnl += vol * (quote.bid - open_p) * contract_size
-        else:
-            sell_vol += vol
-            sell_notional += vol * open_p
-            if quote is not None:
-                floating_pnl += vol * (open_p - quote.ask) * contract_size
-
-    # Exness hedged margin rule: fully hedged = 0% margin; partially hedged = net unhedged leg.
-    if buy_vol > sell_vol:
-        unhedged_vol = buy_vol - sell_vol
-        avg_open = buy_notional / buy_vol
-        used_margin = (unhedged_vol * contract_size * avg_open) / leverage
-    elif sell_vol > buy_vol:
-        unhedged_vol = sell_vol - buy_vol
-        avg_open = sell_notional / sell_vol
-        used_margin = (unhedged_vol * contract_size * avg_open) / leverage
-    else:
-        used_margin = ZERO
-
-    replayed_equity = replayed_balance + floating_pnl
-    free_margin = replayed_equity - used_margin
-
-    discrepancies: list[str] = []
-    if replayed_balance != stored_balance:
-        discrepancies.append(
-            f"balance_mismatch: replayed={fmt_ledger_money(replayed_balance)} "
-            f"stored={fmt_ledger_money(stored_balance)}"
-        )
-
-    return DemoReconciliationReport(
-        ok=len(discrepancies) == 0,
-        replayed_balance=replayed_balance,
-        stored_balance=stored_balance,
-        floating_pnl=floating_pnl,
-        replayed_equity=replayed_equity,
-        used_margin=used_margin,
-        free_margin=free_margin,
-        discrepancies=discrepancies,
-    )
 
 
 def reconcile_broker_state(

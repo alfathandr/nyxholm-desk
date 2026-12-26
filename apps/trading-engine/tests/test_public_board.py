@@ -26,8 +26,8 @@ from app.public_board import PublicBoard, public_text
 from app.public_ids import KEY_FILE_NAME, PublicIds, load_or_create_key
 from app.pybots.indicators import Bar
 from app.runtime import TradingRuntime
-from app.schemas.trading import TradingDemoProfileUpdate
 from app.timeutil import wib_day_start
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 
 ACCOUNT_ID, ALIAS = "20481632", "Kapten Emas"
@@ -55,7 +55,7 @@ def _seed(rt: TradingRuntime) -> None:
 
 
 async def _runtime(tmp_path: Path) -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     _seed(rt)
     await rt.market_data.publish_tick(_tick("4482.06", "4482.26"))
     return rt
@@ -74,7 +74,7 @@ T_OPEN = datetime.now(UTC) - timedelta(minutes=10)
 
 def _demo_data(rt: TradingRuntime, *, lots: str, commission: str = "0") -> None:
     """One open and one closed XAUUSD position, both of 0.02 standard lots worth of size."""
-    cs = Decimal(rt.store.get_demo_profile_row()["contract_size"])
+    cs = Decimal(rt.demo.get_demo_profile_row()["contract_size"])
     net = Decimal(lots) * Decimal("13.50") * cs
     with rt.store.transaction() as conn:
         for pid, state, vol, px in (
@@ -146,8 +146,6 @@ def _go_real(rt: TradingRuntime, *, symbol: str, currency: str, contract: str, l
         source="gateway", account_id=ACCOUNT_ID, api_key="k", api_secret="s",  # noqa: S106
         discovery_base_url="https://api.example.com", alias=ALIAS,
     )
-    with rt.store.transaction() as conn:
-        conn.execute("UPDATE app_state SET mode = 'real' WHERE id = 1")
 
 
 def _comparable(board: PublicBoard) -> dict[str, Any]:
@@ -304,41 +302,23 @@ def test_market_text_passes(text: str) -> None:
 async def test_bot_decisions_hide_the_mode_and_internal_detail(tmp_path: Path) -> None:
     rt = await _runtime(tmp_path)
     audit = rt.pybots.store.audit
-    audit("mm_hunter", "SIGNAL_SKIPPED", "NO_SETUP: x", instrument="XAUUSD", mode="shadow",
+    audit("mm_hunter", "SIGNAL_SKIPPED", "NO_SETUP: x", instrument="XAUUSD", mode="live",
           skip_reason="NO_SETUP")
-    audit("mm_hunter", "SIGNAL_SHADOW", "BUY", instrument="XAUUSD", mode="shadow")
-    audit("mm_hunter", "POSITION_CLOSED", "tutup", instrument="XAUUSD", mode="shadow")
-    audit("hyper_scalper", "SIGNAL_SKIPPED", "maxOpenPositions 3 tercapai", instrument="BTCUSD",
-          mode="demo_sim", skip_reason="BLOCKED_SUBLIMIT")
+    audit("mm_hunter", "SIGNAL_SKIPPED", "maxOpenPositions 3 tercapai", instrument="BTCUSD",
+          mode="live", skip_reason="BLOCKED_SUBLIMIT")
     audit("trend_runner", "ERROR", "cycle error: secret traceback")
-    audit("trend_runner", "SLTP_MODIFIED", "x", instrument="XAUUSD", mode="demo_sim",
+    audit("trend_runner", "SLTP_MODIFIED", "x", instrument="XAUUSD", mode="live",
           payload={"stopLoss": 4480.5, "slState": "be_plus", "positionId": "pos-1"})
-    audit("trend_runner", "SIGNAL_EXECUTED", "x", instrument="XAUUSD", mode="live")
     got = (await rt.public_board.build()).decisions
     assert [(d.bot_id, d.outcome, d.decision, d.actions) for d in got] == [
         ("trend_runner", "guard", None, ["SL ke titik impas"]),
         ("trend_runner", "error", None, []),
-        ("hyper_scalper", "skipped", "Entry ditahan oleh aturan pengaman.", []),
+        ("mm_hunter", "skipped", "Entry ditahan oleh aturan pengaman.", []),
         ("mm_hunter", "skipped", "Belum ada setup yang sesuai.", []),
     ]
     assert all(d.cycle is None for d in got)
     raw = json.dumps([d.model_dump(mode="json") for d in got])
     assert not any(s in raw for s in ("shadow", "secret", "maxOpen", "pos-1", "demo", "live"))
-
-
-@pytest.mark.asyncio
-async def test_shadow_positions_and_trades_are_absent(tmp_path: Path) -> None:
-    rt = await _runtime(tmp_path)
-    for status in ("open", "closed"):
-        rt.pybots.store.insert_position({
-            "bot_id": "mm_hunter", "mode": "shadow", "account_key": "demo",
-            "position_id": f"virt-{status}", "instrument": "XAUUSD", "side": "buy", "volume": 0.02,
-            "initial_volume": 0.02, "open_price": 4480.0, "initial_sl": 4470.0,
-            "client_order_id": f"c-{status}", "status": status,
-            "closed_at": datetime.now(UTC).isoformat(), "close_price": 4490.0,
-        })
-    board = await rt.public_board.build()
-    assert board.positions == [] and board.trades == []
 
 
 @pytest.mark.asyncio
@@ -349,7 +329,7 @@ async def test_python_bot_owner_and_stop_stage(tmp_path: Path) -> None:
     rt.origins.register("pos-open", "PYTHON_BOT")
     assert (await rt.public_board.build()).positions[0].bot_id is None  # owner not known
     rt.pybots.store.insert_position({
-        "bot_id": "mm_hunter", "mode": "demo_sim", "account_key": key, "position_id": "pos-open",
+        "bot_id": "mm_hunter", "mode": "live", "account_key": key, "position_id": "pos-open",
         "instrument": "XAUUSD", "side": "buy", "volume": 0.02, "initial_volume": 0.02,
         "open_price": 4478.95, "initial_sl": 4471.2, "client_order_id": "c1", "sl_state": "be_plus",
     })
@@ -369,8 +349,8 @@ async def test_old_rows_have_no_symbol_and_resets_hide_history(tmp_path: Path) -
     asked, old = (await rt.public_board.build()).decisions
     assert old.symbol is None and old.price == "4482.06"
     assert asked.outcome == "skipped" and asked.actions == []
-    rt.store.reset_view("demo_sim", "chat")
-    rt.store.reset_view("demo_sim", "ledger")
+    rt.store.reset_view("real", "chat")
+    rt.store.reset_view("real", "ledger")
     board = await rt.public_board.build()
     assert board.decisions == [] and board.trades == [] and len(board.positions) == 1
 
@@ -382,7 +362,7 @@ def test_instrument_column_is_added_to_an_existing_database(tmp_path: Path) -> N
         conn.execute("ALTER TABLE autopilot_logs DROP COLUMN instrument")
         conn.execute(
             "INSERT INTO autopilot_logs (id, cycle_number, mode, provider_label, status, analysis, "
-            "created_at) VALUES ('old', 1, 'demo_sim', 'x', 'ok', 'a', '2026-01-01T00:00:00+00:00')"
+            "created_at) VALUES ('old', 1, 'real', 'x', 'ok', 'a', '2026-01-01T00:00:00+00:00')"
         )
     with TradingStore(path).connect() as conn:
         assert conn.execute("SELECT instrument FROM autopilot_logs").fetchone()[0] is None

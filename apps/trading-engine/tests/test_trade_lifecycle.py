@@ -7,15 +7,15 @@ import pytest
 
 from app.bot.audit import build_audit_report
 from app.public_chart import active_cycle_log_id
-from app.runtime import TradingRuntime
 from app.schemas.trading import TradingOpenPositionRequest, TradingPlaceOrderRequest
+from tests.sim_broker import SimRuntime
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"allow_pending_orders": True}
@@ -23,7 +23,7 @@ async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -
     )
     await rt.market_data.publish_tick(_tick("3650.000"))
     cycle = rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="Hermes",
         status="ok",
         price_bid=None,
@@ -52,6 +52,15 @@ async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -
     assert decision.allowed and ack and ack.order_id
     await rt.market_data.publish_tick(_tick("3647.800", "3648.000"))
     position = (await rt.demo.list_positions(rt.market_data.latest_tick))[0]
+    await rt._on_exness_event(
+        {
+            "event_type": "order_event",
+            "state": "filled",
+            "order_id": ack.order_id,
+            "position_id": position.id,
+            "fill_price": position.open_price,
+        }
+    )
     decision, ack_change = await rt.place_order_guarded(
         TradingPlaceOrderRequest(
             orderType="sltp",
@@ -61,7 +70,7 @@ async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -
         reason="private stop rationale",
     )
     assert decision.allowed and ack_change
-    [trace] = build_audit_report(rt.store, mode="demo_sim", engine_type="hermes")["tradeLifecycle"]
+    [trace] = build_audit_report(rt.store, mode="real", engine_type="hermes")["tradeLifecycle"]
     assert trace["entryType"] == "ai_limit"
     assert trace["cycleNumber"] == cycle.cycle_number
     assert trace["orderIds"] == [ack.order_id]
@@ -77,7 +86,7 @@ async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -
     assert change["previousStopLoss"] == "3646.500"
     assert change["stopLoss"] == "3647.000"
     assert change["reason"] == "private stop rationale"
-    public = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [position]).model_dump_json()
+    public = rt.chart_activity.snapshot("real", "XAUUSD", [position]).model_dump_json()
     assert "private decision detail" not in public and "private stop rationale" not in public
 
 
@@ -85,7 +94,7 @@ async def test_private_audit_tracks_limit_fill_and_stop_change(tmp_path: Path) -
 async def test_private_audit_correlates_broker_out_of_order_and_deduplicates(
     tmp_path: Path,
 ) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     now = datetime(2026, 8, 4, 12, tzinfo=UTC)
     rt._trace(
         "real",
@@ -122,7 +131,6 @@ async def test_private_audit_correlates_broker_out_of_order_and_deduplicates(
             "timestamp": (now + timedelta(seconds=2)).isoformat(),
         }
     )
-    rt._trace("demo_sim", "cancel", "confirmed", order_id="order-123", timestamp=now)
     [trace] = build_audit_report(rt.store, mode="real", date_to="2026-08-04")["tradeLifecycle"]
     assert trace["orderIds"] == ["order-123"]
     assert trace["positionIds"] == ["position-123"]
@@ -138,7 +146,7 @@ async def test_private_audit_correlates_broker_out_of_order_and_deduplicates(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_audit_distinguishes_armed_cancel_from_market_rejection(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"allow_pending_orders": True}
@@ -146,7 +154,7 @@ async def test_audit_distinguishes_armed_cancel_from_market_rejection(tmp_path: 
     )
     await rt.market_data.publish_tick(_tick("3650.000", "3650.200"))
     cycle = rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="Hermes",
         status="ok",
         price_bid=None,
@@ -176,7 +184,7 @@ async def test_audit_distinguishes_armed_cancel_from_market_rejection(tmp_path: 
         reason="market entry",
     )
     assert not decision.allowed and ack_market is None
-    market, armed = build_audit_report(rt.store, mode="demo_sim")["tradeLifecycle"]
+    market, armed = build_audit_report(rt.store, mode="real")["tradeLifecycle"]
     assert market["entryType"] == "market"
     assert market["events"][-1]["status"] == "rejected"
     assert "INVALID_STOP_LOSS" in market["events"][-1]["reason"]

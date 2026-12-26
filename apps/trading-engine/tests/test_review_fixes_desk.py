@@ -1,6 +1,6 @@
 """Regression tests for desk review findings: TP1 partial idempotency and ratchet peak merge.
 
-Simulator only (demo_sim): no order ever reaches a real broker.
+Simulator only: no order ever reaches a real broker.
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ async def test_tp1_rejected_retry_reuses_client_request_id(tmp_path: Path, monke
                 operationId=str(cid),
                 clientRequestId=str(cid),
                 status="rejected",
-                mode="demo_sim",
+                mode="real",
                 positionId=position_id,
                 message="ditolak",
             )

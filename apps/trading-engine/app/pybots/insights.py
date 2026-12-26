@@ -441,8 +441,8 @@ def audit_summary(
 
 
 def _instrument_feeds(eng: PyBotsEngine) -> list[dict[str, Any]]:
-    """Quote age and source of every instrument some bot has switched on (demo_sim bots trade
-    all of them, each on its own quote)."""
+    """Quote age and source of every instrument some bot has switched on (each trades
+    on its own quote)."""
     insts: list[str] = []
     for b in BOT_IDS:
         for i in eng.config(b)[0].instruments:
@@ -631,7 +631,7 @@ def deployment(eng: PyBotsEngine) -> dict[str, Any]:
 
 
 def attribution_view(eng: PyBotsEngine, bot: str) -> dict[str, Any]:
-    """How the newest non-shadow fill was attributed (recorded passively, never by a test
+    """How the newest fill was attributed (recorded passively, never by a test
     order)."""
     row = eng.store.last_attributed(bot)
     if row is None:

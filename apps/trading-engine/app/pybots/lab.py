@@ -1,4 +1,4 @@
-"""Safe experiments (spec B2 whatIfBlocked, B6): virtual signals, shadow compare, backtest, presets.
+"""Safe experiments (spec B2 whatIfBlocked, B6): virtual signals, experiments, backtest.
 
 Virtual signals never touch a broker, a ledger row or a bot position. Each one is a hypothetical
 trade (entry, SL, TP) that is resolved against later quotes with the same SL/TP rules, so the
@@ -204,7 +204,7 @@ def blocked_report(
 
 
 # ---------------------------------------------------------------------------------------------
-# experiments (shadow compare)
+# experiments (candidate config next to the active one)
 # ---------------------------------------------------------------------------------------------
 
 
@@ -242,7 +242,7 @@ def stop_experiment(eng: PyBotsEngine, eid: str, by: str) -> dict[str, Any]:
     return experiment_report(eng, eid)
 
 
-def shadow_experiments(
+def run_experiments(
     eng: PyBotsEngine,
     bot: str,
     inst: str,
@@ -351,7 +351,7 @@ def experiment_report(
     out["comparison"] = cmp
     out["note"] = (
         "Perbandingan pada bar dan regime yang sama, hasil hipotetis (SL/TP sinyal, tanpa "
-        "manajemen posisi, timeout 4 jam). Uji di shadow dulu sebelum demo_sim/live."
+        "manajemen posisi, timeout 4 jam)."
     )
     return with_wib(out, "createdAt", "endedAt")
 
@@ -371,8 +371,8 @@ LIMITATIONS = [
     "risk.maxRiskPctOfEquity diabaikan: backtest tidak punya equity akun.",
     "Memakai candle historis yang tersedia dari broker/engine (maksimal ~1000 bar M1).",
     "Spread historis tidak tersimpan: spread konstan (assumedSpread, default 2 pip) dipakai.",
-    "Tick tidak tersimpan: tickImbalance tidak tersedia, sehingga syarat berbasis tick pada "
-    "hyper_scalper tidak bisa terpenuhi; hasilnya mendekati batas bawah.",
+    "Tick tidak tersimpan: tickImbalance tidak tersedia, sehingga filter berbasis tick "
+    "tidak ikut dihitung.",
     "Tidak ada slippage, requote, atau eksekusi parsial. Jika SL dan TP kena di bar yang sama, "
     "SL dihitung lebih dulu (konservatif).",
     "Manajemen posisi (BE/trailing/partial/time-stop) tidak disimulasikan; hanya SL/TP awal "

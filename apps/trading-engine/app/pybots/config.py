@@ -23,11 +23,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from app.instruments import SUPPORTED_INSTRUMENTS, normalize_instrument
 
-BOT_IDS: tuple[str, ...] = ("mm_hunter", "hyper_scalper", "trend_runner")
+BOT_IDS: tuple[str, ...] = ("mm_hunter", "trend_runner")
 BOT_NAMES: dict[str, str] = {
     "ai_autopilot": "AI Autopilot",
     "mm_hunter": "MM Hunter",
-    "hyper_scalper": "Hyper Scalper",
     "trend_runner": "Trend Runner",
     # A position opened by one of the bots whose ledger row is not written yet.
     "python_bot": "Bot Python",
@@ -36,7 +35,6 @@ BOT_NAMES: dict[str, str] = {
 BOT_SHORT: dict[str, str] = {
     "ai_autopilot": "AI",
     "mm_hunter": "MM",
-    "hyper_scalper": "Scalper",
     "trend_runner": "Runner",
     "manual": "Manual",
 }
@@ -44,8 +42,8 @@ STRATEGY_VERSION = "1.0.0"
 # Bump when config fields are added or change meaning; schemaHash in /health covers the rest.
 CONFIG_SCHEMA_VERSION = 4
 ACCOUNT_PROFILES: tuple[str, ...] = ("standard_cent", "standard", "pro", "raw_spread", "zero")
-EXECUTION_MODES: tuple[str, ...] = ("off", "shadow", "demo_sim", "live")
-ExecutionMode = Literal["off", "shadow", "demo_sim", "live"]
+EXECUTION_MODES: tuple[str, ...] = ("off", "live")
+ExecutionMode = Literal["off", "live"]
 
 
 class _Section(BaseModel):
@@ -101,11 +99,11 @@ class RiskConfig(_Section):
             "live memerlukan confirmLive=true."
         ),
     )
-    dailyHaltAppliesToExecutionModes: list[Literal["shadow", "demo_sim", "live"]] = Field(
+    dailyHaltAppliesToExecutionModes: list[Literal["live"]] = Field(
         default_factory=lambda: ["live"],
         description=(
-            "Mode eksekusi yang terkena halt rugi harian. Default [live]: shadow dan demo_sim "
-            "tidak pernah di-halt otomatis. Mengeluarkan live dari daftar memerlukan "
+            "Mode eksekusi yang terkena halt rugi harian. Default [live]. "
+            "Mengeluarkan live dari daftar memerlukan "
             "confirmLive=true; start ke live mengaktifkan kembali otomatis."
         ),
     )
@@ -128,7 +126,7 @@ class RiskConfig(_Section):
         description=(
             "Plafon risiko per trade dalam persen equity (null = mati). Anggaran efektif = "
             "min(riskPerTradeUsd, persen x equity). Equity atau margin bebas 0/tidak terbaca = "
-            "sinyal dilewati; lot minimum tidak dipaksakan. Tidak berlaku di shadow dan backtest. "
+            "sinyal dilewati; lot minimum tidak dipaksakan. Tidak berlaku di backtest. "
             "Mengosongkan atau menaikkannya pada bot live memerlukan confirmLive=true."
         ),
     )
@@ -302,121 +300,6 @@ class MmHunterStrategy(_Section):
     )
 
 
-class CounterTrendOverride(_Section):
-    """Syarat pengganti ketat untuk entry yang TIDAK searah HTF (htfAlignmentMode=prefer)."""
-
-    minTickImbalance: float = Field(
-        0.6, gt=0, le=1, description="|Tick imbalance| minimal untuk entry counter-trend."
-    )
-    minRangeExpansionAtr: float = Field(
-        1.1, ge=0, le=10, description="Range M1 / ATR M1 minimal untuk entry counter-trend."
-    )
-    minBodyRatio: float = Field(
-        0.65, ge=0, le=1, description="Body/range candle M1 minimal untuk entry counter-trend."
-    )
-    tpMultiplierScale: float = Field(
-        0.7, gt=0, le=5, description="Pengali jarak TP counter-trend (<1 = TP lebih dekat)."
-    )
-    riskScale: float = Field(
-        0.5, gt=0, le=1, description="Pengali riskPerTradeUsd counter-trend (<1 = lot lebih kecil)."
-    )
-
-
-class HyperScalperStrategy(_Section):
-    reverseSignal: bool = Field(
-        False,
-        description="Balik arah sinyal entry (buy jadi sell); jarak SL/TP tetap sama.",
-    )
-    tickWindowSec: int = Field(15, ge=3, le=120, description="Jendela tick imbalance (detik).")
-    minTicksInWindow: int = Field(10, ge=2, le=1000, description="Tick minimal di jendela.")
-    minTickImbalance: float = Field(
-        0.45, gt=0, le=1, description="|Signed tick imbalance| minimal."
-    )
-    minBodyRatio: float = Field(0.55, ge=0, le=1, description="Body/range candle M1 minimal.")
-    minRangeExpansionAtr: float = Field(0.9, ge=0, le=10, description="Range M1 / ATR M1 minimal.")
-    maxRangeExpansionAtr: float = Field(2.2, gt=0, le=20, description="Range M1 / ATR M1 maksimal.")
-    maxEmaExtensionAtr: float = Field(
-        1.5, gt=0, le=10, description="Jarak dari EMA9 M1 (x ATR M1)."
-    )
-    slAtrMultiplier: float = Field(1.2, gt=0, le=10, description="SL = x ATR M1.")
-    minSlSpreadMultiplier: float = Field(3.0, ge=1, le=20, description="SL minimal (x spread).")
-    tpAtrMultiplier: float = Field(1.5, gt=0, le=20, description="TP = x ATR M1.")
-    beTriggerTpRatio: float = Field(
-        0.6,
-        gt=0,
-        lt=1,
-        description=(
-            "Geser SL ke BE+ pada rasio TP ini (aturan bawaan hyper_scalper; sumber lain: "
-            "management.beEnabled. Bila management.useBuiltInManagement=false field ini diabaikan)."
-        ),
-    )
-    beBufferSpreadMultiplier: float = Field(
-        0.5, ge=0, le=5, description="Buffer BE+ di atas entry+spread (x spread)."
-    )
-    softTimeStopSec: int = Field(120, ge=10, le=3600, description="Soft time-stop (detik).")
-    softTimeStopMinTpRatio: float = Field(
-        0.25, ge=0, le=1, description="Progres minimal ke TP saat soft time-stop."
-    )
-    hardTimeStopSec: int = Field(300, ge=30, le=7200, description="Hard time-stop (detik).")
-    trailingArmTpRatio: float = Field(
-        0.65,
-        gt=0,
-        le=1,
-        description="Armed trailing aktif saat floating profit mencapai rasio jarak TP ini.",
-    )
-    trailingLockRatio: float = Field(
-        0.55,
-        gt=0,
-        lt=1,
-        description="Setelah aktif, SL mengunci minimal rasio ini dari profit puncak.",
-    )
-    trailingMinStepSpreadMultiplier: float = Field(
-        0.5,
-        ge=0,
-        le=10,
-        description="Langkah minimal geser SL trailing (x spread), anti banjir modify.",
-    )
-
-    requireHtfAlignment: bool = Field(
-        False,
-        description=(
-            "Aktifkan filter konfirmasi arah HTF (M5/M15) terhadap arah candle M1. "
-            "Default false: perilaku lama tidak berubah."
-        ),
-    )
-    htfAlignmentTimeframe: Literal["M5", "M15"] = Field(
-        "M5", description="Timeframe HTF untuk arah konfirmasi."
-    )
-    htfAlignmentMode: Literal["strict", "prefer", "off"] = Field(
-        "prefer",
-        description=(
-            "strict: wajib searah, tolak bila tidak (skipReason NO_HTF_ALIGNMENT). prefer: searah "
-            "= normal; tidak searah = lolos hanya bila counterTrendOverride terpenuhi. off: "
-            "filter dimatikan walau requireHtfAlignment true."
-        ),
-    )
-    htfDirectionMethod: Literal["last_closed_candle", "ema_slope", "candle_body_majority"] = Field(
-        "last_closed_candle",
-        description=(
-            "Cara menentukan arah HTF: arah candle HTF terakhir yang sudah close, kemiringan "
-            "EMA9 HTF, atau mayoritas arah N candle HTF terakhir (htfMajorityBars)."
-        ),
-    )
-    htfMajorityBars: int = Field(
-        3, ge=2, le=20, description="Jumlah candle HTF untuk candle_body_majority."
-    )
-    htfMinBodyRatio: float = Field(
-        0.3,
-        ge=0,
-        le=1,
-        description="Body/range candle HTF minimal agar dianggap punya arah (di bawah = netral).",
-    )
-    counterTrendOverride: CounterTrendOverride = Field(
-        default_factory=CounterTrendOverride,
-        description="Syarat pengganti entry counter-trend untuk htfAlignmentMode=prefer.",
-    )
-
-
 class TrendRunnerStrategy(_Section):
     reverseSignal: bool = Field(
         False,
@@ -573,7 +456,6 @@ class ManagementConfig(_Section):
 
 STRATEGY_MODELS: dict[str, type[_Section]] = {
     "mm_hunter": MmHunterStrategy,
-    "hyper_scalper": HyperScalperStrategy,
     "trend_runner": TrendRunnerStrategy,
 }
 
@@ -607,35 +489,6 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "instrumentOverrides": {"XAUUSD": {"minTpToSpreadMultiplier": 4.5}},
         "accountProfileOverrides": {"standard_cent": {"minTpToSpreadMultiplier": 5.0}},
     },
-    "hyper_scalper": {
-        "instruments": ["BTCUSD", "ETHUSD", "XAUUSD", "EURUSD"],
-        "risk": {
-            "maxOpenPositions": 1,
-            "maxPositionsPerInstrument": 1,
-            "riskPerTradeUsd": 0.5,
-            "maxDailyLossUsd": 1.5,
-            "maxConsecutiveLosses": 3,
-            "cooldownSecondsAfterStreak": 900,
-            "maxTradesPerHour": 12,
-        },
-        "filters": {
-            "maxQuoteAgeMs": 1500,
-            "minTpToSpreadMultiplier": 3.5,
-            "maxSpreadSpikeMultiplier": 1.6,
-            "allowedSessionsWib": {
-                "XAUUSD": _FX_GOLD,
-                "EURUSD": _FX_GOLD,
-                "BTCUSD": _ALL_WEEK,
-                "ETHUSD": _ALL_WEEK,
-            },
-        },
-        "strategy": HyperScalperStrategy().model_dump(),
-        "instrumentOverrides": {
-            "XAUUSD": {"minTpToSpreadMultiplier": 4.0},
-            "BTCUSD": {"minTpToSpreadMultiplier": 3.5},
-        },
-        "accountProfileOverrides": {"standard_cent": {"minTpToSpreadMultiplier": 4.5}},
-    },
     "trend_runner": {
         "instruments": ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"],
         "risk": {
@@ -667,7 +520,7 @@ class BotConfig(BaseModel):
 
     botId: str
     enabled: bool = False
-    executionMode: ExecutionMode = "shadow"
+    executionMode: ExecutionMode = "off"
     instruments: list[str]
     accountKey: str | None = Field(
         None,
@@ -781,7 +634,7 @@ def default_config(bot_id: str) -> dict[str, Any]:
     cfg = copy.deepcopy(DEFAULTS[bot_id])
     cfg["botId"] = bot_id
     cfg["enabled"] = False
-    cfg["executionMode"] = "shadow"
+    cfg["executionMode"] = "off"
     return validate_config(bot_id, cfg).model_dump()
 
 
@@ -990,11 +843,6 @@ def validate_config(bot_id: str, raw: Mapping[str, Any]) -> BotConfig:
     strat = cfg.strategy
     if bot_id == "mm_hunter" and strat.get("minSweepAtr", 0) >= strat.get("maxSweepAtr", 1):
         errors.append("strategy.minSweepAtr harus < strategy.maxSweepAtr")
-    if bot_id == "hyper_scalper":
-        if strat.get("minRangeExpansionAtr", 0) >= strat.get("maxRangeExpansionAtr", 1):
-            errors.append("strategy.minRangeExpansionAtr harus < strategy.maxRangeExpansionAtr")
-        if strat.get("softTimeStopSec", 0) >= strat.get("hardTimeStopSec", 1):
-            errors.append("strategy.softTimeStopSec harus < strategy.hardTimeStopSec")
     if bot_id == "trend_runner" and strat.get("squeezeAtrRatioMax", 0) >= strat.get(
         "breakoutAtrRatioMin", 1
     ):
@@ -1190,24 +1038,9 @@ def schema_fingerprint() -> str:
 def resolved_behaviour(cfg: BotConfig, eff: EffectiveConfig) -> dict[str, Any]:
     """What the effective config actually does where several keys overlap (read only)."""
     m, s = eff.management, eff.strategy
-    htf: dict[str, Any] | None = None
-    if cfg.botId == "hyper_scalper":
-        active = s.requireHtfAlignment and s.htfAlignmentMode != "off"
-        htf = {
-            "active": active,
-            "mode": s.htfAlignmentMode if active else None,
-            "rule": (
-                "requireHtfAlignment menyalakan/mematikan filter; htfAlignmentMode menentukan "
-                "ketatnya (off = mati walau requireHtfAlignment true)"
-            ),
-        }
     sources: list[dict[str, Any]] = []
     if m.useBuiltInManagement:
-        if cfg.botId == "hyper_scalper":
-            sources.append(
-                {"source": "strategy.beTriggerTpRatio", "trigger": f"{s.beTriggerTpRatio} TP"}
-            )
-        elif cfg.botId == "trend_runner":
+        if cfg.botId == "trend_runner":
             sources.append({"source": "strategy.partialTpR", "trigger": f"{s.partialTpR} R"})
         else:
             sources.append(
@@ -1227,7 +1060,6 @@ def resolved_behaviour(cfg: BotConfig, eff: EffectiveConfig) -> dict[str, Any]:
     # mm_hunter has no profit-target BE of its own: only the informed-flow abort.
     always = m.beEnabled or (m.useBuiltInManagement and cfg.botId != "mm_hunter")
     return {
-        "htfFilter": htf,
         "breakEven": {"activeOnProfitTarget": always, "sources": sources},
         "scanning": {
             "instruments": list(cfg.instruments),

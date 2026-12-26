@@ -12,14 +12,13 @@ from app.bot.autopilot_context import build_context, build_prompts
 from app.bot.quant import analyze_timeframe
 from app.config import Settings
 from app.domain import TickSnapshot
-from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingAutopilotUpdateRequest,
     TradingCandle,
-    TradingDemoProfileUpdate,
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
 )
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate, sim_app
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -57,7 +56,7 @@ def _tick(bid: str, spread: str = "0.20") -> TickSnapshot:
 
 @pytest.mark.asyncio
 async def test_fast_profit_guard_ratchets_be_plus_and_sl_plus_on_ticks(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(  # money (USD) curve under test; default is R
         rt.store.get_risk_limits().model_copy(update={"ratchet_profile": "USD"})
     )
@@ -128,7 +127,7 @@ async def test_fast_profit_guard_ratchets_be_plus_and_sl_plus_on_ticks(tmp_path:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_sl_plus_locked_profit_does_not_exhaust_daily_risk_budget(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={
@@ -165,7 +164,7 @@ async def test_sl_plus_locked_profit_does_not_exhaust_daily_risk_budget(tmp_path
 async def test_partial_close_sub_minimum_lot_rejected_and_prompt_deduplicated(
     tmp_path: Path,
 ) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3500.00"))
     _, ack = await rt.open_position_guarded(
         TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="3498.50"),
@@ -258,7 +257,7 @@ async def test_directional_drift_allows_discount_and_converts_adverse_drift_to_l
 ) -> None:
     from app.schemas.trading import TradingRiskLimits
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         TradingRiskLimits(
             maxLotPerTrade="0.01",
@@ -333,7 +332,7 @@ async def test_candle_cache_preserves_higher_timeframes_on_transient_failure(
     from app.bot.autopilot_context import _CANDLE_CACHE, _candles
 
     _CANDLE_CACHE.clear()
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     base_ts = int((datetime.now(UTC) - timedelta(hours=12)).timestamp())
     seeded = [
         TradingCandle(
@@ -343,7 +342,7 @@ async def test_candle_cache_preserves_higher_timeframes_on_transient_failure(
     ]
 
     class _FlakyAdapter:
-        mode = "demo_sim"
+        mode = "real"
         fail = False
 
         async def get_candles(self, tf: str, count: int = 50):  # type: ignore[no-untyped-def]
@@ -471,9 +470,9 @@ def test_extract_and_persist_cycle_plan_visuals(tmp_path: Path) -> None:
     assert fallback_visuals[1]["zoneLow"] == 3603.47
     assert fallback_visuals[1]["zoneHigh"] == 3605.81
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     saved = rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="test",
         status="ok",
         price_bid="3602.00",
@@ -533,7 +532,7 @@ async def test_armed_plan_executor_respects_toggle_max_chase_invalidation_and_ex
 ) -> None:
     from app.schemas.trading import TradingAutopilotUpdateRequest, TradingCandlesResponse
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     now = datetime.now(UTC)
     bar_bucket = (int(now.timestamp()) // 300) * 300
     closed_bar_time = bar_bucket - 300
@@ -643,7 +642,7 @@ async def test_armed_plan_retest_breakout_requires_two_stages(tmp_path: Path) ->
     from app.domain import utc_now
     from app.schemas.trading import TradingAutopilotUpdateRequest, TradingCandlesResponse
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3610.60", "0.20"))
     await rt.autopilot.start(TradingAutopilotUpdateRequest(autoExecutePlans=True))
     cfg = rt.store.get_autopilot_config()
@@ -722,9 +721,9 @@ async def test_armed_plan_retest_breakout_requires_two_stages(tmp_path: Path) ->
 
 def test_reset_analysis_clears_memory_and_armed_plans(tmp_path: Path) -> None:
     """reset_analysis hides old session logs from AI memory/UI and clears armed plans."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="Hermes",
         status="ok",
         price_bid="3605.00",
@@ -750,7 +749,7 @@ def test_reset_analysis_clears_memory_and_armed_plans(tmp_path: Path) -> None:
     assert len(fresh_state.recent_logs) == 1
     assert all(log.plan_visuals == [] for log in fresh_state.recent_logs)
 
-    rt.store.reset_view("demo_sim", "chat")
+    rt.store.reset_view("real", "chat")
     assert rt.autopilot.get_state().recent_logs == []
 
 
@@ -919,7 +918,7 @@ async def test_tick_volume_rvol_vwap_and_sniper_low_volume_breakout_rejection(
     assert v_state == "low"
 
     # Sniper rejects low-RVOL breakout (rvol=0.50 < 0.90), then executes on high-RVOL breakout
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3602.45", "0.20"))
     await rt.autopilot.start(TradingAutopilotUpdateRequest(autoExecutePlans=True))
     cfg = rt.store.get_autopilot_config()
@@ -1021,7 +1020,7 @@ def test_honest_empty_or_single_side_plan_visuals_and_memory_invalidation() -> N
     log = TradingAutopilotLogItem(
         id="ap-inval",
         cycleNumber=42,
-        mode="demo_sim",
+        mode="real",
         providerLabel="mock",
         status="ok",
         analysis="**Planning:**\n- Buy pullback $3601.00",
@@ -1041,7 +1040,7 @@ async def test_retest_breakout_preserves_stage1_across_ai_cycle_rearming(tmp_pat
     from app.domain import utc_now
     from app.schemas.trading import TradingCandlesResponse
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3610.60", "0.20"))
     await rt.autopilot.start(TradingAutopilotUpdateRequest(autoExecutePlans=True))
     cfg = rt.store.get_autopilot_config()
@@ -1095,7 +1094,6 @@ async def test_public_chart_drops_invalidated_plans_and_candles_exposes_structur
     from fastapi.testclient import TestClient
 
     from app.bot.quant import detect_active_fvgs
-    from app.main import create_app
     from app.public_chart import _extract_public_plan_visuals
 
     # FVG 50% mitigation status check
@@ -1114,10 +1112,10 @@ async def test_public_chart_drops_invalidated_plans_and_candles_exposes_structur
     bull_mit, _ = detect_active_fvgs("M5", mitigated_bars)
     assert bull_mit is not None and bull_mit.status == "mitigated_50"
 
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="mock",
         status="ok",
         price_bid="3602.00",
@@ -1139,13 +1137,13 @@ async def test_public_chart_drops_invalidated_plans_and_candles_exposes_structur
     )
 
     # At live_mid=3601.50 (valid), plan is shown
-    snap_valid = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [], live_mid=3601.50)
+    snap_valid = rt.chart_activity.snapshot("real", "XAUUSD", [], live_mid=3601.50)
     assert len(snap_valid.plan_visuals) == 1
     assert snap_valid.plan_visuals[0].strategy_tag == "FVG"
     assert snap_valid.plan_visuals[0].invalidation == 3599.50
 
     # At live_mid=3599.00 (< invalidation 3599.50), dead plan is dropped
-    snap_inval = rt.chart_activity.snapshot("demo_sim", "XAUUSD", [], live_mid=3599.00)
+    snap_inval = rt.chart_activity.snapshot("real", "XAUUSD", [], live_mid=3599.00)
     assert snap_inval.plan_visuals == []
     assert snap_inval.latest_plan_cycle is None
 
@@ -1215,7 +1213,7 @@ async def test_room_to_structure_never_negative_and_sniper_quality_gates(tmp_pat
     from app.bot import autopilot_context
     from app.schemas.trading import TradingCandlesResponse
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     now = datetime(2026, 4, 2, 14, 0, tzinfo=UTC)
     base_ts = int(now.timestamp()) - 30 * 300
     # Fractal high at 3602.00; last close 3601.50; live ask jumps ABOVE 3602.00 -> 3602.50!
@@ -1347,13 +1345,13 @@ async def test_autopilot_stop_auto_resets_only_when_off_and_not_while_winding_do
 ) -> None:
     import json
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3600.00", "0.20"))
     await rt.autopilot.start()
 
     # 1. Seed a previous cycle log, armed plan, and transient state; stop() with 0 positions
     rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="Hermes",
         status="ok",
         price_bid="3600.00",
@@ -1374,7 +1372,7 @@ async def test_autopilot_stop_auto_resets_only_when_off_and_not_while_winding_do
     assert rt.autopilot._last_action_feedback == []
     assert rt.autopilot._last_cycle_price is None
     assert rt.store.list_autopilot_logs(limit=10) == []
-    assert rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).decisions == []
+    assert rt.chart_activity.snapshot("real", "XAUUSD", []).decisions == []
 
     # 2. Start again, open a position, record analysis, then call stop() -> winding_down
     await rt.autopilot.start()
@@ -1384,7 +1382,7 @@ async def test_autopilot_stop_auto_resets_only_when_off_and_not_while_winding_do
     )
     assert d.allowed and ack is not None and ack.position_id is not None
     rt.store.record_autopilot_cycle(
-        mode="demo_sim",
+        mode="real",
         provider_label="Hermes",
         status="ok",
         price_bid="3600.00",
@@ -1427,9 +1425,8 @@ async def test_public_chart_activity_exposes_autopilot_status_across_phases(
 ) -> None:
     from fastapi.testclient import TestClient
 
-    from app.main import create_app
-
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.market_data.publish_tick(_tick("3600.00", "0.20"))
 
@@ -1470,8 +1467,7 @@ async def test_trade_journal_diagnosis_evaluation_context_injection_and_rest_api
     from fastapi.testclient import TestClient
 
     from app.bot.journal import classify_session, diagnose_trade, evaluate_trade_journal
-    from app.main import create_app
-
+    
     # 1. Session classification across UTC windows
     assert classify_session("2026-12-02T03:00:00+00:00") == "asia"
     assert classify_session("2026-12-02T09:30:00+00:00") == "london"
@@ -1576,7 +1572,7 @@ async def test_trade_journal_diagnosis_evaluation_context_injection_and_rest_api
     assert "profit_locked" in tags_win
 
     # 3. Store idempotency + automated tick close tracking (maxFavorableUsd -> gave_back_profit)
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
@@ -1609,7 +1605,7 @@ async def test_trade_journal_diagnosis_evaluation_context_injection_and_rest_api
     await rt.market_data.publish_tick(_tick("3601.80", "0.20"))
     await rt.market_data.publish_tick(_tick("3598.90", "0.20"))
 
-    entries_after_loss = rt.store.list_trade_journal("demo_sim", limit=30)
+    entries_after_loss = rt.store.list_trade_journal("real", limit=30)
     assert len(entries_after_loss) == 1
     loss_rec = entries_after_loss[0]
     assert loss_rec["outcome"] == "loss"
@@ -1650,7 +1646,7 @@ async def test_trade_journal_diagnosis_evaluation_context_injection_and_rest_api
     )
     await rt.market_data.publish_tick(_tick("3603.10", "0.20"))
 
-    all_entries = rt.store.list_trade_journal("demo_sim", limit=30)
+    all_entries = rt.store.list_trade_journal("real", limit=30)
     assert len(all_entries) == 2
     win_rec = next(e for e in all_entries if e["outcome"] == "win")
     assert "clean_execution" in win_rec["mistakeTags"]
@@ -1690,7 +1686,7 @@ async def test_trade_journal_diagnosis_evaluation_context_injection_and_rest_api
         res = client.get("/v1/trading/autopilot/journal?limit=30")
         assert res.status_code == 200
         payload = res.json()
-        assert payload["mode"] == "demo_sim"
+        assert payload["mode"] == "real"
         assert payload["summary"]["totalTrades"] == 2
         assert len(payload["entries"]) == 2
 
@@ -1703,9 +1699,8 @@ async def test_live_chat_persists_open_close_orders_no_pruning_and_chat_only_cle
 
     from fastapi.testclient import TestClient
 
-    from app.main import create_app
-
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
@@ -1775,14 +1770,14 @@ async def test_live_chat_persists_open_close_orders_no_pruning_and_chat_only_cle
     st_after_stop = await rt.autopilot.stop(reason="user_off")
     assert st_after_stop.phase == "off"
     assert rt.store.list_autopilot_logs(limit=20, for_analysis=True) == []
-    assert rt.chart_activity.snapshot("demo_sim", "XAUUSD", []).decisions == []
+    assert rt.chart_activity.snapshot("real", "XAUUSD", []).decisions == []
     assert len(st_after_stop.recent_logs) == 3
     assert all(log.plan_visuals == [] for log in st_after_stop.recent_logs)
 
     # Recording >60 cycles never prunes SQLite audit rows; state defaults/caps up to 50/100
     for idx in range(65):
         rt.store.record_autopilot_cycle(
-            mode="demo_sim",
+            mode="real",
             provider_label="Hermes:gpt-4o",
             engine_type="hermes",
             model_name="gpt-4o",
@@ -1793,7 +1788,7 @@ async def test_live_chat_persists_open_close_orders_no_pruning_and_chat_only_cle
             actions=[],
             receipts=[],
         )
-    all_audit_cycles = rt.store.query_audit_cycles(mode="demo_sim", limit=200)
+    all_audit_cycles = rt.store.query_audit_cycles(mode="real", limit=200)
     assert len(all_audit_cycles) >= 68
 
     with TestClient(app) as client:
@@ -1802,9 +1797,9 @@ async def test_live_chat_persists_open_close_orders_no_pruning_and_chat_only_cle
         assert len(st_res.json()["recentLogs"]) == 50
 
     # Clear Chat hides Live Chat bubbles without deleting permanent audit history
-    rt.store.reset_view("demo_sim", "chat")
+    rt.store.reset_view("real", "chat")
     assert rt.autopilot.get_state(log_limit=50).recent_logs == []
-    assert len(rt.store.query_audit_cycles(mode="demo_sim", limit=200)) >= 68
+    assert len(rt.store.query_audit_cycles(mode="real", limit=200)) >= 68
 
 
 @pytest.mark.asyncio
@@ -1821,8 +1816,7 @@ async def test_audit_sessions_engine_comparison_export_and_chat_error_surfacing(
 
     from app.ai.client import invoke_ai_detailed
     from app.chat.hermes import TradingChatRequest
-    from app.main import create_app
-
+    
     # 1. Verify invoke_ai_detailed extracts structured CLI/Hermes metadata from bridge response
     mock_advise_transport = httpx.MockTransport(
         lambda request: httpx.Response(
@@ -1849,7 +1843,7 @@ async def test_audit_sessions_engine_comparison_export_and_chat_error_surfacing(
     assert invoked["providerLabel"] == "CLI:codex-cli"
 
     # 2. Run two distinct AI Autopilot sessions (Hermes winner vs CLI loser) and verify audit API
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
@@ -1912,7 +1906,7 @@ async def test_audit_sessions_engine_comparison_export_and_chat_error_surfacing(
     await rt.market_data.publish_tick(_tick("3603.50", "0.20"))
     await rt.autopilot.stop(reason="user_off")
 
-    sessions_db = rt.store.list_autopilot_sessions(mode="demo_sim", limit=20)
+    sessions_db = rt.store.list_autopilot_sessions(mode="real", limit=20)
     assert len(sessions_db) == 2
     assert all(s["status"] == "ended" and s["endReason"] == "user_off" for s in sessions_db)
 
@@ -2021,7 +2015,7 @@ async def test_audit_sessions_engine_comparison_export_and_chat_error_surfacing(
 
 @pytest.mark.asyncio
 async def test_fast_profit_guard_atr_scaling_and_sell_side(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(  # money (USD) curve under test; default is R
         rt.store.get_risk_limits().model_copy(update={"ratchet_profile": "USD"})
     )
@@ -2078,7 +2072,7 @@ async def test_armed_plan_tick_storm_inval_buffer_chase_060_and_adapter_candles(
 ) -> None:
     from app.schemas.trading import TradingCandlesResponse, TradingRiskLimits
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         TradingRiskLimits(
             maxLotPerTrade="0.01",
@@ -2250,7 +2244,6 @@ def test_journal_breakeven_scratches_all_wins_and_audit_accounting_identity() ->
 def test_public_chart_scrubs_new_private_terms_and_normalizes_xau_suffixes(
     tmp_path: Path,
 ) -> None:
-    from app.main import create_app
     from app.public_chart import _public_commentary
     from app.schemas.trading import TradingPosition
 
@@ -2285,7 +2278,7 @@ def test_public_chart_scrubs_new_private_terms_and_normalizes_xau_suffixes(
     assert "XAUUSDz" not in ok_parsed.market and "XAUUSD" in ok_parsed.market
     assert "batas bawah $3638.00" in ok_parsed.market
 
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     rt.chart_activity.record(
         "real",
         "pos-xau-m",
@@ -2411,58 +2404,6 @@ def test_compute_fibonacci_sl_stage_progression_and_edge_cases() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("bid", "age_seconds", "reason"),
-    [
-        ("3599.80", 901, "ttl_expired"),
-        ("3597.90", 0, "sl_breached"),
-    ],
-)
-@pytest.mark.usefixtures("generic_pending_rules")
-async def test_demo_reaps_pending_limit_before_triggering_fill(
-    tmp_path: Path, bid: str, age_seconds: int, reason: str
-) -> None:
-    from dataclasses import replace
-
-    from app.schemas.trading import TradingPlaceOrderRequest
-
-    rt = TradingRuntime(_settings(tmp_path))
-    rt.store.update_risk_limits(
-        rt.store.get_risk_limits().model_copy(
-            update={"allow_pending_orders": True}
-        )
-    )
-    await rt.market_data.publish_tick(_tick("3601.00"))
-    rt.store.set_autopilot_enabled(True, reason="test")
-    decision, ack = await rt.place_order_guarded(
-        TradingPlaceOrderRequest(
-            orderType="limit",
-            side="buy",
-            volume="0.01",
-            price="3600.00",
-            stopLoss="3598.00",
-            takeProfit="3604.00",
-        ),
-        source="autopilot",
-    )
-    assert decision.allowed and ack and ack.order_id
-
-    tick = _tick(bid)
-    await rt.market_data.publish_tick(
-        replace(tick, source_timestamp=tick.source_timestamp + timedelta(seconds=age_seconds))
-    )
-
-    assert await rt.demo.list_orders() == []
-    assert await rt.demo.list_positions(tick) == []
-    assert (await rt.demo.list_history()).items == []
-    assert any(
-        record.event_type == "demo.order.cancelled"
-        and record.payload == {"orderId": ack.order_id, "reason": reason}
-        for record in rt.store.list_audit_records()
-    )
-
-
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_pending_order_reaper_ttl_target_run_sl_breach_blackout_and_real_throttle(
     tmp_path: Path,
@@ -2476,7 +2417,7 @@ async def test_pending_order_reaper_ttl_target_run_sl_breach_blackout_and_real_t
         TradingRiskLimits,
     )
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         TradingRiskLimits(
             maxLotPerTrade="0.01",
@@ -2551,6 +2492,7 @@ async def test_pending_order_reaper_ttl_target_run_sl_breach_blackout_and_real_t
         observed_at=utc_now(),
         source="exness_ws",
     )
+    rt.autopilot._last_pending_reap_at = 0.0  # past the 2 s broker throttle
     reaped_ttl = await rt.autopilot.on_tick(future_tick)
     assert any("ttl_expired" in r for r in reaped_ttl)
     assert await rt.demo.list_orders() == []
@@ -2586,6 +2528,7 @@ async def test_pending_order_reaper_ttl_target_run_sl_breach_blackout_and_real_t
         source="autopilot",
     )
     assert d_sl.allowed and ack_sl is not None and ack_sl.order_id is not None
+    rt.autopilot._last_pending_reap_at = 0.0
     reaped_sl = await rt.autopilot._reap_stale_pending_orders(
         _tick("3601.90", "0.20"), rt.store.get_autopilot_config()
     )
@@ -2613,6 +2556,7 @@ async def test_pending_order_reaper_ttl_target_run_sl_breach_blackout_and_real_t
             time=int((utc_now() + timedelta(minutes=5)).timestamp()),
         )
     ]
+    rt.autopilot._last_pending_reap_at = 0.0
     reaped_news = await rt.autopilot.on_tick(_tick("3601.00", "0.20"))
     assert any("news_blackout:CPI" in r for r in reaped_news)
     assert await rt.demo.list_orders() == []
@@ -2641,7 +2585,7 @@ async def test_armed_plan_gold_never_limits_and_fibonacci_rr_floor(tmp_path: Pat
     from app.domain import utc_now
     from app.schemas.trading import TradingCandlesResponse, TradingRiskLimits
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         TradingRiskLimits(
             maxLotPerTrade="0.01",
@@ -2852,7 +2796,7 @@ async def test_quota_health_persists_and_protects_positions_during_backoff(tmp_p
     from app.bot.audit import build_audit_report
 
     settings = replace(_settings(tmp_path), gateway_ai_bridge_url="http://bridge.local")
-    rt = TradingRuntime(settings)
+    rt = SimRuntime(settings)
     await rt.market_data.publish_tick(_tick("3500.00"))
     await rt.autopilot.start()
     started = datetime.now(UTC)
@@ -2903,7 +2847,7 @@ async def test_quota_health_persists_and_protects_positions_during_backoff(tmp_p
     assert not await rt.demo.list_positions(rt.market_data.latest_tick)
     assert attempts == 1
 
-    restarted = TradingRuntime(settings)
+    restarted = SimRuntime(settings)
     await restarted.market_data.publish_tick(_tick("3500.00"))
     monkeypatch.setattr(restarted.autopilot, "_invoke_ai_detailed", invoke)
     assert restarted.autopilot.get_state().ai_health.status == "cooldown"

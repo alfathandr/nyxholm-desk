@@ -23,8 +23,8 @@ from app.indicator_settings import (
     bind_indicator_settings_store,
     get_indicator_settings,
 )
-from app.main import create_app
 from app.schemas.trading import TradingCandle
+from tests.sim_broker import sim_app
 
 STEP = 900  # M15
 
@@ -247,7 +247,7 @@ def test_settings_defaults_and_validation() -> None:
 
 def test_indicator_settings_api_roundtrip_and_accessor(tmp_path: Path) -> None:
     cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    client = TestClient(create_app(cfg))
+    client = TestClient(sim_app(cfg))
     try:
         first = client.get("/v1/trading/indicator-settings")
         assert first.status_code == 200

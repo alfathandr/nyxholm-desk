@@ -2,10 +2,10 @@
 
 The engine streams live ticks (WebSocket) for the *active* instrument only. For it the hub keeps
 a 300 s tick ring buffer fed by the runtime tick listener and reads candles from the active
-adapter (Demo Simulator or Exness). Other instruments are read through REST (M1-close quotes and
+adapter (Exness). Other instruments are read through REST (M1-close quotes and
 candle history) when a real account is connected, kept in the runtime's per-instrument quote
-book; they have no tick stream, so tick-based signals are unavailable for them. demo_sim bots
-execute on them with that instrument's own quote (live bots stay on the active instrument).
+book; they have no tick stream, so tick-based signals are unavailable for them. bots
+execute on them with that instrument's own quote.
 """
 
 from __future__ import annotations

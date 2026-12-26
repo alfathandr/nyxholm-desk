@@ -332,9 +332,8 @@ def quantize_request_price(value: str | None, point_digits: int) -> str | None:
 
     Official docs (InstrumentConditionResponse.point_digits / InstrumentPriceString): request
     ``price`` / ``stop_loss_price`` / ``take_profit_price`` must not use more fractional
-    digits than ``point_digits``. The demo simulator stores every price with
-    ``fmt_price(.., point_digits)`` (ROUND_HALF_UP); the live adapter applies the same rounding
-    so a live request is never rejected for precision where demo_sim accepted it.
+    digits than ``point_digits``. The adapter rounds with ``fmt_price(.., point_digits)``
+    (ROUND_HALF_UP) so a request is never rejected for precision.
     """
     if value is None:
         return None
@@ -1359,7 +1358,7 @@ class ExnessWsClient:
             await self.on_extra_tick(tick)
         except Exception as exc:
             # A consumer bug must never tear the ticks connection down (that dropped every
-            # extra symbol's subscription and made the stream flap between live and shadow).
+            # extra symbol's subscription and made the stream flap).
             self.extra_tick_errors[symbol] = self.extra_tick_errors.get(symbol, 0) + 1
             if self.extra_tick_errors[symbol] == 1:
                 logger.exception("Exness extra tick handler failed for %s: %s", symbol, exc)
@@ -2598,8 +2597,8 @@ class ExnessRealAdapter:
         cursor: str | None,
         kind: str,
     ) -> TradingHistoryResponse:
-        # Account-wide (docs: ``instrument`` filter is optional), like the demo simulator's
-        # ledger: a closing deal of a bot position on another symbol must be visible.
+        # Account-wide (docs: ``instrument`` filter is optional): a closing deal of a bot
+        # position on another symbol must be visible.
         data = await self._rest.get_deals_history(cursor=cursor, limit=limit)
         currency = self._account_currency()
         items: list[TradingHistoryItem] = []

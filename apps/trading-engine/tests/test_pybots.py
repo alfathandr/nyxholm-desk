@@ -1,4 +1,4 @@
-"""Python bots: ownership, risk guard, strategies, config hot reload, persistence, shadow flow."""
+"""Python bots: ownership, risk guard, strategies, config hot reload, persistence."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ledger.origins import ORIGIN_PYTHON_BOT, PositionOriginRegistry
-from app.main import create_app
 from app.pybots import indicators as ind
 from app.pybots.config import (
     ConfigError,
@@ -31,17 +30,16 @@ from app.pybots.strategies import (
     EntrySignal,
     Skip,
     StrategyContext,
-    htf_direction,
-    hyper_scalper_entry,
-    hyper_scalper_manage,
     management_manage,
     mm_hunter_entry,
+    mm_hunter_manage,
     trend_runner_manage,
     trend_runner_pyramid,
 )
 from app.runtime import TradingRuntime
 from app.schemas.trading import TradingPlaceOrderRequest
 from app.timeutil import wib_date_str
+from tests.sim_broker import SimRuntime, sim_app
 from tests.test_execution_and_momentum_hardening import _settings, _tick
 
 # ---------------------------------------------------------------------------------------------
@@ -50,7 +48,7 @@ from tests.test_execution_and_momentum_hardening import _settings, _tick
 
 
 def _rt(tmp_path: Path) -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={
@@ -190,57 +188,6 @@ def test_mm_hunter_rejects_breakout_and_hostile_regime() -> None:
     assert isinstance(out2, Skip) and out2.reason == "BLOCKED_HOSTILE_REGIME"
 
 
-def _scalper_regime(spread: float) -> RegimeSnapshot:
-    m5 = [
-        Bar(i * 300, 100 + i * 0.2, 100.3 + i * 0.2, 99.9 + i * 0.2, 100.2 + i * 0.2)
-        for i in range(40)
-    ]
-    px = m5[-1].c
-    m1 = _flat_bars(30, px, 60, wiggle=0.05)
-    last = m1[-1]
-    m1[-1] = Bar(last.t, px - 0.25, px + 0.02, px - 0.27, px, 10)
-    return _regime(
-        atrM1=ind.atr(m1), bars={"M5": m5, "M1": m1}, bid=px, ask=px + spread, spreadPrice=spread
-    )
-
-
-def test_hyper_scalper_spread_gate_blocks() -> None:
-    mids = [100 + i * 0.01 for i in range(20)]
-    rg = _scalper_regime(spread=5.0)
-    out = hyper_scalper_entry(
-        _ctx(
-            "hyper_scalper",
-            rg,
-            tick_mids=mids,
-            overrides={"strategy": {"maxRangeExpansionAtr": 20}},
-        )
-    )
-    assert isinstance(out, Skip) and out.reason == "BLOCKED_SPREAD_RATIO", out
-
-
-def test_hyper_scalper_time_stops_and_be_plus() -> None:
-    rg = _regime(bid=100.0, ask=100.1, spreadPrice=0.1)
-    old = (datetime.now(UTC) - timedelta(seconds=130)).isoformat()
-    pos = {
-        "side": "buy",
-        "open_price": 100.0,
-        "initial_sl": 99.0,
-        "stop_loss": 99.0,
-        "take_profit": 102.0,
-        "opened_at": old,
-        "sl_state": "initial",
-    }
-    acts = hyper_scalper_manage(_ctx("hyper_scalper", rg), pos)
-    assert acts and acts[0].kind == "close" and acts[0].event_type == "TIME_STOP_EXIT"
-    young = {**pos, "opened_at": datetime.now(UTC).isoformat()}
-    rg2 = _regime(bid=101.4, ask=101.5, spreadPrice=0.1)
-    acts2 = hyper_scalper_manage(_ctx("hyper_scalper", rg2), young)
-    assert acts2 and acts2[0].kind == "modify_sl" and acts2[0].new_sl > 100.0
-    ancient = {**pos, "opened_at": (datetime.now(UTC) - timedelta(seconds=400)).isoformat()}
-    acts3 = hyper_scalper_manage(_ctx("hyper_scalper", rg2), ancient)
-    assert acts3[0].kind == "close"
-
-
 def test_trend_runner_pyramid_blocked_until_layer1_risk_free() -> None:
     m5 = _flat_bars(20, 110, 300)
     rg = _regime(bid=110.0, ask=110.1, spreadPrice=0.1, atrM5=0.5, atrM15=1.0, bars={"M5": m5})
@@ -297,14 +244,14 @@ def test_trend_runner_partial_then_ratchet() -> None:
 
 
 def test_config_rejects_unsafe_values() -> None:
-    raw = default_config("hyper_scalper")
+    raw = default_config("trend_runner")
     raw["risk"]["requireSL"] = False
     with pytest.raises(ConfigError):
-        validate_config("hyper_scalper", raw)
-    raw2 = default_config("hyper_scalper")
+        validate_config("trend_runner", raw)
+    raw2 = default_config("trend_runner")
     raw2["filters"]["allowPendingOrders"] = True
     with pytest.raises(ConfigError):
-        validate_config("hyper_scalper", raw2)
+        validate_config("trend_runner", raw2)
     raw3 = default_config("mm_hunter")
     raw3["instrumentOverrides"] = {"XAUUSD": {"unknownKnob": 1}}
     with pytest.raises(ConfigError):
@@ -312,14 +259,14 @@ def test_config_rejects_unsafe_values() -> None:
 
 
 def test_overrides_resolve_per_instrument_and_profile() -> None:
-    cfg = validate_config("hyper_scalper", default_config("hyper_scalper"))
-    assert effective_config(cfg, "XAUUSD", None).filters.minTpToSpreadMultiplier == 4.0
-    assert effective_config(cfg, "ETHUSD", None).filters.minTpToSpreadMultiplier == 3.5
-    assert effective_config(cfg, "ETHUSD", "standard_cent").filters.minTpToSpreadMultiplier == 4.5
+    cfg = validate_config("mm_hunter", default_config("mm_hunter"))
+    assert effective_config(cfg, "XAUUSD", None).filters.minTpToSpreadMultiplier == 4.5
+    assert effective_config(cfg, "ETHUSD", None).filters.minTpToSpreadMultiplier == 4.0
+    assert effective_config(cfg, "ETHUSD", "standard_cent").filters.minTpToSpreadMultiplier == 5.0
 
 
 # ---------------------------------------------------------------------------------------------
-# ownership + guard (demo_sim through the real runtime path)
+# ownership + guard (through the real runtime path)
 # ---------------------------------------------------------------------------------------------
 
 
@@ -337,7 +284,7 @@ async def _open_demo(rt: TradingRuntime, bot: str, bar_ts: int = 1) -> dict[str,
         instrument="XAUUSD",
         signal=_signal(quote.ask, bar_ts=bar_ts),
         volume=0.01,
-        mode="demo_sim",
+        mode="live",
         quote=quote,
         contract_size=100.0,
         config_revision=1,
@@ -354,13 +301,13 @@ async def test_bot_position_is_owned_and_isolated(tmp_path: Path) -> None:
     row = await _open_demo(rt, "mm_hunter")
     pid = row["position_id"]
     assert rt.origins.get_origin(pid) == ORIGIN_PYTHON_BOT
-    assert rt.pybots.bridge.owner_of("demo_sim", pid) == "mm_hunter"
+    assert rt.pybots.bridge.owner_of("live", pid) == "mm_hunter"
     quote = await rt.pybots.hub.quote("XAUUSD")
     # another Python bot may not touch it
     with pytest.raises(OwnershipViolation):
         await rt.pybots.bridge.close("trend_runner", row, quote=quote, reason="x")
     with pytest.raises(OwnershipViolation):
-        await rt.pybots.bridge.modify_sl("hyper_scalper", row, 3649.0, "x")
+        await rt.pybots.bridge.modify_sl("trend_runner", row, 3649.0, "x")
     # AI Autopilot may not touch it, even with the manual ratchet permission flipped on
     rt.origins.set_manual_ratchet_allowed(pid, True)
     ack = await rt.close_position_guarded(pid, quote=rt.market_data.latest_tick, source="autopilot")
@@ -385,9 +332,9 @@ async def test_bot_cannot_touch_autopilot_or_manual_positions(tmp_path: Path) ->
         assert decision.allowed and ack and ack.position_id, decision.reasons
         pid = ack.position_id
         owner = "ai_autopilot" if source == "autopilot" else "manual"
-        assert rt.pybots.bridge.owner_of("demo_sim", pid) == owner
+        assert rt.pybots.bridge.owner_of("live", pid) == owner
         with pytest.raises(OwnershipViolation):
-            rt.pybots.bridge.assert_owner("mm_hunter", "demo_sim", pid, action="close_position")
+            rt.pybots.bridge.assert_owner("mm_hunter", "live", pid, action="close_position")
         # and the runtime itself refuses a python_bot source on a non-PYTHON_BOT position
         close = await rt.close_position_guarded(
             pid, quote=rt.market_data.latest_tick, source="python_bot"
@@ -419,14 +366,14 @@ async def test_xauusd_pending_order_rejected_for_python_bot(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_duplicate_client_order_id_is_refused(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
-    await _open_demo(rt, "hyper_scalper", bar_ts=42)
+    await _open_demo(rt, "trend_runner", bar_ts=42)
     quote = await rt.pybots.hub.quote("XAUUSD")
     res = await rt.pybots.bridge.open(
-        bot_id="hyper_scalper",
+        bot_id="trend_runner",
         instrument="XAUUSD",
         signal=_signal(quote.ask, bar_ts=42),
         volume=0.01,
-        mode="demo_sim",
+        mode="live",
         quote=quote,
         contract_size=100.0,
         config_revision=1,
@@ -434,45 +381,14 @@ async def test_duplicate_client_order_id_is_refused(tmp_path: Path) -> None:
     )
     assert not res.ok and res.status == "DUPLICATE"
     assert (
-        client_order_id("hyper_scalper", "XAUUSD", 42, "buy", 1) == "hyper_scalper:XAUUSD:42:buy:1"
+        client_order_id("trend_runner", "XAUUSD", 42, "buy", 1) == "trend_runner:XAUUSD:42:buy:1"
     )
     assert len(await rt.demo.list_positions(rt.market_data.latest_tick)) == 1
 
 
 # ---------------------------------------------------------------------------------------------
-# shadow flow, lifecycle, persistence, kill switch
+# lifecycle, persistence, kill switch
 # ---------------------------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_shadow_position_hits_tp_and_feeds_telemetry(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    await rt.market_data.publish_tick(_tick("3650.000"))
-    eng = rt.pybots
-    quote = await eng.hub.quote("XAUUSD")
-    res = await eng.bridge.open(
-        bot_id="trend_runner",
-        instrument="XAUUSD",
-        signal=_signal(quote.ask),
-        volume=0.01,
-        mode="shadow",
-        quote=quote,
-        contract_size=100.0,
-        config_revision=1,
-        regime={"x": 1},
-    )
-    assert res.ok and res.position_id.startswith("shadow-")
-    assert len(await rt.demo.list_positions(rt.market_data.latest_tick)) == 0  # nothing sent
-    await rt.market_data.publish_tick(_tick("3655.000"))
-    q2 = await eng.hub.quote("XAUUSD")
-    [row] = eng.store.open_positions(bot_id="trend_runner")
-    assert eng._shadow_hit("trend_runner", row, q2)  # noqa: SLF001
-    tel = eng.telemetry("trend_runner", "shadow", "24h")
-    total = tel["items"][0]
-    assert total["totalTrades"] == 1 and total["netPnlUsd"] > 0
-    act = eng.chart_activity("XAUUSD")
-    kinds = {m["kind"] for m in act["markers"]}
-    assert {"entry", "exit"} <= kinds and all(m["shadow"] for m in act["markers"])
 
 
 @pytest.mark.asyncio
@@ -483,29 +399,29 @@ async def test_streak_cooldown_and_reset(tmp_path: Path) -> None:
     for i in range(3):
         quote = await eng.hub.quote("XAUUSD")
         res = await eng.bridge.open(
-            bot_id="hyper_scalper",
+            bot_id="mm_hunter",
             instrument="XAUUSD",
             signal=_signal(quote.ask, bar_ts=100 + i),
             volume=0.01,
-            mode="shadow",
+            mode="live",
             quote=quote,
             contract_size=100.0,
             config_revision=1,
             regime={},
         )
         [row] = [
-            r for r in eng.store.open_positions(bot_id="hyper_scalper") if r["id"] == res.row_id
+            r for r in eng.store.open_positions(bot_id="mm_hunter") if r["id"] == res.row_id
         ]
         net = eng.bridge.mark_closed(row, float(row["stop_loss"]), "SL")
-        eng._after_close("hyper_scalper", row, net, "SL", already_marked=True)  # noqa: SLF001
-    st = eng.store.get_state("hyper_scalper")
+        eng._after_close("mm_hunter", row, net, "SL", already_marked=True)  # noqa: SLF001
+    st = eng.store.get_state("mm_hunter")
     assert st["cooldown_until"] is not None
-    eng.start_bot("hyper_scalper", "shadow", confirm_live=False, by="test")
-    assert eng.summary("hyper_scalper")["status"] == "COOLDOWN"
-    out = await eng.run_once("hyper_scalper", "XAUUSD")
+    eng.start_bot("mm_hunter", "live", confirm_live=True, by="test")
+    assert eng.summary("mm_hunter")["status"] == "COOLDOWN"
+    out = await eng.run_once("mm_hunter", "XAUUSD")
     assert out["results"][0]["skipReason"] == "BLOCKED_COOLDOWN"
-    eng.reset_cooldown("hyper_scalper", by="test", reason="ok")
-    assert eng.summary("hyper_scalper")["status"] in ("SCANNING", "IN_POSITION")
+    eng.reset_cooldown("mm_hunter", by="test", reason="ok")
+    assert eng.summary("mm_hunter")["status"] in ("SCANNING", "IN_POSITION")
 
 
 def test_lifecycle_persists_and_kill_switch_stops(tmp_path: Path) -> None:
@@ -513,19 +429,18 @@ def test_lifecycle_persists_and_kill_switch_stops(tmp_path: Path) -> None:
 
     rt = _rt(tmp_path)
     eng = rt.pybots
-    assert all(not i["enabled"] and i["executionMode"] == "shadow" for i in eng.overview()["items"])
+    assert all(not i["enabled"] and i["executionMode"] == "off" for i in eng.overview()["items"])
     with pytest.raises(LifecycleError) as ei:
         eng.start_bot("mm_hunter", "live", confirm_live=False, by="t")
     assert ei.value.code == "live_confirmation_required"
-    eng.start_bot("mm_hunter", "demo_sim", confirm_live=False, by="t")
-    eng.start_bot("trend_runner", "shadow", confirm_live=False, by="t")
+    eng.start_bot("mm_hunter", "live", confirm_live=True, by="t")
+    eng.start_bot("trend_runner", None, confirm_live=True, by="t")
     eng.pause_bot("trend_runner", by="t")
     # "restart": a fresh runtime on the same data dir keeps the persisted state
-    rt2 = TradingRuntime(_settings(tmp_path))
+    rt2 = SimRuntime(_settings(tmp_path))
     s2 = {i["botId"]: i for i in rt2.pybots.overview()["items"]}
-    assert s2["mm_hunter"]["enabled"] and s2["mm_hunter"]["executionMode"] == "demo_sim"
+    assert s2["mm_hunter"]["enabled"] and s2["mm_hunter"]["executionMode"] == "live"
     assert s2["trend_runner"]["status"] == "PAUSED"
-    assert not s2["hyper_scalper"]["enabled"]
     rt2.pybots.on_kill_switch("test")
     assert not any(i["enabled"] for i in rt2.pybots.overview()["items"])
 
@@ -555,10 +470,10 @@ def test_origin_table_migrates_old_check(tmp_path: Path) -> None:
 
 
 def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         r = client.get("/v1/trading/python-bots")
-        assert r.status_code == 200 and len(r.json()["items"]) == 3
+        assert r.status_code == 200 and len(r.json()["items"]) == 2
         d = client.get("/v1/trading/python-bots/mm_hunter").json()
         assert d["configRevision"] == 1 and "strategy.maxAdx" in d["configSchema"]
         r = client.put(
@@ -598,19 +513,20 @@ def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
         assert rb.status_code == 200 and rb.json()["configRevision"] == 3
         assert rt.pybots.config("mm_hunter")[0].strategy["maxAdx"] == 26.0
         st = client.post(
-            "/v1/trading/python-bots/hyper_scalper/start", json={"executionMode": "live"}
+            "/v1/trading/python-bots/trend_runner/start", json={"executionMode": "live"}
         )
         assert st.status_code == 409
         st = client.post(
-            "/v1/trading/python-bots/hyper_scalper/start", json={"executionMode": "shadow"}
+            "/v1/trading/python-bots/trend_runner/start",
+            json={"executionMode": "live", "confirmLive": True},
         )
         assert st.status_code == 200 and st.json()["enabled"]
         ro = client.post(
-            "/v1/trading/python-bots/hyper_scalper/run-once", json={"instrument": "XAUUSD"}
+            "/v1/trading/python-bots/trend_runner/run-once", json={"instrument": "XAUUSD"}
         )
         assert ro.status_code == 200 and ro.json()["results"][0]["decision"] in ("skip", "signal")
         pa = client.post("/v1/trading/python-bots/pause-all", json={"reason": "test"})
-        assert pa.json()["paused"] == ["mm_hunter", "hyper_scalper", "trend_runner"]
+        assert pa.json()["paused"] == ["mm_hunter", "trend_runner"]
         au = client.get("/v1/trading/python-bots/audit", params={"botId": "mm_hunter"}).json()
         assert any(a["eventType"] == "CONFIG_CHANGED" for a in au["items"])
         tel = client.get("/v1/trading/python-bots/telemetry", params={"window": "7d"})
@@ -618,7 +534,11 @@ def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
         assert client.get("/v1/trading/python-bots/nope").status_code == 404
         co = client.put(
             "/v1/trading/python-bots/coordination",
-            json={"oppositeDirectionPolicy": "allow_different_bot", "updatedBy": "hermes"},
+            json={
+                "oppositeDirectionPolicy": "allow_different_bot",
+                "updatedBy": "hermes",
+                "confirmLive": True,
+            },
         )
         assert (
             co.status_code == 200 and co.json()["oppositeDirectionPolicy"] == "allow_different_bot"
@@ -650,7 +570,7 @@ async def test_concurrent_submits_never_double_order(tmp_path: Path) -> None:
                 instrument="XAUUSD",
                 signal=_signal(quote.ask, bar_ts=7),
                 volume=0.01,
-                mode="demo_sim",
+                mode="live",
                 quote=quote,
                 contract_size=100.0,
                 config_revision=1,
@@ -664,14 +584,13 @@ async def test_concurrent_submits_never_double_order(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_three_bots_cycle_concurrently_in_shadow_and_demo(tmp_path: Path) -> None:
+async def test_two_bots_cycle_concurrently(tmp_path: Path) -> None:
     import asyncio
 
     rt = _rt(tmp_path)
     eng = rt.pybots
-    eng.start_bot("mm_hunter", "shadow", confirm_live=False, by="t")
-    eng.start_bot("hyper_scalper", "demo_sim", confirm_live=False, by="t")
-    eng.start_bot("trend_runner", "demo_sim", confirm_live=False, by="t")
+    eng.start_bot("mm_hunter", "live", confirm_live=True, by="t")
+    eng.start_bot("trend_runner", "live", confirm_live=True, by="t")
     # an autopilot position that must stay untouched
     from app.schemas.trading import TradingOpenPositionRequest
 
@@ -684,7 +603,7 @@ async def test_three_bots_cycle_concurrently_in_shadow_and_demo(tmp_path: Path) 
     for i in range(5):
         await rt.market_data.publish_tick(_tick(f"{3650 + i * 0.1:.3f}"))
         await asyncio.gather(
-            *(eng.cycle(b) for b in ("mm_hunter", "hyper_scalper", "trend_runner"))
+            *(eng.cycle(b) for b in ("mm_hunter", "trend_runner"))
         )
     errors = eng.store.audit_rows(event_type="ERROR")
     assert errors == []
@@ -694,9 +613,9 @@ async def test_three_bots_cycle_concurrently_in_shadow_and_demo(tmp_path: Path) 
     for item in eng.overview()["items"]:
         assert item["status"] in ("SCANNING", "IN_POSITION")
         assert item["lastCycleAt"]
-    # demo_sim bots may execute on non-active instruments, but only with a quote source of
+    # bots may execute on non-active instruments, but only with a quote source of
     # that instrument (none here: no Exness account and no ingested quote)
-    out = await eng.run_once("hyper_scalper", "BTCUSD")
+    out = await eng.run_once("trend_runner", "BTCUSD")
     assert out["results"][0]["skipReason"] == "BLOCKED_NO_DATA"
 
 
@@ -724,7 +643,7 @@ async def test_sizing_warning_levels_for_min_lot_risk(tmp_path: Path) -> None:
     eff = effective_config(cfg, "XAUUSD", None)
     vol, why = eng._size(eff, sig, cs, "XAUUSD")  # noqa: SLF001
     assert vol is None and why.startswith("lot minimum")
-    eng.store.count_skip("mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", "shadow")
+    eng.store.count_skip("mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", "live")
     [w] = [x for x in eng.sizing_warnings("mm_hunter", cfg) if x["instrument"] == "XAUUSD"]
     assert w["level"] == "blocked" and w["blockedSignals24h"] == 1
 
@@ -823,7 +742,7 @@ async def test_notifications_resolve_owner_outside_bot_calls(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_bot_audit_events_reach_wa_pipeline_except_shadow(tmp_path: Path) -> None:
+async def test_bot_audit_events_reach_wa_pipeline(tmp_path: Path) -> None:
     import asyncio
 
     rt = _rt(tmp_path)
@@ -831,13 +750,9 @@ async def test_bot_audit_events_reach_wa_pipeline_except_shadow(tmp_path: Path) 
     await rt.market_data.publish_tick(_tick("3650.000"))
     eng = rt.pybots
     eng._notify(  # noqa: SLF001
-        "hyper_scalper", "cooldown_bot_streak", mode="shadow", instrument="XAUUSD", reason="x"
-    )
-    assert sent == []
-    eng._notify(  # noqa: SLF001
-        "hyper_scalper",
+        "trend_runner",
         "cooldown_bot_streak",
-        mode="demo_sim",
+        mode="live",
         instrument="XAUUSD",
         reason="3 rugi beruntun",
         recheck_at="2026-12-18T10:00:00+00:00",
@@ -845,7 +760,7 @@ async def test_bot_audit_events_reach_wa_pipeline_except_shadow(tmp_path: Path) 
     )
     await asyncio.sleep(0)
     [p] = sent
-    assert p["botId"] == "hyper_scalper" and p["botName"] == "Hyper Scalper"
+    assert p["botId"] == "trend_runner" and p["botName"] == "Trend Runner"
     assert p["category"] == "audit_cooldown" and p["positionOrigin"] == "PYTHON_BOT"
 
     # ownership violation is audited and forwarded with the acting bot
@@ -859,7 +774,7 @@ async def test_bot_audit_events_reach_wa_pipeline_except_shadow(tmp_path: Path) 
     assert "MM Hunter" in own["reason"]
 
 
-def _scalper_pos(**kw: Any) -> dict[str, Any]:
+def _trail_pos(**kw: Any) -> dict[str, Any]:
     pos: dict[str, Any] = {
         "side": "buy",
         "open_price": 100.0,
@@ -874,83 +789,83 @@ def _scalper_pos(**kw: Any) -> dict[str, Any]:
     return pos
 
 
-def test_scalper_armed_trailing_arms_at_ratio_and_locks_peak() -> None:
-    # 0.60 TP: BE+ territory, trailing not armed yet
-    acts = hyper_scalper_manage(
-        _ctx("hyper_scalper", _regime(bid=101.2, ask=101.3, spreadPrice=0.1)), _scalper_pos()
+def test_armed_trailing_arms_at_ratio_and_locks_peak() -> None:
+    # 0.60 TP: trailing not armed yet
+    acts = mm_hunter_manage(
+        _ctx("mm_hunter", _regime(bid=101.2, ask=101.3, spreadPrice=0.1)), _trail_pos()
     )
-    assert acts and acts[0].sl_state == "be_plus"
+    assert acts == []
     # 0.70 TP (>= 0.65): armed, SL locks 0.55 x peak 1.4 = entry + 0.77
-    acts = hyper_scalper_manage(
-        _ctx("hyper_scalper", _regime(bid=101.4, ask=101.5, spreadPrice=0.1)),
-        _scalper_pos(best_price=101.4),
+    acts = mm_hunter_manage(
+        _ctx("mm_hunter", _regime(bid=101.4, ask=101.5, spreadPrice=0.1)),
+        _trail_pos(best_price=101.4),
     )
     assert acts and acts[0].kind == "modify_sl" and acts[0].event_type == "SLTP_MODIFIED"
     assert acts[0].sl_state == "trailing" and acts[0].new_sl == pytest.approx(100.77)
     # sell side mirrors it
-    sell = _scalper_pos(
+    sell = _trail_pos(
         side="sell", initial_sl=101.0, stop_loss=101.0, take_profit=98.0, best_price=98.6
     )
-    acts = hyper_scalper_manage(
-        _ctx("hyper_scalper", _regime(bid=98.5, ask=98.6, spreadPrice=0.1)), sell
+    acts = mm_hunter_manage(
+        _ctx("mm_hunter", _regime(bid=98.5, ask=98.6, spreadPrice=0.1)), sell
     )
     assert acts and acts[0].sl_state == "trailing" and acts[0].new_sl == pytest.approx(99.23)
 
 
-def test_scalper_armed_trailing_never_moves_back_and_respects_step() -> None:
-    armed = _scalper_pos(sl_state="trailing", stop_loss=100.77, best_price=101.4)
+def test_armed_trailing_never_moves_back_and_respects_step() -> None:
+    armed = _trail_pos(sl_state="trailing", stop_loss=100.77, best_price=101.4)
     # retrace below arm level: still armed, peak unchanged -> nothing (never backwards)
     rg = _regime(bid=100.9, ask=101.0, spreadPrice=0.1)
-    assert hyper_scalper_manage(_ctx("hyper_scalper", rg), armed) == []
+    assert mm_hunter_manage(_ctx("mm_hunter", rg), armed) == []
     # new peak 101.45: lock 100.7975 is only +0.0275 (< 0.5 x spread step) -> no modify spam
     rg = _regime(bid=101.45, ask=101.55, spreadPrice=0.1)
-    assert hyper_scalper_manage(_ctx("hyper_scalper", rg), {**armed, "best_price": 101.45}) == []
+    assert mm_hunter_manage(_ctx("mm_hunter", rg), {**armed, "best_price": 101.45}) == []
     # new peak 101.8: lock 100.99 (+0.22) -> ratchet forward
     rg = _regime(bid=101.8, ask=101.9, spreadPrice=0.1)
-    acts = hyper_scalper_manage(_ctx("hyper_scalper", rg), {**armed, "best_price": 101.8})
+    acts = mm_hunter_manage(_ctx("mm_hunter", rg), {**armed, "best_price": 101.8})
     assert acts and acts[0].new_sl == pytest.approx(100.99) and acts[0].new_sl > 100.77
 
 
-def test_scalper_armed_trailing_respects_broker_stop_distance() -> None:
+def test_armed_trailing_respects_broker_stop_distance() -> None:
     rg = _regime(bid=101.8, ask=101.9, spreadPrice=0.1)
-    ctx = _ctx("hyper_scalper", rg, overrides={"strategy": {"trailingLockRatio": 0.95}})
+    ctx = _ctx("mm_hunter", rg, overrides={"strategy": {"trailingLockRatio": 0.95}})
     ctx.min_stop_distance = 0.5  # broker stop level wider than the spread
-    acts = hyper_scalper_manage(ctx, _scalper_pos(best_price=101.8))
+    acts = mm_hunter_manage(ctx, _trail_pos(best_price=101.8))
     # lock would be 101.71, but the SL must stay >= 0.5 below the bid -> 101.30
     assert acts and acts[0].new_sl == pytest.approx(101.3)
     assert acts[0].new_sl <= rg.bid - ctx.min_stop_distance
 
 
-def test_scalper_trailing_config_is_dynamic_and_validated() -> None:
-    raw = default_config("hyper_scalper")
+def test_armed_trailing_config_is_dynamic_and_validated() -> None:
+    raw = default_config("mm_hunter")
     assert raw["strategy"]["trailingArmTpRatio"] == 0.65
     assert raw["strategy"]["trailingLockRatio"] == 0.55
     raw["strategy"]["trailingLockRatio"] = 1.2
     with pytest.raises(ConfigError):
-        validate_config("hyper_scalper", raw)
-    schema = config_schema("hyper_scalper")
+        validate_config("mm_hunter", raw)
+    schema = config_schema("mm_hunter")
     assert "strategy.trailingArmTpRatio" in schema and "strategy.trailingLockRatio" in schema
 
 
 @pytest.mark.asyncio
-async def test_scalper_trailing_runs_in_fast_guard_and_audits(tmp_path: Path) -> None:
+async def test_armed_trailing_runs_in_fast_guard_and_audits(tmp_path: Path) -> None:
     import asyncio
 
     from app.pybots import orchestrator as orch
 
     rt = _rt(tmp_path)
     eng = rt.pybots
-    eng.start_bot("hyper_scalper", "demo_sim", confirm_live=False, by="t")
+    eng.start_bot("mm_hunter", "live", confirm_live=True, by="t")
     await rt.market_data.publish_tick(_tick("3650.000", "3650.200"))
     quote = await eng.hub.quote("XAUUSD")
     entry = quote.ask
     sig = EntrySignal("buy", entry, entry - 1.0, entry + 2.0, "test", 1)
     res = await eng.bridge.open(
-        bot_id="hyper_scalper",
+        bot_id="mm_hunter",
         instrument="XAUUSD",
         signal=sig,
         volume=0.01,
-        mode="demo_sim",
+        mode="live",
         quote=quote,
         contract_size=100.0,
         config_revision=1,
@@ -961,9 +876,9 @@ async def test_scalper_trailing_runs_in_fast_guard_and_audits(tmp_path: Path) ->
     bid = entry + 1.6
     await rt.market_data.publish_tick(_tick(f"{bid:.3f}", f"{bid + 0.2:.3f}"))
     eng.regime._cache.clear()  # noqa: SLF001
-    st = eng._state("hyper_scalper")  # noqa: SLF001
-    await eng._manage("hyper_scalper", st)  # noqa: SLF001
-    [row] = eng.store.open_positions(bot_id="hyper_scalper")
+    st = eng._state("mm_hunter")  # noqa: SLF001
+    await eng._manage("mm_hunter", st)  # noqa: SLF001
+    [row] = eng.store.open_positions(bot_id="mm_hunter")
     assert row["sl_state"] == "trailing"
     lock = entry + 0.55 * 1.6
     assert row["stop_loss"] == pytest.approx(lock, abs=0.002)
@@ -973,10 +888,10 @@ async def test_scalper_trailing_runs_in_fast_guard_and_audits(tmp_path: Path) ->
         if p.id == row["position_id"]
     ]
     assert float(pos.stop_loss) == pytest.approx(lock, abs=0.002)
-    [audit] = eng.store.audit_rows(bot_id="hyper_scalper", event_type="SLTP_MODIFIED")
+    [audit] = eng.store.audit_rows(bot_id="mm_hunter", event_type="SLTP_MODIFIED")
     assert "armed trailing" in audit["message"]
 
-    # the loop sleeps 1s (fast guard) while the scalper holds a position
+    # the loop sleeps 1s (fast guard) while MM Hunter holds a position
     sleeps: list[float] = []
 
     async def fake_sleep(sec: float) -> None:
@@ -987,11 +902,11 @@ async def test_scalper_trailing_runs_in_fast_guard_and_audits(tmp_path: Path) ->
     orch.asyncio.sleep = fake_sleep  # type: ignore[assignment]
     try:
         eng._running = True  # noqa: SLF001
-        await eng._loop("hyper_scalper")  # noqa: SLF001
+        await eng._loop("mm_hunter")  # noqa: SLF001
     finally:
         orch.asyncio.sleep = orch_sleep  # type: ignore[assignment]
         eng._running = False  # noqa: SLF001
-    assert sleeps == [orch.SCALPER_FAST_GUARD_SECONDS] and orch.SCALPER_FAST_GUARD_SECONDS <= 2
+    assert sleeps == [orch.MM_FAST_GUARD_SECONDS] and orch.MM_FAST_GUARD_SECONDS <= 2
     await asyncio.sleep(0)
 
 
@@ -1031,18 +946,8 @@ def _start(rt: TradingRuntime, bot: str, mode: str) -> None:
     rt.pybots.start_bot(bot, mode, confirm_live=mode == "live", by="test")
 
 
-def test_demo_and_shadow_never_day_halt_by_default(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    for mode in ("demo_sim", "shadow"):
-        _start(rt, "mm_hunter", mode)
-        _insert_loss(rt, "mm_hunter", mode, -50.0, n=3)
-        eng._refresh_day_halt("mm_hunter", eng._state("mm_hunter"))  # noqa: SLF001
-        s = eng.summary("mm_hunter")
-        assert s["dailyHalted"] is False and s["status"] != "DAY_HALTED"
-        assert s["todayRealizedPnlUsd"] == -150.0
-        assert eng._state("mm_hunter")["daily_halted_day"] is None  # noqa: SLF001
-    schema = eng.config("mm_hunter")[0]
+def test_day_halt_applies_to_live_by_default(tmp_path: Path) -> None:
+    schema = _rt(tmp_path).pybots.config("mm_hunter")[0]
     assert schema.risk.enableDailyLossHalt is True
     assert schema.risk.dailyHaltAppliesToExecutionModes == ["live"]
 
@@ -1067,7 +972,7 @@ def test_live_halts_and_needs_confirm_to_reset_or_downgrade(tmp_path: Path) -> N
     with pytest.raises(LifecycleError):
         eng.update_config(
             "mm_hunter",
-            {"risk": {"dailyHaltAppliesToExecutionModes": ["demo_sim"]}},
+            {"risk": {"dailyHaltAppliesToExecutionModes": []}},
             updated_by="u",
             reason="x",
         )
@@ -1084,9 +989,9 @@ def test_live_halts_and_needs_confirm_to_reset_or_downgrade(tmp_path: Path) -> N
 async def test_reset_daily_state_clears_metadata_only_and_audits(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     eng = rt.pybots
-    _start(rt, "mm_hunter", "demo_sim")
+    _start(rt, "mm_hunter", "live")
     row = await _open_demo(rt, "mm_hunter")
-    _insert_loss(rt, "mm_hunter", "demo_sim", -4.0, n=2)
+    _insert_loss(rt, "mm_hunter", "live", -4.0, n=2)
     eng.store.update_state(
         "mm_hunter",
         daily_halted_day=wib_date_str(),
@@ -1094,7 +999,7 @@ async def test_reset_daily_state_clears_metadata_only_and_audits(tmp_path: Path)
         cooldown_until=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
     )
     balance = rt.demo.get_profile().model_dump()
-    s = eng.reset_daily_state("mm_hunter", by="hermes", reason="uji reset", confirm_live=False)
+    s = eng.reset_daily_state("mm_hunter", by="hermes", reason="uji reset", confirm_live=True)
     assert s["botId"] == "mm_hunter" and "configRevision" in s  # bentuk sama dengan summary
     assert s["todayRealizedPnlUsd"] == 0 and s["winRateToday"] is None
     assert s["consecutiveLosses"] == 0 and s["cooldownUntil"] is None
@@ -1110,27 +1015,9 @@ async def test_reset_daily_state_clears_metadata_only_and_audits(tmp_path: Path)
     assert payload["previous"]["consecutiveLosses"] == 3
 
 
-def test_rest_reset_daily_state_and_cascade(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+def test_rest_reset_daily_state(tmp_path: Path) -> None:
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
-        base = "/v1/trading/python-bots/hyper_scalper"
-        assert client.post(f"{base}/start", json={"executionMode": "demo_sim"}).status_code == 200
-        rt = app.state.runtime
-        rt.pybots.store.update_state("hyper_scalper", consecutive_losses=2)
-        r = client.post(f"{base}/reset-daily-state", json={"updatedBy": "hermes"})
-        assert r.status_code == 200  # reason opsional (bot non-live)
-        r = client.post(f"{base}/reset-daily-state", json={"updatedBy": "hermes", "reason": "ok"})
-        assert r.status_code == 200 and r.json()["consecutiveLosses"] == 0
-        rows = client.get(
-            "/v1/trading/python-bots/audit?botId=hyper_scalper&eventType=manual_daily_reset"
-        ).json()
-        assert len(rows["items"]) == 2
-        # cascade: default false tidak menyentuh bot; true mereset bot demo_sim saja
-        rt.pybots.store.update_state("hyper_scalper", consecutive_losses=2)
-        assert client.post("/v1/trading/demo/reset").status_code == 200
-        assert rt.pybots._state("hyper_scalper")["consecutive_losses"] == 2  # noqa: SLF001
-        assert client.post("/v1/trading/demo/reset?cascadeBotDailyState=true").status_code == 200
-        assert rt.pybots._state("hyper_scalper")["consecutive_losses"] == 0  # noqa: SLF001
         # live butuh confirmLive
         assert (
             client.post(
@@ -1142,18 +1029,23 @@ def test_rest_reset_daily_state_and_cascade(tmp_path: Path) -> None:
             "/v1/trading/python-bots/trend_runner/start",
             json={"executionMode": "live", "confirmLive": True},
         )
+        app.state.runtime.pybots.store.update_state("trend_runner", consecutive_losses=2)
         t = "/v1/trading/python-bots/trend_runner"
         r = client.post(f"{t}/reset-daily-state", json={"reason": "x"})
         assert r.status_code == 409 and r.json()["code"] == "live_confirmation_required"
         r = client.post(f"{t}/reset-daily-state", json={"reason": "x", "confirmLive": True})
-        assert r.status_code == 200
+        assert r.status_code == 200 and r.json()["consecutiveLosses"] == 0
+        rows = client.get(
+            "/v1/trading/python-bots/audit?botId=trend_runner&eventType=manual_daily_reset"
+        ).json()
+        assert len(rows["items"]) == 1
         d = client.get(f"{t}").json()["configSchema"]
         assert d["risk.dailyHaltAppliesToExecutionModes"]["type"] == "string[]"
         assert d["risk.enableDailyLossHalt"]["type"] == "boolean"
 
 
 def test_rest_watch_chart_is_read_only_and_reports_no_feed(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         rt = app.state.runtime
         bars = _flat_bars(60, 65000.0, 300)
@@ -1198,24 +1090,24 @@ def test_management_defaults_off_and_in_schema() -> None:
     ]
     assert schema["management.beEnabled"]["type"] == "boolean"
     # nothing configured -> no action even deep in profit
-    assert management_manage(_mg_ctx({}), _scalper_pos()) == []
+    assert management_manage(_mg_ctx({}), _trail_pos()) == []
 
 
 def test_management_break_even_trigger_units() -> None:
     mg = {"beEnabled": True, "beTriggerUnit": "r", "beTriggerValue": 1.0}
     # 1.2R profit (risk 1.0): BE+ = entry + spread + 0.5 x spread
-    acts = management_manage(_mg_ctx(mg), _scalper_pos())
+    acts = management_manage(_mg_ctx(mg), _trail_pos())
     assert acts and acts[0].sl_state == "be_plus"
     assert acts[0].new_sl == pytest.approx(100.15)
     # not yet 1R
-    assert management_manage(_mg_ctx(mg, bid=100.8, ask=100.9), _scalper_pos()) == []
+    assert management_manage(_mg_ctx(mg, bid=100.8, ask=100.9), _trail_pos()) == []
     # tp_ratio unit: 0.6 of a 2.0 TP distance = 1.2
     mg2 = {"beEnabled": True, "beTriggerUnit": "tp_ratio", "beTriggerValue": 0.7}
-    assert management_manage(_mg_ctx(mg2), _scalper_pos()) == []
+    assert management_manage(_mg_ctx(mg2), _trail_pos()) == []
     mg3 = {"beEnabled": True, "beTriggerUnit": "tp_ratio", "beTriggerValue": 0.5}
-    assert management_manage(_mg_ctx(mg3), _scalper_pos())
+    assert management_manage(_mg_ctx(mg3), _trail_pos())
     # already BE+ -> does not repeat
-    assert management_manage(_mg_ctx(mg), _scalper_pos(sl_state="be_plus")) == []
+    assert management_manage(_mg_ctx(mg), _trail_pos(sl_state="be_plus")) == []
 
 
 def test_management_trailing_modes_ratchet_and_never_below_entry() -> None:
@@ -1225,50 +1117,50 @@ def test_management_trailing_modes_ratchet_and_never_below_entry() -> None:
         "trailArmValue": 1.0,
         "trailLockRatio": 0.5,
     }
-    acts = management_manage(_mg_ctx(pk, bid=102.0, ask=102.1), _scalper_pos(best_price=102.0))
+    acts = management_manage(_mg_ctx(pk, bid=102.0, ask=102.1), _trail_pos(best_price=102.0))
     assert acts and acts[0].sl_state == "trailing"
     assert acts[0].new_sl == pytest.approx(101.0)  # 100 + 0.5 x peak 2.0
     # not armed below the trigger
-    assert management_manage(_mg_ctx(pk, bid=100.5, ask=100.6), _scalper_pos()) == []
+    assert management_manage(_mg_ctx(pk, bid=100.5, ask=100.6), _trail_pos()) == []
     # fixed distance 0.8R from price: 102.0 - 0.8 = 101.2
     fx = {"trailEnabled": True, "trailMode": "fixed_distance_r", "trailDistanceR": 0.8}
-    acts = management_manage(_mg_ctx(fx, bid=102.0, ask=102.1), _scalper_pos(best_price=102.0))
+    acts = management_manage(_mg_ctx(fx, bid=102.0, ask=102.1), _trail_pos(best_price=102.0))
     assert acts and acts[0].new_sl == pytest.approx(101.2)
     # candidate worse than entry is skipped (armed at 1R, distance 1.5R -> 100.5? still ok; use 3R)
     far = {"trailEnabled": True, "trailMode": "fixed_distance_r", "trailDistanceR": 3.0}
-    assert management_manage(_mg_ctx(far, bid=102.0, ask=102.1), _scalper_pos()) == []
+    assert management_manage(_mg_ctx(far, bid=102.0, ask=102.1), _trail_pos()) == []
     # never backwards once armed
-    armed = _scalper_pos(sl_state="trailing", stop_loss=101.5, best_price=102.0)
+    armed = _trail_pos(sl_state="trailing", stop_loss=101.5, best_price=102.0)
     assert management_manage(_mg_ctx(pk, bid=101.6, ask=101.7), armed) == []
     # sell side mirrors
-    sell = _scalper_pos(side="sell", initial_sl=101.0, stop_loss=101.0, best_price=98.0)
+    sell = _trail_pos(side="sell", initial_sl=101.0, stop_loss=101.0, best_price=98.0)
     acts = management_manage(_mg_ctx(pk, bid=97.9, ask=98.0), sell)
     assert acts and acts[0].new_sl == pytest.approx(99.0)
 
 
 def test_management_partial_close_then_be() -> None:
     mg = {"partialEnabled": True, "partialAtR": 1.0, "partialPct": 50, "partialMoveToBe": True}
-    pos = _scalper_pos(volume=0.04)
+    pos = _trail_pos(volume=0.04)
     acts = management_manage(_mg_ctx(mg), pos)
     assert [a.kind for a in acts] == ["partial_close", "modify_sl"]
     assert acts[0].close_fraction == pytest.approx(0.5) and acts[0].mark_partial
     # volume too small to split: only marks done (no retry loop)
-    tiny = management_manage(_mg_ctx(mg), _scalper_pos(volume=0.01))
+    tiny = management_manage(_mg_ctx(mg), _trail_pos(volume=0.01))
     assert len(tiny) == 1 and tiny[0].new_sl is None and tiny[0].mark_partial
     # already partial -> nothing
-    assert management_manage(_mg_ctx(mg), _scalper_pos(volume=0.04, partial_done=1)) == []
+    assert management_manage(_mg_ctx(mg), _trail_pos(volume=0.04, partial_done=1)) == []
 
 
 def test_management_overrides_route_and_validate() -> None:
-    raw = default_config("hyper_scalper")
+    raw = default_config("trend_runner")
     raw["instrumentOverrides"] = {"XAUUSD": {"beEnabled": True, "beTriggerValue": 0.8}}
-    cfg = validate_config("hyper_scalper", raw)
+    cfg = validate_config("trend_runner", raw)
     eff = effective_config(cfg, "XAUUSD", None)
     assert eff.management.beEnabled is True and eff.management.beTriggerValue == 0.8
     assert effective_config(cfg, "BTCUSD", None).management.beEnabled is False
     raw["management"]["trailMode"] = "nope"
     with pytest.raises(ConfigError):
-        validate_config("hyper_scalper", raw)
+        validate_config("trend_runner", raw)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1286,7 +1178,7 @@ async def _open_side(rt: TradingRuntime, bot: str, side: str, bar_ts: int) -> di
         instrument="XAUUSD",
         signal=_signal(px, side, bar_ts),
         volume=0.01,
-        mode="demo_sim",
+        mode="live",
         quote=quote,
         contract_size=100.0,
         config_revision=1,
@@ -1297,7 +1189,7 @@ async def _open_side(rt: TradingRuntime, bot: str, side: str, bar_ts: int) -> di
 
 
 def test_coordination_schema_and_structured_422(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         co = client.get("/v1/trading/python-bots/coordination").json()
         sch = co["configSchema"]
@@ -1362,7 +1254,7 @@ def test_coordination_schema_and_structured_422(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_three_bots_hold_opposite_positions_with_allow_independent(tmp_path: Path) -> None:
+async def test_bots_hold_opposite_positions_with_allow_independent(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     eng = rt.pybots
     await rt.market_data.publish_tick(_tick("3650.000"))
@@ -1371,7 +1263,7 @@ async def test_three_bots_hold_opposite_positions_with_allow_independent(tmp_pat
     mm = await _open_side(rt, "mm_hunter", "buy", 1)
     sell = _signal(quote.bid, "sell", 2)
     # default policy: opposite side of another bot is blocked, with the blocker in the payload
-    blocked = await eng._conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0)  # noqa: SLF001
+    blocked = await eng._conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0)  # noqa: SLF001
     assert blocked is not None and blocked.reason == "BLOCKED_CONFLICT_DIRECTION"
     assert blocked.payload and blocked.payload["blockingBotId"] == "mm_hunter"
     assert blocked.payload["blockingPositionId"] == str(mm["position_id"])
@@ -1379,17 +1271,15 @@ async def test_three_bots_hold_opposite_positions_with_allow_independent(tmp_pat
         {"oppositeDirectionPolicy": "allow_independent", "maxCombinedInstrumentRiskUsd": 100},
         "test",
     )
-    assert await eng._conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0) is None  # noqa: SLF001
-    hs = await _open_side(rt, "hyper_scalper", "sell", 2)
-    tr = await _open_side(rt, "trend_runner", "buy", 3)
-    rows = eng.store.open_positions(instrument="XAUUSD", mode="demo_sim")
+    assert await eng._conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0) is None  # noqa: SLF001
+    tr = await _open_side(rt, "trend_runner", "sell", 2)
+    rows = eng.store.open_positions(instrument="XAUUSD", mode="live")
     assert {(r["bot_id"], r["side"]) for r in rows} == {
         ("mm_hunter", "buy"),
-        ("hyper_scalper", "sell"),
-        ("trend_runner", "buy"),
+        ("trend_runner", "sell"),
     }
-    assert len({r["position_id"] for r in rows}) == 3
-    assert hs["side"] == "sell" and tr["bot_id"] == "trend_runner"
+    assert len({r["position_id"] for r in rows}) == 2
+    assert tr["side"] == "sell" and tr["bot_id"] == "trend_runner"
 
 
 @pytest.mark.asyncio
@@ -1405,46 +1295,45 @@ async def test_coordination_policies_total_cap_and_priority(tmp_path: Path) -> N
 
     # allow_different_bot: another bot may go opposite, but the owner may not self-hedge
     eng.set_coordination({"oppositeDirectionPolicy": "allow_different_bot"}, "t")
-    assert await conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0) is None
-    own = await conflict("mm_hunter", "XAUUSD", "demo_sim", sell, 0.01, 100.0)
+    assert await conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0) is None
+    own = await conflict("mm_hunter", "XAUUSD", "live", sell, 0.01, 100.0)
     assert own is not None and own.reason == "BLOCKED_CONFLICT_DIRECTION"
 
     # priority_wins: only higher-priority bots block
     eng.set_coordination(
-        {"oppositeDirectionPolicy": "priority_wins", "botPriority": ["mm_hunter", "hyper_scalper"]},
+        {"oppositeDirectionPolicy": "priority_wins", "botPriority": ["mm_hunter", "trend_runner"]},
         "t",
     )
     assert (
-        await conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0)
+        await conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0)
     ).reason == "BLOCKED_CONFLICT_DIRECTION"
-    eng.set_coordination({"botPriority": ["hyper_scalper", "mm_hunter"]}, "t")
-    assert await conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0) is None
+    eng.set_coordination({"botPriority": ["trend_runner", "mm_hunter"]}, "t")
+    assert await conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0) is None
 
-    # per-mode override: strict in live does not affect demo_sim
+    # per-mode override: the live override wins over the base policy
     eng.set_coordination(
         {
             "oppositeDirectionPolicy": "allow_independent",
             "perExecutionModeOverrides": {
-                "demo_sim": {"oppositeDirectionPolicy": "block_same_symbol"}
+                "live": {"oppositeDirectionPolicy": "block_same_symbol"}
             },
         },
         "t",
     )
     assert (
-        await conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0)
+        await conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0)
     ).reason == "BLOCKED_CONFLICT_DIRECTION"
-    assert await conflict("hyper_scalper", "XAUUSD", "shadow", sell, 0.01, 100.0) is None
 
     # total cap across bots
     eng.set_coordination(
         {
             "oppositeDirectionPolicy": "allow_independent",
             "maxTotalOpenPositionsAllBots": 1,
-            "perExecutionModeOverrides": {"demo_sim": {"oppositeDirectionPolicy": None}},
+            "perExecutionModeOverrides": {"live": {"oppositeDirectionPolicy": None}},
         },
         "t",
     )
-    cap = await conflict("hyper_scalper", "XAUUSD", "demo_sim", sell, 0.01, 100.0)
+    cap = await conflict("trend_runner", "XAUUSD", "live", sell, 0.01, 100.0)
     assert cap is not None and cap.reason == "BLOCKED_TOTAL_POSITIONS"
     assert cap.payload and cap.payload["holders"][0]["botId"] == "mm_hunter"
 
@@ -1453,7 +1342,7 @@ async def test_coordination_policies_total_cap_and_priority(tmp_path: Path) -> N
         {"maxTotalOpenPositionsAllBots": None, "maxCombinedInstrumentRiskUsd": 0.5}, "t"
     )
     buy = _signal(quote.ask, "buy", 10)
-    risk = await conflict("hyper_scalper", "XAUUSD", "demo_sim", buy, 0.01, 100.0)
+    risk = await conflict("trend_runner", "XAUUSD", "live", buy, 0.01, 100.0)
     assert risk is not None and risk.reason == "BLOCKED_COMBINED_RISK"
     assert risk.payload and risk.payload["positions"][0]["botId"] == "mm_hunter"
 
@@ -1478,130 +1367,11 @@ async def test_live_loosening_needs_confirm_only_when_a_bot_is_live(tmp_path: Pa
     )
 
 
-# ---------------------------------------------------------------------------------------------
-# hyper_scalper M5/M1 alignment filter (A2)
-# ---------------------------------------------------------------------------------------------
-
-_HS_BASE = {
-    "maxRangeExpansionAtr": 20,
-    "minRangeExpansionAtr": 0.1,
-    "minTickImbalance": 0.1,
-}
-
-
-def _hs_entry(
-    strategy: dict[str, Any] | None = None, *, bearish_last_m5: bool = False
-) -> EntrySignal | Skip:
-    rg = _scalper_regime(spread=0.02)
-    if bearish_last_m5:
-        m5 = list(rg.bars["M5"])
-        last = m5[-1]
-        # keeps the EMA bias bullish but the last closed M5 candle points down
-        m5[-1] = Bar(last.t, last.c + 0.25, last.c + 0.3, last.c - 0.1, last.c - 0.05)
-        rg = _regime(
-            atrM1=rg.atrM1,
-            bars={"M5": m5, "M1": rg.bars["M1"]},
-            bid=rg.bid,
-            ask=rg.ask,
-            spreadPrice=rg.spreadPrice,
-        )
-    mids = [rg.bid - 0.2 + i * 0.01 for i in range(20)]
-    return hyper_scalper_entry(
-        _ctx(
-            "hyper_scalper",
-            rg,
-            tick_mids=mids,
-            overrides={"strategy": {**_HS_BASE, **(strategy or {})}},
-        )
-    )
-
-
-def test_htf_direction_methods_and_neutral_body() -> None:
-    up = Bar(0, 100.0, 100.6, 99.9, 100.5)
-    dn = Bar(300, 100.5, 100.6, 99.9, 100.0)
-    doji = Bar(600, 100.0, 101.0, 99.0, 100.05)
-    assert htf_direction([up], "last_closed_candle", 0.3, 3) == 1
-    assert htf_direction([dn], "last_closed_candle", 0.3, 3) == -1
-    assert htf_direction([doji], "last_closed_candle", 0.3, 3) == 0  # body too small
-    assert htf_direction([], "last_closed_candle", 0.3, 3) == 0
-    assert htf_direction([up, up, dn], "candle_body_majority", 0.3, 3) == 1
-    assert htf_direction([up, dn], "candle_body_majority", 0.3, 2) == 0  # tie
-    rising = [Bar(i * 300, 100 + i, 101 + i, 99 + i, 100.5 + i) for i in range(15)]
-    assert htf_direction(rising, "ema_slope", 0.3, 3) == 1
-    assert htf_direction(list(reversed(rising)), "ema_slope", 0.3, 3) == -1
-
-
-def test_hs_alignment_default_off_keeps_old_behaviour() -> None:
-    out = _hs_entry(bearish_last_m5=True)
-    assert isinstance(out, EntrySignal) and "alignment" not in out.meta
-    on_off = _hs_entry(
-        {"requireHtfAlignment": True, "htfAlignmentMode": "off"}, bearish_last_m5=True
-    )
-    assert isinstance(on_off, EntrySignal) and "alignment" not in on_off.meta
-
-
-def test_hs_alignment_strict_blocks_misaligned_and_logs_directions() -> None:
-    cfg = {"requireHtfAlignment": True, "htfAlignmentMode": "strict"}
-    ok = _hs_entry(cfg)
-    assert isinstance(ok, EntrySignal)
-    assert ok.meta["alignment"]["alignmentResult"] == "aligned"
-    assert (
-        ok.meta["alignment"]["m5Direction"] == "up" and ok.meta["alignment"]["m1Direction"] == "up"
-    )
-    bad = _hs_entry(cfg, bearish_last_m5=True)
-    assert isinstance(bad, Skip) and bad.reason == "NO_HTF_ALIGNMENT"
-    assert bad.payload and bad.payload["m5Direction"] == "down"
-    assert bad.payload["m1Direction"] == "up" and bad.payload["alignmentResult"] == "not_aligned"
-
-
-def test_hs_alignment_prefer_needs_counter_trend_conditions() -> None:
-    cfg = {"requireHtfAlignment": True, "htfAlignmentMode": "prefer"}
-    # default counter-trend range requirement (1.1 ATR) is not met (burst is 0.69 ATR)
-    out = _hs_entry(cfg, bearish_last_m5=True)
-    assert isinstance(out, Skip) and out.reason == "NO_HTF_ALIGNMENT"
-    assert out.payload and out.payload["counterTrendFailed"]
-    # relaxed substitute conditions: passes, smaller TP and risk
-    relaxed = {
-        **cfg,
-        "counterTrendOverride": {
-            "minTickImbalance": 0.5,
-            "minRangeExpansionAtr": 0.3,
-            "minBodyRatio": 0.5,
-            "tpMultiplierScale": 0.5,
-            "riskScale": 0.4,
-        },
-    }
-    base = _hs_entry(_HS_BASE | {"requireHtfAlignment": False})
-    got = _hs_entry(relaxed, bearish_last_m5=True)
-    assert isinstance(base, EntrySignal) and isinstance(got, EntrySignal)
-    assert got.risk_scale == 0.4 and got.meta["alignment"]["counterTrend"] is True
-    assert got.meta["tpDistance"] == pytest.approx(base.meta["tpDistance"] * 0.5)
-    # aligned entries are untouched by the override
-    aligned = _hs_entry(relaxed)
-    assert isinstance(aligned, EntrySignal) and aligned.risk_scale == 1.0
-
-
-def test_hs_alignment_method_changes_the_verdict() -> None:
-    # last M5 candle points down, but EMA slope is up: ema_slope aligns, last candle does not
-    strict = {"requireHtfAlignment": True, "htfAlignmentMode": "strict"}
-    last = _hs_entry(strict | {"htfDirectionMethod": "last_closed_candle"}, bearish_last_m5=True)
-    slope = _hs_entry(strict | {"htfDirectionMethod": "ema_slope"}, bearish_last_m5=True)
-    assert isinstance(last, Skip) and isinstance(slope, EntrySignal)
-    assert slope.meta["alignment"]["htfMethod"] == "ema_slope"
-    # an unknown timeframe or mode is a clear 422 error
-    raw = default_config("hyper_scalper")
-    raw["strategy"]["htfAlignmentMode"] = "maybe"
-    with pytest.raises(ConfigError) as ei:
-        validate_config("hyper_scalper", raw)
-    assert ei.value.items[0]["path"] == "strategy.htfAlignmentMode"
-    assert ei.value.items[0]["allowed"] == ["strict", "prefer", "off"]
-
-
 @pytest.mark.asyncio
 async def test_reset_daily_state_all_and_runtime_state_fields(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     eng = rt.pybots
-    for bot in ("mm_hunter", "hyper_scalper"):
+    for bot in ("mm_hunter", "trend_runner"):
         eng.store.update_state(
             bot, daily_halted_day=wib_date_str(), consecutive_losses=3, cooldown_until="2999-01-01"
         )
@@ -1609,7 +1379,7 @@ async def test_reset_daily_state_all_and_runtime_state_fields(tmp_path: Path) ->
     assert d["dailyHalted"] is True and d["consecutiveLosses"] == 3
     assert d["dailyHaltedDay"] == wib_date_str() and d["dailyResetAt"] is None
     out = eng.reset_daily_state_all(by="hermes", reason="uji", confirm_live=False)
-    assert out["reset"] == ["mm_hunter", "hyper_scalper", "trend_runner"]
+    assert out["reset"] == ["mm_hunter", "trend_runner"]
     d = eng.detail("mm_hunter")["runtimeState"]
     assert d["dailyHalted"] is False and d["consecutiveLosses"] == 0
     assert d["cooldownUntil"] is None and d["dailyResetAt"] and d["tradesLastHour"] == 0
@@ -1629,7 +1399,7 @@ async def test_reset_daily_state_all_and_runtime_state_fields(tmp_path: Path) ->
 
 
 def test_management_usd_and_price_triggers() -> None:
-    pos = _scalper_pos(volume=0.1, contract_size=100.0)  # +1.2 price = +$12.00
+    pos = _trail_pos(volume=0.1, contract_size=100.0)  # +1.2 price = +$12.00
     usd = {"beEnabled": True, "beTriggerUnit": "usd", "beTriggerValue": 10.0}
     assert management_manage(_mg_ctx(usd), pos)
     usd["beTriggerValue"] = 15.0
@@ -1720,10 +1490,10 @@ async def test_fixed_exit_modes_runner_and_fixed_lot(tmp_path: Path) -> None:
 
 
 def test_effective_management_and_detail_fields(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         r = client.put(
-            "/v1/trading/python-bots/hyper_scalper/config",
+            "/v1/trading/python-bots/trend_runner/config",
             json={
                 "updatedBy": "hermes",
                 "reason": "uji",
@@ -1731,39 +1501,39 @@ def test_effective_management_and_detail_fields(tmp_path: Path) -> None:
             },
         )
         assert r.status_code == 200
-        d = client.get("/v1/trading/python-bots/hyper_scalper").json()
+        d = client.get("/v1/trading/python-bots/trend_runner").json()
         em = d["effectiveManagement"]["perInstrument"]["XAUUSD"]
         assert em["builtInActive"] == [] and em["genericActive"] == ["break_even"]
         assert "precedence" in d["effectiveManagement"]
         narrow = client.get(
-            "/v1/trading/python-bots/hyper_scalper",
+            "/v1/trading/python-bots/trend_runner",
             params={"fields": "activeConfig,runtimeState", "includeSchema": "false"},
         ).json()
         assert set(narrow) == {"botId", "activeConfig", "runtimeState"}
         assert (
             "configSchema"
             not in client.get(
-                "/v1/trading/python-bots/hyper_scalper", params={"includeSchema": "false"}
+                "/v1/trading/python-bots/trend_runner", params={"includeSchema": "false"}
             ).json()
         )
-        bad = client.get("/v1/trading/python-bots/hyper_scalper", params={"fields": "nope"})
+        bad = client.get("/v1/trading/python-bots/trend_runner", params={"fields": "nope"})
         assert bad.status_code == 422 and bad.json()["errors"][0]["received"] == "nope"
         all_reset = client.post(
             "/v1/trading/python-bots/reset-daily-state-all",
             json={"reason": "uji", "updatedBy": "hermes"},
         )
-        assert all_reset.status_code == 200 and len(all_reset.json()["items"]) == 3
+        assert all_reset.status_code == 200 and len(all_reset.json()["items"]) == 2
 
 
 def test_rest_b1_capabilities_validate_dryrun_batch(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     base = "/v1/trading/python-bots"
     with TestClient(app) as client:
         cap = client.get(f"{base}/capabilities").json()
         assert "allow_independent" in cap["coordination"]["oppositeDirectionPolicy"]
         assert cap["hardRules"]["requireSL"] is True
-        sch = client.get(f"{base}/hyper_scalper/config/schema").json()
-        assert "strategy.requireHtfAlignment" in sch["configSchema"]
+        sch = client.get(f"{base}/trend_runner/config/schema").json()
+        assert "strategy.trailingMode" in sch["configSchema"]
         assert client.get(f"{base}/nope/config/schema").status_code == 404
         body = {"updatedBy": "hermes", "reason": "t", "config": {"strategy": {"maxAdx": 20}}}
         v = client.put(f"{base}/mm_hunter/config/validate", json=body)

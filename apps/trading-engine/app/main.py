@@ -21,6 +21,7 @@ from app.exness.errors import (
     ExnessRateLimitError,
     ExnessTradingRuleError,
 )
+from app.no_account import NO_ACCOUNT_CODE, NoAccountError
 from app.pybots.api import request_validation_problem
 from app.pybots.api import router as python_bots_router
 from app.runtime import TradingRuntime
@@ -87,6 +88,20 @@ def create_app(
         if request.url.path.startswith("/v1/trading/python-bots"):
             return request_validation_problem(list(exc.errors()))
         return await request_validation_exception_handler(request, exc)
+
+    @application.exception_handler(NoAccountError)
+    async def handle_no_account(_request: Request, exc: NoAccountError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "type": "about:blank",
+                "title": "No Exness account",
+                "status": 409,
+                "code": NO_ACCOUNT_CODE,
+                "detail": str(exc),
+            },
+            media_type="application/problem+json",
+        )
 
     @application.exception_handler(ExnessError)
     async def handle_exness_error(_request: Request, exc: ExnessError) -> JSONResponse:

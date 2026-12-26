@@ -72,11 +72,11 @@ async def test_ack_without_position_id_is_adopted_with_the_original_intent(
 
     await eng.reconcile()
     [row] = eng.store.open_positions(bot_id="mm_hunter")
-    assert row["position_id"] == pos.id and row["mode"] == "demo_sim"
+    assert row["position_id"] == pos.id and row["mode"] == "live"
     assert row["initial_sl"] == pytest.approx(float(pos.stop_loss))
     assert row["config_revision"] == 1 and row["pyramid_group_id"] == row["id"]
     assert rt.origins.get_origin(pos.id) == ORIGIN_PYTHON_BOT
-    assert eng.bridge.owner_of("demo_sim", pos.id) == "mm_hunter"
+    assert eng.bridge.owner_of("live", pos.id) == "mm_hunter"
     assert eng._trades_last_hour("mm_hunter") == 1  # noqa: SLF001
     assert _status(rt) == ["CONFIRMED"]
 
@@ -156,7 +156,7 @@ async def test_manual_position_is_never_adopted(
     [pos] = await _broker(rt)
     await eng.reconcile()
     assert not eng.store.open_positions() and _status(rt) == ["UNKNOWN"]
-    assert eng.bridge.owner_of("demo_sim", pos.id) == "manual"
+    assert eng.bridge.owner_of("live", pos.id) == "manual"
     # a manual position placed through Nyxholm is attributed, so it does not eat the quota
     assert await recovery.unattributed_count(eng, "XAUUSD") == 0
 

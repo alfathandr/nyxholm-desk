@@ -45,11 +45,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("nyxholm.trading.public_board")
 
-BoardBot = Literal["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"]
+BoardBot = Literal["ai_autopilot", "mm_hunter", "trend_runner", "manual"]
 _BOTS: tuple[BoardBot, ...] = (
     "ai_autopilot",
     "mm_hunter",
-    "hyper_scalper",
     "trend_runner",
     "manual",
 )
@@ -248,11 +247,11 @@ class LotScale:
     factor: Decimal | None
 
     @classmethod
-    def of(cls, rt: TradingRuntime, mode: str) -> LotScale:
-        kind = rt._account_type_for_mode(mode)  # noqa: SLF001
+    def of(cls, rt: TradingRuntime) -> LotScale:
+        kind = rt.active_account_type()
         if kind == "standard_cent":
             return cls(Decimal(1) / CENT)
-        if kind == "unknown" and mode == "real":
+        if kind == "unknown":
             currency = rt._real_currency()  # noqa: SLF001
             return cls(Decimal(1) / CENT if currency in CENT_ACCOUNT_CURRENCIES else None)
         return cls(Decimal(1))
@@ -337,7 +336,7 @@ class PublicBoardBuilder:
                 asyncio.gather(*(self._instrument(c, ts) for c in SUPPORTED_INSTRUMENTS)),
                 adapter.list_positions(rt.market_data.latest_tick),
             )
-            scale = LotScale.of(rt, mode)
+            scale = LotScale.of(rt)
             open_ids = {str(p.id) for p in positions}
             state = rt.autopilot.get_state(log_limit=1, now=ts)
             return PublicBoard(
@@ -439,8 +438,7 @@ class PublicBoardBuilder:
         return "ai_autopilot" if origin == "AI_AUTOPILOT" else "manual"
 
     def _bot_row(self, account: str, pid: str) -> dict[str, Any] | None:
-        row = self._rt.pybots.store.position_by_pid(account, pid)
-        return row if row is not None and row["mode"] != "shadow" else None
+        return self._rt.pybots.store.position_by_pid(account, pid)
 
     def _activity(self, mode: str, pid: str, stop_loss: Decimal | None) -> tuple[Any, str | None]:
         """(stop loss at entry, recorded kind of the current stop) from the AI's own events."""
@@ -542,8 +540,8 @@ class PublicBoardBuilder:
         for i in {i.id: i for i in items}.values():
             if i.kind in CLOSE_KINDS and i.position_id:
                 fills.setdefault(str(i.position_id), []).append(i)
-        paired = pair_trades(items, close_side_is_position_side=mode == "demo_sim")
-        rate = self._rt.account_rate_for_mode(mode)
+        paired = pair_trades(items)
+        rate = self._rt.account_rate()
         out: list[BoardTrade] = []
         for pid, closes in fills.items():
             closes.sort(key=lambda i: i.timestamp)
@@ -626,7 +624,7 @@ class PublicBoardBuilder:
                 ):
                     done.setdefault(a["cycle_log_id"], []).append(a)
         out = [self._cycle(c, done.get(c["id"], []), account, private) for c in cycles]
-        out += self._bot_decisions(mode, account, private, parse_ts(reset))
+        out += self._bot_decisions(account, private, parse_ts(reset))
         out.sort(key=lambda d: d.at, reverse=True)
         return out[:MAX_DECISIONS]
 
@@ -670,22 +668,19 @@ class PublicBoardBuilder:
         )
 
     def _bot_decisions(
-        self, mode: str, account: str, private: tuple[str, ...], since: datetime | None
+        self, account: str, private: tuple[str, ...], since: datetime | None
     ) -> list[BoardDecision]:
-        own = "live" if mode == "real" else "demo_sim"
         with self._rt.store.connect() as conn:
-            # A shadow bot has no real order. Its virtual entries and exits would show up as
-            # decisions without a position and so tell the mode: only its skips are included.
             rows = conn.execute(
                 "SELECT * FROM python_bot_audit_logs WHERE created_at >= ? AND ("
-                "(event_type = 'SIGNAL_SKIPPED' AND mode IN (?, 'shadow')) OR "
-                "(event_type IN ('SIGNAL_EXECUTED', 'PYRAMID_ADDED', 'SLTP_MODIFIED', "
-                "'PARTIAL_CLOSE', 'POSITION_CLOSED', 'TIME_STOP_EXIT') AND mode = ?) OR "
-                "(event_type = 'ERROR' AND (mode = ? OR mode IS NULL))) "
+                "(event_type IN ('SIGNAL_SKIPPED', 'SIGNAL_EXECUTED', 'PYRAMID_ADDED', "
+                "'SLTP_MODIFIED', 'PARTIAL_CLOSE', 'POSITION_CLOSED', 'TIME_STOP_EXIT') "
+                "AND mode = 'live') OR "
+                "(event_type = 'ERROR' AND (mode = 'live' OR mode IS NULL))) "
                 "ORDER BY id DESC LIMIT ?",
                 (
                     (since or utc_now() - timedelta(days=3650)).isoformat(),
-                    own, own, own, MAX_DECISIONS,
+                    MAX_DECISIONS,
                 ),
             ).fetchall()
         return [

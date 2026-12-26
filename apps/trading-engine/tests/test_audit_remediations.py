@@ -24,10 +24,10 @@ from app.domain import InstrumentSpec, TickSnapshot
 from app.exness.client import ExnessRealAdapter, ExnessRestClient
 from app.exness.errors import ExnessRateLimitError
 from app.ledger.store import TradingStore
-from app.main import create_app
 from app.risk.guard import HardRiskGuard, RiskEvaluationInput
 from app.risk.halt import DualKillSwitch
-from app.schemas.trading import TradingDemoProfileUpdate, TradingOpenPositionRequest
+from app.schemas.trading import TradingOpenPositionRequest
+from tests.sim_broker import TradingDemoProfileUpdate, sim_app
 
 
 def _tick(bid: str = "2650.00", ask: str = "2650.20") -> TickSnapshot:
@@ -51,7 +51,7 @@ def _ed25519_pem() -> str:
 def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> None:
     """[C-01 & M-01] /orders enforces HardRiskGuard, protects SL, and allows hedged margin."""
     cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     with TestClient(app) as client:
@@ -252,7 +252,7 @@ async def test_c02_and_c03_real_daily_drawdown_and_ws_snapshot_cache(tmp_path: P
 def test_h01_kill_switch_trip_then_autopilot_start_clear_halt(tmp_path: Path) -> None:
     """[H-01] Verify kill-switch -> autopilot/start(clearHalt=True) succeeds cleanly."""
     cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     with TestClient(app) as client:
@@ -300,12 +300,12 @@ def _real_env_with_secrets(
     }
 
 
-def test_h02_real_mode_needs_no_stepup_header_and_expires_cross_mode_proposals(
+def test_h02_real_mode_needs_no_stepup_header(
     tmp_path: Path,
 ) -> None:
-    """[H-02] Real mode order needs no step-up header; autopilot stops on mode switch."""
+    """[H-02] Real mode order needs no step-up header."""
     cfg = Settings.from_env(_real_env_with_secrets(tmp_path, account_id="87654321"))
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     def mock_real(request: httpx.Request) -> httpx.Response:
@@ -348,16 +348,9 @@ def test_h02_real_mode_needs_no_stepup_header_and_expires_cross_mode_proposals(
     with TestClient(app) as client:
         asyncio.run(rt.market_data.publish_tick(_tick("2650.00", "2650.20")))
 
-        # Start Autopilot in demo_sim
-        assert client.post("/v1/trading/autopilot/start", json={}).status_code == 200
+        assert client.get("/v1/trading/status").json()["mode"] == "real"
 
-        # Switch to real mode -> Autopilot stops so demo state cannot leak into real
-        sw = client.put("/v1/trading/mode", json={"mode": "real"})
-        assert sw.status_code == 200
-        assert sw.json()["mode"] == "real"
-        assert sw.json()["autopilotPhase"] == "off"
-
-        # Real mode order succeeds with a plain session and no step-up header
+        # The order succeeds with a plain session and no step-up header
         verified = client.post(
             "/v1/trading/positions",
             json={"side": "buy", "volume": "0.01", "stopLoss": "2642.00"},
@@ -395,7 +388,7 @@ def test_h05_accepted_pending_action_reconciliation_path_validation_and_exness_p
 ) -> None:
     """[H-05] 202 Accepted stays unresolved, halts on startup ambiguity, & maps ExnessError."""
     cfg = Settings.from_env(_real_env_with_secrets(tmp_path, account_id="11223344", key="key-h05"))
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     rate_limited = False
@@ -482,7 +475,7 @@ async def test_ws2_real_kill_switch_no_quote_reconciler_matched_mode_switch_and_
     tmp_path: Path,
 ) -> None:
     cfg = Settings.from_env(_real_env_with_secrets(tmp_path, account_id="11223344", key="key-ws2"))
-    app = create_app(cfg, auto_connect_exness=False)
+    app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
     broker_positions: list[dict[str, object]] = [
@@ -558,27 +551,9 @@ async def test_ws2_real_kill_switch_no_quote_reconciler_matched_mode_switch_and_
     await rt._reconcile_real_startup()
     assert rt.kill_switch.is_halted() is False
     broker_positions.extend(broker_positions_after)
+    rt.real.invalidate_cache()
 
-    # 2. Switch to real mode -> clears autopilot _active_session_id and _armed_plans
-    rt.autopilot._active_session_id = "stale-demo-sess"
-    rt.autopilot._armed_plans = [{"side": "buy", "trigger": 2650.0}]
-    rt.set_mode("real")
     assert rt.active_mode == "real"
-    assert rt.autopilot._active_session_id is None
-    assert rt.autopilot._armed_plans == []
-
-    # 3. _on_tick skips demo.on_tick when active_mode == "real"
-    demo_tick_calls = 0
-    orig_demo_on_tick = rt.demo.on_tick
-
-    async def spy_demo_on_tick(tick: TickSnapshot):
-        nonlocal demo_tick_calls
-        demo_tick_calls += 1
-        return await orig_demo_on_tick(tick)
-
-    rt.demo.on_tick = spy_demo_on_tick  # type: ignore[method-assign]
-    await rt._on_tick(_tick("2650.00", "2650.20"))
-    assert demo_tick_calls == 0
 
     # 4. Kill switch in real mode with latest_tick is None STILL closes real Exness position!
     assert rt.market_data.latest_tick is None
@@ -590,14 +565,13 @@ async def test_ws2_real_kill_switch_no_quote_reconciler_matched_mode_switch_and_
 
     # 5. _order_entry_lock prevents TOCTOU race on concurrent open_position_guarded
     rt.kill_switch.clear(by="test")
-    rt.set_mode("demo_sim")
+    rt.real = rt.demo  # type: ignore[assignment]
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"max_open_positions": 1, "max_daily_loss_usd": "10.00"}
         )
     )
     await rt.market_data.publish_tick(_tick("2650.00", "2650.20"))
-    assert demo_tick_calls == 1
 
     orig_list_pos = rt.demo.list_positions
 

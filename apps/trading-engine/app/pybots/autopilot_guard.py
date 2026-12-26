@@ -71,10 +71,6 @@ TRADING_PLAN = {
         "Mean reversion di pasar ranging: masuk setelah liquidity sweep ditolak, TP dekat. "
         "Rencana batal bila harga menembus sweep dan struktur menjadi tren melawan posisi."
     ),
-    "hyper_scalper": (
-        "Scalping momentum M1 searah M5 dengan TP dekat dan time stop singkat. "
-        "Rencana batal bila momentum M1 hilang atau berbalik."
-    ),
     "trend_runner": (
         "Breakout setelah squeeze di M15 searah tren H1: partial lalu biarkan runner berjalan "
         "dengan trailing SL. Rencana batal bila harga kembali ke dalam range atau tren berbalik."
@@ -248,7 +244,7 @@ class AutopilotGuard:
         w._rt = view
         w.position_tracks = {k: t for k, t in w.position_tracks.items() if k in live}
         cfg, runner, now = self._rt.store.get_autopilot_config(), self._rt.autopilot, utc_now()
-        rate = self._rt.account_rate_for_mode(self._rt.active_mode)
+        rate = self._rt.account_rate()
         for row, pos in pairs:
             track = w.position_tracks.setdefault(pos.id, PositionTrack())
             track.initial_sl_dist = abs(_dec(row["open_price"]) - _dec(row["initial_sl"]))
@@ -346,15 +342,14 @@ class AutopilotGuard:
         )
 
     def _curve(self, row: dict[str, Any]) -> Any:
-        mode = "real" if row["mode"] == "live" else "demo_sim"
-        return self._rt.autopilot.desk.curve(mode, row["instrument"])
+        return self._rt.autopilot.desk.curve("real", row["instrument"])
 
     def _commission_price(self, row: dict[str, Any]) -> float:
         """Round trip commission as a price distance: twice what the broker took at the open."""
         return self._commission.get(row["id"], 0.0)
 
     async def _note_commission(self, rows: list[dict[str, Any]]) -> None:
-        rate = self._rt.account_rate_for_mode(self._rt.active_mode)
+        rate = self._rt.account_rate()
         live = {str(p.id): p for p in await self._positions()}
         for row in rows:
             pos = live.get(row["position_id"])
@@ -365,7 +360,7 @@ class AutopilotGuard:
 
     def exit_levels(self, row: dict[str, Any], spread: float, digits: int) -> list[dict[str, Any]]:
         """Chart levels of the automatic SL+ for one bot position, empty while it is off."""
-        if row["mode"] == "shadow" or not self._active(row["bot_id"]) or not self._trail_on():
+        if not self._active(row["bot_id"]) or not self._trail_on():
             return []
         return trail_levels(
             row,
@@ -386,8 +381,7 @@ class AutopilotGuard:
         return [
             r
             for r in eng.store.open_positions(bot_id=bot, account_key=key)
-            if r["mode"] != "shadow"
-            and (instrument is None or r["instrument"] == instrument)
+            if (instrument is None or r["instrument"] == instrument)
             and eng._mode_live_for(r["mode"])  # noqa: SLF001
         ]
 

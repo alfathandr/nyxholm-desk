@@ -1,9 +1,8 @@
 """ExecutionBridge + OwnershipGuard: the only path from a Python bot to an order.
 
-* Every real/demo order goes through ``TradingRuntime.open_position_guarded`` /
+* Every order goes through ``TradingRuntime.open_position_guarded`` /
   ``close_position_guarded`` / ``modify_order_guarded`` / ``place_order_guarded`` with
   ``source="python_bot"`` (Hard Risk Guard, kill switch, XAUUSD market-only all apply).
-* ``shadow`` positions are virtual rows filled at the real quote; no order leaves the engine.
 * Ownership: a bot may only modify/close rows whose ``bot_id`` is its own (403 otherwise).
 * Idempotency: ``clientOrderId = {botId}:{instrument}:{barTs}:{side}:{seq}`` is unique in
   ``python_bot_orders``; the broker request id is a UUID derived from it, so a retried submit
@@ -106,13 +105,11 @@ class ExecutionBridge:
     # -- ownership ------------------------------------------------------------------------------
 
     def account_key(self, mode: str) -> str:
-        if mode == "shadow":
-            return "shadow"
         fn = getattr(self._rt, "_origin_account_key", None)
         return str(fn()) if callable(fn) else "default"
 
     def owner_of(self, mode: str, position_id: str) -> str:
-        """botId owning a broker/shadow position; positions no bot row holds map to ai_autopilot,
+        """botId owning a broker position; positions no bot row holds map to ai_autopilot,
         python_bot (a bot's order that is not booked yet) or manual."""
         owner = self._store.owner_of(self.account_key(mode), position_id)
         if owner:
@@ -139,23 +136,22 @@ class ExecutionBridge:
                 mode=mode,
                 payload={"positionId": position_id, "owner": owner, "action": action},
             )
-            if mode != "shadow":
-                try:
-                    self._rt.notifier.emit(
-                        {
-                            "event": "audit_bot_ownership",
-                            "mode": mode,
-                            "source": "python_bot",
-                            "botId": bot_id,
-                            "botName": BOT_NAMES[bot_id],
-                            "positionId": position_id,
-                            "reason": f"{BOT_NAMES[bot_id]} mencoba {action} pada posisi milik "
-                            f"{BOT_NAMES.get(owner, owner)}. Aksi ditolak.",
-                        },
-                        dedupe_key=f"pyb-own:{bot_id}:{position_id}:{action}",
-                    )
-                except Exception as exc:  # never mask the violation itself
-                    logger.debug("ownership notify failed: %s", exc)
+            try:
+                self._rt.notifier.emit(
+                    {
+                        "event": "audit_bot_ownership",
+                        "mode": mode,
+                        "source": "python_bot",
+                        "botId": bot_id,
+                        "botName": BOT_NAMES[bot_id],
+                        "positionId": position_id,
+                        "reason": f"{BOT_NAMES[bot_id]} mencoba {action} pada posisi milik "
+                        f"{BOT_NAMES.get(owner, owner)}. Aksi ditolak.",
+                    },
+                    dedupe_key=f"pyb-own:{bot_id}:{position_id}:{action}",
+                )
+            except Exception as exc:  # never mask the violation itself
+                logger.debug("ownership notify failed: %s", exc)
             raise OwnershipViolation(
                 f"{bot_id} tidak boleh {action} posisi {position_id} milik {owner}"
             )
@@ -227,23 +223,6 @@ class ExecutionBridge:
                 f"clientOrderId {coid} sudah dipakai",
                 skip_reason="BLOCKED_DUPLICATE_ORDER",
             )
-        if mode == "shadow":
-            entry = quote.ask if signal.side == "buy" else quote.bid
-            pid = f"shadow-{uuid.uuid4().hex[:12]}"
-            row_id = self._store.insert_position(
-                {
-                    **base_row,
-                    "position_id": pid,
-                    "open_price": entry,
-                    "best_price": entry,
-                    "worst_price": entry,
-                }
-            )
-            if signal.layer == 1 and not signal.pyramid_group_id:
-                self._store.update_position(row_id, pyramid_group_id=row_id)
-            self._store.resolve_order(coid, "CONFIRMED", position_id=pid)
-            return ExecResult(True, "CONFIRMED", "shadow fill", row_id=row_id, position_id=pid)
-
         req = TradingOpenPositionRequest(
             instrument=instrument,
             side=signal.side,
@@ -339,12 +318,6 @@ class ExecutionBridge:
         self.assert_owner(bot_id, mode, row["position_id"], action="modify_sltp")
         digits = get_instrument_profile(row["instrument"]).point_digits
         sl_s = fmt_price(Decimal(str(new_sl)), digits)
-        if mode == "shadow":
-            stored = self._store.position(row["id"]) or row
-            if (refused := self._looser_sl(row, float(sl_s), stored.get("stop_loss"))) is not None:
-                return refused
-            self._record_sl(bot_id, row, float(sl_s), reason)
-            return ExecResult(True, "CONFIRMED", "shadow SL", row_id=row["id"])
         pos = await self.fresh_position(row["position_id"])
         if pos is None:
             return ExecResult(False, "REJECTED", "posisi broker tidak ditemukan")
@@ -425,8 +398,6 @@ class ExecutionBridge:
         transport error is UNKNOWN: the broker may have applied it."""
         mode = row["mode"]
         self.assert_owner(bot_id, mode, row["position_id"], action="modify_sltp")
-        if mode == "shadow":
-            return ExecResult(True, "CONFIRMED", "shadow")
         try:
             pos = await self._broker_position(row["position_id"])
         except Exception as exc:  # nothing was sent yet
@@ -493,8 +464,6 @@ class ExecutionBridge:
         self.assert_owner(bot_id, mode, row["position_id"], action="close_position")
         if volume is not None and not 0 < volume < float(row["volume"]):
             return ExecResult(False, "REJECTED", "volume partial harus di bawah volume posisi")
-        if mode == "shadow":
-            return ExecResult(True, "CONFIRMED", "shadow")
         try:
             _, refused = await self._send_close(
                 bot_id, row, volume, quote, reason, request_id, actor=AI_ACTOR
@@ -522,9 +491,7 @@ class ExecutionBridge:
                 continue
             old = row.get(seen)
             old = row.get(own) if old is None else old
-            fields: dict[str, Any] = {own: new}
-            if row["mode"] != "shadow":
-                fields[seen] = new
+            fields: dict[str, Any] = {own: new, seen: new}
             self._store.update_position(row["id"], **fields)
             row.update(fields)
             self._store.add_sltp_change(row, field, old, new, actor, reason)
@@ -547,9 +514,7 @@ class ExecutionBridge:
         """Store a confirmed SL move with its history (from, to, actor)."""
         old = row.get("broker_sl")
         old = row.get("stop_loss") if old is None else old
-        fields: dict[str, Any] = {"stop_loss": new_sl}
-        if row["mode"] != "shadow":
-            fields["broker_sl"] = new_sl
+        fields: dict[str, Any] = {"stop_loss": new_sl, "broker_sl": new_sl}
         self._store.update_position(row["id"], **fields)
         row.update(fields)
         if old is None or abs(float(old) - new_sl) > 1e-9:
@@ -579,15 +544,14 @@ class ExecutionBridge:
         px = exit_price
         if px is None:
             px = quote.bid if row["side"] == "buy" else quote.ask
-        if mode != "shadow":
-            live_px, refused = await self._send_close(
-                bot_id, row, close_vol if partial else None, quote, reason,
-                f"pyb-close-{uuid.uuid4().hex[:10]}",
-            )
-            if refused is not None:
-                return refused
-            if exit_price is None and live_px is not None:
-                px = live_px
+        live_px, refused = await self._send_close(
+            bot_id, row, close_vol if partial else None, quote, reason,
+            f"pyb-close-{uuid.uuid4().hex[:10]}",
+        )
+        if refused is not None:
+            return refused
+        if exit_price is None and live_px is not None:
+            px = live_px
         realized = pnl_usd(
             row["side"], float(row["open_price"]), px, close_vol, float(row["contract_size"] or 1.0)
         )

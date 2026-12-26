@@ -55,7 +55,7 @@ class Settings:
     exness_account_type: str = ""
     exness_account_units_per_usd: str = ""
     # PYBOTS_LIVE_MULTI_INSTRUMENT: Python bots in live mode may execute on every instrument the
-    # Exness account offers (same as demo_sim). Default on; "0/false/off/no" is a hard ceiling
+    # Exness account offers. Default on; "0/false/off/no" is a hard ceiling
     # that the runtime switch cannot override.
     pybots_live_multi_instrument: bool = True
     # TRADING_PUBLIC_ID_KEY_FILE (optional): base64 key for the opaque ids shown to guests. Empty =

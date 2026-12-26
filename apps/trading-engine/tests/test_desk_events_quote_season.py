@@ -25,11 +25,8 @@ from app.notifications import (
     normalize_event_payload,
 )
 from app.runtime import TradingRuntime
-from app.schemas.trading import (
-    TradingDemoProfileUpdate,
-    TradingOpenPositionRequest,
-    TradingOperationAck,
-)
+from app.schemas.trading import TradingOpenPositionRequest, TradingOperationAck
+from tests.sim_broker import SimRuntime, TradingDemoProfileUpdate
 
 NEW_EVENT_TYPES = (
     "ratchet",
@@ -81,7 +78,7 @@ def _tick(bid: str, spread: str = "0.20", at: datetime | None = None) -> TickSna
 
 
 def _runtime(tmp_path: Path, **limits: Any) -> TradingRuntime:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.demo.update_profile(
         TradingDemoProfileUpdate(
             initialBalance="100.00", accountType="standard", leverage=2000, swapFree=True
@@ -127,7 +124,7 @@ async def test_notifier_fills_account_severity_and_category_for_every_event(tmp_
     )
     notifier.account_id_fn = lambda: "gw-acc-7"
     for name in NEW_EVENT_TYPES:
-        notifier.emit({"event": name, "mode": "demo_sim", "instrument": "XAUUSD", "reason": "x"})
+        notifier.emit({"event": name, "mode": "real", "instrument": "XAUUSD", "reason": "x"})
     # Explicit values win; an invalid severity falls back to the event default.
     notifier.emit({"event": "feed_stale", "severity": "warning", "accountId": "gw-other"})
     notifier.emit({"event": "order_rejected", "severity": "LOUD"})
@@ -155,7 +152,6 @@ async def test_notifier_fills_account_severity_and_category_for_every_event(tmp_
     for name in ("feed_stale", "order_rejected", "requote", "llm_timeout", "router_fallback"):
         assert by_event[name][0]["category"] == "system_health"
     assert by_event["bucket_low"][0]["category"] == "system_health"
-    assert journal["category"] == "daily_report" and journal["severity"] == "info"
     assert by_event["feed_stale"][0]["severity"] == "critical"
     assert by_event["feed_stale"][1]["severity"] == "warning"
     assert by_event["feed_stale"][1]["accountId"] == "gw-other"

@@ -374,195 +374,6 @@ def _tp_progress(ctx: StrategyContext, pos: dict[str, Any]) -> tuple[float, floa
     return (mark - open_p) * d / max(tp_dist, ind.EPS), tp_dist, mark
 
 
-# ---------------------------------------------------------------------------------------------
-# Hyper Scalper
-# ---------------------------------------------------------------------------------------------
-
-
-def _sign(x: float) -> int:
-    return 1 if x > 0 else -1 if x < 0 else 0
-
-
-def htf_direction(bars: list[Bar], method: str, min_body: float, n: int) -> int:
-    """Direction of the higher timeframe: +1 up, -1 down, 0 neutral/unknown (closed bars only)."""
-    if not bars:
-        return 0
-    if method == "ema_slope":
-        series = ind.ema_series([b.c for b in bars], 9)
-        return _sign(series[-1] - series[-2]) if len(series) >= 2 else 0
-    if method == "candle_body_majority":
-        total = 0
-        for b in bars[-n:]:
-            if ind.body_ratio(b) >= min_body:
-                total += _sign(b.c - b.o)
-        return _sign(total)
-    last = bars[-1]  # last_closed_candle
-    return _sign(last.c - last.o) if ind.body_ratio(last) >= min_body else 0
-
-
-def hs_alignment(ctx: StrategyContext, d: int) -> dict[str, Any]:
-    """M5/M15 vs M1 direction relative to the signal side ``d`` (+1 buy, -1 sell)."""
-    s = ctx.cfg.strategy
-    htf = htf_direction(
-        ctx.bars(s.htfAlignmentTimeframe),
-        s.htfDirectionMethod,
-        s.htfMinBodyRatio,
-        s.htfMajorityBars,
-    )
-    m1 = ctx.bars("M1")
-    m1d = _sign(m1[-1].c - m1[-1].o) if m1 else 0
-    names = {1: "up", -1: "down", 0: "neutral"}
-    aligned = htf == d and m1d == d
-    return {
-        "htfTimeframe": s.htfAlignmentTimeframe,
-        "htfMethod": s.htfDirectionMethod,
-        "m5Direction": names[htf] if s.htfAlignmentTimeframe == "M5" else None,
-        "htfDirection": names[htf],
-        "m1Direction": names[m1d],
-        "signalSide": "buy" if d > 0 else "sell",
-        "mode": s.htfAlignmentMode,
-        "alignmentResult": "aligned" if aligned else "not_aligned",
-    }
-
-
-def hyper_scalper_entry(ctx: StrategyContext) -> EntrySignal | Skip:
-    s = ctx.cfg.strategy
-    rg = ctx.regime
-    m1, m5 = ctx.bars("M1"), ctx.bars("M5")
-    if not rg.liveFeed:
-        return Skip("BLOCKED_NO_DATA", "scalper butuh stream tick live (instrumen aktif)")
-    if rg.atrM1 is None or len(m5) < 25 or len(m1) < 15:
-        return Skip("BLOCKED_NO_DATA", "ATR M1 / EMA M5 belum cukup data")
-    # Spread gate first: the scalper only lives where its ATR-sized TP beats the spread.
-    tp_atr = s.tpAtrMultiplier * rg.atrM1
-    fr = _friction(ctx, tp_atr)
-    if fr is not None:
-        return fr
-    imb, count = ind.signed_tick_imbalance(ctx.tick_mids)
-    if count < s.minTicksInWindow:
-        return Skip("NO_SETUP", f"tick {count} < {s.minTicksInWindow} dalam {s.tickWindowSec}s")
-    closes5 = [b.c for b in m5]
-    e9 = ind.ema_series(closes5, 9)
-    e21 = ind.ema(closes5, 21)
-    if len(e9) < 2 or e21 is None:
-        return Skip("BLOCKED_NO_DATA", "EMA M5 belum cukup data")
-    mid = (ctx.bid + ctx.ask) / 2.0
-    bias = None
-    if mid > e9[-1] and mid > e21 and e9[-1] > e9[-2]:
-        bias = "buy"
-    elif mid < e9[-1] and mid < e21 and e9[-1] < e9[-2]:
-        bias = "sell"
-    if bias is None:
-        return Skip("NO_SETUP", "bias M5 netral")
-    d = 1 if bias == "buy" else -1
-    if imb * d < s.minTickImbalance:
-        return Skip("NO_SETUP", f"tick imbalance {imb:+.2f} belum searah bias {bias}")
-    last = m1[-1]
-    if (last.c - last.o) * d <= 0:
-        return Skip("NO_SETUP", "candle M1 tidak searah bias")
-    br = ind.body_ratio(last)
-    if br < s.minBodyRatio:
-        return Skip("NO_SETUP", f"body ratio {br:.2f} < {s.minBodyRatio}")
-    atr1 = rg.atrM1
-    rex = last.range / max(atr1, ind.EPS)
-    if not s.minRangeExpansionAtr <= rex <= s.maxRangeExpansionAtr:
-        return Skip(
-            "NO_SETUP",
-            f"range expansion {rex:.2f} di luar {s.minRangeExpansionAtr}-{s.maxRangeExpansionAtr}",
-        )
-    e9m1 = ind.ema([b.c for b in m1], 9)
-    if e9m1 is not None and abs(mid - e9m1) > s.maxEmaExtensionAtr * atr1:
-        return Skip("NO_SETUP", f"anti-chase: {abs(mid - e9m1) / atr1:.2f} ATR dari EMA9 M1")
-    align: dict[str, Any] | None = None
-    risk_scale = 1.0
-    if s.requireHtfAlignment and s.htfAlignmentMode != "off":
-        align = hs_alignment(ctx, d)
-        if align["alignmentResult"] != "aligned":
-            c = s.counterTrendOverride
-            why = (
-                f"M5/M1 tidak searah (HTF {align['htfDirection']}, M1 {align['m1Direction']}, "
-                f"sinyal {bias})"
-            )
-            if s.htfAlignmentMode == "strict":
-                return Skip("NO_HTF_ALIGNMENT", why, align)
-            fails = []
-            if imb * d < c.minTickImbalance:
-                fails.append(f"imbalance {imb:+.2f} < {c.minTickImbalance}")
-            if rex < c.minRangeExpansionAtr:
-                fails.append(f"range {rex:.2f} < {c.minRangeExpansionAtr} ATR")
-            if br < c.minBodyRatio:
-                fails.append(f"body {br:.2f} < {c.minBodyRatio}")
-            if fails:
-                return Skip(
-                    "NO_HTF_ALIGNMENT",
-                    f"{why}; syarat counter-trend belum terpenuhi: {', '.join(fails)}",
-                    {**align, "counterTrendFailed": fails},
-                )
-            tp_atr *= c.tpMultiplierScale
-            fr = _friction(ctx, tp_atr)
-            if fr is not None:
-                return Skip(
-                    fr.reason, f"counter-trend: {fr.detail}", {**align, "counterTrend": True}
-                )
-            risk_scale = c.riskScale
-            align = {**align, "counterTrend": True}
-    entry = ctx.ask if bias == "buy" else ctx.bid
-    sl_dist = max(s.slAtrMultiplier * atr1, s.minSlSpreadMultiplier * ctx.spread)
-    sl = entry - d * sl_dist
-    tp = entry + d * tp_atr
-    meta: dict[str, Any] = {"tickImbalance": imb, "ticks": count, "tpDistance": tp_atr}
-    if align is not None:
-        meta["alignment"] = align
-    return EntrySignal(
-        bias,
-        entry,
-        sl,
-        tp,
-        f"M1 burst {bias.upper()} imbalance {imb:+.2f} ({count} tick), body {br:.2f}, "
-        f"range {rex:.2f} ATR, bias M5 EMA9/21",
-        last.t,
-        risk_scale=risk_scale,
-        meta=meta,
-    )
-
-
-def hyper_scalper_manage(ctx: StrategyContext, pos: dict[str, Any]) -> list[ManageAction]:
-    s = ctx.cfg.strategy
-    held = ctx.now_ts - _ts(pos["opened_at"])
-    progress, tp_dist, mark = _tp_progress(ctx, pos)
-    locked = pos.get("sl_state") in ("be_plus", "trailing")
-    if held >= s.hardTimeStopSec and not (locked and progress >= s.beTriggerTpRatio):
-        return [
-            ManageAction(
-                "close", f"hard time-stop {held:.0f}s (progres {progress:.2f} TP)", "TIME_STOP_EXIT"
-            )
-        ]
-    if held >= s.softTimeStopSec and progress < s.softTimeStopMinTpRatio and not locked:
-        return [
-            ManageAction(
-                "close",
-                f"soft time-stop {held:.0f}s: momentum gagal (progres {progress:.2f} TP)",
-                "TIME_STOP_EXIT",
-            )
-        ]
-    trail = _armed_trailing(ctx, pos, progress, tp_dist, mark)
-    if trail is not None:
-        return trail
-    if not locked and progress >= s.beTriggerTpRatio:
-        be = be_plus_price(pos, ctx, s.beBufferSpreadMultiplier)
-        if improves(pos, be) and sl_safe(pos, be, ctx):
-            return [
-                ManageAction(
-                    "modify_sl",
-                    f"fast profit lock BE+ pada {progress:.2f} TP",
-                    "SLTP_MODIFIED",
-                    new_sl=be,
-                    sl_state="be_plus",
-                )
-            ]
-    return []
-
-
 def _armed_trailing(
     ctx: StrategyContext,
     pos: dict[str, Any],
@@ -570,7 +381,7 @@ def _armed_trailing(
     tp_dist: float,
     mark: float,
 ) -> list[ManageAction] | None:
-    """Armed Trailing Profit Lock (Hyper Scalper and MM Hunter).
+    """Armed Trailing Profit Lock (MM Hunter).
 
     Arms once floating profit reaches ``trailingArmTpRatio`` of the TP distance (or the row is
     already ``trailing``). While armed the SL is ratcheted to lock at least
@@ -1121,12 +932,10 @@ def is_risk_free(pos: dict[str, Any], ctx: StrategyContext) -> bool:
 
 ENTRY = {
     "mm_hunter": mm_hunter_entry,
-    "hyper_scalper": hyper_scalper_entry,
     "trend_runner": trend_runner_entry,
 }
 MANAGE = {
     "mm_hunter": mm_hunter_manage,
-    "hyper_scalper": hyper_scalper_manage,
     "trend_runner": trend_runner_manage,
 }
 

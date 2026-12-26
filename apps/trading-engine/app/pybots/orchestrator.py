@@ -1,6 +1,6 @@
-"""BotOrchestrator: runs MM Hunter, Hyper Scalper and Trend Runner as independent asyncio tasks.
+"""BotOrchestrator: runs MM Hunter and Trend Runner as independent asyncio tasks.
 
-Per cycle each bot (1) manages its own open positions (shadow SL/TP simulation, broker
+Per cycle each bot (1) manages its own open positions (broker
 reconciliation, strategy exits, BE+/trailing), then (2) if enabled and not paused, scans its
 instruments for a new entry through the shared gates, sub-limits and conflict policy.
 
@@ -87,15 +87,8 @@ from app.timeutil import wib_date_str, wib_day_start, wib_now
 
 logger = logging.getLogger("nyxholm.pybots")
 
-# Can a non-shadow bot execute on an instrument other than the engine's active one?
-# Both demo_sim and live execute automatically on every instrument toggled ON for the bot
-# (still subject to broker symbol mapping, spec, and live tick stream availability).
-MULTI_INSTRUMENT_EXECUTION = {"demo_sim": True, "live": True}
-
-INTERVALS = {"hyper_scalper": 2.0, "mm_hunter": 5.0, "trend_runner": 15.0}
+INTERVALS = {"mm_hunter": 5.0, "trend_runner": 15.0}
 FAST_GUARD_SECONDS = 5.0
-# Hyper Scalper with an open position: armed trailing / time-stops are checked every second.
-SCALPER_FAST_GUARD_SECONDS = 1.0
 # MM Hunter with an open position: its trailing stop needs a shorter step than the scan.
 MM_FAST_GUARD_SECONDS = 2.0
 # Oldest quote a position is still managed on (entries keep the strict filters.maxQuoteAgeMs).
@@ -390,7 +383,7 @@ class PyBotsEngine:
         return {
             **insights.deployment(self),
             "bots": list(BOT_IDS),
-            "executionModes": ["shadow", "demo_sim", "live"],
+            "executionModes": ["live"],
             "coordination": {
                 "oppositeDirectionPolicy": coordination_schema()["oppositeDirectionPolicy"][
                     "options"
@@ -423,7 +416,6 @@ class PyBotsEngine:
                 "coordinationHistory": True,
                 "coordinationRollback": True,
                 "resetDailyStateAll": True,
-                "htfAlignment": ["hyper_scalper"],
                 "exitModes": ["atr", "fixed_price", "fixed_usd"],
                 "noTpRunner": True,
                 "mandates": {"defaultEnabled": False, "ownerOnlyWrites": True},
@@ -698,7 +690,7 @@ class PyBotsEngine:
             via_agent=bool(agent.get("viaAgent")),
             path_prefix="coordination.",
         )
-        # Only guard when a bot actually trades live; shadow/demo_sim stay frictionless.
+        # Only guard when a bot was started.
         any_live = any(self.store.get_state(b)["execution_mode"] == "live" for b in BOT_IDS)
         weakened = loosened_for_live(cur, new) if any_live else []
         if weakened and not confirm_live and not dry_run:
@@ -851,18 +843,16 @@ class PyBotsEngine:
         self, bot: str, mode: str | None, *, confirm_live: bool, by: str
     ) -> dict[str, Any]:
         self._check_bot(bot)
-        st = self._state(bot)
-        target = mode or (st["execution_mode"] if st["execution_mode"] != "off" else "shadow")
-        if target not in ("shadow", "demo_sim", "live"):
-            raise LifecycleError(422, "invalid_mode", "executionMode harus shadow|demo_sim|live")
-        if target == "live" and not confirm_live:
+        target = mode or "live"
+        if target != "live":
+            raise LifecycleError(422, "invalid_mode", "executionMode harus live")
+        if not confirm_live:
             raise LifecycleError(
                 409, "live_confirmation_required", "mode live butuh confirmLive: true"
             )
         if self._rt.kill_switch.status().active:
             raise LifecycleError(409, "kill_switch_active", "kill switch aktif; reset dulu")
-        if target == "live":
-            self._force_live_daily_halt(bot, by)
+        self._force_live_daily_halt(bot, by)
         self.store.update_state(
             bot, enabled=True, execution_mode=target, paused=False, last_error=None
         )
@@ -977,21 +967,6 @@ class PyBotsEngine:
         ]
         return {"reset": list(BOT_IDS), "items": items}
 
-    def cascade_demo_reset(self, *, by: str = "demo-reset") -> list[str]:
-        """Dipanggil setelah /demo/reset?cascadeBotDailyState=true: hanya bot demo_sim."""
-        done: list[str] = []
-        for bot in BOT_IDS:
-            if self._state(bot)["execution_mode"] != "demo_sim":
-                continue
-            try:
-                self.reset_daily_state(
-                    bot, by=by, reason="cascade reset demo ledger", confirm_live=False
-                )
-                done.append(bot)
-            except Exception:  # noqa: BLE001 - jangan gagalkan reset demo
-                logger.exception("cascade reset status harian gagal: %s", bot)
-        return done
-
     def reset_cooldown(self, bot: str, *, by: str, reason: str) -> dict[str, Any]:
         self._check_bot(bot)
         self.store.update_state(bot, cooldown_until=None, consecutive_losses=0)
@@ -1068,14 +1043,14 @@ class PyBotsEngine:
         errors: list[str] = []
         acct_key = self._account_key_for(self._broker_mode())
         for row in self.store.open_positions(bot_id=bot):
-            if row["mode"] != "shadow" and row["account_key"] != acct_key:
+            if row["account_key"] != acct_key:
                 continue
             quote = await self.hub.quote(row["instrument"])
             if quote is None:
                 errors.append(f"{row['position_id']}: tidak ada quote")
                 continue
-            if row["mode"] != "shadow" and not self._mode_live_for(row["mode"]):
-                errors.append(f"{row['position_id']}: mode engine bukan {row['mode']}")
+            if not self._mode_live_for(row["mode"]):
+                errors.append(f"{row['position_id']}: akun Exness tidak terhubung")
                 continue
             async with self.bridge.lock(bot, row["instrument"]):
                 # A partial close or the SL may have landed while this waited for the lock.
@@ -1105,8 +1080,6 @@ class PyBotsEngine:
                     interval = MM_FAST_GUARD_SECONDS
                 elif bot == "trend_runner" and has_open:
                     interval = FAST_GUARD_SECONDS
-                elif bot == "hyper_scalper" and has_open:
-                    interval = SCALPER_FAST_GUARD_SECONDS
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1127,11 +1100,10 @@ class PyBotsEngine:
             await asyncio.sleep(interval)
 
     def _engine_mode(self) -> str:
-        return str(getattr(self._rt, "active_mode", "demo_sim"))
+        return str(getattr(self._rt, "active_mode", "none"))
 
     def _mode_live_for(self, mode: str) -> bool:
-        eng = self._engine_mode()
-        return (mode == "demo_sim" and eng == "demo_sim") or (mode == "live" and eng == "real")
+        return mode == "live" and self._engine_mode() == "real"
 
     def _account_profile(self) -> str | None:
         try:
@@ -1165,13 +1137,12 @@ class PyBotsEngine:
 
     def multi_instrument_execution(self) -> dict[str, bool]:
         return {
-            "demo_sim": MULTI_INSTRUMENT_EXECUTION["demo_sim"],
             "live": True,
         }
 
     def lot_rules(self, inst: str) -> tuple[float, float, float]:
-        """(volume_min, volume_step, volume_max) for sizing: the broker spec in live (stricter
-        of broker and profile), the instrument profile in demo_sim/shadow."""
+        """(volume_min, volume_step, volume_max) for sizing: the broker spec (stricter of broker
+        and profile), the instrument profile while no account is connected."""
         fn = getattr(self._rt, "lot_rules", None)
         prof = get_instrument_profile(inst)
         if callable(fn):
@@ -1189,17 +1160,14 @@ class PyBotsEngine:
     def exec_block(self, mode: str, inst: str) -> Skip | None:
         """Why a bot in ``mode`` cannot EXECUTE on ``inst`` right now (None = it can).
 
-        shadow: every instrument (virtual fills at the real quote). demo_sim: every instrument
-        the account offers that has a quote source; the Hard Risk Guard then checks that
-        instrument's own quote, spec and limits. live: every instrument toggled ON on the bot
-        that the account maps, has a broker spec, and streams ticks over WebSocket. The broker
-        spec is re-verified (getInstrumentCondition) at order time.
+        Every instrument toggled ON on the bot that the account maps, has a broker spec, and
+        streams ticks over WebSocket; the Hard Risk Guard then checks that instrument's own
+        quote, spec and limits. The broker spec is re-verified (getInstrumentCondition) at
+        order time. A bot that is off is judged as if it were started.
         """
         canon = normalize_instrument(inst)
-        if mode in ("shadow", "off"):
-            return None
-        if not self._mode_live_for(mode):
-            return Skip("BLOCKED_MODE_MISMATCH", f"bot {mode}, engine {self._engine_mode()}")
+        if not self._mode_live_for("live" if mode == "off" else mode):
+            return Skip("BLOCKED_MODE_MISMATCH", "belum ada akun Exness yang terhubung")
         if canon not in self._tradable():
             return Skip(
                 "BLOCKED_INSTRUMENT_UNAVAILABLE",
@@ -1209,41 +1177,33 @@ class PyBotsEngine:
         active = self.hub.active_instrument()
         if canon == active:
             return None
-        if mode == "live":
-            prob_fn = getattr(self._rt, "live_cross_problem", None)
-            why = prob_fn(canon) if callable(prob_fn) else None
-            if why:
-                code = why.split(":", 1)[0]
-                reason, text = {
-                    "SYMBOL_NOT_MAPPED": (
-                        "BLOCKED_INSTRUMENT_UNAVAILABLE",
-                        f"{canon} tidak dipetakan ke simbol broker akun ini",
-                    ),
-                    "SYMBOL_SPEC_MISSING": (
-                        "BLOCKED_SYMBOL_SPEC",
-                        f"spesifikasi broker {canon} belum terbaca dari Exness",
-                    ),
-                    "NO_LIVE_STREAM": (
-                        "BLOCKED_NO_LIVE_STREAM",
-                        f"kuotasi {canon} belum mengalir di WebSocket ticks Exness",
-                    ),
-                    "ACCOUNT_CLOSE_ONLY": (
-                        "BLOCKED_ACCOUNT_CLOSE_ONLY",
-                        "akun Exness berstatus close_only (hanya boleh menutup posisi)",
-                    ),
-                    "ACCOUNT_TRADING_DISABLED": (
-                        "BLOCKED_ACCOUNT_TRADING_DISABLED",
-                        "trade_mode akun Exness = trading_disabled",
-                    ),
-                }.get(code, ("BLOCKED_SYMBOL_SPEC_MISMATCH", f"{canon}: {why}"))
-                return Skip(reason, text, {"activeInstrument": active, "code": why})
-            return None
-        src_fn = getattr(self._rt, "instrument_quote_source", None)
-        if callable(src_fn) and src_fn(canon) is None:
-            return Skip(
-                "BLOCKED_NO_DATA",
-                f"tidak ada sumber kuotasi live untuk {canon} (akun Exness belum tersambung)",
-            )
+        prob_fn = getattr(self._rt, "live_cross_problem", None)
+        why = prob_fn(canon) if callable(prob_fn) else None
+        if why:
+            code = why.split(":", 1)[0]
+            reason, text = {
+                "SYMBOL_NOT_MAPPED": (
+                    "BLOCKED_INSTRUMENT_UNAVAILABLE",
+                    f"{canon} tidak dipetakan ke simbol broker akun ini",
+                ),
+                "SYMBOL_SPEC_MISSING": (
+                    "BLOCKED_SYMBOL_SPEC",
+                    f"spesifikasi broker {canon} belum terbaca dari Exness",
+                ),
+                "NO_LIVE_STREAM": (
+                    "BLOCKED_NO_LIVE_STREAM",
+                    f"kuotasi {canon} belum mengalir di WebSocket ticks Exness",
+                ),
+                "ACCOUNT_CLOSE_ONLY": (
+                    "BLOCKED_ACCOUNT_CLOSE_ONLY",
+                    "akun Exness berstatus close_only (hanya boleh menutup posisi)",
+                ),
+                "ACCOUNT_TRADING_DISABLED": (
+                    "BLOCKED_ACCOUNT_TRADING_DISABLED",
+                    "trade_mode akun Exness = trading_disabled",
+                ),
+            }.get(code, ("BLOCKED_SYMBOL_SPEC_MISMATCH", f"{canon}: {why}"))
+            return Skip(reason, text, {"activeInstrument": active, "code": why})
         return None
 
     def executable_view(self, bot: str, mode: str | None = None) -> dict[str, Any]:
@@ -1389,9 +1349,7 @@ class PyBotsEngine:
         position_id: str | None = None,
         dedupe: str | None = None,
     ) -> None:
-        """Send a bot audit event to the WhatsApp desk pipeline (never for shadow mode)."""
-        if mode == "shadow":
-            return
+        """Send a bot audit event to the WhatsApp desk pipeline."""
         payload: dict[str, Any] = {
             "event": event,
             "mode": mode,
@@ -1453,7 +1411,7 @@ class PyBotsEngine:
         self, bot: str, inst: str, st: dict[str, Any], *, dry_run: bool
     ) -> dict[str, Any]:
         cfg, rev = self.config(bot)
-        mode = st["execution_mode"] if st["execution_mode"] != "off" else "shadow"
+        mode = "live"
         inst = normalize_instrument(inst)
         try:
             eff = effective_config(cfg, inst, self._account_profile())
@@ -1476,10 +1434,10 @@ class PyBotsEngine:
         cd = _parse(st["cooldown_until"])
         if cd is not None and cd > time.time():
             return skip("BLOCKED_COOLDOWN", f"cooldown sampai {st['cooldown_until']}")
-        if mode != "shadow" and not self._mode_live_for(mode):
-            return skip("BLOCKED_MODE_MISMATCH", f"bot {mode}, engine {self._engine_mode()}")
+        if not self._mode_live_for(mode):
+            return skip("BLOCKED_MODE_MISMATCH", "belum ada akun Exness yang terhubung")
         bound = cfg.accountKey
-        if bound and mode != "shadow":
+        if bound:
             active_key = self.bridge.account_key(self._broker_mode())
             if bound != active_key:
                 return skip(
@@ -1578,14 +1536,12 @@ class PyBotsEngine:
         if bot == "mm_hunter" and eff.strategy.directionCooldown.enabled:
             ctx.recent_closes = self.recent_closes(bot, mode, inst)
         # Broker positions nobody is known to own count against the limits too.
-        extra = 0
-        if mode != "shadow":
-            try:
-                extra = await recovery.unattributed_count(
-                    self, inst, include_external=eff.risk.countExternalPositions
-                )
-            except Exception as exc:
-                return skip("BLOCKED_NO_DATA", f"posisi broker tidak terbaca: {exc}", regime)
+        try:
+            extra = await recovery.unattributed_count(
+                self, inst, include_external=eff.risk.countExternalPositions
+            )
+        except Exception as exc:
+            return skip("BLOCKED_NO_DATA", f"posisi broker tidak terbaca: {exc}", regime)
         held = len(mine) + extra
         limit_hit = self.position_limit_block(
             eff, inst, mine_all + [{"instrument": inst}] * extra
@@ -1609,7 +1565,7 @@ class PyBotsEngine:
         else:
             signal = ENTRY[bot](ctx)
             if not dry_run:
-                lab.shadow_experiments(self, bot, inst, ctx, signal)
+                lab.run_experiments(self, bot, inst, ctx, signal)
         if isinstance(signal, Skip):
             return skip(signal.reason, signal.detail, regime, signal.payload)
         if getattr(eff.strategy, "reverseSignal", False):
@@ -1630,7 +1586,7 @@ class PyBotsEngine:
             return blocked(adjusted.reason, adjusted.detail, adjusted.payload)
         signal = adjusted
         equity: float | None = None
-        if eff.risk.maxRiskPctOfEquity is not None and mode != "shadow":
+        if eff.risk.maxRiskPctOfEquity is not None:
             equity, problem = await self._equity_usd()
             if equity is None or equity <= 0:
                 return blocked("BLOCKED_EQUITY_RISK", problem or "equity 0: tidak entry")
@@ -1698,7 +1654,7 @@ class PyBotsEngine:
             ev = (
                 "PYRAMID_ADDED"
                 if signal.layer > 1
-                else ("SIGNAL_SHADOW" if mode == "shadow" else "SIGNAL_EXECUTED")
+                else "SIGNAL_EXECUTED"
             )
             self.store.audit(
                 bot,
@@ -2018,7 +1974,7 @@ class PyBotsEngine:
         return None
 
     def _broker_mode(self) -> str:
-        return "live" if self._engine_mode() == "real" else "demo_sim"
+        return "live"
 
     def _account_key_for(self, mode: str | None = None) -> str:
         return self.bridge.account_key(mode or self._broker_mode())
@@ -2030,12 +1986,12 @@ class PyBotsEngine:
         rows = [
             r
             for r in self.store.open_positions(bot_id=bot)
-            if r["mode"] == "shadow" or r["account_key"] == acct_key
+            if r["account_key"] == acct_key
         ]
         if not rows:
             return
         broker: dict[str, Any] | None = None
-        if any(r["mode"] != "shadow" and self._mode_live_for(r["mode"]) for r in rows):
+        if any(self._mode_live_for(r["mode"]) for r in rows):
             try:
                 adapter = self._rt.active_adapter()
                 broker = {
@@ -2047,8 +2003,8 @@ class PyBotsEngine:
         cfg, _ = self.config(bot)
         for row in rows:
             inst = row["instrument"]
-            if row["mode"] != "shadow" and not self._mode_live_for(row["mode"]):
-                continue  # engine is on another mode; reconcile when it comes back
+            if not self._mode_live_for(row["mode"]):
+                continue  # no account connected; reconcile when it comes back
             async with self.bridge.lock(bot, inst):
                 # The AI Autopilot layer shares this lock: it may have moved the SL or closed the
                 # row while this pass was waiting, so act on the stored state, not the older copy.
@@ -2060,10 +2016,7 @@ class PyBotsEngine:
                 if quote is None:
                     continue
                 self._track_excursion(row, quote)
-                if row["mode"] == "shadow":
-                    if self._shadow_hit(bot, row, quote):
-                        continue
-                elif broker is not None and str(row["position_id"]) not in broker:
+                if broker is not None and str(row["position_id"]) not in broker:
                     await self._broker_gone(bot, row, quote)
                     continue
                 elif broker is not None:
@@ -2301,24 +2254,6 @@ class PyBotsEngine:
         if upd:
             self.store.update_position(row["id"], **upd)
             row.update(upd)
-
-    def _shadow_hit(self, bot: str, row: dict[str, Any], quote: Quote) -> bool:
-        side = row["side"]
-        sl = row.get("stop_loss")
-        tp = row.get("take_profit")
-        px = quote.bid if side == "buy" else quote.ask
-        hit: tuple[float, str] | None = None
-        if sl is not None and ((side == "buy" and px <= sl) or (side == "sell" and px >= sl)):
-            locked = (float(sl) - float(row["open_price"])) * (1 if side == "buy" else -1) > 0
-            hit = (float(sl), "SL+ kena" if locked else "SL kena")
-        elif tp is not None and ((side == "buy" and px >= tp) or (side == "sell" and px <= tp)):
-            hit = (float(tp), "TP kena")
-        if hit is None:
-            return False
-        net = self.bridge.mark_closed(row, hit[0], f"shadow {hit[1]}")
-        if net is not None:
-            self._after_close(bot, row, net, f"shadow {hit[1]}", already_marked=True)
-        return True
 
     def _row_still_open(self, row: dict[str, Any]) -> bool:
         """Also refreshes ``row``: a partial close may have been booked meanwhile."""
@@ -2607,8 +2542,6 @@ class PyBotsEngine:
                 logger.exception("Python bots periodic reconcile failed")
 
     def pending_unknown(self, bot: str, inst: str, mode: str) -> list[dict[str, Any]]:
-        if mode == "shadow":
-            return []
         key = self.bridge.account_key(mode)
         return [
             o
@@ -3208,7 +3141,7 @@ class PyBotsEngine:
         kept: dict[str, int] = {}
         acct_key = self._account_key_for(mode)
         for r in self.store.open_positions(bot_id=bot):
-            if r["mode"] != "shadow" and r["account_key"] != acct_key:
+            if r["account_key"] != acct_key:
                 continue
             if r["instrument"] in removed:
                 kept[r["instrument"]] = kept.get(r["instrument"], 0) + 1
@@ -3350,7 +3283,6 @@ class PyBotsEngine:
             "pyramidGroupId": r["pyramid_group_id"],
             "floatingPnlUsd": round(floating, 2),
             "rMultiple": round(rm, 2) if rm is not None else None,
-            "shadow": r["mode"] == "shadow",
             "mode": r["mode"],
             "entryReason": r["entry_reason"],
             "regimeSnapshot": _json.loads(r["regime_json"]) if r["regime_json"] else None,
@@ -3415,23 +3347,6 @@ class PyBotsEngine:
                     "trailingArmTpRatio",
                     "trailingLockRatio",
                     "trailingMinStepSpreadMultiplier",
-                ],
-            },
-            "hyper_scalper": {
-                "rules": [
-                    "fast_be_plus",
-                    "armed_trailing_lock",
-                    "soft_time_stop",
-                    "hard_time_stop",
-                ],
-                "params": [
-                    "beTriggerTpRatio",
-                    "beBufferSpreadMultiplier",
-                    "trailingArmTpRatio",
-                    "trailingLockRatio",
-                    "trailingMinStepSpreadMultiplier",
-                    "softTimeStopSec",
-                    "hardTimeStopSec",
                 ],
             },
             "trend_runner": {
@@ -3514,21 +3429,18 @@ class PyBotsEngine:
 
         for r in rows:
             short = BOT_SHORT[r["bot_id"]]
-            shadow = r["mode"] == "shadow"
             regime = _json.loads(r["regime_json"]) if r["regime_json"] else None
             layer = int(r["pyramid_layer"] or 1)
             base = {
                 "botId": r["bot_id"],
                 "botName": BOT_NAMES[r["bot_id"]],
                 "side": r["side"],
-                "shadow": shadow,
                 "positionId": r["position_id"],
                 "entryReason": r["entry_reason"],
                 "spreadAtEntry": r["spread_at_entry"],
                 "regimeSnapshot": regime,
                 "configRevision": r["config_revision"],
             }
-            prefix = "[SHADOW] " if shadow else ""
             markers.append(
                 {
                     **base,
@@ -3536,7 +3448,7 @@ class PyBotsEngine:
                     "kind": "pyramid" if layer > 1 else "entry",
                     "price": str(r["open_price"]),
                     "time": r["opened_at"],
-                    "label": f"{prefix}{'PYR2' if layer > 1 else r['side'].upper()} · {short}",
+                    "label": f"{'PYR2' if layer > 1 else r['side'].upper()} · {short}",
                 }
             )
             if r["status"] == "closed" and r["closed_at"]:
@@ -3547,7 +3459,7 @@ class PyBotsEngine:
                         "kind": "exit",
                         "price": str(r["close_price"]),
                         "time": r["closed_at"],
-                        "label": f"{prefix}EXIT · {short}",
+                        "label": f"EXIT · {short}",
                         "netPnlUsd": r["net_pnl_usd"],
                         "closeReason": r["close_reason"],
                     }
@@ -3565,9 +3477,7 @@ class PyBotsEngine:
                     "side": p.get("side") or "buy",
                     "price": str(p["price"]),
                     "time": a["createdAt"],
-                    "label": f"{'[SHADOW] ' if a['mode'] == 'shadow' else ''}"
-                    f"TP½ · {BOT_SHORT[a['botId']]}",
-                    "shadow": a["mode"] == "shadow",
+                    "label": f"TP½ · {BOT_SHORT[a['botId']]}",
                     "positionId": p.get("positionId"),
                 }
             )
@@ -3576,7 +3486,7 @@ class PyBotsEngine:
         positions = [
             {**self._position_view(r), "exitPlan": self.exit_plan(r)}
             for r in self.store.open_positions(instrument=inst)
-            if r["mode"] == "shadow" or r["account_key"] == acct_key
+            if r["account_key"] == acct_key
         ]
         return {"instrument": inst, "markers": markers[-limit:], "positions": positions}
 
@@ -3595,8 +3505,8 @@ class PyBotsEngine:
         custom = bool(since or until)
         if secs is None and not custom:
             raise LifecycleError(422, "invalid_window", "window harus 24h|7d|30d")
-        if mode is not None and mode not in ("shadow", "demo_sim", "live"):
-            raise LifecycleError(422, "invalid_mode", "mode harus shadow|demo_sim|live")
+        if mode is not None and mode != "live":
+            raise LifecycleError(422, "invalid_mode", "mode harus live")
         since_iso = insights.require_ts(since, "since")
         until_iso = insights.require_ts(until, "until")
         if since_iso:

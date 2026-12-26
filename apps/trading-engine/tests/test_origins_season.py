@@ -23,12 +23,12 @@ from app.ledger.origins import (
     parse_comment_tag,
     tag_comment,
 )
-from app.main import create_app
 from app.schemas.trading import (
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.sim_broker import sim_app
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -111,7 +111,7 @@ def test_comment_tag_roundtrip_and_limit() -> None:
 
 @pytest.mark.asyncio
 async def test_origin_tagging_manual_vs_ai(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     _loosen(rt)
     await rt.market_data.publish_tick(_tick("3500.00"))
     manual_id = await _open(rt, "manual")
@@ -132,7 +132,7 @@ async def test_origin_tagging_manual_vs_ai(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_untracked_position_is_external_and_comment_tag_is_inferred(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     plain = SimpleNamespace(id="p-plain", comment="from phone")
     tagged = SimpleNamespace(id="p-tagged", comment="nyx:ai:0badc0de")
     created = rt.origins.reconcile([plain, tagged])
@@ -146,7 +146,7 @@ async def test_untracked_position_is_external_and_comment_tag_is_inferred(tmp_pa
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_pending_order_origin_binds_when_demo_fill_happens(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     _loosen(rt)
     limits = rt.store.get_risk_limits().model_copy(update={"allow_pending_orders": True})
@@ -171,7 +171,7 @@ async def test_pending_order_origin_binds_when_demo_fill_happens(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_guard_blocks_ai_close_and_sltp_on_manual_until_permitted(tmp_path: Path) -> None:
-    rt = create_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
+    rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     _loosen(rt)
     await rt.market_data.publish_tick(_tick("3500.00"))
     manual_id = await _open(rt, "manual")
@@ -233,7 +233,7 @@ async def test_guard_blocks_ai_close_and_sltp_on_manual_until_permitted(tmp_path
 
 @pytest.mark.asyncio
 async def test_ratchet_permission_endpoint_and_origin_filters(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     _loosen(rt)
     await rt.market_data.publish_tick(_tick("3500.00"))
@@ -292,7 +292,7 @@ def test_loss_streak_counts_ai_trades_only() -> None:
 
 @pytest.mark.asyncio
 async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     _loosen(rt)
     await rt.market_data.publish_tick(_tick("3500.00"))
@@ -311,12 +311,12 @@ async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Pat
         conn.execute(
             "INSERT INTO trade_journal (id, mode, instrument, side, volume, pnl_usd, outcome, "
             "position_id, lesson, closed_at, created_at) VALUES "
-            "('j1', 'demo_sim', 'XAUUSD', 'buy', '0.01', -1.5, 'loss', ?, 'terlalu cepat', ?, ?)",
+            "('j1', 'real', 'XAUUSD', 'buy', '0.01', -1.5, 'loss', ?, 'terlalu cepat', ?, ?)",
             (ai_id, now, now),
         )
         conn.execute(
             "INSERT INTO autopilot_logs (id, cycle_number, mode, provider_label, status, "
-            "analysis, created_at) VALUES ('l1', 1, 'demo_sim', 'x', 'ok', 'analisa', ?)",
+            "analysis, created_at) VALUES ('l1', 1, 'real', 'x', 'ok', 'analisa', ?)",
             (now,),
         )
 
@@ -349,7 +349,7 @@ async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Pat
         assert (await client.get("/v1/trading/season/archives/zzz/download")).status_code == 404
 
         # Working memory cleared, new baseline locked, KPIs and history start from zero.
-        assert rt.store.list_trade_journal(mode="demo_sim") == []
+        assert rt.store.list_trade_journal(mode="real") == []
         with rt.store.connect() as conn:
             assert conn.execute("SELECT COUNT(*) FROM autopilot_logs").fetchone()[0] == 0
         perf = (await client.get("/v1/trading/performance/summary")).json()

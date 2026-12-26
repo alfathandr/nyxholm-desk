@@ -2,7 +2,7 @@
 
 - POST /accounts/test-connection: read-only credential probe (always HTTP 200, ``ok`` flag).
 - POST /accounts/active: hot-swap the engine to a Gateway registry account.
-- POST /accounts/deactivate: detach the active account (Gateway disabled it), back to demo_sim.
+- POST /accounts/deactivate: detach the active account, engine mode back to ``none``.
 - GET  /accounts/active: engine view of the active account (status, feed freshness).
 - GET  /accounts/active/symbols: valid broker symbols with live quote snapshot and specs.
 

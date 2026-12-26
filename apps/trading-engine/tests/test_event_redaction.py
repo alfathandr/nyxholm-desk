@@ -13,7 +13,7 @@ import pytest
 
 from app.config import Settings
 from app.notifications import TradeNotifier, scrub_event_payload
-from app.runtime import TradingRuntime
+from tests.sim_broker import SimRuntime
 
 KEY = "EXN-EVT-FAKE-KEY-3a91"
 SECRET = "EXN-EVT-FAKE-SECRET-77c0"  # noqa: S105 - nilai palsu untuk uji redaksi
@@ -43,7 +43,7 @@ async def test_emitted_event_masks_secrets_phone_and_tokens(
         captured.append(json.loads(request.content))
         return httpx.Response(500, text="gateway sibuk")  # memicu log peringatan notifier
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.notifier = TradeNotifier(
         rt.settings, transport=httpx.MockTransport(handler), retry_delays=()
     )

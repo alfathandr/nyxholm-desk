@@ -1,4 +1,4 @@
-"""TradingRuntime container coordinating MarketDataGateway, Demo/Real adapters, Guard & Ledger."""
+"""TradingRuntime container coordinating MarketDataGateway, the Exness adapter, Guard & Ledger."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from app.accounts import (
     env_credentials,
 )
 from app.bot.autopilot import AIAutopilotRunner
-from app.bot.autopilot_schedule import evaluate_schedule_window
 from app.bot.quant import compute_fibonacci_pivots
 from app.chat.hermes import HermesTradingChat
 from app.config import Settings
@@ -49,7 +48,6 @@ from app.exness.errors import ExnessAuthError, ExnessError, ExnessTradingRuleErr
 from app.exness.requote import (
     REQUOTE_REASON_CODE,
     is_requote_error,
-    is_requote_execution_symbol,
     pro_open_deviation_points,
 )
 from app.exness.signing import load_ed25519_private_key
@@ -61,7 +59,6 @@ from app.instruments import (
     SUPPORTED_INSTRUMENTS,
     evaluate_market_hours,
     get_instrument_profile,
-    is_demo_hmr_window,
     is_supported_instrument,
     normalize_instrument,
 )
@@ -75,11 +72,12 @@ from app.ledger.origins import (
     tag_comment,
 )
 from app.ledger.pairing import CloseHint, opposite_side, resolve_direction, vwap
-from app.ledger.performance import DEMO_ACCOUNT_KEY, build_performance_summary, ensure_baseline
+from app.ledger.performance import build_performance_summary, ensure_baseline
 from app.ledger.reconciler import DeltaKind, reconcile_broker_state
 from app.ledger.season import build_origin_kpis, current_baseline_timestamp, current_season_id
 from app.ledger.store import TradingStore
 from app.market_data.gateway import MarketDataGateway
+from app.no_account import NoAccountAdapter
 from app.notifications import TradeNotifier
 from app.orderbook import CryptoOrderBookClient
 from app.public_board import PublicBoardBuilder
@@ -122,7 +120,6 @@ from app.schemas.trading import (
     TradingPosition,
     TradingStatus,
 )
-from app.simulator.engine import DemoSimulatorAdapter
 from app.strategies.store import StrategyStore
 
 logger = logging.getLogger("nyxholm.trading.runtime")
@@ -316,21 +313,7 @@ class TradingRuntime:
         active_instrument = self.store.get_instrument() or normalize_instrument(settings.instrument)
         self.market_data = MarketDataGateway(instrument=active_instrument)
         self.kill_switch = DualKillSwitch(settings.halt_file_path, self.store)
-        self.demo = DemoSimulatorAdapter(self.store, self.market_data)
-        try:
-            demo_prof = self.demo.get_profile()
-            inst_prof = get_instrument_profile(active_instrument)
-            expected_cs = inst_prof.effective_contract_size(demo_prof.account_type)
-            with self.store.connect() as conn:
-                open_cnt = int(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM demo_positions WHERE state = 'open'"
-                    ).fetchone()[0]
-                )
-            if open_cnt == 0 and parse_decimal(demo_prof.contract_size) != expected_cs:
-                self.demo.sync_instrument(active_instrument)
-        except Exception as exc:
-            logger.warning("Startup demo profile instrument sync skipped: %s", exc)
+        self.no_account = NoAccountAdapter(self.market_data)
         self.real: ExnessRealAdapter | None = None
         self.ws_client: ExnessWsClient | None = None
         self._exness_connect_task: asyncio.Task[None] | None = None
@@ -344,8 +327,8 @@ class TradingRuntime:
         self._symbol_map: dict[str, str] = {}
         self._symbol_specs: dict[str, InstrumentSpec] = {}
         self._symbol_quote_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-        # Latest quote per non-active instrument (Python bots trade every toggled instrument in
-        # demo_sim; the active instrument keeps its own WebSocket stream in market_data).
+        # Latest quote per non-active instrument (Python bots trade every toggled
+        # instrument; the active instrument keeps its own WebSocket stream in market_data).
         self._instrument_quotes: dict[str, TickSnapshot] = {}
         self._instrument_rest_at: dict[str, float] = {}
         self._instrument_quote_task: asyncio.Task[None] | None = None
@@ -358,7 +341,6 @@ class TradingRuntime:
         self._ws_connect: Any = None
         self._hmr_by_instrument: dict[str, bool] = {}
         self._hmr_global: bool = False
-        self._demo_swap_task: asyncio.Task[None] | None = None
         self._known_real_positions: dict[str, TradingPosition] = {}
         self._missing_real_positions: dict[str, tuple[TradingPosition, float]] = {}
         self._close_intents: dict[str, CloseIntent] = {}
@@ -379,7 +361,7 @@ class TradingRuntime:
         self.guard.entry_gate = self.autopilot.desk.entry_block_reason
         self.chat = HermesTradingChat(self)
         self.origins = PositionOriginRegistry(self.store, self._origin_account_key)
-        # Python bots (MM Hunter, Hyper Scalper, Trend Runner); orders go through this runtime.
+        # Python bots (MM Hunter, Trend Runner); orders go through this runtime.
         self.pybots = PyBotsEngine(self)
         self.origins.bot_owner_fn = self.position_bot
         self.origins.bot_owners_fn = lambda: self.pybots.store.owners_map(
@@ -390,13 +372,8 @@ class TradingRuntime:
         # Autopilot LLM calls run one at a time.
         self.llm_gate = asyncio.Semaphore(1)
 
-        # Wire live tick fan-out into Demo Simulator (SL/TP, pending fills, Stop-Out)
         self.market_data.add_listener(self._on_tick)
 
-        self.demo.history_hint_provider = self.history_close_hints
-        self.demo.quote_lookup = self.quote_for_instrument
-        self.demo.hmr_provider = lambda inst: self.is_hmr_active(inst, mode="demo_sim")
-        self.demo.dynamic_leverage_enabled = settings.env != "test"
         # With a Gateway registry the account is chosen in start(); otherwise use EXN_* now.
         env_creds = env_credentials(settings)
         if env_creds is not None:
@@ -496,31 +473,17 @@ class TradingRuntime:
             except asyncio.QueueFull:
                 pass
 
-    def _account_type_for_mode(self, mode: str) -> str:
-        if mode == "real" and self.real is not None:
-            return self.real.account_type
-        return self.demo.get_profile().account_type
-
     def active_account_type(self) -> str:
-        return self._account_type_for_mode(self.active_mode)
+        """Exness account type of the connected account ("standard" while none is)."""
+        return self.real.account_type if self.real is not None else "standard"
 
-    def account_rate_for_mode(self, mode: str) -> Decimal | None:
-        if mode == "real":
-            return self.real.account_rate if self.real is not None else None
-        return parse_decimal(self.demo.get_profile().account_units_per_usd)
-
-    def close_commission_usd_for_mode(
-        self, mode: str, volume: Decimal, instrument: str | None = None
-    ) -> Decimal | None:
-        return (
-            self.demo.close_commission_usd(volume, instrument=instrument)
-            if mode == "demo_sim"
-            else None
-        )
+    def account_rate(self) -> Decimal | None:
+        """Account currency units per USD (None while unknown)."""
+        return self.real.account_rate if self.real is not None else None
 
     @property
     def hmr_active(self) -> bool:
-        return self.is_hmr_active(self.active_instrument, mode="real")
+        return self.is_hmr_active(self.active_instrument)
 
     @hmr_active.setter
     def hmr_active(self, value: bool) -> None:
@@ -531,51 +494,35 @@ class TradingRuntime:
         else:
             self._hmr_by_instrument[normalize_instrument(self.active_instrument)] = True
 
-    def is_hmr_active(self, instrument: str | None = None, *, mode: str | None = None) -> bool:
-        eff_mode = mode or self.active_mode
+    def is_hmr_active(self, instrument: str | None = None) -> bool:
         canon = normalize_instrument(instrument or self.active_instrument)
-        if eff_mode == "real":
-            return bool(self._hmr_by_instrument.get(canon, self._hmr_global))
-        if eff_mode == "demo_sim":
-            now = utc_now()
-            return is_demo_hmr_window(
-                canon,
-                now,
-                calendar_blackout=(self.economic_calendar.cached_active_blackout(now) is not None),
-            )
-        return False
+        return bool(self._hmr_by_instrument.get(canon, self._hmr_global))
 
-    def contract_size_for_mode(self, mode: str) -> Decimal:
-        if mode == "real" and self.real is not None:
+    def contract_size(self) -> Decimal:
+        """Contract size of the active instrument on the connected account."""
+        if self.real is not None:
             return self.real.rest.instrument_spec.contract_size
-        return parse_decimal(self.demo.get_profile().contract_size)
+        return get_instrument_profile(self.active_instrument).effective_contract_size("standard")
 
-    def contract_size_for_instrument(self, mode: str, instrument: str | None) -> Decimal:
+    def contract_size_for_instrument(self, instrument: str | None) -> Decimal:
         """Contract size of ``instrument``: the account value for the active instrument, the
         instrument profile (account type aware) for any other one."""
         if not instrument or normalize_instrument(instrument) == normalize_instrument(
             self.market_data.instrument
         ):
-            return self.contract_size_for_mode(mode)
+            return self.contract_size()
         return get_instrument_profile(instrument).effective_contract_size(
-            self._account_type_for_mode(mode)
+            self.active_account_type()
         )
 
-    def account_amount_usd(self, value: str | None, mode: str) -> str:
-        rate = self.account_rate_for_mode(mode)
+    def account_amount_usd(self, value: str | None) -> str:
+        rate = self.account_rate()
         if not value or rate is None:
             return ""
         try:
             return fmt_money(parse_decimal(value) / rate)
         except ValueError:
             return ""
-
-    def _demo_currency(self) -> str:
-        """ISO currency of the simulated account (ledger amounts are kept in this currency)."""
-        try:
-            return str(self.demo.get_profile().currency or "").strip().upper() or "USD"
-        except Exception:
-            return "USD"
 
     def _real_currency(self) -> str:
         if self.real is None:
@@ -615,7 +562,7 @@ class TradingRuntime:
         converted to USD. The currency code travels with the amount and the gateway formats it.
         Falls back to the USD conversion only when the account currency is unknown.
         """
-        rate = self.account_rate_for_mode("real")
+        rate = self.account_rate()
         acct_curr = self._real_currency()
         known = self.real is not None and bool(self.real._account_currency())
         unusable = ("", "USD" if rate is not None and not known else acct_curr)
@@ -652,11 +599,11 @@ class TradingRuntime:
             if vol <= ZERO:
                 return ""
             profile = get_instrument_profile(instrument)
-            acct_type = self._account_type_for_mode(mode)
+            acct_type = self.active_account_type()
             eff_cs = (
                 profile.effective_contract_size(acct_type)
                 if acct_type != "unknown"
-                else self.contract_size_for_mode(mode)
+                else self.contract_size()
             )
             gross = (
                 (exit_p - entry_p) * vol * eff_cs
@@ -838,16 +785,11 @@ class TradingRuntime:
             old_tp=old_tp_s,
             new_tp=new_tp_s,
             quote=quote,
-            account_type=self._account_type_for_mode(mode),
-            account_rate=self.account_rate_for_mode(mode),
-            contract_size=self.contract_size_for_instrument(mode, getattr(pos, "instrument", None)),
-            close_commission_usd=self.close_commission_usd_for_mode(
-                mode, parse_decimal(pos.volume), instrument=getattr(pos, "instrument", None)
-            ),
+            account_type=self.active_account_type(),
+            account_rate=self.account_rate(),
+            contract_size=self.contract_size_for_instrument(getattr(pos, "instrument", None)),
         )
-        if source in AI_SOURCES and (
-            ack_status == "confirmed" or (mode == "real" and ack_status == "accepted")
-        ):
+        if source in AI_SOURCES and ack_status in ("confirmed", "accepted"):
             pending = cid if ack_status == "accepted" else None
             if old_sl_s != new_sl_s:
                 stop_kind: ChartActionKind = "sl"
@@ -888,7 +830,7 @@ class TradingRuntime:
                 "stopLoss": new_sl_s,
                 "oldTakeProfit": old_tp_s,
                 "takeProfit": new_tp_s,
-                "floatingPnl": self.account_amount_usd(getattr(pos, "floating_pnl", None), mode),
+                "floatingPnl": self.account_amount_usd(getattr(pos, "floating_pnl", None)),
                 "lockedPnl": locked_str,
                 # Both amounts above are normalised to USD, so the gateway must not guess.
                 "currency": "USD",
@@ -899,209 +841,10 @@ class TradingRuntime:
             dedupe_key=f"sltp:{pos.id}:{cid}",
         )
 
-    def _emit_demo_tick_notifications(
-        self, sim_events: list[dict[str, Any]], *, quote: TickSnapshot | None = None
-    ) -> None:
-        quote = quote if quote is not None else self.market_data.latest_tick
-        for ev in sim_events:
-            kind = str(ev.get("event") or "")
-            pos_id = str(ev.get("positionId") or "")
-            trace_status = {
-                "pending_filled": "filled",
-                "pending_rejected": "rejected",
-                "pending_cancelled": "cancelled",
-                "sl_triggered": "closed",
-                "tp_triggered": "closed",
-                "stop_out": "closed",
-            }.get(kind)
-            if trace_status:
-                self._trace(
-                    "demo_sim", "position" if trace_status == "closed" else "order",
-                    trace_status, order_id=ev.get("orderId"), position_id=pos_id or None,
-                    timestamp=ev.get("timestamp"), reason=ev.get("reason") or kind,
-                    price=(
-                        ev.get("entryPrice") if trace_status == "filled"
-                        else ev.get("exitPrice") or ev.get("price")
-                    ),
-                )
-            if kind in ("pending_cancelled", "pending_rejected"):
-                order_id = str(ev["orderId"])
-                if kind == "pending_cancelled":
-                    self.autopilot.record_pending_reap_feedback(
-                        order_id=order_id,
-                        side=str(ev.get("side") or ""),
-                        price=str(ev.get("price") or "") or None,
-                        reason=str(ev.get("reason") or "cancelled"),
-                    )
-                self.autopilot.forget_pending_order(order_id)
-                if kind == "pending_cancelled":
-                    self.chart_activity.record(
-                        "demo_sim", order_id, str(ev["instrument"]), str(ev["side"]),
-                        "order_cancelled", f"order_cancelled:{order_id}", price=str(ev["price"]),
-                    )
-            elif kind == "pending_filled":
-                order_id = str(ev.get("orderId") or "")
-                if order_id and pos_id:
-                    self.origins.bind_order(order_id, str(pos_id))
-                if order_id:
-                    self.chart_activity.record(
-                        "demo_sim", pos_id,
-                        str(ev.get("instrument") or self.market_data.instrument),
-                        str(ev.get("side") or ""), "open", f"open:{pos_id}",
-                        price=str(ev.get("entryPrice") or ""),
-                        stop_loss=str(ev.get("stopLoss") or ""),
-                        take_profit=str(ev.get("takeProfit") or ""),
-                        originating_order=order_id,
-                    )
-                self.autopilot.bind_position_context(
-                    position_id=pos_id,
-                    order_id=order_id or None,
-                    entry_price=str(ev.get("entryPrice") or "") or None,
-                    stop_loss=str(ev.get("stopLoss") or "") or None,
-                    take_profit=str(ev.get("takeProfit") or "") or None,
-                    side=str(ev.get("side") or "") or None,
-                )
-                if order_id:
-                    self.autopilot.forget_pending_order(order_id)
-                self.notifier.emit(
-                    {
-                        "event": "position_opened",
-                        "mode": "demo_sim",
-                        "instrument": ev.get("instrument") or self.market_data.instrument,
-                        "side": ev.get("side") or "",
-                        "volume": ev.get("volume") or "",
-                        "positionId": pos_id,
-                        "entryPrice": ev.get("entryPrice") or "",
-                        "stopLoss": ev.get("stopLoss") or "",
-                        "takeProfit": ev.get("takeProfit") or "",
-                        "source": "pending",
-                    },
-                    dedupe_key=f"open:{pos_id}" if pos_id else None,
-                )
-            elif kind in ("sl_triggered", "tp_triggered", "stop_out"):
-                src = kind.removesuffix("_triggered")
-                trade_net = ev.get("tradeNetPnl", ev.get("netPnl"))
-                trade_net_s = ""
-                # Ledger amounts are in the demo account currency; the estimate below is USD.
-                demo_notif_currency = self._demo_currency()
-                if trade_net is not None and str(trade_net).strip() != "":
-                    try:
-                        trade_net_s = fmt_money(parse_decimal(str(trade_net)))
-                    except ValueError:
-                        trade_net_s = str(trade_net).strip()
-                if not trade_net_s:
-                    demo_notif_currency = "USD"
-                    trade_net_s = self._compute_estimated_pnl_usd(
-                        instrument=str(ev.get("instrument") or self.market_data.instrument),
-                        side=str(ev.get("side") or ""),
-                        volume=str(ev.get("volume") or ""),
-                        entry_price=str(ev.get("entryPrice") or ""),
-                        exit_price=str(ev.get("exitPrice") or ""),
-                        mode="demo_sim",
-                        commission_usd=str(ev.get("commission") or "0"),
-                        swap_usd=str(ev.get("swap") or "0"),
-                    )
-                raw_bal = ev.get("balance")
-                bal_s = ""
-                if raw_bal is not None and str(raw_bal).strip() != "":
-                    try:
-                        bal_s = fmt_money(parse_decimal(str(raw_bal)))
-                    except ValueError:
-                        bal_s = str(raw_bal).strip()
-                if kind == "sl_triggered":
-                    close_trigger = self._classify_sl_close_trigger(
-                        side=str(ev.get("side") or ""),
-                        entry_price=str(ev.get("entryPrice") or ""),
-                        exit_price=str(ev.get("exitPrice") or ""),
-                        volume=str(ev.get("volume") or ""),
-                        net_pnl=trade_net_s,
-                        contract_size=self.contract_size_for_instrument(
-                            "demo_sim", str(ev.get("instrument") or "") or None
-                        ),
-                        commission=str(ev.get("commission") or "0"),
-                        swap=str(ev.get("swap") or "0"),
-                        quote=quote,
-                        account_type=self._account_type_for_mode("demo_sim"),
-                        instrument=str(ev.get("instrument") or self.market_data.instrument),
-                    )
-                elif kind == "tp_triggered":
-                    close_trigger = "tp"
-                else:
-                    close_trigger = "stop_out"
-                self.autopilot.record_close_hint(pos_id, close_kind=src, reason=kind)
-                self.autopilot.record_position_close_event(
-                    mode="demo_sim",
-                    position_id=pos_id,
-                    side=str(ev.get("side") or ""),
-                    exit_price=str(ev.get("exitPrice") or ""),
-                    pnl_usd=trade_net_s or trade_net,
-                    reason=kind,
-                    quote=quote,
-                    instrument=str(ev.get("instrument") or "") or None,
-                )
-                self.chart_activity.record(
-                    "demo_sim", pos_id, str(ev.get("instrument") or self.market_data.instrument),
-                    str(ev.get("side") or ""), "close", f"close:{pos_id}:{kind}", ai_only=True,
-                    price=str(ev.get("exitPrice") or ""),
-                )
-                self.notifier.emit(
-                    {
-                        "event": "position_closed",
-                        "mode": "demo_sim",
-                        "instrument": ev.get("instrument") or self.market_data.instrument,
-                        "side": ev.get("side") or "",
-                        "volume": ev.get("volume") or "",
-                        "positionId": pos_id,
-                        "entryPrice": ev.get("entryPrice") or "",
-                        "exitPrice": ev.get("exitPrice") or "",
-                        "netPnl": trade_net_s,
-                        "balance": bal_s,
-                        "currency": demo_notif_currency,
-                        "source": src,
-                        "closeTrigger": close_trigger,
-                        "reason": kind,
-                    },
-                    dedupe_key=f"close:{pos_id}" if pos_id else None,
-                )
-            elif kind == "margin_call":
-                self.notifier.emit(
-                    {
-                        "event": "margin_call",
-                        "mode": "demo_sim",
-                        "marginLevelPct": str(ev.get("marginLevelPct") or ""),
-                        "marginCallLevelPct": str(ev.get("marginCallLevelPct") or ""),
-                        "equity": str(ev.get("equity") or ""),
-                        "currency": self._demo_currency(),
-                    },
-                    dedupe_key=f"margin_call:demo:{ev.get('marginLevelPct')}",
-                )
-
     async def _on_tick(self, tick: TickSnapshot) -> None:
-        sim_events: list[dict[str, Any]] = []
-        is_demo = self.active_mode == "demo_sim"
-        if is_demo:
-            validate_pending = self.autopilot.prepare_demo_pending_validation(tick)
-            sim_events = (
-                await self.demo.on_tick(tick, validate_pending=validate_pending)
-                if validate_pending is not None
-                else await self.demo.on_tick(tick)
-            )
-            if sim_events:
-                self._emit_demo_tick_notifications(sim_events)
         # Wake the AI on urgent position events and enforce daily-loss / wind-down transitions
-        await self.autopilot.on_tick(
-            tick, pending_validated=is_demo and self.active_mode == "demo_sim"
-        )
-        if self.active_mode == "real":
-            await self._poll_real_positions_for_closes(tick)
-        if any(
-            ev.get("event") in ("sl_triggered", "tp_triggered", "stop_out")
-            for ev in sim_events
-        ):
-            await self.autopilot.sync_trade_journal()
-            await self.autopilot._broadcast_state()
-        elif any(ev.get("event") == "pending_cancelled" for ev in sim_events):
-            await self.autopilot._broadcast_state()
+        await self.autopilot.on_tick(tick)
+        await self._poll_real_positions_for_closes(tick)
 
     # -- trading account lifecycle (multi-account) ---------------------------
 
@@ -1138,7 +881,7 @@ class TradingRuntime:
             adapter = self._build_real_adapter(creds)
         except Exception as exc:
             logger.warning(
-                "Failed to initialize Exness adapter for account %s (staying demo_sim): %s",
+                "Failed to initialize Exness adapter for account %s (no account connected): %s",
                 creds.account_key, type(exc).__name__,
             )
             self._account_status = "error"
@@ -1218,10 +961,6 @@ class TradingRuntime:
             )
             self.store.set_instrument(boot.canonical)
             self.store.sync_active_instrument_risk_limits(boot.canonical)
-            try:
-                self.demo.sync_instrument(boot.canonical)
-            except Exception as exc:
-                logger.warning("Demo instrument sync skipped: %s", exc)
             reset_feed = True
         if reset_feed:
             self.market_data.reset(boot.spec.instrument, boot.spec.point_digits)
@@ -1298,24 +1037,22 @@ class TradingRuntime:
             return spec
         return None
 
-    def lot_rules(self, instrument: str, mode: str | None = None) -> dict[str, Decimal]:
+    def lot_rules(self, instrument: str) -> dict[str, Decimal]:
         """volume min / step / max for sizing: the broker spec in live (stricter of broker and
-        profile), the instrument profile otherwise (the demo simulator's own rules)."""
+        profile), the instrument profile while no account is connected."""
         prof = get_instrument_profile(instrument)
         rules = {
             "volume_min": prof.volume_min,
             "volume_step": prof.volume_step,
             "volume_max": prof.volume_max,
         }
-        eff_mode = mode or self.active_mode
-        if eff_mode == "real":
-            spec = self.broker_spec(instrument)
-            if spec is not None:
-                rules = {
-                    "volume_min": max(spec.volume_min, prof.volume_min),
-                    "volume_step": max(spec.volume_step, prof.volume_step),
-                    "volume_max": min(spec.volume_max, prof.volume_max),
-                }
+        spec = self.broker_spec(instrument)
+        if spec is not None:
+            rules = {
+                "volume_min": max(spec.volume_min, prof.volume_min),
+                "volume_step": max(spec.volume_step, prof.volume_step),
+                "volume_max": min(spec.volume_max, prof.volume_max),
+            }
         return rules
 
     def live_multi_instrument_state(self) -> dict[str, Any]:
@@ -1435,7 +1172,7 @@ class TradingRuntime:
         if self._live_feed_ok(canon):
             self._no_stream_since.pop(canon, None)
             return None
-        # Grace window: a gap between ticks or a reconnect blip must not flip the bot to shadow.
+        # Grace window: a gap between ticks or a reconnect blip must not stop the bot.
         # Order-time checks still refuse a stale quote (STALE_QUOTE), so this only keeps the
         # executable state steady.
         since = self._no_stream_since.setdefault(canon, monotonic())
@@ -1479,7 +1216,6 @@ class TradingRuntime:
             self._account_error = describe_account_error(exc)
             raise
         self._apply_bootstrap(boot, reset_feed=False)
-        self.demo.set_historical_candles_provider(self.real.get_candles)
         await self._reconcile_real_startup()
         await self._start_ws(boot.spec.instrument)
         self._ensure_instrument_quote_loop()
@@ -1562,34 +1298,6 @@ class TradingRuntime:
         await self._drop_unconnected_account()
         self._install_credentials(creds)
 
-    async def _run_demo_swap_loop(self) -> None:
-        """Apply Exness-mirrored daily overnight swap at 22:00 UTC (triple swap on Wednesday)."""
-        while True:
-            try:
-                now_utc = utc_now()
-                if (
-                    self.active_mode == "demo_sim"
-                    and now_utc.weekday() < 5
-                    and now_utc.hour >= 22
-                ):
-                    today_iso = now_utc.date().isoformat()
-                    last_swap = self.pybots.store.get_setting("demo_last_swap_utc_date", "")
-                    if last_swap != today_iso:
-                        triple = now_utc.weekday() == 2
-                        total = self.demo.apply_daily_swap(triple_swap_day=triple)
-                        self.pybots.store.set_setting("demo_last_swap_utc_date", today_iso)
-                        logger.info(
-                            "Demo daily swap applied date=%s triple=%s total=%s",
-                            today_iso,
-                            triple,
-                            total,
-                        )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("Demo daily swap check failed: %s", exc)
-            await asyncio.sleep(60.0)
-
     async def _run_instrument_quote_loop(self) -> None:
         """Keep every mapped non-active instrument's quote fresh, independent of bot cycles:
         the WebSocket feeds it, and ``refresh_instrument_quote`` falls back to a REST poll
@@ -1640,18 +1348,14 @@ class TradingRuntime:
         await self._resolve_startup_account()
         self.autopilot.start_background_loop()
         await self.pybots.start()
-        if self._demo_swap_task is None or self._demo_swap_task.done():
-            self._demo_swap_task = asyncio.create_task(
-                self._run_demo_swap_loop(), name="demo-daily-swap"
-            )
         if self.real is None:
-            logger.info("Exness credentials not configured; running smoothly in demo_sim mode")
+            logger.info("No Exness account connected yet")
             return
         try:
             await self._connect_exness_once()
         except Exception as exc:
             logger.warning(
-                "Exness startup connect failed (demo_sim available; retrying in background): %s",
+                "Exness startup connect failed (retrying in background): %s",
                 exc,
             )
             self._schedule_connect_retry()
@@ -1664,13 +1368,6 @@ class TradingRuntime:
             except asyncio.CancelledError:
                 pass
             self._instrument_quote_task = None
-        if self._demo_swap_task is not None:
-            self._demo_swap_task.cancel()
-            try:
-                await self._demo_swap_task
-            except asyncio.CancelledError:
-                pass
-            self._demo_swap_task = None
         if self._exness_connect_task is not None:
             self._exness_connect_task.cancel()
             try:
@@ -1696,7 +1393,6 @@ class TradingRuntime:
         self.hmr_active = False
         self._pivot_cache = None
         self._symbol_quote_cache.clear()
-        self.demo.clear_candles_cache()
         self.autopilot.reset_for_account_switch()
         invalidate_indicator_settings_cache()
 
@@ -1794,7 +1490,6 @@ class TradingRuntime:
                 scope = self.store.activate_account_scope(creds.account_key)
                 self._reset_account_runtime_state()
                 self._apply_bootstrap(boot, reset_feed=True)
-                self.demo.set_historical_candles_provider(adapter.get_candles)
                 try:
                     await self._reconcile_real_startup()
                 except Exception as exc:
@@ -1823,7 +1518,7 @@ class TradingRuntime:
         """Detach the active Exness account (registry has no active account any more).
 
         Stops the Autopilot loop and the account's WS streams, closes the broker client and
-        returns the engine to ``demo_sim``. Positions stay open at the broker. The account's
+        returns the engine to mode ``none``. Positions stay open at the broker. The account's
         persisted limits and Autopilot config stay in the ledger scope and come back on the
         next activation of that account.
         """
@@ -1847,8 +1542,6 @@ class TradingRuntime:
                 await self._drop_unconnected_account()
                 if self.store.get_autopilot_config().enabled:
                     self.store.set_autopilot_enabled(False, reason="account_deactivated")
-                if self.active_mode != "demo_sim":
-                    self.store.set_mode("demo_sim")
                 self._reset_account_runtime_state()
                 self._broker_symbols = []
                 self._symbol_map = {}
@@ -2021,8 +1714,8 @@ class TradingRuntime:
         }
 
     def tradable_instruments(self) -> list[str]:
-        """Canonical instruments the active real account actually offers (all in demo)."""
-        if self.active_mode == "real" and self._symbol_map:
+        """Canonical instruments the connected account actually offers (all without one)."""
+        if self.real is not None and self._symbol_map:
             return [c for c in SUPPORTED_INSTRUMENTS if c in self._symbol_map]
         return list(SUPPORTED_INSTRUMENTS)
 
@@ -2129,37 +1822,21 @@ class TradingRuntime:
 
     async def ingest_instrument_quote(
         self, tick: TickSnapshot, *, streamed: bool = False
-    ) -> list[dict[str, Any]]:
-        """Record a quote of a NON-active instrument and, in demo_sim, run the simulator's
-        SL/TP and Stop-Out for that instrument's positions at it. The active instrument is
-        ignored here (its WebSocket stream drives ``_on_tick``)."""
+    ) -> None:
+        """Record a quote of a NON-active instrument. The active one is ignored here (its
+        WebSocket stream drives ``_on_tick``)."""
         canon = normalize_instrument(tick.instrument)
         if self._is_active_instrument(canon):
-            return []
+            return
         prev = self._instrument_quotes.get(canon)
         if prev is not None and not self._quote_supersedes(prev, tick):
-            return []
+            return
         self._instrument_quotes[canon] = tick
         if streamed:
             try:
                 self.pybots.hub.on_tick(tick)
             except Exception as exc:  # pragma: no cover - defensive
                 logger.debug("pybots hub tick %s skipped: %s", canon, exc)
-        events: list[dict[str, Any]] = []
-        if self.active_mode == "demo_sim":
-            events = await self.demo.on_tick(tick)
-            if events:
-                self._emit_demo_tick_notifications(events, quote=tick)
-                if any(
-                    ev.get("event") in ("sl_triggered", "tp_triggered", "stop_out")
-                    for ev in events
-                ):
-                    try:
-                        await self.autopilot.sync_trade_journal()
-                        await self.autopilot._broadcast_state()
-                    except Exception as exc:
-                        logger.debug("journal sync after %s tick skipped: %s", canon, exc)
-        return events
 
     async def refresh_instrument_quote(self, instrument: str) -> TickSnapshot | None:
         """Poll a NON-active instrument's bid/ask from Exness REST (last M1 bid and ask close)
@@ -2267,15 +1944,14 @@ class TradingRuntime:
         return None
 
     def _position_quote(
-        self, source: str, mode: str, instrument: str | None, default: TickSnapshot | None
+        self, source: str, instrument: str | None, default: TickSnapshot | None
     ) -> TickSnapshot | None:
         """Quote to validate an order on a position of ``instrument``. The active instrument
         keeps the live stream (unchanged behavior). A non-active instrument uses its own quote
-        for Python bot orders and in demo_sim (where bot positions on other instruments live);
-        real mode keeps the legacy behavior for every other source."""
+        for Python bot orders."""
         if self._is_active_instrument(instrument):
             return default
-        if source in PYTHON_BOT_SOURCES or mode == "demo_sim":
+        if source in PYTHON_BOT_SOURCES:
             return self.quote_for_instrument(str(instrument))
         return default
 
@@ -2542,7 +2218,7 @@ class TradingRuntime:
         raw_bal = self._cached_real_balance_raw()
         if not raw_bal:
             return ""
-        return self.account_amount_usd(raw_bal, "real")
+        return self.account_amount_usd(raw_bal)
 
     def _infer_real_close_source_and_trigger(
         self,
@@ -2577,9 +2253,9 @@ class TradingRuntime:
                 commission=commission,
                 swap=swap,
                 quote=quote,
-                account_type=self._account_type_for_mode("real"),
+                account_type=self.active_account_type(),
                 instrument=instrument,
-                contract_size=self.contract_size_for_mode("real"),
+                contract_size=self.contract_size(),
             )
 
         if kl == "tp" or re.search(
@@ -2759,7 +2435,7 @@ class TradingRuntime:
         journal_pnl = (
             pnl_usd
             if pnl_usd is not None
-            else (net_pnl if currency == "USD" else self.account_amount_usd(net_pnl, "real"))
+            else (net_pnl if currency == "USD" else self.account_amount_usd(net_pnl))
         )
         closed_ev = self.autopilot.record_position_close_event(
             mode="real",
@@ -2911,7 +2587,7 @@ class TradingRuntime:
         check_history_immediately: bool = True,
     ) -> None:
         """Detect broker-side position closes whenever known real positions disappear."""
-        if self.active_mode != "real" or self.real is None:
+        if self.real is None:
             return
         try:
             self.origins.reconcile(positions)
@@ -3049,12 +2725,12 @@ class TradingRuntime:
                     )
 
                     comm_usd = (
-                        self.account_amount_usd(str(total_raw_comm), "real")
+                        self.account_amount_usd(str(total_raw_comm))
                         if has_raw_comm
                         else ""
                     ) or "0"
                     swap_usd = (
-                        self.account_amount_usd(str(total_raw_swap), "real")
+                        self.account_amount_usd(str(total_raw_swap))
                         if has_raw_swap
                         else ""
                     ) or "0"
@@ -3081,7 +2757,7 @@ class TradingRuntime:
                         )
 
                     usd_pnl_for_trigger = (
-                        self.account_amount_usd(str(total_raw_net), "real")
+                        self.account_amount_usd(str(total_raw_net))
                         if has_broker_pnl
                         else ""
                     ) or self._compute_estimated_pnl_usd(
@@ -3164,8 +2840,8 @@ class TradingRuntime:
                     vol = first_lot(
                         prev_pos.volume, open_deal.volume if open_deal is not None else None
                     )
-                    comm_usd = self.account_amount_usd(prev_pos.commission, "real") or "0"
-                    swap_usd = self.account_amount_usd(prev_pos.swap, "real") or "0"
+                    comm_usd = self.account_amount_usd(prev_pos.commission) or "0"
+                    swap_usd = self.account_amount_usd(prev_pos.swap) or "0"
 
                     raw_float = str(prev_pos.floating_pnl or "").strip()
                     raw_pnl_sign = None
@@ -3195,7 +2871,7 @@ class TradingRuntime:
                         )
 
                     usd_pnl_for_trigger = (
-                        self.account_amount_usd(raw_float, "real") if raw_float else ""
+                        self.account_amount_usd(raw_float) if raw_float else ""
                     ) or self._compute_estimated_pnl_usd(
                         instrument=instrument,
                         side=side,
@@ -3248,8 +2924,7 @@ class TradingRuntime:
         self, tick: TickSnapshot | None, *, force_refresh: bool = False
     ) -> None:
         if (
-            self.active_mode != "real"
-            or self.real is None
+            self.real is None
             or not callable(getattr(self.real, "list_positions", None))
         ):
             return
@@ -3652,8 +3327,8 @@ class TradingRuntime:
                 continue
 
             raw_reason = raw_reason or "broker_close"
-            comm_usd = self.account_amount_usd(raw_comm_str, "real") or "0"
-            swap_usd = self.account_amount_usd(raw_swap_str, "real") or "0"
+            comm_usd = self.account_amount_usd(raw_comm_str) or "0"
+            swap_usd = self.account_amount_usd(raw_swap_str) or "0"
 
             raw_pnl_sign: int | None = None
             if raw_pnl_str:
@@ -3677,7 +3352,7 @@ class TradingRuntime:
                 )
 
             usd_pnl_for_trigger = (
-                self.account_amount_usd(raw_pnl_str, "real") if raw_pnl_str else ""
+                self.account_amount_usd(raw_pnl_str) if raw_pnl_str else ""
             ) or self._compute_estimated_pnl_usd(
                 instrument=instrument,
                 side=side_str,
@@ -3759,8 +3434,8 @@ class TradingRuntime:
 
     @property
     def active_mode(self) -> TradingMode:
-        raw = str(self.store.get_app_state()["mode"])
-        return "real" if raw == "real" else "demo_sim"
+        """``real`` once an Exness account is attached (demo or real at Exness), else ``none``."""
+        return "real" if self.real is not None else "none"
 
     @property
     def active_instrument(self) -> str:
@@ -3861,9 +3536,7 @@ class TradingRuntime:
         }
 
     def _origin_account_key(self) -> str:
-        if self.active_mode == "real":
-            return self.store.active_account_key or "real"
-        return DEMO_ACCOUNT_KEY
+        return self.store.active_account_key or "real"
 
     def _tag_entry_comment(self, source: str, cid: str, comment: str | None) -> str:
         return tag_comment(origin_for_source(source), cid, comment)
@@ -3893,13 +3566,13 @@ class TradingRuntime:
 
     def season_account_key(self, account: TradingAccount) -> str:
         """desk_baselines / season_archive key of the active account."""
-        if self.active_adapter().mode == "demo_sim":
-            return DEMO_ACCOUNT_KEY
         real_id = getattr(getattr(self.real, "_rest", None), "account_id", "") or ""
         return f"real:{real_id}:{account.currency}"
 
     async def season_cutoff(self) -> datetime | None:
         """Baseline timestamp of the current season once a Reset Desk created season 2+."""
+        if self.real is None:
+            return None  # no account, no season
         adapter = self.active_adapter()
         account = await adapter.get_account(self.market_data.latest_tick)
         return current_baseline_timestamp(self.store, self.season_account_key(account))
@@ -3937,23 +3610,13 @@ class TradingRuntime:
             if not cursor or cursor in seen:
                 break
             seen.add(cursor)
-        known_initial: Decimal | None = None
         account_key = self.season_account_key(account)
-        if adapter.mode == "demo_sim":
-            row = self.store.get_demo_profile_row()
-            try:
-                known_initial = parse_decimal(str(row["initial_balance"])) * parse_decimal(
-                    str(row["account_units_per_usd"])
-                )
-            except (KeyError, ValueError):
-                known_initial = None
         effective_season = season_id or current_season_id(self.store, account_key)
         baseline = ensure_baseline(
             self.store,
             account_key=account_key,
             current_balance=parse_decimal(account.balance),
             deals=deals,
-            known_initial_balance=known_initial,
             season_id=effective_season,
         )
         summary = build_performance_summary(account=account, deals=deals, baseline=baseline)
@@ -3970,49 +3633,7 @@ class TradingRuntime:
         return summary
 
     def active_adapter(self) -> TradingAdapter:
-        if self.active_mode == "real":
-            if self.real is None:
-                raise RuntimeError("Real Exness adapter is not configured")
-            return self.real
-        return self.demo
-
-    def set_mode(self, mode: TradingMode) -> TradingStatus:
-        if mode == "real":
-            if self.real is None:
-                raise ValueError("Cannot switch to real mode: Exness credentials not configured")
-            if self.real.rest.access_point is None:
-                raise ValueError("Cannot switch to real mode: Exness access point not connected")
-        prev_mode = self.active_mode
-        if mode != prev_mode:
-            self._known_real_positions.clear()
-            self._missing_real_positions.clear()
-            self._close_intents.clear()
-            self._real_positions_seeded = False
-            self._last_real_position_poll_at = 0.0
-            cfg_ap = self.store.get_autopilot_config()
-            if cfg_ap.enabled:
-                self.store.set_autopilot_enabled(False, reason="mode_switched")
-            if mode == "real":
-                if cfg_ap.schedule_enabled:
-                    self.store.set_autopilot_schedule_enabled(
-                        False, reason="mode_switched_to_real"
-                    )
-            elif cfg_ap.schedule_enabled:
-                snap = evaluate_schedule_window(
-                    start_time=cfg_ap.schedule_start_time,
-                    end_time=cfg_ap.schedule_end_time,
-                    days=cfg_ap.schedule_days,
-                    timezone_name=cfg_ap.schedule_timezone,
-                    now=utc_now(),
-                )
-                self.store.set_autopilot_schedule_runtime(
-                    suppressed_window_key=snap.window_key if snap.in_window else None,
-                    override_outside=False,
-                )
-            self.autopilot._active_session_id = None
-            self.autopilot._armed_plans = []
-        self.store.set_mode(mode)
-        return self.get_status()
+        return self.real if self.real is not None else self.no_account
 
     async def set_instrument(self, instrument: str) -> TradingStatus:
         """Switch the single active trading instrument when no open exposure exists."""
@@ -4051,13 +3672,10 @@ class TradingRuntime:
 
         self.store.set_instrument(canonical)
         profile = get_instrument_profile(canonical)
-        self.demo.sync_instrument(canonical)
-
         self.store.sync_active_instrument_risk_limits(canonical)
 
         self.market_data.reset(canonical, profile.point_digits)
         self._pivot_cache = None
-        self.demo.clear_candles_cache()
         self.hmr_active = False
         if self.real is not None:
             self.real.clear_caches()
@@ -4123,7 +3741,7 @@ class TradingRuntime:
         )
         eff_cs = profile.contract_size
         real_spec = getattr(getattr(self.real, "rest", None), "instrument_spec", None)
-        if self.active_mode == "real" and real_spec is not None:
+        if real_spec is not None:
             spec_cs = real_spec.contract_size
             acct_type = getattr(self.real, "account_type", "standard")
             eff_cs = (
@@ -4131,14 +3749,6 @@ class TradingRuntime:
                 if acct_type == "standard_cent" and profile.supports_cent
                 else spec_cs
             )
-        else:
-            try:
-                demo_row = self.store.get_demo_profile_row()
-                raw_units = str(demo_row.get("account_units_per_usd") or "1")
-                units = max(Decimal("1"), parse_decimal(raw_units))
-                eff_cs = parse_decimal(str(demo_row["contract_size"])) / units
-            except Exception:
-                eff_cs = profile.contract_size
         try:
             ref_lot = parse_decimal(limits.max_lot_per_trade)
         except ValueError:
@@ -4175,26 +3785,16 @@ class TradingRuntime:
         )
 
     def _guard_spec(
-        self, mode: TradingMode, contract_size: str, *, instrument: str | None = None
+        self, contract_size: str, *, instrument: str | None = None
     ) -> InstrumentSpec:
         if instrument is not None and not self._is_active_instrument(instrument):
-            if mode == "real":
-                # Live multi-instrument: the broker spec of THAT symbol (raw contract size,
-                # volume rules, digits), exactly as the active instrument uses its own.
-                spec = self.broker_spec(instrument)
-                if spec is None:
-                    raise ValueError(f"SYMBOL_SPEC_MISSING:{normalize_instrument(instrument)}")
-                return spec
-            other = get_instrument_profile(instrument)
-            return InstrumentSpec(
-                instrument=other.symbol,
-                point_digits=other.point_digits,
-                contract_size=self.contract_size_for_instrument(mode, other.symbol),
-                volume_min=other.volume_min,
-                volume_max=other.volume_max,
-                volume_step=other.volume_step,
-            )
-        if mode == "real" and self.real is not None:
+            # The broker spec of THAT symbol (raw contract size, volume rules, digits), exactly
+            # as the active instrument uses its own.
+            spec = self.broker_spec(instrument)
+            if spec is None:
+                raise ValueError(f"SYMBOL_SPEC_MISSING:{normalize_instrument(instrument)}")
+            return spec
+        if self.real is not None:
             return self.real.rest.instrument_spec
         profile = get_instrument_profile(self.active_instrument)
         return InstrumentSpec(
@@ -4260,7 +3860,7 @@ class TradingRuntime:
                 "side": req.side,
                 "stop_loss": req.stop_loss,
             }
-            if cross and adapter.mode == "real":
+            if cross:
                 why = await self._live_cross_order_problem(eff_instrument, quote)
                 if why:
                     self._trace(
@@ -4296,7 +3896,7 @@ class TradingRuntime:
                     order_type="market",
                     expected_entry_price=expected_entry_price,
                     max_drift_usd=max_drift_usd,
-                    hmr_active=self.is_hmr_active(eff_instrument, mode=adapter.mode),
+                    hmr_active=self.is_hmr_active(eff_instrument),
                 ),
                 account=account,
                 quote=quote,
@@ -4304,13 +3904,11 @@ class TradingRuntime:
                 open_positions=open_positions,
                 pending_orders=pending_orders,
                 instrument_spec=self._guard_spec(
-                    adapter.mode,
                     account.contract_size,
                     instrument=eff_instrument if cross else None,
                 ),
                 enforce_market_hours=(
-                    adapter.mode == "real"
-                    and (source in AI_ORDER_SOURCES or source in PYTHON_BOT_SOURCES)
+                    source in AI_ORDER_SOURCES or source in PYTHON_BOT_SOURCES
                 ),
             )
             if not decision.allowed or quote is None:
@@ -4335,48 +3933,22 @@ class TradingRuntime:
                     risk_limits_version=decision.risk_limits_version,
                     risk_limits_snapshot=decision.risk_limits_snapshot,
                 )
-            if adapter.mode == "real" and source in AI_SOURCES:
+            if source in AI_SOURCES:
                 self.chart_activity.record(
                     "real", "", eff_instrument, req.side,
                     "open", f"open:{cid}", stop_loss=req.stop_loss, request_id=cid,
                     take_profit=req.take_profit,
                 )
             try:
-                if adapter is self.demo:
-                    if (
-                        eff_req.deviation_points is None
-                        and self.active_account_type() == "pro"
-                        and is_requote_execution_symbol("pro", eff_instrument)
-                    ):
-                        dev = self._pro_deviation_points(eff_instrument)
-                        if dev is not None:
-                            eff_req = eff_req.model_copy(update={"deviation_points": dev})
-                    ack = await self.demo.open_position(
-                        eff_req, quote, cid, requested_price=expected_entry_price
-                    )
-                else:
-                    ack = await adapter.open_position(eff_req, quote, cid)
+                ack = await adapter.open_position(eff_req, quote, cid)
             except (ValueError, ExnessError) as exc:
                 self._trace_error(adapter.mode, "market", exc, request_id=cid)
                 raise
             ack = self._stamp_limits_receipt(ack, cid, decision)
-            fill_price = None
-            if adapter.mode == "demo_sim" and ack.status == "confirmed":
-                fill = quote.ask if req.side == "buy" else quote.bid
-                fill_price = fmt_price(fill, quote.point_digits)
-            # The simulator returns a protective SL/TP order ID for a market entry.
-            trace_ack = ack.model_copy(update={"order_id": None}) if ack.mode == "demo_sim" else ack
-            self._trace_ack("market", cid, trace_ack, price=fill_price)
+            self._trace_ack("market", cid, ack)
             if adapter.mode == "real":
                 self._record_or_resolve_real_ack(cid, ack)
                 self.chart_activity.settle(cid, ack.status, ack.position_id or "")
-            elif ack.status == "confirmed" and ack.position_id and source in AI_SOURCES:
-                fill = quote.ask if req.side == "buy" else quote.bid
-                self.chart_activity.record(
-                    adapter.mode, ack.position_id, req.instrument or quote.instrument, req.side,
-                    "open", f"open:{ack.position_id}", stop_loss=req.stop_loss,
-                    price=fmt_price(fill, quote.point_digits), take_profit=req.take_profit,
-                )
             if ack.status not in ("rejected", "failed"):
                 entry_px = quote.ask if req.side == "buy" else quote.bid
                 entry_px_str = fmt_price(entry_px, quote.point_digits)
@@ -4431,52 +4003,6 @@ class TradingRuntime:
                         self._real_positions_seeded = True
                     self._last_real_position_poll_at = 0.0
             return decision, ack
-
-    def _latest_demo_close_details(self, position_id: str) -> tuple[str, str]:
-        """Return (net_pnl, current_balance) for the most recent close deal of a demo position."""
-        try:
-            with self.store.connect() as conn:
-                deal = conn.execute(
-                    "SELECT net_pnl, swap, volume FROM demo_deals "
-                    "WHERE position_id = ? AND kind != 'open' "
-                    "ORDER BY rowid DESC LIMIT 1",
-                    (position_id,),
-                ).fetchone()
-                pos_row = conn.execute(
-                    "SELECT commission, volume, state FROM demo_positions WHERE id = ?",
-                    (position_id,),
-                ).fetchone()
-                if pos_row is None:
-                    pos_row = conn.execute(
-                        "SELECT commission, volume, 'closed' AS state FROM demo_deals "
-                        "WHERE position_id = ? AND kind = 'open' "
-                        "ORDER BY rowid DESC LIMIT 1",
-                        (position_id,),
-                    ).fetchone()
-                prof = conn.execute("SELECT balance FROM demo_profile WHERE id = 1").fetchone()
-                pnl = ""
-                if deal is not None and deal["net_pnl"] is not None:
-                    net_dec = parse_decimal(str(deal["net_pnl"]))
-                    open_comm = (
-                        abs(parse_decimal(str(pos_row["commission"])))
-                        if pos_row is not None and pos_row["commission"] is not None
-                        else ZERO
-                    )
-                    left = parse_decimal(str(pos_row["volume"])) if pos_row is not None else ZERO
-                    if pos_row is not None and pos_row["state"] == "open" and left > ZERO:
-                        # Partial close: the row now carries the commission of what is left.
-                        open_comm *= parse_decimal(str(deal["volume"])) / left
-                    swap_dec = (
-                        parse_decimal(str(deal["swap"]))
-                        if deal["swap"] is not None
-                        else ZERO
-                    )
-                    pnl = fmt_money(net_dec - open_comm + swap_dec)
-                bal = fmt_money(parse_decimal(str(prof["balance"]))) if prof is not None else ""
-                return pnl, bal
-        except Exception as exc:
-            logger.debug("Latest demo close details lookup skipped: %s", exc)
-            return "", ""
 
     def _broker_lot_rules(self, instrument: str) -> tuple[Decimal, Decimal, str]:
         """(minLot, lotStep, symbol) from the live broker spec, profile as fallback."""
@@ -4548,14 +4074,14 @@ class TradingRuntime:
         reason: str | None = None,
     ) -> TradingOperationAck:
         adapter = self.active_adapter()
-        pre_balance_raw = self._cached_real_balance_raw() if adapter.mode == "real" else ""
+        pre_balance_raw = self._cached_real_balance_raw()
         target_pos = None
         try:
             positions = await adapter.list_positions(quote)
             target_pos = next((p for p in positions if p.id == position_id), None)
         except Exception:
             target_pos = None
-        if target_pos is None and adapter.mode == "real":
+        if target_pos is None:
             target_pos = self._known_real_positions.get(position_id)
         cid = client_request_id or str(uuid.uuid4())
         protected = self.guard.check_position_protection(
@@ -4575,7 +4101,7 @@ class TradingRuntime:
                 message="; ".join(protected.reasons),
                 reasonCode="MANUAL_POSITION_PROTECTED",
             )
-        if adapter.mode == "real" and volume is not None and target_pos is not None:
+        if volume is not None and target_pos is not None:
             self._validate_partial_close(target_pos, volume)
         open_vol = positive_lot(target_pos.volume) if target_pos is not None else ZERO
         # The whole volume given explicitly is a full close, not a partial one.
@@ -4585,7 +4111,6 @@ class TradingRuntime:
             "ai_agent": ("ai_close", "ai"),
             "autopilot": ("ai_close", "ai"),
             "bot": ("ai_close", "ai"),
-            "mcp": ("ai_close", "ai"),
             "python_bot": ("bot_close", "python_bot"),
         }.get(source, ("manual_close", "manual"))
         if CURRENT_ACTOR.get() == "ai_autopilot":
@@ -4633,13 +4158,11 @@ class TradingRuntime:
         if adapter.mode == "real":
             self._record_or_resolve_real_ack(cid, ack)
         if ack.status == "confirmed" and target_pos is not None:
-            fill = quote.bid if target_pos.side == "buy" else quote.ask
             self.chart_activity.record(
                 adapter.mode, position_id, target_pos.instrument, target_pos.side,
                 "close", (
                     f"close:{position_id}:{cid}" if partial else f"close:{position_id}"
                 ), ai_only=source not in AI_SOURCES,
-                price=fmt_price(fill, quote.point_digits) if adapter.mode == "demo_sim" else None,
             )
         if ack.status not in ("rejected", "failed"):
             ctx = self.autopilot._trade_context_by_pos_id.get(position_id)
@@ -4667,84 +4190,69 @@ class TradingRuntime:
             balance = ""
             notif_currency = "USD"
             usd_pnl_for_journal = ""
-            if adapter.mode == "demo_sim":
-                net_pnl, balance = self._latest_demo_close_details(position_id)
-                if net_pnl:
-                    notif_currency = self._demo_currency()
-                if not net_pnl:
-                    net_pnl = self._compute_estimated_pnl_usd(
-                        instrument=instrument,
-                        side=side,
-                        volume=closed_vol,
-                        entry_price=entry_price,
-                        exit_price=exit_px_str,
-                        mode="demo_sim",
-                    )
+            share = volume / open_vol if partial and volume and open_vol > ZERO else Decimal(1)
+
+            def of_closed(raw: Any) -> str:
+                """The part of a whole-position amount that belongs to the closed lots."""
+                text = str(raw or "").strip()
+                if not text or share == 1:
+                    return text
+                try:
+                    return fmt_money(parse_decimal(text) * share)
+                except ValueError:
+                    return ""
+
+            raw_float = of_closed(target_pos.floating_pnl) if target_pos is not None else ""
+            comm_usd = (
+                self.account_amount_usd(of_closed(target_pos.commission)) or "0"
+                if target_pos is not None
+                else "0"
+            )
+            swap_usd = (
+                self.account_amount_usd(of_closed(target_pos.swap)) or "0"
+                if target_pos is not None
+                else "0"
+            )
+            raw_pnl_for_bal = ""
+            if raw_float:
+                net_pnl, notif_currency = self._format_real_money_for_notification(raw_float)
+                raw_pnl_for_bal = raw_float
+                usd_pnl_for_journal = self.account_amount_usd(raw_float)
+            if not net_pnl:
+                notif_currency = "USD"
+                net_pnl = self._compute_estimated_pnl_usd(
+                    instrument=instrument,
+                    side=side,
+                    volume=closed_vol,
+                    entry_price=entry_price,
+                    exit_price=exit_px_str,
+                    mode="real",
+                    commission_usd=comm_usd,
+                    swap_usd=swap_usd,
+                )
                 usd_pnl_for_journal = net_pnl
-            else:
-                share = volume / open_vol if partial and volume and open_vol > ZERO else Decimal(1)
-
-                def of_closed(raw: Any) -> str:
-                    """The part of a whole-position amount that belongs to the closed lots."""
-                    text = str(raw or "").strip()
-                    if not text or share == 1:
-                        return text
-                    try:
-                        return fmt_money(parse_decimal(text) * share)
-                    except ValueError:
-                        return ""
-
-                raw_float = of_closed(target_pos.floating_pnl) if target_pos is not None else ""
-                comm_usd = (
-                    self.account_amount_usd(of_closed(target_pos.commission), "real") or "0"
-                    if target_pos is not None
-                    else "0"
+            elif not usd_pnl_for_journal:
+                usd_pnl_for_journal = self._compute_estimated_pnl_usd(
+                    instrument=instrument,
+                    side=side,
+                    volume=closed_vol,
+                    entry_price=entry_price,
+                    exit_price=exit_px_str,
+                    mode="real",
+                    commission_usd=comm_usd,
+                    swap_usd=swap_usd,
                 )
-                swap_usd = (
-                    self.account_amount_usd(of_closed(target_pos.swap), "real") or "0"
-                    if target_pos is not None
-                    else "0"
-                )
-                raw_pnl_for_bal = ""
-                if raw_float:
-                    net_pnl, notif_currency = self._format_real_money_for_notification(raw_float)
-                    raw_pnl_for_bal = raw_float
-                    usd_pnl_for_journal = self.account_amount_usd(raw_float, "real")
-                if not net_pnl:
-                    notif_currency = "USD"
-                    net_pnl = self._compute_estimated_pnl_usd(
-                        instrument=instrument,
-                        side=side,
-                        volume=closed_vol,
-                        entry_price=entry_price,
-                        exit_price=exit_px_str,
-                        mode="real",
-                        commission_usd=comm_usd,
-                        swap_usd=swap_usd,
-                    )
-                    usd_pnl_for_journal = net_pnl
-                elif not usd_pnl_for_journal:
-                    usd_pnl_for_journal = self._compute_estimated_pnl_usd(
-                        instrument=instrument,
-                        side=side,
-                        volume=closed_vol,
-                        entry_price=entry_price,
-                        exit_price=exit_px_str,
-                        mode="real",
-                        commission_usd=comm_usd,
-                        swap_usd=swap_usd,
-                    )
-                post_bal_raw = await self._fetch_real_balance_raw(force_refresh=True)
-                if not post_bal_raw and pre_balance_raw and raw_pnl_for_bal:
-                    try:
-                        est_bal = parse_decimal(pre_balance_raw) + parse_decimal(raw_pnl_for_bal)
-                        post_bal_raw = fmt_money(est_bal)
-                    except ValueError:
-                        pass
-                if post_bal_raw:
-                    bal_fmt, bal_curr = self._format_real_money_for_notification(post_bal_raw)
-                    if bal_curr == notif_currency:
-                        balance = bal_fmt
+            post_bal_raw = await self._fetch_real_balance_raw(force_refresh=True)
+            if not post_bal_raw and pre_balance_raw and raw_pnl_for_bal:
+                try:
+                    est_bal = parse_decimal(pre_balance_raw) + parse_decimal(raw_pnl_for_bal)
+                    post_bal_raw = fmt_money(est_bal)
+                except ValueError:
+                    pass
+            if post_bal_raw:
+                bal_fmt, bal_curr = self._format_real_money_for_notification(post_bal_raw)
+                if bal_curr == notif_currency:
+                    balance = bal_fmt
             self.autopilot.record_close_hint(
                 position_id,
                 close_kind="close",
@@ -4752,7 +4260,7 @@ class TradingRuntime:
                 actor=close_actor,
             )
             outside_ai_cycle = active_cycle_log_id.get() is None
-            if outside_ai_cycle and (adapter.mode == "demo_sim" or ack.status == "confirmed"):
+            if outside_ai_cycle and ack.status == "confirmed":
                 self.autopilot.record_position_close_event(
                     mode=adapter.mode,
                     position_id=position_id,
@@ -4806,7 +4314,7 @@ class TradingRuntime:
                 await self.autopilot.sync_trade_journal()
             except Exception as exc:
                 logger.debug("Close journal sync skipped: %s", exc)
-            if outside_ai_cycle and (adapter.mode == "demo_sim" or ack.status == "confirmed"):
+            if outside_ai_cycle and ack.status == "confirmed":
                 await self.autopilot._broadcast_state()
         return ack
 
@@ -4825,10 +4333,7 @@ class TradingRuntime:
             floating = parse_decimal(str(before.floating_pnl)) * remaining / was
         except (ValueError, ArithmeticError):
             return fields
-        if before.mode == "real":
-            text, cur = self._format_real_money_for_notification(fmt_money(floating))
-        else:
-            text, cur = fmt_money(floating), self._demo_currency()
+        text, cur = self._format_real_money_for_notification(fmt_money(floating))
         if text and cur == currency:
             fields["floatingPnl"] = text
         return fields
@@ -4850,7 +4355,7 @@ class TradingRuntime:
     ) -> None:
         if source not in AI_SOURCES or not side:
             return
-        pending = ack.status == "accepted" and ack.mode == "real"
+        pending = ack.status == "accepted"
         if ack.status != "confirmed" and not pending:
             return
         self.chart_activity.record(
@@ -4919,7 +4424,7 @@ class TradingRuntime:
                 "stop_loss": req.stop_loss,
             }
             cross_spec_missing = (
-                cross and adapter.mode == "real" and self.broker_spec(eff_instrument) is None
+                cross and self.broker_spec(eff_instrument) is None
             )
             if cross and (cross_spec_missing or req.order_type != "sltp"):
                 # Python bots only send market entries and SL/TP. A live SL/TP on another
@@ -4957,7 +4462,7 @@ class TradingRuntime:
                 # Validate against the position's own instrument quote (bot positions may sit
                 # on an instrument other than the active one).
                 pos_quote = self._position_quote(
-                    source, adapter.mode, target_pos.instrument, quote
+                    source, target_pos.instrument, quote
                 )
                 stale_why = self._bot_quote_problem(source, target_pos.instrument, pos_quote)
                 if stale_why:
@@ -5021,15 +4526,15 @@ class TradingRuntime:
                         entry_price=req.price,
                         source=source,
                         order_type=req.order_type,
-                        hmr_active=self.is_hmr_active(eff_instrument, mode=adapter.mode),
+                        hmr_active=self.is_hmr_active(eff_instrument),
                     ),
                     account=account,
                     quote=quote,
                     limits=limits,
                     open_positions=open_positions,
                     pending_orders=pending_orders,
-                    instrument_spec=self._guard_spec(adapter.mode, account.contract_size),
-                    enforce_market_hours=(adapter.mode == "real" and source in AI_ORDER_SOURCES),
+                    instrument_spec=self._guard_spec(account.contract_size),
+                    enforce_market_hours=source in AI_ORDER_SOURCES,
                 )
 
             if not decision.allowed:
@@ -5189,7 +4694,7 @@ class TradingRuntime:
                 reasons = [f"SYMBOL_SPEC_MISSING:{normalize_instrument(target.instrument)}"]
                 self._trace(adapter.mode, kind, "rejected", reason=reasons[0], **trace_order)
                 return RiskDecision(allowed=False, reasons=reasons), None
-            quote = self._position_quote(source, adapter.mode, target.instrument, quote)
+            quote = self._position_quote(source, target.instrument, quote)
             problem = self._bot_quote_problem(source, target.instrument, quote)
             if problem and (source in PYTHON_BOT_SOURCES or quote is None):
                 self._trace(adapter.mode, kind, "rejected", reason=problem, **trace_order)
@@ -5294,7 +4799,6 @@ class TradingRuntime:
                         sl_dec = parse_decimal(new_sl)
                         account = await adapter.get_account(quote)
                         spec = self._guard_spec(
-                            adapter.mode,
                             account.contract_size,
                             instrument=(
                                 None
@@ -5493,7 +4997,7 @@ class TradingRuntime:
         except Exception as exc:  # the flatten below must still run
             logger.warning("Python bots kill-switch stop failed: %s", exc)
         adapter = self.active_adapter()
-        est_bal_raw = self._cached_real_balance_raw() if adapter.mode == "real" else ""
+        est_bal_raw = self._cached_real_balance_raw()
         quote = self.market_data.latest_tick
         closed = 0
         cancelled = 0
@@ -5518,28 +5022,12 @@ class TradingRuntime:
         try:
             positions = await adapter.list_positions(quote)
             for pos in positions:
-                pos_q = quote
+                close_quote = quote
                 if not self._is_active_instrument(pos.instrument):
-                    # Each position flattens at its own instrument's quote (demo_sim and live;
-                    # live without a quote sends no price and the broker fills at market).
-                    pos_q = self.quote_for_instrument(pos.instrument)
-                if pos_q is None and adapter.mode == "demo_sim":
-                    # Fallback to position openPrice if disconnected so demo flatten still completes
-                    fallback_p = Decimal(pos.open_price)
-                    close_quote = TickSnapshot(
-                        instrument=pos.instrument,
-                        bid=fallback_p,
-                        ask=fallback_p,
-                        point_digits=get_instrument_profile(pos.instrument).point_digits,
-                        source_timestamp=utc_now(),
-                        observed_at=utc_now(),
-                        source="simulated_fallback",
-                    )
-                else:
-                    close_quote = pos_q
+                    # Each position flattens at its own instrument's quote;
+                    # without one no price is sent and the broker fills at market.
+                    close_quote = self.quote_for_instrument(pos.instrument)
                 try:
-                    if close_quote is None and adapter.mode != "real":
-                        raise RuntimeError("no live quote for close")
                     await adapter.close_position(
                         pos.id,
                         volume=None,
@@ -5557,73 +5045,58 @@ class TradingRuntime:
                         exit_px_str = str(pos.current_price or pos.open_price)
                     notif_currency = "USD"
                     usd_pnl_for_journal = ""
-                    if adapter.mode == "demo_sim":
-                        net_pnl, balance = self._latest_demo_close_details(pos.id)
-                        if net_pnl:
-                            notif_currency = self._demo_currency()
-                        if not net_pnl:
-                            net_pnl = self._compute_estimated_pnl_usd(
-                                instrument=pos.instrument,
-                                side=pos.side,
-                                volume=pos.volume,
-                                entry_price=pos.open_price,
-                                exit_price=exit_px_str,
-                                mode="demo_sim",
-                            )
+                    raw_float = str(pos.floating_pnl or "").strip()
+                    comm_usd = self.account_amount_usd(pos.commission) or "0"
+                    swap_usd = self.account_amount_usd(pos.swap) or "0"
+                    raw_pnl_for_bal = ""
+                    net_pnl = ""
+                    if raw_float:
+                        net_pnl, notif_currency = self._format_real_money_for_notification(
+                            raw_float
+                        )
+                        raw_pnl_for_bal = raw_float
+                        usd_pnl_for_journal = self.account_amount_usd(raw_float)
+                    if not net_pnl:
+                        notif_currency = "USD"
+                        net_pnl = self._compute_estimated_pnl_usd(
+                            instrument=pos.instrument,
+                            side=pos.side,
+                            volume=pos.volume,
+                            entry_price=pos.open_price,
+                            exit_price=exit_px_str,
+                            mode="real",
+                            commission_usd=comm_usd,
+                            swap_usd=swap_usd,
+                        )
                         usd_pnl_for_journal = net_pnl
-                    else:
-                        raw_float = str(pos.floating_pnl or "").strip()
-                        comm_usd = self.account_amount_usd(pos.commission, "real") or "0"
-                        swap_usd = self.account_amount_usd(pos.swap, "real") or "0"
-                        raw_pnl_for_bal = ""
-                        net_pnl = ""
-                        if raw_float:
-                            net_pnl, notif_currency = self._format_real_money_for_notification(
-                                raw_float
+                    elif not usd_pnl_for_journal:
+                        usd_pnl_for_journal = self._compute_estimated_pnl_usd(
+                            instrument=pos.instrument,
+                            side=pos.side,
+                            volume=pos.volume,
+                            entry_price=pos.open_price,
+                            exit_price=exit_px_str,
+                            mode="real",
+                            commission_usd=comm_usd,
+                            swap_usd=swap_usd,
+                        )
+                    post_bal_raw = await self._fetch_real_balance_raw(force_refresh=True)
+                    if not post_bal_raw and est_bal_raw and raw_pnl_for_bal:
+                        try:
+                            est_dec = parse_decimal(est_bal_raw) + parse_decimal(
+                                raw_pnl_for_bal
                             )
-                            raw_pnl_for_bal = raw_float
-                            usd_pnl_for_journal = self.account_amount_usd(raw_float, "real")
-                        if not net_pnl:
-                            notif_currency = "USD"
-                            net_pnl = self._compute_estimated_pnl_usd(
-                                instrument=pos.instrument,
-                                side=pos.side,
-                                volume=pos.volume,
-                                entry_price=pos.open_price,
-                                exit_price=exit_px_str,
-                                mode="real",
-                                commission_usd=comm_usd,
-                                swap_usd=swap_usd,
-                            )
-                            usd_pnl_for_journal = net_pnl
-                        elif not usd_pnl_for_journal:
-                            usd_pnl_for_journal = self._compute_estimated_pnl_usd(
-                                instrument=pos.instrument,
-                                side=pos.side,
-                                volume=pos.volume,
-                                entry_price=pos.open_price,
-                                exit_price=exit_px_str,
-                                mode="real",
-                                commission_usd=comm_usd,
-                                swap_usd=swap_usd,
-                            )
-                        post_bal_raw = await self._fetch_real_balance_raw(force_refresh=True)
-                        if not post_bal_raw and est_bal_raw and raw_pnl_for_bal:
-                            try:
-                                est_dec = parse_decimal(est_bal_raw) + parse_decimal(
-                                    raw_pnl_for_bal
-                                )
-                                est_bal_raw = fmt_money(est_dec)
-                                post_bal_raw = est_bal_raw
-                            except ValueError:
-                                pass
-                        balance = ""
-                        if post_bal_raw:
-                            bal_fmt, bal_curr = self._format_real_money_for_notification(
-                                post_bal_raw
-                            )
-                            if bal_curr == notif_currency:
-                                balance = bal_fmt
+                            est_bal_raw = fmt_money(est_dec)
+                            post_bal_raw = est_bal_raw
+                        except ValueError:
+                            pass
+                    balance = ""
+                    if post_bal_raw:
+                        bal_fmt, bal_curr = self._format_real_money_for_notification(
+                            post_bal_raw
+                        )
+                        if bal_curr == notif_currency:
+                            balance = bal_fmt
                     self.autopilot.record_close_hint(
                         pos.id,
                         close_kind="close",

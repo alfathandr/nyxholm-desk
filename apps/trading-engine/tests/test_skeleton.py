@@ -63,7 +63,7 @@ def test_healthz_and_skeleton_status_endpoint(tmp_path: Path) -> None:
     status = client.get("/v1/trading/status")
     assert status.status_code == 200
     body = status.json()
-    assert body["mode"] == "demo_sim"
+    assert body["mode"] == "none"
     assert body["instrument"] == "XAUUSD"
     assert body["autopilotPhase"] == "off"
     assert body["realAccountConfigured"] is False

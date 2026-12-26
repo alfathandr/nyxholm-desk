@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
 from app.pybots.config import ConfigError, effective_config
 from app.pybots.orchestrator import LifecycleError, PyBotsEngine
+from tests.sim_broker import sim_app
 from tests.test_execution_and_momentum_hardening import _settings
 from tests.test_pybots import _rt, _start
 
@@ -21,7 +21,7 @@ BASE = "/v1/trading/python-bots"
 
 
 def _client(tmp_path: Path) -> Any:
-    return TestClient(create_app(_settings(tmp_path), auto_connect_exness=False))
+    return TestClient(sim_app(_settings(tmp_path), auto_connect_exness=False))
 
 
 def _row(bot: str, mode: str, **extra: Any) -> dict[str, Any]:
@@ -72,23 +72,22 @@ def test_month_start_is_first_of_wib_month() -> None:
     assert PyBotsEngine._month_start(at) == "2026-10-31T17:00:00+00:00"  # noqa: SLF001
 
 
-def test_monthly_pnl_counts_only_this_wib_month_and_mode(tmp_path: Path) -> None:
+def test_monthly_pnl_counts_only_this_wib_month(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     eng = rt.pybots
-    _start(rt, "mm_hunter", "demo_sim")
+    _start(rt, "mm_hunter", "live")
     start = eng._month_start()  # noqa: SLF001
     start_dt = datetime.fromisoformat(start)
-    _closed(rt, "mm_hunter", "demo_sim", -9.0, (start_dt - timedelta(seconds=1)).isoformat())
-    _closed(rt, "mm_hunter", "demo_sim", 2.5, start)  # boundary: included
-    _closed(rt, "mm_hunter", "demo_sim", -1.0, datetime.now(UTC).isoformat())
-    _closed(rt, "mm_hunter", "shadow", 50.0, datetime.now(UTC).isoformat())  # other mode
-    _closed(rt, "trend_runner", "demo_sim", 7.0, datetime.now(UTC).isoformat())  # other bot
+    _closed(rt, "mm_hunter", "live", -9.0, (start_dt - timedelta(seconds=1)).isoformat())
+    _closed(rt, "mm_hunter", "live", 2.5, start)  # boundary: included
+    _closed(rt, "mm_hunter", "live", -1.0, datetime.now(UTC).isoformat())
+    _closed(rt, "trend_runner", "live", 7.0, datetime.now(UTC).isoformat())  # other bot
     s = eng.summary("mm_hunter")
     assert s["monthRealizedPnlUsd"] == 1.5
     assert s["monthTrades"] == 2
     assert s["monthStartAt"] == start
     # a manual daily reset changes "today" but never the month
-    eng.reset_daily_state("mm_hunter", by="u", reason="", confirm_live=False)
+    eng.reset_daily_state("mm_hunter", by="u", reason="", confirm_live=True)
     s = eng.summary("mm_hunter")
     assert s["todayRealizedPnlUsd"] == 0.0 and s["monthRealizedPnlUsd"] == 1.5
 
@@ -105,30 +104,28 @@ def test_monthly_pnl_in_overview_and_detail_with_wib_companion(tmp_path: Path) -
         assert "monthRealizedPnlUsd" in d and "monthStartAtWib" in d
 
 
-def test_pybots_pnl_isolated_per_account_and_mode(tmp_path: Path) -> None:
+def test_pybots_pnl_isolated_per_account(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     eng = rt.pybots
     now = datetime.now(UTC).isoformat()
 
-    # Record demo_sim trades under demo_sim account scope
-    rt.store.set_mode("demo_sim")
-    _start(rt, "hyper_scalper", "demo_sim")
-    _closed(rt, "hyper_scalper", "demo_sim", -7.89, now)
-    s_demo = eng.summary("hyper_scalper")
-    assert s_demo["todayRealizedPnlUsd"] == -7.89
-    assert s_demo["todayTrades"] == 1
-    assert s_demo["monthRealizedPnlUsd"] == -7.89
-    assert s_demo["monthTrades"] == 1
+    # Trades booked on another account
+    _start(rt, "trend_runner", "live")
+    _closed(rt, "trend_runner", "live", -7.89, now)
+    s_other = eng.summary("trend_runner")
+    assert s_other["todayRealizedPnlUsd"] == -7.89
+    assert s_other["todayTrades"] == 1
+    assert s_other["monthRealizedPnlUsd"] == -7.89
+    assert s_other["monthTrades"] == 1
 
-    # Switch engine to real acc-A: demo_sim trades must NOT leak into acc-A view
-    rt.store.set_mode("real")
+    # Switch to acc-A: trades of the other account must NOT leak into its view
     rt.store.active_account_key = "acc-A"
-    s_real_a_hs = eng.summary("hyper_scalper")
+    s_real_a_hs = eng.summary("trend_runner")
     assert s_real_a_hs["todayRealizedPnlUsd"] == 0.0
     assert s_real_a_hs["todayTrades"] == 0
     assert s_real_a_hs["monthRealizedPnlUsd"] == 0.0
     assert s_real_a_hs["monthTrades"] == 0
-    assert eng.telemetry("hyper_scalper", "demo_sim", "24h")["items"][0]["totalTrades"] == 0
+    assert eng.telemetry("trend_runner", "live", "24h")["items"][0]["totalTrades"] == 0
 
     # Record live trades and an open position on acc-A
     _start(rt, "mm_hunter", "live")
@@ -173,7 +170,7 @@ def test_put_instrument_success_noop_and_invalid(tmp_path: Path) -> None:
         assert b["changed"] is True and b["instrument"] == "BTCUSD"
         assert b["instruments"] == ["BTCUSD"] and b["activeConfig"]["instruments"] == ["BTCUSD"]
         assert "XAUUSD" in b["previousInstruments"] and b["configRevision"] == 2
-        assert b["tradableNow"] is True and b["note"] is None  # shadow: every instrument
+        assert b["tradableNow"] is True and b["note"] is None
         again = c.put(f"{BASE}/mm_hunter/instrument", json={"instrument": "BTCUSD"}).json()
         assert again["changed"] is False and again["configRevision"] == 2 and again["diff"] == []
         bad = c.put(f"{BASE}/mm_hunter/instrument", json={"instrument": "DOGE"})
@@ -186,22 +183,24 @@ def test_put_instrument_success_noop_and_invalid(tmp_path: Path) -> None:
         assert hist[0]["reason"] == "pilih instrumen BTCUSD"
 
 
-def test_put_instrument_note_for_non_shadow_non_active(tmp_path: Path) -> None:
+def test_put_instrument_note_for_a_non_active_instrument(tmp_path: Path) -> None:
     with _client(tmp_path) as c:
-        assert c.post(f"{BASE}/mm_hunter/start", json={"executionMode": "demo_sim"}).status_code
+        c.app.state.runtime._symbol_specs.pop("ETHUSD")  # noqa: SLF001
+        body = {"executionMode": "live", "confirmLive": True}
+        assert c.post(f"{BASE}/mm_hunter/start", json=body).status_code == 200
         b = c.put(f"{BASE}/mm_hunter/instrument", json={"instrument": "ETHUSD"}).json()
-        assert b["tradableNow"] is False  # demo_sim: no quote source for ETHUSD in this test
-        assert "BLOCKED_NO_DATA" in b["note"] and "ETHUSD" in b["note"]
+        assert b["tradableNow"] is False  # the broker spec of ETHUSD is unknown
+        assert "BLOCKED_SYMBOL_SPEC" in b["note"] and "ETHUSD" in b["note"]
         b = c.put(f"{BASE}/mm_hunter/instrument", json={"instrument": "XAUUSD"}).json()
         assert b["tradableNow"] is True and b["note"] is None
 
 
 def test_switching_off_instrument_keeps_open_positions_managed(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as c:
         eng = app.state.runtime.pybots
         eng.store.insert_position(
-            _row("mm_hunter", "shadow", account_key=eng.bridge.account_key("shadow"), status="open")
+            _row("mm_hunter", "live", account_key=eng.bridge.account_key("live"), status="open")
         )
         b = c.put(f"{BASE}/mm_hunter/instrument", json={"instrument": "BTCUSD"}).json()
         assert b["changed"] is True
@@ -429,7 +428,7 @@ def test_widening_position_scope_on_live_needs_confirm(tmp_path: Path) -> None:
 
 
 def test_reason_and_updated_by_are_optional(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as c:
         r = c.put(f"{BASE}/mm_hunter/config", json={"config": {"risk": {"riskPerTradeUsd": 0.4}}})
         assert r.status_code == 200, r.text
@@ -518,25 +517,3 @@ def test_risk_limits_partial_and_null_keep_current(tmp_path: Path) -> None:
         assert r.status_code == 422
         r = c.put("/v1/trading/risk-limits", json={"requireStopLoss": False})
         assert r.status_code == 200 and r.json()["requireStopLoss"] is True
-
-
-def test_demo_profile_fields_optional(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        before = c.get("/v1/trading/demo/profile").json()
-        r = c.put("/v1/trading/demo/profile", json={"leverage": 500})
-        assert r.status_code == 200, r.text
-        after = r.json()
-        assert after["leverage"] == 500
-        for key in ("initialBalance", "accountType", "currency", "swapFree"):
-            assert after[key] == before[key], key
-        r = c.put("/v1/trading/demo/profile", json={})
-        assert r.status_code == 200 and r.json()["leverage"] == 500
-        r = c.put("/v1/trading/demo/profile", json={"leverage": None, "swapFree": None})
-        assert r.status_code == 200 and r.json()["leverage"] == 500
-        assert c.put("/v1/trading/demo/profile", json={"leverage": 1}).status_code == 422
-
-
-def test_autopilot_config_clear_halt_null_is_false(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        r = c.put("/v1/trading/autopilot/config", json={"clearHalt": None})
-        assert r.status_code == 200, r.text

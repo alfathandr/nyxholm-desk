@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.config import Settings
 from app.domain import InstrumentSpec, TickSnapshot
 from app.exness.client import ExnessRealAdapter, ExnessRestClient, ExnessWsClient
-from app.instruments import effective_exness_leverage, is_demo_hmr_window
+from app.instruments import effective_exness_leverage
 from app.ledger.origins import ORIGIN_PYTHON_BOT
 from app.ledger.store import TradingStore
 from app.market_data.gateway import MarketDataGateway
@@ -26,15 +26,18 @@ from app.pybots.store import PyBotStore
 from app.pybots.strategies import EntrySignal
 from app.risk.guard import HardRiskGuard, RiskEvaluationInput, compute_committed_risk_usd
 from app.risk.halt import DualKillSwitch
-from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingAccount,
-    TradingDemoProfileUpdate,
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
     TradingPosition,
 )
-from app.simulator.engine import DemoSimulatorAdapter
+from tests.sim_broker import (
+    DemoSimulatorAdapter,
+    SimRuntime,
+    TradingDemoProfileUpdate,
+    is_demo_hmr_window,
+)
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -274,7 +277,7 @@ def test_exness_ws_events_subscriptions_include_extra_symbols_and_instruments() 
 async def test_runtime_binds_parked_origins_and_tracks_per_instrument_hmr(
     tmp_path: Path,
 ) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     rt.origins.register(None, ORIGIN_PYTHON_BOT, client_order_id="cid-py-7")
 
     await rt._on_exness_event(
@@ -291,8 +294,8 @@ async def test_runtime_binds_parked_origins_and_tracks_per_instrument_hmr(
     await rt._on_exness_event(
         {"event_type": "hmr_event", "instrument": "XAUUSDm", "active": True}
     )
-    assert rt.is_hmr_active("XAUUSD", mode="real") is True
-    assert rt.is_hmr_active("BTCUSD", mode="real") is False
+    assert rt.is_hmr_active("XAUUSD") is True
+    assert rt.is_hmr_active("BTCUSD") is False
 
 
 def test_guard_hedged_margin_matches_suffixed_symbols_and_cent_committed_risk(
@@ -518,51 +521,6 @@ async def test_demo_simulator_cent_pending_risk_per_instrument_swap_hmr_and_marg
 
 
 @pytest.mark.asyncio
-async def test_runtime_demo_pro_requote_and_margin_call_notification(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
-    rt.demo.update_profile(
-        TradingDemoProfileUpdate(
-            initialBalance="1000.00", accountType="pro", leverage=500, swapFree=True
-        )
-    )
-    now_tick = _tick("XAUUSD", "2500.30", "2500.50")
-    rt.market_data._latest = now_tick
-    # default maxChasePrice=0.60, pro_deviation_factor=0.40 -> deviation=24 pts ($0.24)
-    # expected_entry_price=2500.00 vs live ask=2500.50 -> drift 50 pts > 24 pts -> REQUOTE
-    decision, ack = await rt.open_position_guarded(
-        TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="2495.00"),
-        source="manual",
-        client_request_id="rt-pro-rq",
-        expected_entry_price="2500.00",
-    )
-    assert decision.allowed is True
-    assert ack is not None
-    assert ack.status == "rejected"
-    assert ack.reason_code == "REQUOTE"
-
-    emitted: list[dict[str, Any]] = []
-    orig_emit = rt.notifier.emit
-    rt.notifier.emit = lambda payload, dedupe_key=None: emitted.append(payload)  # type: ignore[method-assign]
-    try:
-        rt._emit_demo_tick_notifications(
-            [
-                {
-                    "event": "margin_call",
-                    "marginLevelPct": "55.00",
-                    "marginCallLevelPct": "60.00",
-                    "equity": "55.00",
-                }
-            ]
-        )
-    finally:
-        rt.notifier.emit = orig_emit  # type: ignore[method-assign]
-    assert len(emitted) == 1
-    assert emitted[0]["event"] == "margin_call"
-    assert emitted[0]["mode"] == "demo_sim"
-    assert emitted[0]["marginLevelPct"] == "55.00"
-
-
-@pytest.mark.asyncio
 async def test_exness_close_position_retries_on_async_requote() -> None:
     attempts = 0
     seen_devs: list[str | None] = []
@@ -630,7 +588,7 @@ async def test_exness_close_position_retries_on_async_requote() -> None:
 
 @pytest.mark.asyncio
 async def test_kill_switch_trigger_and_reset(tmp_path: Path) -> None:
-    rt = TradingRuntime(_make_settings(tmp_path))
+    rt = SimRuntime(_make_settings(tmp_path))
     assert rt.kill_switch.status().active is False
 
     tripped = await rt.trigger_kill_switch(by="api", reason="uji_darurat")

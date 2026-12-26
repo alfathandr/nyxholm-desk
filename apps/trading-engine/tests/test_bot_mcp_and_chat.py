@@ -23,13 +23,13 @@ from app.chat.hermes import HermesTradingChat, TradingChatRequest
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.exness.client import ExnessRestClient
-from app.main import create_app
 from app.schemas.trading import (
     TradingAutopilotConfig,
     TradingAutopilotState,
     TradingCandle,
     TradingOpenPositionRequest,
 )
+from tests.sim_broker import sim_app
 
 
 def _make_settings(tmp_path: Path, *, hermes_base_url: str = "") -> Settings:
@@ -224,7 +224,7 @@ async def test_hermes_sse_live_chat_streams_with_live_xauusd_context(tmp_path: P
         )
         return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
 
-    app = create_app(
+    app = sim_app(
         _make_settings(tmp_path, hermes_base_url="https://hermes.example.com/v1"),
         auto_connect_exness=False,
     )
@@ -290,7 +290,7 @@ async def test_ai_chat_direct_execution_open_modify_sltp_close_and_guard(tmp_pat
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
         }
     )
-    app = create_app(settings, auto_connect_exness=False)
+    app = sim_app(settings, auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10"})
@@ -397,7 +397,7 @@ async def test_chat_null_tp_preservation_be_clearance_drift_guard_no_stepup_and_
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
         }
     )
-    app = create_app(settings, auto_connect_exness=False)
+    app = sim_app(settings, auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
@@ -553,7 +553,7 @@ async def test_chat_null_tp_preservation_be_clearance_drift_guard_no_stepup_and_
             symbol, datetime(2026, 6, 16, 12, 0, tzinfo=UTC)
         ),
     )
-    real_app = create_app(real_cfg, auto_connect_exness=False)
+    real_app = sim_app(real_cfg, auto_connect_exness=False)
     real_rt = real_app.state.runtime
     real_rt.store.update_risk_limits(
         real_rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
@@ -597,7 +597,6 @@ async def test_chat_null_tp_preservation_be_clearance_drift_guard_no_stepup_and_
     )
     real_rt.real.rest.access_point = "https://ap-real-chat.exness.com"
     await real_rt.real.rest.get_account_details()
-    real_rt.set_mode("real")
 
     chat_reply_mode = {"kind": "open"}
 

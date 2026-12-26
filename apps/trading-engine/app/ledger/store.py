@@ -1,7 +1,7 @@
 """SQLite WAL persistence layer for Nyxholm trading-engine.
 
 Stores:
-- Active trading mode (demo_sim default), halt flag, and the single AI Autopilot switch
+- Active instrument, halt flag, and the single AI Autopilot switch
 - Demo Simulator profile (with optimistic concurrency `revision`), positions, orders, deals
 - Safety-belt risk limits (lot / positions / daily USD loss / quote age)
 - Crash-safe pending broker action markers
@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from app.domain import fmt_ledger_money, fmt_lot, fmt_money, parse_decimal, utc_now
+from app.domain import fmt_lot, fmt_money, parse_decimal, utc_now
 from app.indicator_settings import (
     DEFAULT_INDICATOR_SETTINGS,
     INDICATOR_SETTINGS_SCHEMA,
@@ -60,8 +60,6 @@ from app.schemas.trading import (
     TradingAutopilotLogItem,
     TradingAutopilotState,
     TradingAutopilotUpdateRequest,
-    TradingDemoAccountType,
-    TradingDemoProfile,
     TradingInstrumentRiskLimits,
     TradingMode,
     TradingRiskLimits,
@@ -78,34 +76,6 @@ if TYPE_CHECKING:
 class OptimisticConcurrencyError(RuntimeError):
     """Raised when a state mutation's expected_revision does not match current SQLite revision."""
 
-
-ACCOUNT_TYPE_PRESETS: dict[TradingDemoAccountType, dict[str, str]] = {
-    "standard": {
-        "commission_per_lot_side": "0.00",
-        "margin_call_level_pct": "60.00",
-        "stop_out_level_pct": "0.00",
-    },
-    "standard_cent": {
-        "commission_per_lot_side": "0.00",
-        "margin_call_level_pct": "60.00",
-        "stop_out_level_pct": "0.00",
-    },
-    "pro": {
-        "commission_per_lot_side": "0.00",
-        "margin_call_level_pct": "30.00",
-        "stop_out_level_pct": "0.00",
-    },
-    "raw_spread": {
-        "commission_per_lot_side": "3.50",
-        "margin_call_level_pct": "30.00",
-        "stop_out_level_pct": "0.00",
-    },
-    "zero": {
-        "commission_per_lot_side": "5.50",
-        "margin_call_level_pct": "30.00",
-        "stop_out_level_pct": "0.00",
-    },
-}
 
 # Multi-row tables whose real-mode rows belong to one trading account (``account_key``).
 _ACCOUNT_KEYED_TABLES: tuple[str, ...] = (
@@ -139,7 +109,6 @@ CREATE TABLE IF NOT EXISTS real_day_baselines (
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS app_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    mode TEXT NOT NULL DEFAULT 'demo_sim',
     instrument TEXT NOT NULL DEFAULT 'XAUUSD',
     halt_active INTEGER NOT NULL DEFAULT 0,
     halt_reason TEXT,
@@ -153,83 +122,6 @@ CREATE TABLE IF NOT EXISTS _audit_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     needs_full_verify INTEGER NOT NULL DEFAULT 1
 );
-
-CREATE TABLE IF NOT EXISTS demo_profile (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    initial_balance TEXT NOT NULL,
-    ledger_initial_balance TEXT,
-    balance TEXT NOT NULL,
-    account_type TEXT NOT NULL,
-    currency TEXT NOT NULL DEFAULT 'USD',
-    account_units_per_usd TEXT NOT NULL DEFAULT '1',
-    leverage INTEGER NOT NULL,
-    contract_size TEXT NOT NULL DEFAULT '100',
-    commission_per_lot_side TEXT NOT NULL,
-    swap_free INTEGER NOT NULL DEFAULT 1,
-    swap_long_per_lot TEXT NOT NULL DEFAULT '-18.50',
-    swap_short_per_lot TEXT NOT NULL DEFAULT '4.20',
-    margin_call_level_pct TEXT NOT NULL DEFAULT '60.00',
-    stop_out_level_pct TEXT NOT NULL DEFAULT '0.00',
-    day_start_date TEXT NOT NULL,
-    day_start_equity TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS demo_positions (
-    id TEXT PRIMARY KEY,
-    instrument TEXT NOT NULL,
-    side TEXT NOT NULL,
-    volume TEXT NOT NULL,
-    initial_volume TEXT NOT NULL,
-    open_price TEXT NOT NULL,
-    stop_loss TEXT,
-    take_profit TEXT,
-    sltp_order_id TEXT,
-    commission TEXT NOT NULL DEFAULT '0.00',
-    swap TEXT NOT NULL DEFAULT '0.00',
-    state TEXT NOT NULL DEFAULT 'open',
-    comment TEXT,
-    opened_at TEXT NOT NULL,
-    closed_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS demo_orders (
-    id TEXT PRIMARY KEY,
-    position_id TEXT,
-    instrument TEXT NOT NULL,
-    order_type TEXT NOT NULL,
-    state TEXT NOT NULL,
-    side TEXT,
-    volume TEXT,
-    price TEXT,
-    stop_loss TEXT,
-    take_profit TEXT,
-    comment TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS demo_deals (
-    id TEXT PRIMARY KEY,
-    position_id TEXT,
-    order_id TEXT,
-    kind TEXT NOT NULL,
-    instrument TEXT NOT NULL,
-    side TEXT,
-    volume TEXT NOT NULL,
-    entry_price TEXT,
-    exit_price TEXT,
-    spread_usd TEXT,
-    spread_points TEXT,
-    commission TEXT NOT NULL DEFAULT '0.00',
-    swap TEXT NOT NULL DEFAULT '0.00',
-    net_pnl TEXT NOT NULL DEFAULT '0.00',
-    balance_delta TEXT NOT NULL DEFAULT '0.00',
-    reason TEXT,
-    timestamp TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_demo_deals_timestamp ON demo_deals(timestamp);
 
 CREATE TABLE IF NOT EXISTS risk_limits (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -507,21 +399,9 @@ class TradingStore:
 
     def _init_db(self) -> None:
         now_iso = utc_now().isoformat()
-        today = wib_date_str(utc_now())
+        wib_date_str(utc_now())
         with self.connect() as conn:
             conn.executescript(_SCHEMA_SQL + LIFECYCLE_SCHEMA + INDICATOR_SETTINGS_SCHEMA)
-            demo_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(demo_profile)")}
-            if "ledger_initial_balance" not in demo_cols:
-                conn.execute("ALTER TABLE demo_profile ADD COLUMN ledger_initial_balance TEXT")
-            if "currency" not in demo_cols:
-                conn.execute(
-                    "ALTER TABLE demo_profile ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'"
-                )
-            if "account_units_per_usd" not in demo_cols:
-                conn.execute(
-                    "ALTER TABLE demo_profile ADD COLUMN account_units_per_usd "
-                    "TEXT NOT NULL DEFAULT '1'"
-                )
             log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(autopilot_logs)")}
             if "public_details_json" not in log_cols:
                 conn.execute("ALTER TABLE autopilot_logs ADD COLUMN public_details_json TEXT")
@@ -593,12 +473,11 @@ class TradingStore:
             )
             if "recorded_at" not in chart_cols:
                 conn.execute("ALTER TABLE chart_activity ADD COLUMN recorded_at TEXT")
-            for mode in ("demo_sim", "real"):
-                conn.execute(
-                    "INSERT OR IGNORE INTO trading_view_resets "
-                    "(mode, section, started_at) VALUES (?, 'public_ledger', ?)",
-                    (mode, now_iso),
-                )
+            conn.execute(
+                "INSERT OR IGNORE INTO trading_view_resets "
+                "(mode, section, started_at) VALUES ('real', 'public_ledger', ?)",
+                (now_iso,),
+            )
             app_cols = {
                 str(r["name"]) for r in conn.execute("PRAGMA table_info(app_state)").fetchall()
             }
@@ -613,11 +492,6 @@ class TradingStore:
                 conn.execute("ALTER TABLE app_state ADD COLUMN real_day_start_equity TEXT")
             if "loss_reset_at" not in app_cols:
                 conn.execute("ALTER TABLE app_state ADD COLUMN loss_reset_at TEXT")
-            deal_cols = {
-                str(r["name"]) for r in conn.execute("PRAGMA table_info(demo_deals)").fetchall()
-            }
-            if "spread_usd" not in deal_cols:
-                conn.execute("ALTER TABLE demo_deals ADD COLUMN spread_usd TEXT")
             risk_cols = {
                 str(r["name"]) for r in conn.execute("PRAGMA table_info(risk_limits)").fetchall()
             }
@@ -659,25 +533,10 @@ class TradingStore:
             )
             conn.execute(
                 """
-                INSERT OR IGNORE INTO app_state (id, mode, instrument, halt_active, updated_at)
-                VALUES (1, 'demo_sim', 'XAUUSD', 0, ?)
+                INSERT OR IGNORE INTO app_state (id, instrument, halt_active, updated_at)
+                VALUES (1, 'XAUUSD', 0, ?)
                 """,
                 (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO demo_profile (
-                    id, initial_balance, balance, account_type, leverage, contract_size,
-                    commission_per_lot_side, swap_free, swap_long_per_lot, swap_short_per_lot,
-                    margin_call_level_pct, stop_out_level_pct, day_start_date, day_start_equity,
-                    revision, updated_at
-                ) VALUES (
-                    1, '20.00', '20.00', 'standard', 2000, '100',
-                    '0.00', 1, '-18.50', '4.20',
-                    '60.00', '0.00', ?, '20.00', 0, ?
-                )
-                """,
-                (today, now_iso),
             )
             conn.execute(
                 """
@@ -857,35 +716,6 @@ class TradingStore:
                     """,
                     (now_iso,),
                 )
-                prof = conn.execute(
-                    "SELECT initial_balance, balance, leverage FROM demo_profile WHERE id = 1"
-                ).fetchone()
-                open_cnt_row = conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM demo_positions WHERE state = 'open'"
-                ).fetchone()
-                open_cnt = int(open_cnt_row["cnt"]) if open_cnt_row else 0
-                if prof is not None:
-                    if int(prof["leverage"]) == 500:
-                        conn.execute(
-                            "UPDATE demo_profile SET leverage = 2000, updated_at = ? WHERE id = 1",
-                            (now_iso,),
-                        )
-                    if (
-                        str(prof["initial_balance"]) == "1000.00"
-                        and str(prof["balance"]) == "1000.00"
-                        and open_cnt == 0
-                    ):
-                        conn.execute(
-                            """
-                            UPDATE demo_profile
-                            SET initial_balance = '20.00',
-                                balance = '20.00',
-                                day_start_equity = '20.00',
-                                updated_at = ?
-                            WHERE id = 1
-                            """,
-                            (now_iso,),
-                        )
                 conn.execute(
                     "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
                     ("micro_20_defaults_v1", now_iso),
@@ -1046,13 +876,6 @@ class TradingStore:
                     "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
                     ("usd_units_v1", now_iso),
                 )
-            # Historical deals stored only points; the old USD backfill assumed two digits.
-            if conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                ("deal_spread_quote_precision_v2", now_iso),
-            ).rowcount:
-                conn.execute("UPDATE demo_deals SET spread_usd = NULL")
-
             for sym in SUPPORTED_INSTRUMENTS:
                 dflt = get_instrument_profile(sym).default_risk_limits_dict()
                 conn.execute(
@@ -1237,7 +1060,7 @@ class TradingStore:
         self.active_account_key = str(row["active_account_key"] or "") if row else ""
 
     def _scope_sql(self, alias: str = "") -> tuple[str, tuple[Any, ...]]:
-        """WHERE fragment keeping demo rows and only the active account's real rows."""
+        """WHERE fragment keeping only the active account's rows."""
         key = self.active_account_key
         if not key:
             return "1 = 1", ()
@@ -1422,15 +1245,6 @@ class TradingStore:
                     conn, "trading.public_chart.visibility", {"enabled": enabled}
                 )
         return enabled
-
-    def set_mode(self, mode: TradingMode) -> None:
-        now_iso = utc_now().isoformat()
-        with self.transaction() as conn:
-            conn.execute(
-                "UPDATE app_state SET mode = ?, updated_at = ? WHERE id = 1",
-                (mode, now_iso),
-            )
-            self._append_audit_in_tx(conn, "trading.mode.changed", {"mode": mode})
 
     def get_indicator_settings(self, account_key: str) -> IndicatorSettingsRecord | None:
         """Return the stored indicator settings for ``account_key`` or None if never saved."""
@@ -2127,57 +1941,6 @@ class TradingStore:
                 result.model_dump(by_alias=True),
             )
         return result
-
-    # -- demo_profile helpers ------------------------------------------------
-
-    def get_demo_profile_row(self) -> dict[str, Any]:
-        with self.connect() as conn:
-            row = conn.execute("SELECT * FROM demo_profile WHERE id = 1").fetchone()
-            return dict(row)
-
-    def get_demo_profile(self) -> TradingDemoProfile:
-        row = self.get_demo_profile_row()
-        return TradingDemoProfile(
-            initialBalance=fmt_money(
-                parse_decimal(row["initial_balance"]) * parse_decimal(row["account_units_per_usd"])
-            ),
-            accountType=row["account_type"],
-            currency=row["currency"],
-            accountUnitsPerUsd=row["account_units_per_usd"],
-            leverage=int(row["leverage"]),
-            contractSize=row["contract_size"],
-            commissionPerLotSide=row["commission_per_lot_side"],
-            swapFree=bool(row["swap_free"]),
-            swapLongPerLot=row["swap_long_per_lot"],
-            swapShortPerLot=row["swap_short_per_lot"],
-            marginCallLevelPct=row["margin_call_level_pct"],
-            stopOutLevelPct=row["stop_out_level_pct"],
-            revision=int(row["revision"]),
-            updatedAt=row["updated_at"],
-        )
-
-    def bump_demo_balance_optimistic(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        expected_revision: int,
-        new_balance: Decimal,
-    ) -> int:
-        """Atomically update demo balance only if revision matches (optimistic concurrency)."""
-        now_iso = utc_now().isoformat()
-        cur = conn.execute(
-            """
-            UPDATE demo_profile
-            SET balance = ?, revision = revision + 1, updated_at = ?
-            WHERE id = 1 AND revision = ?
-            """,
-            (fmt_ledger_money(new_balance), now_iso, expected_revision),
-        )
-        if cur.rowcount != 1:
-            raise OptimisticConcurrencyError(
-                f"Demo ledger revision conflict (expected_revision={expected_revision})"
-            )
-        return expected_revision + 1
 
     # -- pending_actions (crash-safe broker marker) --------------------------
 
@@ -3158,7 +2921,7 @@ class TradingStore:
             return None
 
         now_iso = utc_now().isoformat()
-        mode = str(pick("mode") or "demo_sim")
+        mode = str(pick("mode") or "real")
         deal_id = self._opt_str(pick("deal_id", "dealId"))
         entry_id = self._opt_str(pick("id")) or (
             f"{mode}:{deal_id}" if deal_id else f"tj-{uuid.uuid4().hex[:12]}"

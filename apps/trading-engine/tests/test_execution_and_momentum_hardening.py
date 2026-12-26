@@ -15,7 +15,6 @@ from app.bot.autopilot_context import build_context
 from app.bot.quant import analyze_timeframe
 from app.config import Settings
 from app.domain import TickSnapshot, utc_now
-from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingAutopilotUpdateRequest,
     TradingCandle,
@@ -24,6 +23,7 @@ from app.schemas.trading import (
     TradingPlaceOrderRequest,
     TradingQuote,
 )
+from tests.sim_broker import SimRuntime
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -65,7 +65,7 @@ async def test_market_entry_blocked_when_live_quote_drifts_after_ai_decision(
     tmp_path: Path,
 ) -> None:
     """Reproduces the -$5.76 audit case: quote jumps +$2.17 while AI is thinking."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={
@@ -118,7 +118,7 @@ async def test_pending_order_direction_validation_blocks_instant_falling_knife_f
     tmp_path: Path,
 ) -> None:
     """Reproduces the -$3.05 audit case: buy limit above live ask is rejected."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={
@@ -166,7 +166,7 @@ async def test_pending_order_direction_validation_blocks_instant_falling_knife_f
 @pytest.mark.usefixtures("generic_pending_rules")
 async def test_committed_risk_budget_and_pending_modify_enforcement(tmp_path: Path) -> None:
     """Committed risk from open/pending orders reduces remaining daily budget."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={
@@ -248,7 +248,7 @@ async def test_committed_risk_budget_and_pending_modify_enforcement(tmp_path: Pa
 @pytest.mark.asyncio
 async def test_ai_sl_tighten_only_guard_and_clear_error_message(tmp_path: Path) -> None:
     """AI may tighten SL but never widen it; invalid SL vs live price reports current_price."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
     )
@@ -296,7 +296,7 @@ async def test_ai_sl_tighten_only_guard_and_clear_error_message(tmp_path: Path) 
 @pytest.mark.asyncio
 async def test_tick_level_best_price_tracking_and_momentum_context(tmp_path: Path) -> None:
     """on_tick records bestObservedPrice between AI cycles; quant exposes momentum & structure."""
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "10.00"})
     )
@@ -394,7 +394,7 @@ async def test_real_account_tracks_realized_pnl_today_and_enforces_daily_loss_ca
     from app.exness.client import ExnessRealAdapter
     from app.risk.guard import HardRiskGuard, RiskEvaluationInput
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"max_daily_loss_usd": "3.00", "max_open_positions": 1}
@@ -650,7 +650,7 @@ def test_public_commentary_parses_four_section_divided_format() -> None:
 async def test_hard_news_blackout_blocks_ai_entries_only(tmp_path: Path) -> None:
     from app.schemas.trading import TradingCalendarEvent
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("3650.000", "3650.200"))
 
     # Inject a CPI release 5 minutes from now (inside 15m before / 10m after window)
@@ -815,7 +815,7 @@ async def test_room_to_structure_near_breakout_wib_prompts_and_manual_journal_fi
     from app.bot import autopilot_context
     from app.bot.autopilot_context import build_prompts
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(
             update={"allow_pending_orders": True}
@@ -871,8 +871,8 @@ async def test_room_to_structure_near_breakout_wib_prompts_and_manual_journal_fi
         # Record 1 manual loss, 1 external loss, and 1 AI win into trade_journal
         rt.store.record_trade_journal_entry(
             {
-                "id": "demo_sim:manual-1",
-                "mode": "demo_sim",
+                "id": "real:manual-1",
+                "mode": "real",
                 "side": "buy",
                 "pnlUsd": -2.50,
                 "outcome": "loss",
@@ -882,8 +882,8 @@ async def test_room_to_structure_near_breakout_wib_prompts_and_manual_journal_fi
         )
         rt.store.record_trade_journal_entry(
             {
-                "id": "demo_sim:external-1",
-                "mode": "demo_sim",
+                "id": "real:external-1",
+                "mode": "real",
                 "side": "sell",
                 "pnlUsd": -1.80,
                 "outcome": "loss",
@@ -893,8 +893,8 @@ async def test_room_to_structure_near_breakout_wib_prompts_and_manual_journal_fi
         )
         rt.store.record_trade_journal_entry(
             {
-                "id": "demo_sim:ai-1",
-                "mode": "demo_sim",
+                "id": "real:ai-1",
+                "mode": "real",
                 "side": "buy",
                 "pnlUsd": 1.60,
                 "outcome": "win",
@@ -954,7 +954,7 @@ async def test_room_to_structure_near_breakout_wib_prompts_and_manual_journal_fi
 async def test_has_nearby_liquidity_sl_proximity_and_bind_position_context_refresh(
     tmp_path: Path,
 ) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     ap = rt.autopilot
 
     # 1. _has_nearby_liquidity: pool between entry (3602) and SL (3598.50) -> SAFE (False)

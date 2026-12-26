@@ -27,7 +27,7 @@ ORIGIN_AI = "AI_AUTOPILOT"
 ORIGIN_MANUAL = "MANUAL"
 ORIGIN_EXTERNAL_MCP = "EXTERNAL_MCP"
 ORIGIN_EXTERNAL = "EXTERNAL"
-# Deterministic Python bots (MM Hunter, Hyper Scalper, Trend Runner). The owning bot id lives in
+# Deterministic Python bots (MM Hunter, Trend Runner). The owning bot id lives in
 # ``python_bot_positions``; the AI side may never touch these positions.
 ORIGIN_PYTHON_BOT = "PYTHON_BOT"
 VALID_ORIGINS: frozenset[str] = frozenset(

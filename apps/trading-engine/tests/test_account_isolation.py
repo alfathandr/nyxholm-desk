@@ -109,7 +109,6 @@ async def test_state_does_not_leak_between_accounts(tmp_path: Path) -> None:
     try:
         await rt.start()
         await asyncio.sleep(0.05)
-        rt.set_mode("real")
 
         # Akun A: posisi, ledger, season, pengaturan risiko.
         pos_a = await rt.real.list_positions(None)
@@ -124,7 +123,6 @@ async def test_state_does_not_leak_between_accounts(tmp_path: Path) -> None:
         rt.autopilot._pending_partials["P-A1"] = object()  # type: ignore[assignment]
 
         await rt.switch_active_account("acc-b")
-        rt.set_mode("real")
         # Posisi: hanya milik B, cache posisi A hilang.
         pos_b = await rt.real.list_positions(None)
         assert sorted(p.id for p in pos_b) == ["P-B1", "P-B2"]
@@ -145,7 +143,6 @@ async def test_state_does_not_leak_between_accounts(tmp_path: Path) -> None:
         assert rt.store.list_trade_journal(mode="real") == []
 
         await rt.switch_active_account("acc-a")
-        rt.set_mode("real")
         assert [e["id"] for e in rt.store.list_trade_journal(mode="real")] == ["ja1"]
         lim = rt.store.get_risk_limits()
         assert (lim.max_open_positions, lim.max_daily_loss_usd) == (5, "7.00")
@@ -165,7 +162,6 @@ async def test_deactivate_account_stops_streams_and_returns_to_demo(tmp_path: Pa
     try:
         await rt.start()
         await asyncio.sleep(0.05)
-        rt.set_mode("real")
         rt.store.update_risk_limits(TradingRiskLimits(maxOpenPositions=5, maxDailyLossUsd="7.00"))
         rt.store.set_autopilot_enabled(True)
         old_ws = rt.ws_client
@@ -177,7 +173,7 @@ async def test_deactivate_account_stops_streams_and_returns_to_demo(tmp_path: Pa
         assert view["gatewayAccountId"] is None and view["symbols"] == []
         assert "apiSecret" not in dumped and "111" not in dumped
         assert rt.real is None and rt.ws_client is None and old_ws._tasks == []
-        assert rt.active_mode == "demo_sim"
+        assert rt.active_mode == "none"
         assert rt.store.get_autopilot_config().enabled is False
         assert any(r.event_type == "trading.account.deactivated"
                    for r in rt.store.list_audit_records())

@@ -37,6 +37,7 @@ from app.schemas.trading import (
     TradingQuote,
     _infer_point_digits,
 )
+from tests.sim_broker import SimRuntime
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -59,7 +60,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 def _make_app(tmp_path: Path) -> tuple[TestClient, TradingRuntime]:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     app = FastAPI()
     app.state.runtime = rt
     app.include_router(trading_router)
@@ -233,7 +234,7 @@ def test_put_instrument_switches_persists_adapts_and_blocks_on_open_exposure(
         assert limits.max_entry_drift_usd == prof.format_price(prof.default_max_entry_drift)
 
     # Reload a fresh TradingRuntime from the same SQLite DB -> keeps ETHUSD
-    reloaded = TradingRuntime(_settings(tmp_path))
+    reloaded = SimRuntime(_settings(tmp_path))
     assert reloaded.active_instrument == "ETHUSD"
     assert reloaded.market_data.instrument == "ETHUSD"
 
@@ -375,7 +376,7 @@ def test_risk_guard_uses_instrument_profile_min_sl_floor(tmp_path: Path) -> None
     guard = HardRiskGuard(store, ks)
 
     account = TradingAccount(
-        mode="demo_sim",
+        mode="real",
         accountType="standard",
         currency="USD",
         accountUnitsPerUsd="1",
@@ -425,7 +426,7 @@ def test_risk_guard_uses_instrument_profile_min_sl_floor(tmp_path: Path) -> None
 async def test_per_instrument_risk_limits_isolation_and_switch_persistence(
     tmp_path: Path,
 ) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
 
     xau_limits = rt.store.get_risk_limits()
     assert xau_limits.active_instrument == "XAUUSD"
@@ -475,7 +476,7 @@ def test_dual_spread_guard_btcusd_live_and_eurusd_and_spread_cost(
     guard = HardRiskGuard(store, ks)
 
     account = TradingAccount(
-        mode="demo_sim",
+        mode="real",
         accountType="standard",
         currency="USD",
         accountUnitsPerUsd="1",
@@ -600,7 +601,7 @@ async def test_ethusd_min_lot_enforcement_and_partial_close(tmp_path: Path) -> N
 async def test_allow_pending_orders_gate_and_market_hours(tmp_path: Path) -> None:
     from app.instruments import evaluate_market_hours
 
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("XAUUSD", "3601.00", "3601.20", digits=2))
 
     # Gold is market-only: pending orders are rejected for AI and manual sources alike, even

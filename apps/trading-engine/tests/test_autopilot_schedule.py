@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -16,13 +14,12 @@ from app.bot.autopilot_schedule import evaluate_schedule_window
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.ledger.store import TradingStore
-from app.main import create_app
-from app.runtime import TradingRuntime
 from app.schemas.trading import (
     TradingAutopilotConfig,
     TradingAutopilotUpdateRequest,
     TradingOpenPositionRequest,
 )
+from tests.sim_broker import SimRuntime, sim_app
 
 
 def _settings(tmp_path: Path, *, instrument: str = "XAUUSD") -> Settings:
@@ -176,7 +173,7 @@ async def test_schedule_auto_start_stop_wind_down_and_manual_overrides(tmp_path:
     t_next_day_in = datetime(2026, 12, 8, 8, 5, tzinfo=wib)
 
     settings = _settings(tmp_path)
-    app = create_app(settings, auto_connect_exness=False)
+    app = sim_app(settings, auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"max_daily_loss_usd": "20.00"})
@@ -283,7 +280,7 @@ async def test_schedule_auto_start_stop_wind_down_and_manual_overrides(tmp_path:
 async def test_schedule_safety_gates_and_api_roundtrip(tmp_path: Path):
     wib = ZoneInfo("Asia/Jakarta")
     t_in = datetime(2026, 12, 7, 10, 0, tzinfo=wib)
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.market_data.publish_tick(_tick("3500.00", "3500.20"))
 
@@ -324,20 +321,8 @@ async def test_schedule_safety_gates_and_api_roundtrip(tmp_path: Path):
     assert not rt.store.get_autopilot_config().enabled
     assert not await rt.autopilot.evaluate_schedule(now=t_in)
 
-    # 3. Switching to real mode turns schedule_enabled off (requires explicit re-enable)
-    rt.store.set_autopilot_schedule_enabled(True, reason="test_enable")
-    rt.real = SimpleNamespace(rest=SimpleNamespace(access_point="ap-mock"))  # type: ignore[assignment]
-    rt.settings = replace(
-        rt.settings,
-        exness_api_key=f"key-{tmp_path.name}",
-        exness_api_secret=f"val-{tmp_path.name}",
-        exness_account_id="123",
-    )
-    rt.set_mode("real")
-    assert not rt.store.get_autopilot_config().schedule_enabled
-
-    # 4. HTTP API round-trip & validation errors
-    with TestClient(create_app(_settings(tmp_path / "api"), auto_connect_exness=False)) as client:
+    # 3. HTTP API round-trip & validation errors
+    with TestClient(sim_app(_settings(tmp_path / "api"), auto_connect_exness=False)) as client:
         res_ok = client.put(
             "/v1/trading/autopilot/config",
             json={
@@ -373,7 +358,7 @@ async def test_schedule_safety_gates_and_api_roundtrip(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_schedule_emits_wa_notifications_but_manual_does_not(tmp_path: Path) -> None:
-    rt = TradingRuntime(_settings(tmp_path))
+    rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick())
 
     captured: list[dict[str, object]] = []

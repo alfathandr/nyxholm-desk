@@ -19,17 +19,16 @@ from app.bot.autopilot_context import build_context, reconcile_analysis_with_liv
 from app.config import Settings
 from app.domain import TickSnapshot
 from app.ledger.store import TradingStore
-from app.main import create_app
 from app.market_data.gateway import _Bar
 from app.risk.guard import RiskDecision
 from app.schemas.trading import (
-    TradingDemoProfileUpdate,
     TradingModifyOrderRequest,
     TradingOpenPositionRequest,
     TradingOperationAck,
     TradingOrder,
     TradingPlaceOrderRequest,
 )
+from tests.sim_broker import TradingDemoProfileUpdate, sim_app
 
 
 def _settings(tmp_path: Path, *, instrument: str = "BTCUSD") -> Settings:
@@ -74,7 +73,7 @@ def _tick(
 
 
 async def _setup_btcusd_runtime(tmp_path: Path):
-    app = create_app(_settings(tmp_path, instrument="BTCUSD"), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path, instrument="BTCUSD"), auto_connect_exness=False)
     rt = app.state.runtime
     await rt.set_instrument("BTCUSD")
     rt.demo.update_profile(
@@ -501,7 +500,7 @@ async def test_ghost_position_skip_and_fast_guard_sl_race(tmp_path: Path):
     live_pos = (await rt.demo.list_positions(_tick("48450.00")))[0]
     no_ord_pos = live_pos.model_copy(update={"sltp_order_id": None})
     fake_adapter = SimpleNamespace(
-        mode="demo_sim",
+        mode="real",
         list_positions=AsyncMock(return_value=[no_ord_pos]),
     )
     orig_active_adapter = rt.active_adapter
@@ -513,7 +512,7 @@ async def test_ghost_position_skip_and_fast_guard_sl_race(tmp_path: Path):
             TradingOperationAck(
                 operationId="op-sltp",
                 status="confirmed",
-                mode="demo_sim",
+                mode="real",
                 orderId="sltp-new",
             ),
         )
@@ -808,7 +807,7 @@ async def test_plan_lock_clamps_drifted_place_order_and_respects_zone_or_replace
 
 
 async def _drifted_xau_entry_receipt(tmp_path: Path) -> tuple[object, str]:
-    app = create_app(_settings(tmp_path, instrument="XAUUSD"), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path, instrument="XAUUSD"), auto_connect_exness=False)
     rt = app.state.runtime
     rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(

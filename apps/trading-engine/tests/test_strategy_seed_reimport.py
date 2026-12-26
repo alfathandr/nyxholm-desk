@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.main import create_app
 from app.strategies.runtime_vars import SEED_DIR
 from app.strategies.store import MAX_MARKDOWN_CHARS, SEED_FILES, validate_markdown
+from tests.sim_broker import sim_app
 
 LIST_URL = "/v1/trading/strategies"
 IMPORT_URL = "/v1/trading/strategies/import"
@@ -66,7 +66,7 @@ def _stored_versions(app: Any, doc_key: str) -> list[int]:
 
 
 def test_seed_export_and_reimport_keeps_content_without_duplicates(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         before = client.get(LIST_URL).json()
         exported = _export(before)
@@ -93,7 +93,7 @@ def test_seed_export_and_reimport_keeps_content_without_duplicates(tmp_path: Pat
 
 
 def test_reimport_same_document_updates_version_not_entries(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         before = client.get(LIST_URL).json()
         pro_before = before["profiles"]["pro"]
@@ -153,7 +153,7 @@ def test_reimport_same_document_updates_version_not_entries(tmp_path: Path) -> N
 def test_broken_import_is_rejected_with_clear_message(
     tmp_path: Path, body: dict[str, Any], detail_fragment: str
 ) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         before = client.get(LIST_URL).json()
         resp = client.post(IMPORT_URL, json=body)
@@ -170,7 +170,7 @@ def test_broken_import_is_rejected_with_clear_message(
 
 
 def test_malformed_import_payloads_are_rejected_without_writes(tmp_path: Path) -> None:
-    app = create_app(_settings(tmp_path), auto_connect_exness=False)
+    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         before = client.get(LIST_URL).json()
         general_versions = _stored_versions(app, "general")
