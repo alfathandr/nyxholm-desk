@@ -22,8 +22,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TMPDIR="/tmp" \
     HOME="/tmp" \
     TRADING_DATA_DIR="/data" \
-    TRADING_HTTP_HOST="0.0.0.0" \
-    TRADING_HTTP_PORT="8090"
+    TRADING_HTTP_HOST="0.0.0.0"
 
 # Match distroless/gen-secrets.sh non-root UID/GID 65532:65532 so /run/secrets/* (mode 400) and /data are readable/writable.
 RUN groupadd --gid 65532 nonroot \
@@ -41,6 +40,8 @@ ARG BUILD_TIME=""
 ENV GIT_COMMIT="$GIT_COMMIT" BUILD_TIME="$BUILD_TIME"
 
 USER 65532:65532
-EXPOSE 8090
+# One port per user from 8101 on, assigned by the gateway. Reachable on the internal network only.
+EXPOSE 8101-8199
 
-ENTRYPOINT ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8090"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["python", "-m", "app.healthcheck"]
+ENTRYPOINT ["python", "-m", "app.supervisor"]

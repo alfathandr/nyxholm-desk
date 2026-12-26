@@ -63,6 +63,12 @@ class Settings:
     public_id_key: str = field(default="", repr=False)
     # TRADING_DATABASE_URL_FILE, or TRADING_DATABASE_URL in development. Its user owns one schema.
     database_url: str = field(default="", repr=False)
+    # NYX_ENGINE_TOKEN: shared with the gateway, required on every request except /healthz.
+    engine_token: str = field(default="", repr=False)
+    # NYX_AI_ENABLED=0: the engine of a user without AI. Nothing in it may start an AI call.
+    ai_enabled: bool = True
+    # Tells the engines apart in the log of their shared container.
+    log_label: str = ""
 
     @property
     def real_account_configured(self) -> bool:
@@ -138,4 +144,7 @@ class Settings:
             not in ("0", "false", "off", "no"),
             public_id_key=read_secret("TRADING_PUBLIC_ID_KEY_FILE"),
             database_url=read_secret("TRADING_DATABASE_URL_FILE") or get("TRADING_DATABASE_URL"),
+            log_label=f"[{get('NYX_ENGINE_LABEL')}] " if get("NYX_ENGINE_LABEL") else "",
+            engine_token=get("NYX_ENGINE_TOKEN"),
+            ai_enabled=get("NYX_AI_ENABLED", "1").lower() not in ("0", "false", "off", "no"),
         )

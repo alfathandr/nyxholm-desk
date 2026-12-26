@@ -1,19 +1,26 @@
-"""Stdlib-only container healthcheck probe for Nyxholm trading-engine."""
+"""Stdlib-only container healthcheck: the supervisor finished a round recently.
+
+One engine that is down does not make the container unhealthy, because restarting the container
+would take the engines of everybody else down with it.
+"""
 
 from __future__ import annotations
 
 import os
 import sys
-import urllib.request
+import time
+from pathlib import Path
+
+from app.supervisor import HEARTBEAT
+
+MAX_AGE_SECONDS = 120
 
 
 def main() -> int:
-    port = os.environ.get("TRADING_HTTP_PORT", "8090").strip() or "8090"
-    url = f"http://127.0.0.1:{port}/healthz"
+    beat = Path(os.environ.get("TRADING_DATA_DIR") or "/data") / HEARTBEAT
     try:
-        with urllib.request.urlopen(url, timeout=3) as resp:  # noqa: S310
-            return 0 if resp.status == 200 else 1
-    except Exception:
+        return 0 if time.time() - beat.stat().st_mtime < MAX_AGE_SECONDS else 1
+    except OSError:
         return 1
 
 

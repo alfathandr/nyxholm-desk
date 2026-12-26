@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.ai.client import AI_DISABLED, AIInvokeError
 from app.domain import TickSnapshot, compute_true_breakeven, fmt_price, parse_decimal
 from app.instruments import get_instrument_profile, normalize_instrument, pending_orders_allowed
 from app.schemas.trading import (
@@ -824,6 +825,8 @@ class HermesTradingChat:
         self,
         req: TradingChatRequest,
     ) -> AsyncIterator[str]:
+        if not self._rt.settings.ai_enabled:
+            raise AIInvokeError(AI_DISABLED, category="ai_disabled")
         decision_quote = self._rt.market_data.latest_tick
         ctx = await self.build_live_context()
         system_prompt = self._build_system_prompt(ctx)

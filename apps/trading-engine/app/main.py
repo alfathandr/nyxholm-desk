@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import db
+from app.access import AccessMiddleware
 from app.api.accounts import router as accounts_router
 from app.api.public import router as public_router
 from app.api.router import router as trading_router
@@ -43,13 +44,15 @@ def create_app(
 ) -> FastAPI:
     eager = settings is not None
     cfg = settings or Settings.from_env()
+    if not eager and cfg.env == "prod" and not cfg.engine_token:
+        raise RuntimeError("NYX_ENGINE_TOKEN is required in production")
     _quiet_third_party_loggers()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         logging.basicConfig(
             level=getattr(logging, cfg.log_level.upper(), logging.INFO),
-            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+            format=f"%(asctime)s %(levelname)s {cfg.log_label}%(name)s %(message)s",
         )
         _quiet_third_party_loggers()
         if getattr(application.state, "runtime", None) is None:
@@ -76,6 +79,9 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
         lifespan=lifespan,
+    )
+    application.add_middleware(
+        AccessMiddleware, token=cfg.engine_token, ai_enabled=cfg.ai_enabled
     )
     application.state.settings = cfg
     application.state.runtime = TradingRuntime(cfg) if eager else None

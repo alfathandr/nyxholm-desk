@@ -48,6 +48,9 @@ _router_model_timeouts: dict[str, tuple[float, int]] = {}
 _router_timeouts_fetched_at: float | None = None
 
 
+AI_DISABLED = "Fitur AI tidak tersedia untuk akun ini."
+
+
 class AIInvokeError(RuntimeError):
     def __init__(
         self,
@@ -218,7 +221,7 @@ async def refresh_router_timeouts(settings: Settings, *, force: bool = False) ->
     """Fetch the gateway router config once per TTL; keep defaults when it is unavailable."""
     global _router_timeouts_fetched_at
     now = time.monotonic()
-    if not settings.gateway_ai_bridge_url:
+    if not settings.gateway_ai_bridge_url or not settings.ai_enabled:
         return
     if (
         not force
@@ -283,6 +286,8 @@ async def invoke_ai_detailed(
     A 502 with ``X-Trading-AI-Hold: 1`` raises ``AIInvokeError`` with category
     ``all_models_failed`` (``hold_state``): the caller must hold and open nothing new.
     """
+    if not settings.ai_enabled:
+        raise AIInvokeError(AI_DISABLED, category="ai_disabled")
     started = time.monotonic()
     if settings.gateway_ai_bridge_url:
         payload = {"systemPrompt": system_prompt, "userPayload": user_payload}

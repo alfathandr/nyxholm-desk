@@ -152,10 +152,12 @@ class GatewayCredentialSource:
         self,
         base_url: str,
         *,
+        default_discovery_url: str = "",
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = 10.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._default_discovery_url = default_discovery_url
         self._transport = transport
         self._timeout = timeout
 
@@ -165,7 +167,11 @@ class GatewayCredentialSource:
     ) -> GatewayCredentialSource | None:
         if not settings.gateway_ai_bridge_url:
             return None
-        return cls(settings.gateway_ai_bridge_url, transport=transport)
+        return cls(
+            settings.gateway_ai_bridge_url,
+            default_discovery_url=settings.exness_discovery_base_url,
+            transport=transport,
+        )
 
     async def _get(self, path: str) -> AccountCredentials | None:
         url = f"{self._base_url}{path}"
@@ -188,6 +194,8 @@ class GatewayCredentialSource:
             data = resp.json()
         except ValueError as exc:
             raise CredentialSourceError("Gateway returned non-JSON account credentials") from exc
+        if isinstance(data, dict) and not str(data.get("discoveryBaseUrl") or "").strip():
+            data = {**data, "discoveryBaseUrl": self._default_discovery_url}
         return credentials_from_gateway_payload(data)
 
     async def fetch_active(self) -> AccountCredentials | None:

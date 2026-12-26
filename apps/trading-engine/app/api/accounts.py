@@ -31,7 +31,8 @@ class AccountTestConnectionRequest(BaseModel):
     account_id: str = Field(alias="accountId", min_length=1, max_length=32)
     api_key: str = Field(alias="apiKey", min_length=1, max_length=4096, repr=False)
     api_secret: str = Field(alias="apiSecret", min_length=1, max_length=8192, repr=False)
-    discovery_base_url: str = Field(alias="discoveryBaseUrl", min_length=1, max_length=512)
+    # Empty: the address of this server (EXN_DISCOVERY_BASE_URL).
+    discovery_base_url: str = Field(default="", alias="discoveryBaseUrl", max_length=512)
     account_type_hint: str = Field(default="", alias="accountTypeHint", max_length=32)
 
 
@@ -63,11 +64,14 @@ def _problem(status: int, code: str, detail: str) -> JSONResponse:
 @router.post("/test-connection")
 async def test_connection(request: Request, body: AccountTestConnectionRequest) -> JSONResponse:
     settings = request.app.state.settings
+    discovery = body.discovery_base_url.strip() or settings.exness_discovery_base_url
+    if not discovery:
+        return _problem(503, "exness_not_configured", "Alamat API Exness belum diisi di server.")
     result: dict[str, Any] = await probe_exness_connection(
         account_id=body.account_id,
         api_key=body.api_key,
         api_secret=body.api_secret,
-        discovery_base_url=body.discovery_base_url,
+        discovery_base_url=discovery,
         account_type_hint=body.account_type_hint,
         proxy_url=settings.egress_proxy_url,
         transport=getattr(request.app.state, "exness_test_transport", None),
