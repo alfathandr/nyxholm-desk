@@ -2,6 +2,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { at, url } from "./base";
 
+/* Polling bisa masih diproses handler saat test selesai. */
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 /* Mock dipakai bersama, jadi keadaan khusus dipasang per halaman lewat route. */
 const json = (status: number, body: unknown) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 const PAGES = [

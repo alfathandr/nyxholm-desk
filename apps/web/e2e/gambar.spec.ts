@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
 
+/* Polling bisa masih diproses handler saat test selesai. */
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 const open = async (page: Page, w = 1440, h = 900) => {
   await page.setViewportSize({ width: w, height: h });
   await page.goto(at("/terminal"));

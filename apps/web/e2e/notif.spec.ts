@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
 
+/* Polling bisa masih diproses handler saat test selesai. */
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 interface Bar {
   time: number;
   open: string;

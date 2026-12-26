@@ -2,6 +2,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { at, url } from "./base";
 
+/* Polling bisa masih diproses handler saat test selesai. */
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 const problem = (status: number, code: string) => ({
   status,
   contentType: "application/problem+json",

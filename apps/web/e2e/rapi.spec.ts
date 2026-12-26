@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
 
+/* Polling bisa masih diproses handler saat test selesai. */
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 /** Angka sebesar akun live yang ramai, supaya kolom yang pas-pasan ketahuan. */
 type Row = Record<string, unknown>;
 const HEAVY: Record<string, (b: { items: Row[]; accounts: Row[] }) => void> = {
