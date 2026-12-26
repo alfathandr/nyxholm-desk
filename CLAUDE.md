@@ -45,7 +45,14 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.
 - Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.
 - Tampilkan `currentActivity` apa adanya tanpa emoji. Jangan membuat langkah, persentase, atau animasi berpikir palsu.
-- Trading tidak memakai step-up passkey (ADR-0023 repo lama). Jangan menambahkannya.
+- Trading tidak meminta verifikasi tambahan apa pun. Jangan menambahkannya.
+
+## Login dan hak akses
+
+- Login hanya email dan password. Pendaftaran tertutup. Admin dibuat dan direset lewat `gateway admin <email>` di server, dan aplikasi hanya bisa membuat role `user`.
+- Setiap rute gateway punya aturan di `internal/auth/gates.go` atau `internal/server/access.go`. Rute tanpa aturan membuat gateway menolak menyala. Rute baru juga masuk tabel di `access_test.go`, yang memanggilnya sebagai admin, pengguna, dan tamu.
+- Pesan login gagal harus sama untuk email yang terdaftar dan tidak.
+- Layar milik `user` tidak meminta rute khusus admin sama sekali. `useAdmin()` hanya untuk tampilan.
 
 ## Offline dan PWA
 

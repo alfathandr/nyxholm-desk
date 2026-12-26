@@ -5,8 +5,8 @@
 | 0 | Repo dan rencana | Selesai, disetujui 26 Desember 2026 |
 | 1 | Salin engine dan gateway, CI | Selesai |
 | 2 | Pangkas: shadow, demo sim, Hyper Scalper, modul di luar trading | Selesai |
-| 3 | PostgreSQL | Selesai, menunggu konfirmasi pemilik |
-| 4 | Login, role, halaman Pengguna | Belum |
+| 3 | PostgreSQL | Selesai |
+| 4 | Login, role, halaman Pengguna | Selesai, menunggu konfirmasi pemilik |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Belum |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Belum |
 | 7 | Uji di alamat terpisah | Belum |
@@ -88,11 +88,48 @@ Database kini proses terpisah yang bisa mati sendiri, jadi ini ikut diperbaiki:
 
 Test order bersamaan ada di `apps/trading-engine/tests/test_database.py`. Test itu sudah dibuktikan gagal ketika kunci penulis atau kunci entry dilepas.
 
+## Fase 4
+
+Admin dibuat, atau passwordnya direset, dengan satu perintah di server. Password diketik setelahnya dan tidak pernah menjadi argumen. Perintah lengkap di container ditulis di Fase 7 bersama compose.
+
+```bash
+gateway admin <email> [nama]
+```
+
+| Bagian | Sekarang |
+|---|---|
+| Login | Email dan password, Argon2id. Passkey, perangkat lain, step-up, dan Cloudflare Access dihapus dari gateway dan web |
+| Sesi | Access token 15 menit di memori, cookie refresh 30 hari bila diingat, 7 hari bila tidak |
+| Percobaan gagal | Jeda mulai 30 detik setelah lima kali, berlipat sampai satu jam. Dihitung per email dan per IP. Perangkat yang pernah masuk punya hitungan sendiri, jadi orang lain tidak bisa mengunci pemilik email |
+| Hak akses | Satu tabel aturan di gateway. Rute tanpa aturan membuat gateway menolak menyala |
+| Halaman Pengguna | Hanya admin: buat akun, pilih bot, reset password, nonaktifkan |
+| Halaman Akun | Perangkat yang masuk, cabut satu atau semua, ganti password |
+| Tampilan role `user` | Tanpa AI, tanpa notifikasi, dan hanya bot yang diizinkan |
+| Belum punya engine | Penjelasan, tautan ke chart, dan halaman Akun. Tidak ada endpoint trading yang dipanggil |
+
+Bukti DoD:
+
+| Syarat | Test |
+|---|---|
+| Setiap endpoint untuk admin, user, dan tamu | `apps/gateway/internal/server/access_test.go`: 156 rute dipanggil oleh lima jenis pemanggil. Yang ditolak tidak pernah sampai ke engine |
+| Pembatas percobaan | `login_test.go` di gateway, dan `apps/web/e2e/gateway` di browser dengan gateway asli |
+| Pencabutan sesi | Sama, untuk keluar, ganti password, reset, dan nonaktif. WebSocket yang terbuka ikut diputus paling lama 15 detik kemudian |
+
+Yang sengaja belum ada:
+
+| Hal | Dikerjakan |
+|---|---|
+| Hanya admin yang punya engine. Pengguna lain dijawab 409 `no_exness_account` | Fase 5 |
+| Izin bot dicabut atau pengguna dinonaktifkan: aksesnya langsung tertutup, tetapi bot yang sedang berjalan belum dihentikan | Fase 5 |
+| "Rugi harian" di layar bot tampil `-` untuk pengguna, karena angkanya masih berasal dari AI Autopilot | Fase 5 |
+| Notifikasi dan daftar kejadian hanya untuk admin | Fase 6 |
+| `CF-Connecting-IP` dipercaya sebagai alamat pengunjung, jadi gateway hanya boleh terjangkau lewat tunnel Cloudflare | Fase 7 |
+
 ## Belum diuji
 
 - Cadangan ke penyimpanan luar yang sebenarnya. Uji pemulihan memakai folder lokal sebagai tujuan rclone.
 - Memori PostgreSQL dengan batas 512 MB dan data berbulan-bulan. Diukur di Fase 7.
-- `apps/web/e2e/gateway` masih ditulis untuk login passkey dan gateway lama, tidak ikut CI, dan ditulis ulang di Fase 4.
+- Login lewat HTTPS, Traefik, dan Cloudflare sungguhan, serta pengelola password di ponsel. Diuji di Fase 7.
 - Exness sungguhan. Semua test memakai broker tiruan.
 - Penggabungan fitur dari `nyxholm-trading` baru dicoba dengan perubahan buatan di clone sementara.
 - Deploy. Compose dan skrip di `deploy/` masih milik frontend lama dan ditulis ulang di Fase 7.

@@ -20,6 +20,12 @@ Test engine dan gateway butuh PostgreSQL 16 di port 5433. Cara menyalakannya ada
 cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e --trace off
 ```
 
+Aplikasi di depan gateway asli, setelah `pnpm build`:
+
+```bash
+cd apps/web && scripts/uji-gateway.sh
+```
+
 ```bash
 cd apps/trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-asyncio pytest-xdist ruff time-machine && PYTHONPATH=. .venv/bin/pytest -q -n 4 tests
 ```
