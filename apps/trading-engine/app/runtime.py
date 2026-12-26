@@ -1944,16 +1944,13 @@ class TradingRuntime:
         return None
 
     def _position_quote(
-        self, source: str, instrument: str | None, default: TickSnapshot | None
+        self, instrument: str | None, default: TickSnapshot | None
     ) -> TickSnapshot | None:
         """Quote to validate an order on a position of ``instrument``. The active instrument
-        keeps the live stream (unchanged behavior). A non-active instrument uses its own quote
-        for Python bot orders."""
+        keeps the live stream; any other instrument uses its own quote."""
         if self._is_active_instrument(instrument):
             return default
-        if source in PYTHON_BOT_SOURCES:
-            return self.quote_for_instrument(str(instrument))
-        return default
+        return self.quote_for_instrument(str(instrument))
 
     def _stamp_limits_receipt(
         self, ack: TradingOperationAck, cid: str, decision: RiskDecision
@@ -4084,7 +4081,7 @@ class TradingRuntime:
         position_id: str,
         *,
         volume: Decimal | None = None,
-        quote: TickSnapshot,
+        quote: TickSnapshot | None,
         source: str = "manual",
         client_request_id: str | None = None,
         reason: str | None = None,
@@ -4099,6 +4096,9 @@ class TradingRuntime:
             target_pos = None
         if target_pos is None:
             target_pos = self._known_real_positions.get(position_id)
+        if target_pos is not None:
+            # Callers pass the quote of the active instrument; the position may be on another one.
+            quote = self._position_quote(target_pos.instrument, quote)
         cid = client_request_id or str(uuid.uuid4())
         protected = self.guard.check_position_protection(
             self.origins, source=source, position_id=position_id,
@@ -4182,7 +4182,9 @@ class TradingRuntime:
                     f"close:{position_id}:{cid}" if partial else f"close:{position_id}"
                 ), ai_only=source not in AI_SOURCES,
             )
-        if ack.status not in ("rejected", "failed"):
+        # Without a quote the exit price is unknown here: the position poll reports the close with
+        # the price and result of the broker's own deal.
+        if ack.status not in ("rejected", "failed") and quote is not None:
             ctx = self.autopilot._trade_context_by_pos_id.get(position_id)
             side = (
                 target_pos.side
@@ -4202,8 +4204,9 @@ class TradingRuntime:
                 if target_pos is not None
                 else (str(ctx.get("entryPrice") or "") if isinstance(ctx, dict) else "")
             )
-            exit_px = quote.bid if side == "buy" else (quote.ask if side == "sell" else quote.bid)
-            exit_px_str = fmt_price(exit_px, quote.point_digits)
+            exit_px_str = fmt_price(
+                quote.ask if side == "sell" else quote.bid, quote.point_digits
+            )
             net_pnl = ""
             balance = ""
             notif_currency = "USD"
@@ -4479,9 +4482,7 @@ class TradingRuntime:
                     raise KeyError(f"Open position not found: {req.position_id}")
                 # Validate against the position's own instrument quote (bot positions may sit
                 # on an instrument other than the active one).
-                pos_quote = self._position_quote(
-                    source, target_pos.instrument, quote
-                )
+                pos_quote = self._position_quote(target_pos.instrument, quote)
                 stale_why = self._bot_quote_problem(source, target_pos.instrument, pos_quote)
                 if stale_why:
                     self._trace(adapter.mode, kind, "rejected", request_id=cid,
@@ -4713,7 +4714,7 @@ class TradingRuntime:
                 reasons = [f"SYMBOL_SPEC_MISSING:{normalize_instrument(target.instrument)}"]
                 self._trace(adapter.mode, kind, "rejected", reason=reasons[0], **trace_order)
                 return RiskDecision(allowed=False, reasons=reasons), None
-            quote = self._position_quote(source, target.instrument, quote)
+            quote = self._position_quote(target.instrument, quote)
             problem = self._bot_quote_problem(source, target.instrument, quote)
             if problem and (source in PYTHON_BOT_SOURCES or quote is None):
                 self._trace(adapter.mode, kind, "rejected", reason=problem, **trace_order)
@@ -4853,6 +4854,7 @@ class TradingRuntime:
                                     pending_orders=orders,
                                     contract_size=contract_size,
                                     exclude_order_id=order_id,
+                                    active_instrument=target.instrument,
                                 )
                                 if risk_usd > remaining:
                                     extra_reasons.append(

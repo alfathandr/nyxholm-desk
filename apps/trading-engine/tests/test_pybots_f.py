@@ -778,6 +778,75 @@ async def test_sl_management_survives_switch_off(
     assert muts[1][0] == "DELETE" and muts[1][1].endswith("/positions/2")
 
 
+def _btc_position() -> dict[str, Any]:
+    return {
+        "position_id": "2",
+        "instrument": "BTCUSDm",
+        "direction": "buy",
+        "volume": "0.02",
+        "open_price": "89900.00",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["manual", "ai_agent"])
+async def test_position_off_the_active_instrument_uses_its_own_quote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """The active instrument is XAUUSD (3650). SL checks and the reported exit price of a BTC
+    position follow the BTC quote, whichever quote the caller passes."""
+    from app.schemas.trading import TradingPlaceOrderRequest
+
+    broker = FakeBroker()
+    broker.positions = [_btc_position()]
+    rt = await _live_rt(tmp_path, monkeypatch, broker)
+    rt._register_origin(source, "cid-open", None, position_id="2")  # noqa: SLF001
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(rt.notifier, "emit", lambda ev, **_kw: events.append(ev))
+    active = rt.market_data.latest_tick
+    assert active is not None and active.instrument.startswith("XAUUSD")
+
+    def sltp(stop: str) -> TradingPlaceOrderRequest:
+        return TradingPlaceOrderRequest(
+            orderType="sltp", positionId="2", instrument="BTCUSD", stopLoss=stop
+        )
+
+    try:
+        decision, ack = await rt.place_order_guarded(sltp("89800.00"), source=source)
+        assert ack is not None, decision.reasons
+        # Above the BTC bid: a wrong side for a buy.
+        decision, ack = await rt.place_order_guarded(sltp("90500.00"), source=source)
+        assert ack is None and decision.reasons
+        close = await rt.close_position_guarded("2", quote=active, source=source)
+        assert close.status == "accepted"
+    finally:
+        await rt.real.rest.aclose()
+    closed = [e for e in events if e["event"] == "position_closed"]
+    assert [e["exitPrice"] for e in closed] == ["90000.00"]
+
+
+@pytest.mark.asyncio
+async def test_close_without_any_quote_is_sent_and_reported_from_the_deal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No price here must not keep a position open. The result is not guessed either: the
+    position poll reports it from the broker's deal."""
+    broker = FakeBroker()
+    broker.positions = [_btc_position()]
+    rt = await _live_rt(tmp_path, monkeypatch, broker)
+    rt._instrument_quotes.clear()  # noqa: SLF001
+    events: list[dict[str, Any]] = []
+    monkeypatch.setattr(rt.notifier, "emit", lambda ev, **_kw: events.append(ev))
+    try:
+        close = await rt.close_position_guarded("2", quote=None)
+        assert close.status == "accepted"
+        assert rt._close_intents["2"].trigger == "manual_close"  # noqa: SLF001
+    finally:
+        await rt.real.rest.aclose()
+    assert [c[0] for c in broker.mutations()] == ["DELETE"]
+    assert [e for e in events if e["event"] == "position_closed"] == []
+
+
 def test_lot_rules_follow_broker_spec_else_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -443,11 +443,6 @@ class HermesTradingChat:
             pos_id = _str_or_none(raw.get("positionId") or raw.get("position_id") or raw.get("id"))
             vol_str = _str_or_none(raw.get("volume") or raw.get("lot"))
             quote = rt.market_data.latest_tick
-            if quote is None:
-                return (
-                    f"- ⚠️ **close_position gagal:** Harga live {profile.display_name} "
-                    "belum tersedia."
-                )
             if not pos_id:
                 return "- ⚠️ **close_position gagal:** `positionId` wajib diisi."
             if pos_id.lower() == "all":
