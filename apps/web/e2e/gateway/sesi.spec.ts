@@ -214,10 +214,11 @@ test("salah lima kali dikunci dengan jeda, dan jawabannya sama untuk email yang 
   }
 });
 
+/* Nama ini selalu menuju komputer sendiri, lewat IPv4 atau IPv6 mana pun yang dipakai `localhost`. */
 test("host yang tidak diterima gateway: tetap ke /login, dan alasannya disebut", async ({ page }) => {
   const refresh = page.waitForResponse("**/v1/auth/refresh");
-  await page.goto(`http://127.0.0.1:3100${at()}`);
+  await page.goto(`http://lain.localhost:3100${at()}`);
   expect((await refresh).status()).toBe(403);
-  await expect(page).toHaveURL(`http://127.0.0.1:3100${at("/login")}`);
+  await expect(page).toHaveURL(`http://lain.localhost:3100${at("/login")}`);
   await expect(alert(page)).toHaveText("Server Nyxholm belum menerima login dari alamat ini.");
 });
