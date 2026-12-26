@@ -16,8 +16,8 @@ import (
 )
 
 func TestTradingAIRouterAdviseWithTaskRole(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	type seen struct {
@@ -182,8 +182,8 @@ func TestTradingAIRouterAdviseWithTaskRole(t *testing.T) {
 }
 
 func TestTradingHermesModelsListsAllAdvertised(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	var opts []map[string]any
@@ -242,8 +242,8 @@ func TestTradingHermesModelsListsAllAdvertised(t *testing.T) {
 }
 
 func TestTradingHermesModelsMergesAllProfiles(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	serve := func(body string) *httptest.Server {
@@ -297,8 +297,8 @@ func TestTradingHermesModelsMergesAllProfiles(t *testing.T) {
 // the model carries "anthropic". The router must send the provider, say what it used, report the
 // real latency and error, and separate a dead agent from a path that is simply not served.
 func TestTradingAIRouterClaudeViaAnthropicProviderAndHonestTestCall(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	type seen struct{ Model, Provider string }

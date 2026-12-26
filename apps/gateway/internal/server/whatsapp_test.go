@@ -8,8 +8,8 @@ import (
 )
 
 func TestWhatsAppConnectionAndProxy(t *testing.T) {
-	h := newHarness(t, true)
-	va, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	fake := wafake.New()
 	t.Cleanup(fake.Close)
 	hdr := bearer(access)
@@ -21,16 +21,10 @@ func TestWhatsAppConnectionAndProxy(t *testing.T) {
 		t.Fatalf("not connected yet: %d", r.status)
 	}
 	in := map[string]any{"url": fake.URL, "apiKey": wafake.Key, "allowPrivate": true}
-	if r := h.do("PUT", "/v1/wa/connection", in, hdr); r.status != 403 {
-		t.Fatalf("connecting needs step-up: %d", r.status)
-	}
-	su := bearer(access)
-	su["X-StepUp"] = h.stepUp(va, access)
-	if r := h.do("PUT", "/v1/wa/connection", map[string]any{"url": fake.URL, "apiKey": "nope-nope", "allowPrivate": true}, su); r.status != 400 {
+	if r := h.do("PUT", "/v1/wa/connection", map[string]any{"url": fake.URL, "apiKey": "nope-nope", "allowPrivate": true}, hdr); r.status != 400 {
 		t.Fatalf("bad key: %d %s", r.status, r.body)
 	}
-	su["X-StepUp"] = h.stepUp(va, access)
-	c := h.do("PUT", "/v1/wa/connection", in, su)
+	c := h.do("PUT", "/v1/wa/connection", in, hdr)
 	if c.status != 200 || strings.Contains(string(c.body), wafake.Key) {
 		t.Fatalf("connect: %d %s", c.status, c.body)
 	}
@@ -50,17 +44,9 @@ func TestWhatsAppConnectionAndProxy(t *testing.T) {
 			t.Fatalf("%s must be refused: %d", p, r.status)
 		}
 	}
-	// Dangerous session operations need step-up.
-	if r := h.do("POST", "/v1/wa/api/sessions/main/force-kill", map[string]any{}, hdr); r.status != 403 {
-		t.Fatalf("force-kill needs step-up: %d", r.status)
-	}
 
-	// Disconnect (step-up) removes the connection and the sealed key.
-	if r := h.do("DELETE", "/v1/wa/connection", nil, hdr); r.status != 403 {
-		t.Fatalf("disconnect needs step-up: %d", r.status)
-	}
-	su["X-StepUp"] = h.stepUp(va, access)
-	if r := h.do("DELETE", "/v1/wa/connection", nil, su); r.status != 204 {
+	// Disconnecting removes the connection and the sealed key.
+	if r := h.do("DELETE", "/v1/wa/connection", nil, hdr); r.status != 204 {
 		t.Fatalf("disconnect: %d", r.status)
 	}
 	if info := h.do("GET", "/v1/wa/connection", nil, hdr).json(t); info["connected"] != false {

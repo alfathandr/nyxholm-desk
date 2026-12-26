@@ -32,8 +32,8 @@ func (d *deskLLMFake) Invoke(ctx context.Context, role string, req tradingx.AIRo
 }
 
 func deskSetup(t *testing.T) (*harness, map[string]string, *deskPipe) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	waFake := wafake.New()
 	t.Cleanup(waFake.Close)

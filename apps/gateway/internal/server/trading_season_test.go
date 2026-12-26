@@ -37,7 +37,7 @@ func TestTradingSeasonAndRatchetPermissionPassthrough(t *testing.T) {
 	if r := h.do("POST", "/v1/trading/positions/p1/ratchet-permission", map[string]any{"allowed": true}, nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated permission: got %d, want 401", r.status)
 	}
-	_, access := h.onboard()
+	access := h.onboard()
 
 	reset := h.do("POST", "/v1/trading/season/reset", map[string]any{"clearLocalTxCache": true, "note": "uji"}, bearer(access))
 	if reset.status != http.StatusOK {

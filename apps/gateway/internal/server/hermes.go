@@ -13,19 +13,12 @@ import (
 
 // HermesHandler serves /v1/hermes/*: profile management, connection tests, shared
 // model defaults and model discovery. Chat goes through /v1/trading/chat/stream only.
-// Session auth is applied by the caller; step-up protects creating, modifying, deleting, or testing unsaved profiles.
+// routeRules limits it to the admin.
 func (f *Features) HermesHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/hermes/")
 		ctx := r.Context()
 
-		stepUp := func() bool {
-			if err := f.Auth.RequireOperationStepUp(ctx, r); err != nil {
-				problem.Write(w, r, http.StatusForbidden, problem.CodeStepUpRequired, "Step-up verification required")
-				return false
-			}
-			return true
-		}
 		bad := func() { problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Bad Request") }
 		fail := func(err error) {
 			var ue *hermesx.UpstreamError
@@ -65,11 +58,8 @@ func (f *Features) HermesHandler() http.Handler {
 			}
 		}
 
-		// POST /v1/hermes/test — probe unsaved profile credentials before saving (step-up gated).
+		// POST /v1/hermes/test — probe unsaved profile credentials before saving.
 		if rest == "test" && r.Method == http.MethodPost {
-			if !stepUp() {
-				return
-			}
 			var in struct {
 				BaseURL      string `json:"baseUrl"`
 				Slug         string `json:"slug"`
@@ -100,9 +90,6 @@ func (f *Features) HermesHandler() http.Handler {
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": items})
 			case http.MethodPost:
-				if !stepUp() {
-					return
-				}
 				var sp hermesx.Spec
 				if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&sp) != nil {
 					bad()
@@ -173,9 +160,6 @@ func (f *Features) HermesHandler() http.Handler {
 				}
 				writeJSON(w, http.StatusOK, p)
 			case http.MethodPut:
-				if !stepUp() {
-					return
-				}
 				var sp hermesx.Spec
 				if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&sp) != nil {
 					bad()
@@ -191,9 +175,6 @@ func (f *Features) HermesHandler() http.Handler {
 				f.record(ctx, "hermes.profile.save", "success", map[string]string{"name": p.Name, "slug": p.Slug})
 				writeJSON(w, http.StatusOK, p)
 			case http.MethodDelete:
-				if !stepUp() {
-					return
-				}
 				if err := f.Hermes.Delete(ctx, id); err != nil {
 					fail(err)
 					return

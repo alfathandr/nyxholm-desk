@@ -25,7 +25,6 @@ const (
 	CodeBadRequest       = "bad_request"
 	CodeUnauthenticated  = "unauthenticated"
 	CodeForbidden        = "forbidden"
-	CodeStepUpRequired   = "step_up_required"
 	CodeStaleVersion     = "stale_version"
 	CodeRateLimited      = "rate_limited"
 	CodeTooLarge         = "payload_too_large"

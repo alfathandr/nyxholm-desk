@@ -20,6 +20,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
 
 func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) *harness {
@@ -32,8 +33,7 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 	t.Cleanup(func() { _ = st.Close() })
 	origin, _ := url.Parse(appOr)
 	cfg := &config.Config{
-		Env: config.EnvDev, AppOrigin: origin, RPID: rpID, AllowedEmail: email, AccessDisabled: true,
-		AccessTeamDomain: "team.cloudflareaccess.com", AccessAUD: "aud", KEK: bytes.Repeat([]byte{7}, 32),
+		Env: config.EnvDev, AppOrigin: origin, KEK: bytes.Repeat([]byte{7}, 32),
 		Version: "0.1.0-test", Build: "abc1234", TradingEngineURL: tradingURL,
 		ExtraOrigins: extraOrigins,
 	}
@@ -42,13 +42,16 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 		log = slog.New(slog.NewJSONHandler(testLogSink, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	wired, err := Build(ctx, cfg, st, log, Options{
-		HTTPClient:       egress.NewPolicy().AllowPrivateForTests().Client(5 * time.Second),
+		PasswordCost:     cheapHash,
 		PublicHTTP:       egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second),
 		FXHTTP:           &http.Client{Transport: offline{}},
 		TradingEngineURL: tradingURL,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ws, ok := wired.TradingWS.(*tradingx.WSHandler); ok {
+		ws.Recheck = 20 * time.Millisecond
 	}
 	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{
 		Config: cfg, Log: log,
@@ -59,22 +62,22 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 	return &harness{t: t, srv: srv, st: st, svc: wired.Auth, feat: wired.Features, wired: wired, cookie: map[string]string{}}
 }
 
-func TestTradingAuthNoStepUpGates(t *testing.T) {
-	h := newHarness(t, true)
+func TestTradingNeedsOnlyASession(t *testing.T) {
+	h := newHarness(t)
 
 	// Unauthenticated request must be rejected by OperationGate.
 	if r := h.do("GET", "/v1/trading/status", nil, nil); r.status != 401 {
 		t.Fatalf("unauthenticated /v1/trading/status: got %d, want 401 (%s)", r.status, r.body)
 	}
 
-	_, access := h.onboard()
+	access := h.onboard()
 
 	// Unconfigured trading engine returns 503 trading_not_configured.
 	if r := h.do("GET", "/v1/trading/status", nil, bearer(access)); r.status != 503 || r.json(t)["code"] != "trading_not_configured" {
 		t.Fatalf("authenticated /v1/trading/status: got %d %s, want 503 trading_not_configured", r.status, r.body)
 	}
 
-	// Trading actions need only a normal session: no X-StepUp, and no step-up rejection.
+	// Trading actions need only a normal session: no second check.
 	critical := []struct {
 		method string
 		path   string
@@ -136,7 +139,7 @@ func TestTradingProxyRealModeWSAndSSE(t *testing.T) {
 	defer engine.Close()
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 
 	// 1. REST status proxied cleanly
 	st := h.do("GET", "/v1/trading/status", nil, bearer(access))
@@ -225,7 +228,7 @@ func TestExtraOriginsReachTradingWS(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTradingHarness(t, engine.URL, tc.extras...)
-			_, access := h.onboard()
+			access := h.onboard()
 			tk := h.do("POST", "/v1/trading/ws-ticket", nil, bearer(access))
 			if tk.status != 200 {
 				t.Fatalf("ticket: %d %s", tk.status, tk.body)
@@ -266,7 +269,7 @@ func TestTradingForwardsNoStepUpHeader(t *testing.T) {
 	defer engine.Close()
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	orderBody := map[string]any{"side": "buy", "volume": "0.05", "stopLoss": "2645.00"}
 	res := h.do("POST", "/v1/trading/positions", orderBody, map[string]string{
 		"Authorization":         "Bearer " + access,
@@ -334,7 +337,7 @@ func TestTradingAutopilotProxy(t *testing.T) {
 	defer engine.Close()
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 
 	// 1. GET state works with normal session
 	st := h.do("GET", "/v1/trading/autopilot/state", nil, bearer(access))

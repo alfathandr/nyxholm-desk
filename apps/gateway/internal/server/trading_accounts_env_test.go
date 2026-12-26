@@ -9,8 +9,8 @@ import (
 // An engine running the env-configured account (realAccountConfigured=true) with an empty
 // registry still shows that account, masked and read-only, without any credential.
 func TestTradingAccountsListShowsEnvAccount(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{envView: `{"gatewayAccountId":null,"accountKey":"env:123456784821","alias":null,"source":"env","accountIdMasked":"****4821","accountType":"standard","currency":"USD","leverage":2000,"mode":"real","connectionStatus":"connected","apiKey":"NEVER-1"}`}
 	h.feat.Trading = newFakeEngine(t, fe)

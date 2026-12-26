@@ -23,17 +23,16 @@ const (
 )
 
 // Actions recorded by auth. These are event names, not credentials.
-// #nosec G101 -- false positive: identifiers contain the word "passkey"
 const (
-	ActionPasskeyRegistered = "auth.passkey.registered"
-	ActionPasskeyDeleted    = "auth.passkey.deleted"
-	ActionLogin             = "auth.login"
-	ActionStepUp            = "auth.stepup"
-	ActionLogout            = "auth.logout"
-	ActionSessionRevoked    = "auth.session.revoked"
-	ActionReuseDetected     = "auth.refresh.reuse_detected"
-	ActionCloneWarning      = "auth.passkey.clone_warning"
-	ActionLockout           = "auth.lockout"
+	ActionLogin           = "auth.login"
+	ActionLogout          = "auth.logout"
+	ActionSessionRevoked  = "auth.session.revoked"
+	ActionReuseDetected   = "auth.refresh.reuse_detected"
+	ActionLockout         = "auth.lockout"
+	ActionPasswordChanged = "auth.password.changed" // #nosec G101 -- an event name, not a credential
+	ActionUserCreated     = "users.created"
+	ActionUserUpdated     = "users.updated"
+	ActionUserPassword    = "users.password.reset" // #nosec G101 -- an event name, not a credential
 )
 
 // Entry is one audit event.

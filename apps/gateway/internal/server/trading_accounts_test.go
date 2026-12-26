@@ -77,8 +77,8 @@ func newFakeEngine(t *testing.T, fe *fakeEngine) *tradingx.Service {
 }
 
 func TestTradingAccountsAPI(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
@@ -173,8 +173,8 @@ func TestTradingAccountsAPI(t *testing.T) {
 }
 
 func TestTradingAccountEnableRoute(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
@@ -224,7 +224,7 @@ func TestTradingAccountEnableRoute(t *testing.T) {
 }
 
 func TestInternalAccountCredentialsRequireToken(t *testing.T) {
-	h := newHarness(t, true)
+	h := newHarness(t)
 	a, err := h.feat.ExnessAcct.Create(t.Context(), exnessInput("Utama"))
 	if err != nil {
 		t.Fatal(err)
@@ -271,8 +271,8 @@ func exnessInput(alias string) exnessacct.Input {
 }
 
 func TestTradingAccountEnableNotifiesEngine(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
@@ -335,8 +335,8 @@ func TestTradingAccountEnableNotifiesEngine(t *testing.T) {
 }
 
 func TestTradingAccountDeleteActiveDeactivatesEngine(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
@@ -386,8 +386,8 @@ func TestTradingAccountDeleteActiveDeactivatesEngine(t *testing.T) {
 }
 
 func TestTradingAccountRestoreFailureIsAudited(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{failDeact: true}
 	h.feat.Trading = newFakeEngine(t, fe)
@@ -416,8 +416,8 @@ func TestTradingAccountRestoreFailureIsAudited(t *testing.T) {
 }
 
 func TestTradingAccountUpdateActiveReactivatesEngine(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)

@@ -26,7 +26,7 @@ func Err(status int, code, title string) *Error {
 var (
 	ErrUnauthenticated = Err(http.StatusUnauthorized, CodeUnauthenticated, "Authentication required")
 	ErrForbidden       = Err(http.StatusForbidden, CodeForbidden, "Forbidden")
-	ErrStepUp          = Err(http.StatusForbidden, CodeStepUpRequired, "Step-up verification required")
+	ErrNoAccount       = Err(http.StatusConflict, "no_exness_account", "Akun trading Anda belum disiapkan.")
 	ErrBadRequest      = Err(http.StatusBadRequest, CodeBadRequest, "Bad Request")
 	ErrNotFound        = Err(http.StatusNotFound, CodeNotFound, "Not Found")
 	ErrUnavailable     = Err(http.StatusServiceUnavailable, CodeUnavailable, "Service unavailable")

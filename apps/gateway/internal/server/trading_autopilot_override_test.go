@@ -35,7 +35,7 @@ func TestTradingAutopilotOverrideProxy(t *testing.T) {
 	defer engine.Close()
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 
 	if res := h.do("POST", "/v1/trading/autopilot/reevaluate-now", nil, bearer(access)); res.status != 200 {
 		t.Fatalf("reevaluate-now: %d %s", res.status, res.body)
@@ -107,7 +107,7 @@ func TestTradingAutopilotHaltResetProxy(t *testing.T) {
 	defer engine.Close()
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 
 	if res := h.do("POST", "/v1/trading/autopilot/halt-reset", nil, nil); res.status != 401 {
 		t.Fatalf("halt-reset without session must be 401, got %d", res.status)

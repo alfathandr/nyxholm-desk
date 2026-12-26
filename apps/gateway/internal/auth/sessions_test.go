@@ -5,12 +5,24 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
+
+// owner is the user of the store made by the last newSessions call.
+var owner *db.User
 
 func newSessions(t *testing.T) (*Sessions, *time.Time) {
 	t.Helper()
 	tk := newTokens(t, 7)
-	s := NewSessions(memStore(t), tk)
+	st := memStore(t)
+	owner = &db.User{ID: uuid.NewString(), Email: "a@example.com", Name: "A", Role: "user", PasswordHash: "x"}
+	if _, err := st.CreateUser(context.Background(), db.CreateUserParams{ID: owner.ID, Email: owner.Email, Name: owner.Name, Role: owner.Role, PasswordHash: owner.PasswordHash}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSessions(st, tk)
 	now := time.Now()
 	clock := func() time.Time { return now }
 	s.now, tk.now = clock, clock
@@ -20,13 +32,13 @@ func newSessions(t *testing.T) (*Sessions, *time.Time) {
 func TestCreateAndAuthenticate(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSessions(t)
-	is, err := s.Create(ctx, "MacBook · Chrome", "203.0.113.5", "ID", "")
+	is, err := s.Create(ctx, owner, Device{"MacBook · Chrome", "203.0.113.5", "ID"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := s.Authenticate(ctx, is.AccessToken)
-	if err != nil || sess.ID != is.SessionID || sess.DeviceLabel != "MacBook · Chrome" {
-		t.Fatalf("auth: %v %+v", err, sess)
+	p, err := s.Authenticate(ctx, is.AccessToken)
+	if err != nil || p.SessionID() != is.SessionID || p.User.ID != owner.ID || p.Session.DeviceLabel != "MacBook · Chrome" {
+		t.Fatalf("auth: %v %+v", err, p)
 	}
 	if _, err := s.Authenticate(ctx, "garbage"); !errors.Is(err, ErrToken) {
 		t.Fatal("garbage must be ErrToken")
@@ -36,7 +48,7 @@ func TestCreateAndAuthenticate(t *testing.T) {
 func TestRefreshRotatesAndOldTokenIsRejectedAsReuse(t *testing.T) {
 	ctx := context.Background()
 	s, now := newSessions(t)
-	first, _ := s.Create(ctx, "d", "1.1.1.1", "", "")
+	first, _ := s.Create(ctx, owner, Device{"d", "1.1.1.1", ""}, false)
 
 	second, err := s.Refresh(ctx, first.RefreshToken, "1.1.1.1")
 	if err != nil || second.RefreshToken == first.RefreshToken || second.SessionID != first.SessionID {
@@ -71,12 +83,12 @@ func TestRefreshRejectsUnknownEmptyExpiredAndRevoked(t *testing.T) {
 	if _, err := s.Refresh(ctx, "nope", "ip"); !errors.Is(err, ErrInvalidRefresh) {
 		t.Fatal("unknown")
 	}
-	a, _ := s.Create(ctx, "d", "ip", "", "")
-	b, _ := s.Create(ctx, "d2", "ip", "", "")
-	if ok, err := s.Revoke(ctx, a.SessionID); err != nil || !ok {
+	a, _ := s.Create(ctx, owner, Device{"d", "ip", ""}, false)
+	b, _ := s.Create(ctx, owner, Device{"d2", "ip", ""}, false)
+	if ok, err := s.Revoke(ctx, owner.ID, a.SessionID); err != nil || !ok {
 		t.Fatal("revoke")
 	}
-	if ok, _ := s.Revoke(ctx, a.SessionID); ok {
+	if ok, _ := s.Revoke(ctx, owner.ID, a.SessionID); ok {
 		t.Fatal("double revoke must report false")
 	}
 	if _, err := s.Refresh(ctx, a.RefreshToken, "ip"); !errors.Is(err, ErrInvalidRefresh) {
@@ -91,7 +103,7 @@ func TestRefreshRejectsUnknownEmptyExpiredAndRevoked(t *testing.T) {
 func TestRefreshIsSliding(t *testing.T) {
 	ctx := context.Background()
 	s, now := newSessions(t)
-	is, _ := s.Create(ctx, "d", "ip", "", "")
+	is, _ := s.Create(ctx, owner, Device{"d", "ip", ""}, false)
 	*now = now.Add(6 * 24 * time.Hour)
 	r, err := s.Refresh(ctx, is.RefreshToken, "ip")
 	if err != nil {
@@ -106,7 +118,7 @@ func TestRefreshIsSliding(t *testing.T) {
 func TestRememberedSessionHasFixedThirtyDayExpiry(t *testing.T) {
 	ctx := context.Background()
 	s, now := newSessions(t)
-	first, err := s.create(ctx, "remembered browser", "ip", "", "", true)
+	first, err := s.Create(ctx, owner, Device{"remembered browser", "ip", ""}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +143,13 @@ func TestRememberedSessionHasFixedThirtyDayExpiry(t *testing.T) {
 func TestRevokeAllExceptAndList(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSessions(t)
-	a, _ := s.Create(ctx, "a", "ip", "", "")
-	b, _ := s.Create(ctx, "b", "ip", "", "")
-	c, _ := s.Create(ctx, "c", "ip", "", "")
-	if l, _ := s.List(ctx); len(l) != 3 {
+	a, _ := s.Create(ctx, owner, Device{"a", "ip", ""}, false)
+	b, _ := s.Create(ctx, owner, Device{"b", "ip", ""}, false)
+	c, _ := s.Create(ctx, owner, Device{"c", "ip", ""}, false)
+	if l, _ := s.List(ctx, owner.ID); len(l) != 3 {
 		t.Fatal("3 active")
 	}
-	if err := s.RevokeAllExcept(ctx, b.SessionID); err != nil {
+	if err := s.RevokeAllExcept(ctx, owner.ID, b.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, b.AccessToken); err != nil {
@@ -148,10 +160,10 @@ func TestRevokeAllExceptAndList(t *testing.T) {
 			t.Fatal("others must be revoked")
 		}
 	}
-	if err := s.RevokeAllExcept(ctx, ""); err != nil {
+	if err := s.RevokeAllExcept(ctx, owner.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := s.List(ctx); len(l) != 0 {
+	if l, _ := s.List(ctx, owner.ID); len(l) != 0 {
 		t.Fatal("all revoked")
 	}
 }
@@ -159,7 +171,7 @@ func TestRevokeAllExceptAndList(t *testing.T) {
 func TestPruneKeepsRecentUsedHashes(t *testing.T) {
 	ctx := context.Background()
 	s, now := newSessions(t)
-	is, _ := s.Create(ctx, "d", "ip", "", "")
+	is, _ := s.Create(ctx, owner, Device{"d", "ip", ""}, false)
 	_, _ = s.Refresh(ctx, is.RefreshToken, "ip")
 	if err := s.Prune(ctx); err != nil {
 		t.Fatal(err)
@@ -170,16 +182,10 @@ func TestPruneKeepsRecentUsedHashes(t *testing.T) {
 	}
 }
 
-func TestConstantTimeEqual(t *testing.T) {
-	if !ConstantTimeEqual("a", "a") || ConstantTimeEqual("a", "b") {
-		t.Fatal("ConstantTimeEqual")
-	}
-}
-
 func TestOneRefreshTokenUsedTogetherRotatesOnce(t *testing.T) {
 	s, _ := newSessions(t)
 	ctx := context.Background()
-	first, err := s.Create(ctx, "d", "1.1.1.1", "ID", "")
+	first, err := s.Create(ctx, owner, Device{"d", "1.1.1.1", "ID"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

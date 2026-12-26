@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
@@ -51,6 +51,7 @@ func NewSessions(st *store.Store, tokens *Tokens) *Sessions {
 // Issued is the result of creating or refreshing a session.
 type Issued struct {
 	SessionID     string
+	UserID        string
 	AccessToken   string
 	AccessExpiry  time.Time
 	RefreshToken  string
@@ -71,12 +72,12 @@ func hashRefresh(token string) []byte {
 	return h[:]
 }
 
-// Create starts a new session (new family) after a successful passkey login.
-func (s *Sessions) Create(ctx context.Context, deviceLabel, ip, country, passkeyID string) (*Issued, error) {
-	return s.create(ctx, deviceLabel, ip, country, passkeyID, false)
-}
+// Device describes the browser a session is created for.
+type Device struct{ Label, IP, Country string }
 
-func (s *Sessions) create(ctx context.Context, deviceLabel, ip, country, passkeyID string, remember bool) (*Issued, error) {
+// Create starts a new session (new family) for a user whose password was just checked. It fails with ErrBadLogin
+// if the user was disabled or got another password in the meantime.
+func (s *Sessions) Create(ctx context.Context, user *db.User, d Device, remember bool) (*Issued, error) {
 	rt, rh, err := newRefreshToken()
 	if err != nil {
 		return nil, err
@@ -87,15 +88,20 @@ func (s *Sessions) create(ctx context.Context, deviceLabel, ip, country, passkey
 	if remember {
 		exp = now.Add(rememberedTTL)
 	}
-	pk := sql.NullString{String: passkeyID, Valid: passkeyID != ""}
 	tx, err := store.BeginWrite(ctx, s.st.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	if err := s.st.WithTx(tx).CreateSession(ctx, db.CreateSessionParams{
-		ID: id, FamilyID: fam, RefreshHash: rh, DeviceLabel: deviceLabel, Ip: ip, Country: country,
-		PasskeyID: pk, CreatedAt: now.Unix(), LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(),
+	defer func() { _ = tx.Rollback() }()
+	q := s.st.WithTx(tx)
+	if cur, err := q.GetUser(ctx, user.ID); err != nil {
+		return nil, err
+	} else if cur.DisabledAt.Valid || cur.PasswordHash != user.PasswordHash {
+		return nil, ErrBadLogin
+	}
+	if err := q.CreateSession(ctx, db.CreateSessionParams{
+		ID: id, UserID: user.ID, FamilyID: fam, RefreshHash: rh, DeviceLabel: d.Label, Ip: d.IP, Country: d.Country,
+		CreatedAt: now.Unix(), LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(),
 	}); err != nil {
 		return nil, err
 	}
@@ -111,7 +117,7 @@ func (s *Sessions) create(ctx context.Context, deviceLabel, ip, country, passkey
 	if err != nil {
 		return nil, err
 	}
-	return &Issued{SessionID: id, AccessToken: at, AccessExpiry: atExp, RefreshToken: rt, RefreshExpiry: exp}, nil
+	return &Issued{SessionID: id, UserID: user.ID, AccessToken: at, AccessExpiry: atExp, RefreshToken: rt, RefreshExpiry: exp}, nil
 }
 
 // Refresh rotates the refresh token. Replaying an already-used token revokes the whole family.
@@ -139,8 +145,10 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken, ip string) (*Issue
 	if err != nil {
 		return nil, err
 	}
-	if sess.RevokedAt.Valid || now.Unix() >= sess.ExpiresAt {
+	if _, err := s.st.GetLiveSession(ctx, db.GetLiveSessionParams{ID: sess.ID, Now: now.Unix()}); errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidRefresh
+	} else if err != nil {
+		return nil, err
 	}
 
 	next, nh, err := newRefreshToken()
@@ -172,69 +180,60 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken, ip string) (*Issue
 	if err != nil {
 		return nil, err
 	}
-	return &Issued{SessionID: sess.ID, AccessToken: at, AccessExpiry: atExp, RefreshToken: next, RefreshExpiry: exp}, nil
+	return &Issued{SessionID: sess.ID, UserID: sess.UserID, AccessToken: at, AccessExpiry: atExp, RefreshToken: next, RefreshExpiry: exp}, nil
 }
 
-// Authenticate validates an access token and returns its live session.
-func (s *Sessions) Authenticate(ctx context.Context, accessToken string) (*db.Session, error) {
+// Authenticate validates an access token and returns its user and live session.
+func (s *Sessions) Authenticate(ctx context.Context, accessToken string) (Principal, error) {
 	sid, err := s.tokens.VerifyAccess(accessToken)
 	if err != nil {
-		return nil, ErrToken
-	}
-	sess, err := s.st.GetSession(ctx, sid)
-	if err != nil {
-		return nil, ErrNoSession
+		return Principal{}, ErrToken
 	}
 	now := s.now()
-	if sess.RevokedAt.Valid || now.Unix() >= sess.ExpiresAt {
-		return nil, ErrNoSession
+	row, err := s.st.GetLiveSession(ctx, db.GetLiveSessionParams{ID: sid, Now: now.Unix()})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Principal{}, ErrNoSession
 	}
-	if now.Unix()-sess.LastSeenAt >= int64(touchEvery.Seconds()) {
+	if err != nil {
+		return Principal{}, err
+	}
+	bots := AllBots
+	if row.User.Role != string(api.Admin) {
+		if bots, err = s.st.ListUserBots(ctx, row.User.ID); err != nil {
+			return Principal{}, err
+		}
+	}
+	if now.Unix()-row.Session.LastSeenAt >= int64(touchEvery.Seconds()) {
 		_ = s.st.TouchSession(ctx, db.TouchSessionParams{LastSeenAt: now.Unix(), ID: sid})
 	}
-	return &sess, nil
+	return Principal{Email: row.User.Email, User: &row.User, Session: &row.Session, Bots: bots}, nil
 }
 
-// BrowserSessionUntil returns the session expiry when the browser holds its current refresh cookie.
-func (s *Sessions) BrowserSessionUntil(sess *db.Session, refreshToken string) time.Time {
-	if refreshToken == "" || subtle.ConstantTimeCompare(hashRefresh(refreshToken), sess.RefreshHash) != 1 {
-		return time.Time{}
-	}
-	expires := time.Unix(sess.ExpiresAt, 0)
-	if sess.RevokedAt.Valid || !s.now().Before(expires) {
-		return time.Time{}
-	}
-	return expires
+// List returns the active sessions of a user.
+func (s *Sessions) List(ctx context.Context, userID string) ([]db.Session, error) {
+	return s.st.ListActiveSessions(ctx, db.ListActiveSessionsParams{UserID: userID, ExpiresAt: s.now().Unix()})
 }
 
-// List returns active sessions.
-func (s *Sessions) List(ctx context.Context) ([]db.Session, error) {
-	return s.st.ListActiveSessions(ctx, s.now().Unix())
-}
-
-// Revoke revokes one session. It reports false if it did not exist or was already revoked.
-func (s *Sessions) Revoke(ctx context.Context, id string) (bool, error) {
-	n, err := s.st.RevokeSession(ctx, db.RevokeSessionParams{RevokedAt: sql.NullInt64{Int64: s.now().Unix(), Valid: true}, ID: id})
+// Revoke revokes one session of a user. It reports false if the user has no such active session.
+func (s *Sessions) Revoke(ctx context.Context, userID, id string) (bool, error) {
+	n, err := s.st.RevokeSession(ctx, db.RevokeSessionParams{RevokedAt: s.at(), ID: id, UserID: userID})
 	return n > 0, err
 }
 
-// RevokeAllExcept revokes every session except keep ("" revokes all).
-func (s *Sessions) RevokeAllExcept(ctx context.Context, keep string) error {
-	at := sql.NullInt64{Int64: s.now().Unix(), Valid: true}
-	if keep == "" {
-		return s.st.RevokeAllSessions(ctx, at)
-	}
-	return s.st.RevokeAllSessionsExcept(ctx, db.RevokeAllSessionsExceptParams{RevokedAt: at, ID: keep})
+// RevokeAllExcept revokes every session of a user except keep ("" revokes all).
+func (s *Sessions) RevokeAllExcept(ctx context.Context, userID, keep string) error {
+	return s.revokeUser(ctx, s.st.Queries, userID, keep)
 }
+
+func (s *Sessions) revokeUser(ctx context.Context, q *db.Queries, userID, keep string) error {
+	return q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{RevokedAt: s.at(), UserID: userID, KeepID: keep})
+}
+
+func (s *Sessions) at() sql.NullInt64 { return sql.NullInt64{Int64: s.now().Unix(), Valid: true} }
 
 // Prune deletes rotated-token hashes older than the refresh lifetime (called by the scheduler).
 func (s *Sessions) Prune(ctx context.Context) error {
 	return s.st.PruneUsedRefresh(ctx, s.now().Add(-rememberedTTL).Unix())
-}
-
-// ConstantTimeEqual compares two strings without leaking timing.
-func ConstantTimeEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // SetNowForTests replaces the clock (sessions and token expiry). Test-only.
@@ -243,8 +242,8 @@ func (s *Sessions) SetNowForTests(now func() time.Time) {
 	s.tokens.now = now
 }
 
-// Valid reports whether the session id is live (not revoked, not expired).
+// Valid reports whether the session id is live: not revoked, not expired, and its user is active.
 func (s *Sessions) Valid(ctx context.Context, id string) bool {
-	sess, err := s.st.GetSession(ctx, id)
-	return err == nil && !sess.RevokedAt.Valid && s.now().Unix() < sess.ExpiresAt
+	_, err := s.st.GetLiveSession(ctx, db.GetLiveSessionParams{ID: id, Now: s.now().Unix()})
+	return err == nil
 }

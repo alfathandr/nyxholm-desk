@@ -88,8 +88,8 @@ func TestSecurityExnessResponsesLogsAndAuditNeverLeakSecrets(t *testing.T) {
 	testLogSink = sink
 	t.Cleanup(func() { testLogSink = nil })
 
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	mode := "ok"
 	h.feat.Trading = leakEngine(t, &mode)
@@ -176,7 +176,7 @@ func TestSecurityInternalCredentialsEndpointNotLogged(t *testing.T) {
 	testLogSink = sink
 	t.Cleanup(func() { testLogSink = nil })
 
-	h := newHarness(t, true)
+	h := newHarness(t)
 	a, err := h.feat.ExnessAcct.Create(t.Context(), exnessacct.Input{Alias: "X", AccountID: secAcctID, APIKey: secKey, APISecret: secSecret})
 	if err != nil {
 		t.Fatal(err)

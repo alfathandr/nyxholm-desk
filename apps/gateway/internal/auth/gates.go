@@ -2,160 +2,120 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 )
 
-// Keys are the generated operation names (PascalCase), as passed to the strict middleware.
-// publicOps are reachable without a Nyxholm session (they still require Cloudflare Access).
-// Everything else is deny-by-default (blueprint §10.2 A01).
-var publicOps = map[string]bool{
-	"GetAuthStatus":             true,
-	"BeginPasskeyRegistration":  true, // policy enforced in handler: first passkey only, otherwise session + step-up
-	"FinishPasskeyRegistration": true,
-	"BeginPasskeyLogin":         true,
-	"FinishPasskeyLogin":        true,
-	"RefreshSession":            true,
+// Level says who may call a route. The zero value admits nobody, so a route without a rule is closed.
+type Level int
+
+const (
+	Nobody Level = iota
+	Public       // guests too
+	Member       // every signed-in user
+	Admin
+)
+
+// Rule is the access rule of one route. Engine marks routes that read or change the caller's trading engine.
+type Rule struct {
+	Level  Level
+	Engine bool
 }
 
-// stepUpOps additionally require a valid X-StepUp token bound to the session.
-var stepUpOps = map[string]bool{
-	"DeletePasskey": true,
+// operations holds the rule of every operation in api/openapi.yaml, by generated name.
+var operations = map[string]Rule{
+	"Login":          {Level: Public},
+	"RefreshSession": {Level: Public}, // authenticated by the refresh cookie
+
+	"Logout":            {Level: Member},
+	"ListSessions":      {Level: Member},
+	"RevokeAllSessions": {Level: Member},
+	"RevokeSession":     {Level: Member},
+	"ChangePassword":    {Level: Member},
+
+	"ListUsers":         {Level: Admin},
+	"CreateUser":        {Level: Admin},
+	"UpdateUser":        {Level: Admin},
+	"ResetUserPassword": {Level: Admin},
+	"ListAudit":         {Level: Admin},
+	"GetSystemStatus":   {Level: Admin},
+
+	"GetTradingStatus":         {Level: Member, Engine: true},
+	"GetTradingAccount":        {Level: Member, Engine: true},
+	"GetTradingCandles":        {Level: Member, Engine: true},
+	"ListTradingPositions":     {Level: Member, Engine: true},
+	"OpenTradingPosition":      {Level: Member, Engine: true},
+	"CloseTradingPosition":     {Level: Member, Engine: true},
+	"ListTradingOrders":        {Level: Member, Engine: true},
+	"PlaceTradingOrder":        {Level: Member, Engine: true},
+	"ModifyTradingOrder":       {Level: Member, Engine: true},
+	"CancelTradingOrder":       {Level: Member, Engine: true},
+	"ListTradingHistory":       {Level: Member, Engine: true},
+	"GetTradingRiskLimits":     {Level: Member, Engine: true},
+	"UpdateTradingRiskLimits":  {Level: Member, Engine: true},
+	"TriggerTradingKillSwitch": {Level: Member, Engine: true},
+	"CreateTradingWsTicket":    {Level: Member, Engine: true},
 }
 
-// These operations require a fresh passkey proof in every browser session.
-var passkeyStepUpOps = map[string]bool{
-	"DeletePasskey": true,
-}
+// OperationRule returns the rule of a generated operation name.
+func OperationRule(op string) Rule { return operations[op] }
 
-// IsPublic reports whether an operation is open to non-session callers. It accepts the spec operationId
-// (camelCase) or the generated name (PascalCase).
-func IsPublic(op string) bool {
-	if op == "" {
-		return false
+// authorize signs the caller in from the bearer token and applies rule.
+func (s *Service) authorize(r *http.Request, rule Rule) (Principal, error) {
+	var p Principal
+	if tok := bearer(r); tok != "" && rule.Level != Public {
+		var err error
+		if p, err = s.Sessions.Authenticate(r.Context(), tok); err != nil && !errors.Is(err, ErrToken) && !errors.Is(err, ErrNoSession) {
+			return p, err
+		}
 	}
-	return publicOps[strings.ToUpper(op[:1])+op[1:]]
+	switch {
+	case rule.Level == Public:
+		return p, nil
+	case p.User == nil:
+		return p, problem.ErrUnauthenticated
+	case rule.Level == Member, rule.Level == Admin && p.IsAdmin():
+	default:
+		return p, problem.ErrForbidden
+	}
+	if rule.Engine && !s.HasEngine(p) {
+		return p, problem.ErrNoAccount
+	}
+	return p, nil
 }
 
-// AccessGate validates the Cloudflare Access JWT on every request, even though Access also guards the edge.
-func (s *Service) AccessGate(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.Cfg.AccessDisabled { // localhost dev/e2e only; rejected by config elsewhere
-			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), Principal{Email: s.Cfg.AllowedEmail})))
-			return
-		}
-		email, err := s.Access.Verify(r.Context(), r.Header.Get("Cf-Access-Jwt-Assertion"))
+// OperationGate is the strict-handler middleware that applies the rule of each operation.
+func (s *Service) OperationGate(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
+	rule := operations[operationID]
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		p, err := s.authorize(r, rule)
 		if err != nil {
-			problem.Write(w, r, http.StatusUnauthorized, problem.CodeUnauthenticated, "Authentication required")
+			return nil, err
+		}
+		return f(WithPrincipal(ctx, p), w, r, request)
+	}
+}
+
+// Gate applies the rule picked for each request to a plain handler outside the OpenAPI router.
+func (s *Service) Gate(rule func(*http.Request) Rule, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.authorize(r, rule(r))
+		if err != nil {
+			problem.Respond(s.Log)(w, r, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), Principal{Email: email})))
+		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
 	})
 }
 
-// OperationGate is the strict-handler middleware that enforces session and step-up per operation.
-func (s *Service) OperationGate(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		p, _ := PrincipalFrom(ctx)
-		if tok := bearer(r); tok != "" {
-			if sess, err := s.Sessions.Authenticate(ctx, tok); err == nil {
-				p.Session = sess
-				ctx = WithPrincipal(ctx, p)
-			} else if !publicOps[operationID] {
-				return nil, problem.ErrUnauthenticated
-			}
-		}
-		if !publicOps[operationID] && p.Session == nil {
-			return nil, problem.ErrUnauthenticated
-		}
-		if stepUpOps[operationID] {
-			verify := s.RequireOperationStepUp
-			if passkeyStepUpOps[operationID] {
-				verify = s.RequireStepUp
-			}
-			if err := verify(ctx, r); err != nil {
-				return nil, err
-			}
-		}
-		return f(ctx, w, r, request)
-	}
-}
-
-// requireSession returns the caller's session or ErrUnauthenticated.
+// requireSession returns the caller or ErrUnauthenticated.
 func requireSession(ctx context.Context) (Principal, error) {
 	p, ok := PrincipalFrom(ctx)
 	if !ok || p.Session == nil {
 		return Principal{}, problem.ErrUnauthenticated
 	}
 	return p, nil
-}
-
-// RequireStepUp requires a passkey-backed token for security and secret access.
-func (s *Service) RequireStepUp(ctx context.Context, r *http.Request) error {
-	return checkStepUp(ctx, r, s.Tokens.VerifyStepUp)
-}
-
-// RequireOperationStepUp also accepts a short-lived token for the signed-in browser.
-func (s *Service) RequireOperationStepUp(ctx context.Context, r *http.Request) error {
-	return checkStepUp(ctx, r, s.Tokens.VerifyOperationStepUp)
-}
-
-func checkStepUp(ctx context.Context, r *http.Request, verify func(raw, sessionID string) error) error {
-	p, err := requireSession(ctx)
-	if err != nil {
-		return err
-	}
-	if err := verify(r.Header.Get("X-StepUp"), p.Session.ID); err != nil {
-		return problem.ErrStepUp
-	}
-	return nil
-}
-
-// IssueTrustedStepUp returns an existing X-StepUp header or mints an operational step-up token
-// bound to the caller's verified browser session cookie (matching BeginStepUp allowTrusted=true).
-// Passkey-only operations still reject operational tokens.
-func (s *Service) IssueTrustedStepUp(ctx context.Context, r *http.Request) string {
-	if existing := strings.TrimSpace(r.Header.Get("X-StepUp")); existing != "" {
-		return existing
-	}
-	p, err := requireSession(ctx)
-	if err != nil || s.Sessions == nil || s.Tokens == nil {
-		return ""
-	}
-	cookie, err := r.Cookie(refreshCookie)
-	if err != nil || cookie == nil || strings.TrimSpace(cookie.Value) == "" {
-		return ""
-	}
-	until := s.Sessions.BrowserSessionUntil(p.Session, cookie.Value)
-	if until.IsZero() {
-		return ""
-	}
-	tok, _, err := s.Tokens.IssueOperationStepUp(p.Session.ID, until)
-	if err != nil {
-		return ""
-	}
-	return tok
-}
-
-// SessionGate requires a valid Nyxholm session (bearer access token) for plain http.Handlers outside the OpenAPI router,
-// e.g. the AI event stream. It does not do step-up.
-func (s *Service) SessionGate(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok := bearer(r)
-		if tok == "" {
-			problem.Write(w, r, http.StatusUnauthorized, problem.CodeUnauthenticated, "Authentication required")
-			return
-		}
-		sess, err := s.Sessions.Authenticate(r.Context(), tok)
-		if err != nil {
-			problem.Write(w, r, http.StatusUnauthorized, problem.CodeUnauthenticated, "Authentication required")
-			return
-		}
-		p, _ := PrincipalFrom(r.Context())
-		p.Session = sess
-		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
-	})
 }

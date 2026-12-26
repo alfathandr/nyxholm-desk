@@ -15,14 +15,9 @@ import (
 )
 
 func TestHermesSharedDefaults(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
-	grant := h.do("POST", "/v1/auth/stepup/begin?allowTrusted=true", nil, hdr)
-	if grant.status != http.StatusCreated {
-		t.Fatalf("authorization: %d", grant.status)
-	}
-	hdr["X-StepUp"] = grant.json(t)["token"].(string)
 
 	type selection struct {
 		Model    string
@@ -57,7 +52,6 @@ func TestHermesSharedDefaults(t *testing.T) {
 		return r.json(t)["id"].(string)
 	}
 	leader, reviewer := create("Leader", ""), create("Reviewer", "reviewer")
-	delete(hdr, "X-StepUp")
 	const settings = "/v1/hermes/settings/defaults"
 	set := func(defaults map[string]string, want int) {
 		t.Helper()

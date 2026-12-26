@@ -24,6 +24,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" { // distroless has no curl: used by the container HEALTHCHECK
 		os.Exit(healthcheck())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		if err := admin(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "gateway admin:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		// Config errors name variables, never values, so printing them is safe.
 		fmt.Fprintln(os.Stderr, "gateway: fatal:", err)

@@ -41,7 +41,7 @@ func internalBridgeCall(t *testing.T, h *harness, method, path, token string, hd
 }
 
 func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
-	h := newHarness(t, true)
+	h := newHarness(t)
 	const path = "/internal/trading/ai-router/config"
 
 	if rr := internalBridgeCall(t, h, http.MethodGet, path, "", nil, ""); rr.Code != http.StatusUnauthorized {
@@ -65,7 +65,7 @@ func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
 }
 
 func TestInternalTradingFXRequiresTokenAndShape(t *testing.T) {
-	h := newHarness(t, true)
+	h := newHarness(t)
 	const path = "/internal/trading/fx"
 
 	if rr := internalBridgeCall(t, h, http.MethodGet, path, "", nil, ""); rr.Code != http.StatusUnauthorized {

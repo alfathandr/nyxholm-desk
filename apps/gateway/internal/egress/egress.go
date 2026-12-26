@@ -60,7 +60,7 @@ func NewPolicy(hosts ...string) *Policy {
 // AllowPrivateForTests lets tests call httptest servers on loopback. Never used in production code paths.
 func (p *Policy) AllowPrivateForTests() *Policy { p.allowPrivate = true; return p }
 
-// AllowPrivateDestinations permits private addresses for a destination the owner explicitly approved with step-up
+// AllowPrivateDestinations permits private addresses for a destination the owner explicitly approved
 // (e.g. a self-hosted 9router on the same VPS). Never used for destinations the owner does not control.
 func (p *Policy) AllowPrivateDestinations() *Policy { p.allowPrivate = true; return p }
 

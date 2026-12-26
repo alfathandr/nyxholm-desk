@@ -8,10 +8,10 @@ import (
 )
 
 func TestAuditListPagingFilterAndAuth(t *testing.T) {
-	h := newHarness(t, true)
-	va, access := h.onboard()
-	for i := 0; i < 3; i++ { // generate more audit rows: step-ups
-		h.stepUp(va, access)
+	h := newHarness(t)
+	access := h.onboard()
+	for i := 0; i < 3; i++ { // generate more audit rows
+		h.sibling().mustLogin(email, password)
 	}
 	if r := h.sibling().do("GET", "/v1/audit", nil, nil); r.status != 401 {
 		t.Fatalf("audit needs a session: %d", r.status)
@@ -54,8 +54,8 @@ func TestAuditListPagingFilterAndAuth(t *testing.T) {
 		t.Fatal("paging must not repeat entries")
 	}
 
-	filtered := h.do("GET", "/v1/audit?action="+url.QueryEscape(audit.ActionStepUp), nil, bearer(access)).json(t)["items"].([]any)
-	if len(filtered) != 3 {
+	filtered := h.do("GET", "/v1/audit?action="+url.QueryEscape(audit.ActionLogin), nil, bearer(access)).json(t)["items"].([]any)
+	if len(filtered) != 4 {
 		t.Fatalf("filter: %d", len(filtered))
 	}
 	for _, bad := range []string{"!!!", "bm9wZQ", url.QueryEscape("MA:")} {
@@ -87,8 +87,8 @@ func statusMap(t *testing.T, h *harness, access string) map[string]map[string]an
 }
 
 func TestSystemStatusReportsUnconfiguredServices(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	got := statusMap(t, h, access)
 	want := map[string]string{"gateway": "ok", "database": "ok", "whatsapp": "unconfigured", "hermes": "unconfigured", "trading": "unconfigured"}
 	if len(got) != len(want) {

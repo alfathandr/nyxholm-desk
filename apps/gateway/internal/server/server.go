@@ -1,5 +1,5 @@
-// Package server assembles the /v1 handler: Access gate -> request/response context -> OpenAPI
-// request validation -> generated strict handler with per-operation session/step-up gates.
+// Package server assembles the /v1 handler: request/response context -> OpenAPI
+// request validation -> generated strict handler with per-operation access rules.
 package server
 
 import (
@@ -63,7 +63,6 @@ func NewV1(svc *auth.Service, feat *Features, log *slog.Logger) (http.Handler, e
 		BaseURL:    "/v1",
 		BaseRouter: mux,
 		Middlewares: []api.MiddlewareFunc{
-			func(next http.Handler) http.Handler { return svc.AccessGate(next) },
 			httpctx.Middleware,
 			validator,
 		},

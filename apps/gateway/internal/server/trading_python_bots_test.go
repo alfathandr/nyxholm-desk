@@ -88,7 +88,7 @@ func TestTradingPythonBotsHandler(t *testing.T) {
 	if r := h.do("GET", "/v1/trading/python-bots", nil, nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated: got %d", r.status)
 	}
-	_, access := h.onboard()
+	access := h.onboard()
 	auth := bearer(access)
 
 	tests := []struct {
@@ -233,8 +233,8 @@ func TestTradingPythonBotsHandler(t *testing.T) {
 	}
 	mu.Unlock()
 
-	hNo := newHarness(t, true)
-	_, accessNo := hNo.onboard()
+	hNo := newHarness(t)
+	accessNo := hNo.onboard()
 	if r := hNo.do("GET", "/v1/trading/python-bots", nil, bearer(accessNo)); r.status != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured: got %d", r.status)
 	}
@@ -324,7 +324,7 @@ func TestPythonBotInstrumentAgentInjection(t *testing.T) {
 	}))
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	hermes := bearer(access)
 	hermes["X-Nyx-Via"] = "hermes"
 	owner := bearer(access)
@@ -366,7 +366,7 @@ func TestPythonBotMandateOwnerOnly(t *testing.T) {
 	}))
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	hdr := bearer(access)
 	hdr["X-Nyx-Via"] = "hermes"
 
@@ -420,7 +420,7 @@ func TestTradingSparseSettingBodies(t *testing.T) {
 	}))
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	for _, c := range []struct{ path, body, want string }{
 		{"/v1/trading/risk-limits", `{}`, "PUT /v1/trading/risk-limits {}"},
 		{"/v1/trading/risk-limits", `{"maxOpenPositions":3}`, `PUT /v1/trading/risk-limits {"maxOpenPositions":3}`},
@@ -463,7 +463,7 @@ func TestPythonBotAiAutopilotRoute(t *testing.T) {
 	}))
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	owner, agent := bearer(access), bearer(access)
 	agent["X-Nyx-Via"] = "hermes"
 	const base = "/v1/trading/python-bots"

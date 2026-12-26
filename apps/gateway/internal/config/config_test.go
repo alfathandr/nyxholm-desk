@@ -11,14 +11,10 @@ import (
 func validEnv() (map[string]string, map[string]string) {
 	kek := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	env := map[string]string{
-		"NYX_ENV":                "prod",
-		"NYX_APP_ORIGIN":         "https://app.alfathandr.tech",
-		"NYX_WEBAUTHN_RP_ID":     "app.alfathandr.tech",
-		"NYX_ALLOWED_EMAIL":      "alfathandr@gmail.com",
-		"NYX_ACCESS_TEAM_DOMAIN": "alfath.cloudflareaccess.com",
-		"NYX_ACCESS_AUD":         "aud123",
-		"NYX_DATABASE_URL_FILE":  "/run/secrets/gateway_database_url",
-		"NYX_KEK_FILE":           "/run/secrets/kek",
+		"NYX_ENV":               "prod",
+		"NYX_APP_ORIGIN":        "https://app.alfathandr.tech",
+		"NYX_DATABASE_URL_FILE": "/run/secrets/gateway_database_url",
+		"NYX_KEK_FILE":          "/run/secrets/kek",
 	}
 	files := map[string]string{"/run/secrets/kek": kek + "\n", "/run/secrets/gateway_database_url": "postgresql://app@db/nyxholm\n"}
 	return env, files
@@ -49,23 +45,18 @@ func TestLoadValid(t *testing.T) {
 
 func TestLoadFailsClosed(t *testing.T) {
 	cases := map[string]func(env, files map[string]string){
-		"missing env":           func(e, _ map[string]string) { delete(e, "NYX_ENV") },
-		"bad env":               func(e, _ map[string]string) { e["NYX_ENV"] = "staging" },
-		"http origin in prod":   func(e, _ map[string]string) { e["NYX_APP_ORIGIN"] = "http://app.alfathandr.tech" },
-		"origin with path":      func(e, _ map[string]string) { e["NYX_APP_ORIGIN"] = "https://app.alfathandr.tech/x" },
-		"rp id mismatch":        func(e, _ map[string]string) { e["NYX_WEBAUTHN_RP_ID"] = "alfathandr.tech" },
-		"bad email":             func(e, _ map[string]string) { e["NYX_ALLOWED_EMAIL"] = "not-an-email" },
-		"missing aud":           func(e, _ map[string]string) { delete(e, "NYX_ACCESS_AUD") },
-		"team domain with path": func(e, _ map[string]string) { e["NYX_ACCESS_TEAM_DOMAIN"] = "https://x.cloudflareaccess.com/" },
-		"missing kek":           func(e, _ map[string]string) { delete(e, "NYX_KEK_FILE") },
-		"unreadable kek":        func(e, f map[string]string) { delete(f, "/run/secrets/kek") },
+		"missing env":         func(e, _ map[string]string) { delete(e, "NYX_ENV") },
+		"bad env":             func(e, _ map[string]string) { e["NYX_ENV"] = "staging" },
+		"http origin in prod": func(e, _ map[string]string) { e["NYX_APP_ORIGIN"] = "http://app.alfathandr.tech" },
+		"origin with path":    func(e, _ map[string]string) { e["NYX_APP_ORIGIN"] = "https://app.alfathandr.tech/x" },
+		"missing kek":         func(e, _ map[string]string) { delete(e, "NYX_KEK_FILE") },
+		"unreadable kek":      func(e, f map[string]string) { delete(f, "/run/secrets/kek") },
 		"short kek": func(_, f map[string]string) {
 			f["/run/secrets/kek"] = base64.StdEncoding.EncodeToString(make([]byte, 16))
 		},
-		"non-base64 kek":          func(_, f map[string]string) { f["/run/secrets/kek"] = "!!!" },
-		"bad log level":           func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
-		"missing database url":    func(e, _ map[string]string) { delete(e, "NYX_DATABASE_URL_FILE") },
-		"access disabled in prod": func(e, _ map[string]string) { e["NYX_ACCESS_DISABLED"] = "1" },
+		"non-base64 kek":       func(_, f map[string]string) { f["/run/secrets/kek"] = "!!!" },
+		"bad log level":        func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
+		"missing database url": func(e, _ map[string]string) { delete(e, "NYX_DATABASE_URL_FILE") },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -95,7 +86,7 @@ func TestExtraOrigins(t *testing.T) {
 		if !slices.Equal(c.ExtraOrigins, want) {
 			t.Fatalf("%q: got %q want %q", raw, c.ExtraOrigins, want)
 		}
-		if c.AppOrigin.String() != "https://app.alfathandr.tech" || c.RPID != "app.alfathandr.tech" || c.APIOrigin != c.AppOrigin {
+		if c.AppOrigin.String() != "https://app.alfathandr.tech" || c.APIOrigin != c.AppOrigin {
 			t.Fatalf("%q must not affect other origins: %+v", raw, c)
 		}
 	}
@@ -126,32 +117,23 @@ func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"NYX_ENV", "NYX_APP_ORIGIN", "NYX_ALLOWED_EMAIL", "NYX_KEK_FILE"} {
+	for _, want := range []string{"NYX_ENV", "NYX_APP_ORIGIN", "NYX_KEK_FILE"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should mention %s: %v", want, err)
 		}
 	}
 }
 
-func TestDevLocalhostAndAccessDisabled(t *testing.T) {
+func TestDevMayUseHTTPOnLocalhostOnly(t *testing.T) {
 	env, files := validEnv()
 	env["NYX_ENV"] = "dev"
 	env["NYX_APP_ORIGIN"] = "http://localhost:3100"
-	env["NYX_WEBAUTHN_RP_ID"] = "localhost"
-	env["NYX_ACCESS_DISABLED"] = "1"
-	delete(env, "NYX_ACCESS_AUD")
-	delete(env, "NYX_ACCESS_TEAM_DOMAIN")
-	c, err := load(env, files)
-	if err != nil {
-		t.Fatal(err)
+	if c, err := load(env, files); err != nil || c.AppOrigin.Scheme != "http" {
+		t.Fatalf("localhost: %+v %v", c, err)
 	}
-	if !c.AccessDisabled || c.AppOrigin.Scheme != "http" {
-		t.Fatalf("unexpected: %+v", c)
-	}
-	env["NYX_APP_ORIGIN"] = "https://app-dev.alfathandr.tech"
-	env["NYX_WEBAUTHN_RP_ID"] = "app-dev.alfathandr.tech"
+	env["NYX_APP_ORIGIN"] = "http://app-dev.alfathandr.tech"
 	if _, err := load(env, files); err == nil {
-		t.Fatal("access bypass must be rejected for a non-localhost origin")
+		t.Fatal("http must be rejected for a public host")
 	}
 }
 

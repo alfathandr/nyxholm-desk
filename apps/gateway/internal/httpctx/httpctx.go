@@ -1,5 +1,5 @@
 // Package httpctx exposes the raw request and response writer to strict (generated) handlers,
-// which only receive a context. Needed for cookies, client IP and WebAuthn payloads.
+// which only receive a context. Needed for cookies, client IP and headers.
 package httpctx
 
 import (

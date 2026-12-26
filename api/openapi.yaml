@@ -14,81 +14,23 @@ servers:
     description: Dev
 tags:
   - { name: auth }
+  - { name: users }
   - { name: system }
   - { name: trading }
 security:
   - bearerAuth: []
 paths:
-  /auth/status:
-    get:
-      tags: [auth]
-      operationId: getAuthStatus
-      summary: Status onboarding/sesi. Hanya butuh JWT Cloudflare Access (tanpa sesi Nyxholm).
-      security: []
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AuthStatus" }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/passkey/register/begin:
+  /auth/login:
     post:
       tags: [auth]
-      operationId: beginPasskeyRegistration
-      summary: Mulai pendaftaran passkey. Pendaftaran pertama (belum ada passkey) hanya lewat Access; berikutnya butuh sesi + step-up, atau mode pemulihan.
+      operationId: login
+      summary: Masuk dengan email dan password. Percobaan gagal dibatasi per email dan per IP.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/BeginRegistrationRequest" }
-      responses:
-        "200":
-          description: Opsi WebAuthn (PublicKeyCredentialCreationOptionsJSON)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/passkey/register/finish:
-    post:
-      tags: [auth]
-      operationId: finishPasskeyRegistration
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/FinishRegistrationRequest" }
-      responses:
-        "200":
-          description: Passkey terdaftar; sesi dimulai.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SessionTokens" }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/passkey/login/begin:
-    post:
-      tags: [auth]
-      operationId: beginPasskeyLogin
-      security: []
-      responses:
-        "200":
-          description: Opsi WebAuthn (PublicKeyCredentialRequestOptionsJSON)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/passkey/login/finish:
-    post:
-      tags: [auth]
-      operationId: finishPasskeyLogin
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/FinishLoginRequest" }
+            schema: { $ref: "#/components/schemas/LoginRequest" }
       responses:
         "200":
           description: Sesi dimulai. Cookie refresh dipasang (HttpOnly, Secure, SameSite=Strict, Path=/v1/auth).
@@ -100,7 +42,7 @@ paths:
     post:
       tags: [auth]
       operationId: refreshSession
-      summary: Rotasi refresh token (cookie). Pemakaian ulang token lama mencabut semua sesi.
+      summary: Rotasi refresh token (cookie). Pemakaian ulang token lama mencabut sesi itu.
       security: []
       responses:
         "200":
@@ -136,7 +78,7 @@ paths:
     delete:
       tags: [auth]
       operationId: revokeAllSessions
-      summary: Cabut semua sesi selain sesi ini.
+      summary: Cabut semua sesi pengguna ini selain sesi yang dipakai.
       responses:
         "204": { description: Dicabut }
         default: { $ref: "#/components/responses/Problem" }
@@ -149,13 +91,27 @@ paths:
       responses:
         "204": { description: Dicabut }
         default: { $ref: "#/components/responses/Problem" }
-  /auth/passkeys:
-    get:
+  /auth/password:
+    put:
       tags: [auth]
-      operationId: listPasskeys
+      operationId: changePassword
+      summary: Ganti password sendiri. Semua sesi lain dicabut.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: Diganti }
+        default: { $ref: "#/components/responses/Problem" }
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Semua pengguna (admin).
       responses:
         "200":
-          description: Passkey terdaftar
+          description: OK
           content:
             application/json:
               schema:
@@ -164,55 +120,57 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: "#/components/schemas/Passkey" }
+                    items: { $ref: "#/components/schemas/ManagedUser" }
         default: { $ref: "#/components/responses/Problem" }
-  /auth/passkeys/{id}:
-    delete:
-      tags: [auth]
-      operationId: deletePasskey
-      summary: Hapus passkey (butuh step-up). Passkey terakhir tidak bisa dihapus.
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: "#/components/parameters/StepUp" }
-      responses:
-        "204": { description: Dihapus }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/stepup/begin:
     post:
-      tags: [auth]
-      operationId: beginStepUp
-      parameters:
-        - name: allowTrusted
-          in: query
-          description: Authorize operational changes with the current browser session instead of starting a passkey ceremony.
-          schema: { type: boolean, default: false }
-      responses:
-        "200":
-          description: Opsi WebAuthn untuk verifikasi ulang
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/WebAuthnOptions" }
-        "201":
-          description: Short-lived token for operational changes, issued to the browser holding the session's refresh cookie.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/StepUpToken" }
-        default: { $ref: "#/components/responses/Problem" }
-  /auth/stepup/finish:
-    post:
-      tags: [auth]
-      operationId: finishStepUp
+      tags: [users]
+      operationId: createUser
+      summary: Buat pengguna dengan role user (admin). Admin hanya dibuat lewat perintah di server.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/FinishLoginRequest" }
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
       responses:
-        "200":
-          description: Token step-up (5 menit), dikirim sebagai header X-StepUp.
+        "201":
+          description: Dibuat
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/StepUpToken" }
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+  /users/{id}:
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Ubah nama, status, atau bot pengguna (admin). Menonaktifkan pengguna mencabut semua sesinya.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedUser" }
+        default: { $ref: "#/components/responses/Problem" }
+  /users/{id}/password:
+    put:
+      tags: [users]
+      operationId: resetUserPassword
+      summary: Buat password baru untuk pengguna (admin). Semua sesinya dicabut.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetPasswordRequest" }
+      responses:
+        "204": { description: Diganti }
         default: { $ref: "#/components/responses/Problem" }
   /audit:
     get:
@@ -484,14 +442,8 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Access token Nyxholm (15 menit, di memori). JWT Cloudflare Access juga wajib (header Cf-Access-Jwt-Assertion).
+      description: Access token Nyxholm (15 menit, di memori).
   parameters:
-    StepUp:
-      name: X-StepUp
-      in: header
-      required: true
-      description: Token step-up passkey (umur 5 menit).
-      schema: { type: string }
     Cursor:
       name: cursor
       in: query
@@ -514,49 +466,89 @@ components:
         type: { type: string }
         title: { type: string }
         status: { type: integer }
-        code: { type: string, description: "Kode stabil mesin-baca, mis. step_up_required, stale_version, rate_limited." }
+        code: { type: string, description: "Kode stabil mesin-baca, mis. invalid_credentials, no_exness_account, rate_limited." }
         requestId: { type: string }
-    AuthStatus:
+    Role:
+      type: string
+      enum: [admin, user]
+    BotId:
+      type: string
+      enum: [mm_hunter, trend_runner]
+    LoginRequest:
       type: object
-      required: [accessEmail, hasPasskey, authenticated, locale]
+      required: [email, password]
       properties:
-        accessEmail: { type: string, format: email }
-        hasPasskey: { type: boolean }
-        authenticated: { type: boolean }
-        locale: { type: string, enum: [en, id] }
-    BeginRegistrationRequest:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 256 }
+        remember: { type: boolean, description: Sesi berlaku sampai 30 hari. }
+    ChangePasswordRequest:
       type: object
-      required: [deviceLabel]
+      required: [currentPassword, newPassword]
       properties:
-        deviceLabel: { type: string, maxLength: 80 }
-    WebAuthnOptions:
+        currentPassword: { type: string, maxLength: 256 }
+        newPassword: { type: string, maxLength: 256, description: Minimal 12 karakter. }
+    Me:
       type: object
-      description: Opsi WebAuthn JSON dari go-webauthn (opaque bagi klien selain dilewatkan ke @simplewebauthn/browser).
-      additionalProperties: true
-    FinishRegistrationRequest:
-      type: object
-      required: [credential]
+      description: Pengguna yang sedang masuk.
+      required: [id, email, name, role, bots, tradingReady]
       properties:
-        credential: { type: object, additionalProperties: true }
-        deviceLabel: { type: string, maxLength: 80 }
-    FinishLoginRequest:
-      type: object
-      required: [credential]
-      properties:
-        credential: { type: object, additionalProperties: true }
-        rememberDevice: { type: boolean, description: Keep this browser signed in for up to 30 days after passkey verification. }
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        bots:
+          type: array
+          description: Bot yang boleh dipakai. Admin selalu mendapat semuanya.
+          items: { $ref: "#/components/schemas/BotId" }
+        tradingReady: { type: boolean, description: "false: belum ada engine untuk pengguna ini, jadi semua rute trading menjawab 409 no_exness_account." }
     SessionTokens:
       type: object
-      required: [accessToken, expiresAt]
+      required: [accessToken, expiresAt, user]
       properties:
         accessToken: { type: string }
         expiresAt: { type: string, format: date-time }
-    StepUpToken:
+        user: { $ref: "#/components/schemas/Me" }
+    ManagedUser:
       type: object
-      required: [token, expiresAt]
+      required: [id, email, name, role, active, bots, createdAt]
       properties:
-        token: { type: string }
-        expiresAt: { type: string, format: date-time }
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        active: { type: boolean }
+        bots:
+          type: array
+          items: { $ref: "#/components/schemas/BotId" }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, description: Tidak dikirim bila belum pernah masuk. }
+    CreateUserRequest:
+      type: object
+      required: [email, name, password, bots]
+      properties:
+        email: { type: string, maxLength: 254 }
+        name: { type: string, maxLength: 80 }
+        password: { type: string, maxLength: 256, description: Minimal 12 karakter. }
+        bots:
+          type: array
+          maxItems: 2
+          items: { $ref: "#/components/schemas/BotId" }
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 80 }
+        active: { type: boolean }
+        bots:
+          type: array
+          maxItems: 2
+          items: { $ref: "#/components/schemas/BotId" }
+    ResetPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, maxLength: 256, description: Minimal 12 karakter. }
     Session:
       type: object
       required: [id, deviceLabel, createdAt, lastSeenAt, current]
@@ -568,15 +560,6 @@ components:
         createdAt: { type: string, format: date-time }
         lastSeenAt: { type: string, format: date-time }
         current: { type: boolean }
-    Passkey:
-      type: object
-      required: [id, label, createdAt, prf]
-      properties:
-        id: { type: string, format: uuid }
-        label: { type: string }
-        createdAt: { type: string, format: date-time }
-        lastUsedAt: { type: string, format: date-time }
-        prf: { type: boolean, description: "Mendukung unlock vault lewat ekstensi PRF." }
     AuditEntry:
       type: object
       required: [id, at, action, outcome]

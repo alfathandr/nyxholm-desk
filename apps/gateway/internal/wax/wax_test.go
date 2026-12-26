@@ -48,8 +48,8 @@ func TestAllowlist(t *testing.T) {
 			t.Errorf("must refuse %v", c)
 		}
 	}
-	if !StepUp("POST", "/api/sessions") || !StepUp("DELETE", "/api/sessions/main") || !StepUp("POST", "/api/sessions/main/force-kill") || StepUp("POST", "/api/sessions/main/messages") {
-		t.Error("step-up rules wrong")
+	if !ChangesSession("POST", "/api/sessions") || !ChangesSession("DELETE", "/api/sessions/main") || !ChangesSession("POST", "/api/sessions/main/force-kill") || ChangesSession("POST", "/api/sessions/main/messages") {
+		t.Error("session change rules wrong")
 	}
 	if !IsSend("POST", "/api/sessions/main/messages") || IsSend("GET", "/api/sessions/main/messages") || IsSend("POST", "/api/sessions/main/chats/x/read") {
 		t.Error("send detection wrong")

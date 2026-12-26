@@ -9,8 +9,8 @@ import (
 )
 
 func TestHermesProfilesAndModels(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,6 @@ func TestHermesProfilesAndModels(t *testing.T) {
 	if r := h.do("GET", "/v1/hermes/profiles", nil, nil); r.status != 401 {
 		t.Fatalf("profiles needs session: %d", r.status)
 	}
-	// Creating profile requires step-up
 	spec := map[string]any{
 		"name":         "Main Hermes",
 		"description":  "Daily ops agent",
@@ -48,20 +47,10 @@ func TestHermesProfilesAndModels(t *testing.T) {
 		"apiKey":       "hermes-secret-key",
 		"allowPrivate": true,
 	}
-	if r := h.do("POST", "/v1/hermes/profiles", spec, hdr); r.status != 403 {
-		t.Fatalf("create profile needs step-up: %d", r.status)
-	}
-	// A signed-in browser can test and save its profile without another passkey challenge.
-	grant := h.do("POST", "/v1/auth/stepup/begin?allowTrusted=true", nil, hdr)
-	if grant.status != 201 {
-		t.Fatalf("operational token: %d %s", grant.status, grant.body)
-	}
-	su := bearer(access)
-	su["X-StepUp"] = grant.json(t)["token"].(string)
-	if r := h.do("POST", "/v1/hermes/test", spec, su); r.status != 200 || !strings.Contains(string(r.body), `"ok":true`) {
+	if r := h.do("POST", "/v1/hermes/test", spec, hdr); r.status != 200 || !strings.Contains(string(r.body), `"ok":true`) {
 		t.Fatalf("test unsaved profile: %d %s", r.status, r.body)
 	}
-	created := h.do("POST", "/v1/hermes/profiles", spec, su)
+	created := h.do("POST", "/v1/hermes/profiles", spec, hdr)
 	if created.status != 200 || strings.Contains(string(created.body), "hermes-secret-key") {
 		t.Fatalf("create profile: %d %s", created.status, created.body)
 	}
@@ -87,14 +76,9 @@ func TestHermesProfilesAndModels(t *testing.T) {
 }
 
 func TestHermesMultiplexedProfiles(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
-	grant := h.do("POST", "/v1/auth/stepup/begin?allowTrusted=true", nil, hdr)
-	if grant.status != http.StatusCreated {
-		t.Fatalf("profile configuration authorization: HTTP %d", grant.status)
-	}
-	hdr["X-StepUp"] = grant.json(t)["token"].(string)
 
 	const socialPrefix = "/p/social-agency"
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

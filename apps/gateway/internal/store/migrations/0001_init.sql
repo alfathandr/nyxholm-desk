@@ -6,30 +6,38 @@ CREATE TABLE kv (
   updated_at BIGINT NOT NULL
 );
 
-CREATE TABLE passkeys (
+CREATE TABLE users (
   id            TEXT PRIMARY KEY,
-  credential_id BYTEA NOT NULL UNIQUE,
-  credential    BYTEA NOT NULL,  -- JSON go-webauthn Credential (public key, sign count, flags)
-  label         TEXT NOT NULL,
-  prf           BIGINT NOT NULL DEFAULT 0,
+  email         TEXT NOT NULL UNIQUE CHECK (email = lower(email)),
+  name          TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  password_hash TEXT NOT NULL,  -- Argon2id with its salt and cost; the password itself is never stored
   created_at    BIGINT NOT NULL,
-  last_used_at  BIGINT
+  disabled_at   BIGINT
+);
+
+-- Bots an admin lets a user see and start. Admins are not limited by this table.
+CREATE TABLE bot_access (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  bot_id  TEXT NOT NULL CHECK (bot_id IN ('mm_hunter', 'trend_runner')),
+  PRIMARY KEY (user_id, bot_id)
 );
 
 CREATE TABLE sessions (
   id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   family_id    TEXT NOT NULL,
   refresh_hash BYTEA NOT NULL UNIQUE,  -- SHA-256 of the refresh token; the token itself is never stored
   device_label TEXT NOT NULL,
   ip           TEXT NOT NULL,
   country      TEXT NOT NULL DEFAULT '',
-  passkey_id   TEXT,
   created_at   BIGINT NOT NULL,
   last_seen_at BIGINT NOT NULL,
   expires_at   BIGINT NOT NULL,
   revoked_at   BIGINT
 );
 CREATE INDEX sessions_family ON sessions(family_id);
+CREATE INDEX sessions_user ON sessions(user_id);
 
 -- Hashes of already-rotated refresh tokens, to detect reuse (token theft, blueprint §4.5).
 CREATE TABLE used_refresh (

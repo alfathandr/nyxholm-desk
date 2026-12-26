@@ -31,7 +31,7 @@ func TestTradingIndicatorSettingsHandler(t *testing.T) {
 	if r := h.do("GET", "/v1/trading/indicator-settings", nil, nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated GET: got %d, want 401 (%s)", r.status, r.body)
 	}
-	_, access := h.onboard()
+	access := h.onboard()
 
 	get := h.do("GET", "/v1/trading/indicator-settings", nil, bearer(access))
 	if get.status != http.StatusOK || getPath != "/v1/trading/indicator-settings" {

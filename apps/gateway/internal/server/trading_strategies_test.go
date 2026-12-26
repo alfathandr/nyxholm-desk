@@ -43,7 +43,7 @@ func TestTradingStrategiesHandler(t *testing.T) {
 	if r := h.do("GET", "/v1/trading/strategies", nil, nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated: got %d, want 401", r.status)
 	}
-	_, access := h.onboard()
+	access := h.onboard()
 	auth := bearer(access)
 
 	res := h.do("GET", "/v1/trading/strategies", nil, auth)
@@ -90,8 +90,8 @@ func TestTradingStrategiesHandler(t *testing.T) {
 		t.Fatalf("traversal path must not proxy")
 	}
 
-	hNo := newHarness(t, true)
-	_, accessNo := hNo.onboard()
+	hNo := newHarness(t)
+	accessNo := hNo.onboard()
 	if r := hNo.do("GET", "/v1/trading/strategies", nil, bearer(accessNo)); r.status != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured: got %d", r.status)
 	}

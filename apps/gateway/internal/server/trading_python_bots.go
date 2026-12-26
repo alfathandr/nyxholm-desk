@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
@@ -658,6 +659,13 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 			}
 			problem.Write(w, r, http.StatusBadGateway, "trading_unavailable", "Trading engine is unavailable")
 			return
+		}
+		if path == pythonBotsBase {
+			p, _ := auth.PrincipalFrom(ctx)
+			if out, err = visibleBots(p, out); err != nil {
+				problem.Write(w, r, http.StatusBadGateway, "trading_unavailable", "Trading engine is unavailable")
+				return
+			}
 		}
 		if action != "" {
 			meta := map[string]string{}

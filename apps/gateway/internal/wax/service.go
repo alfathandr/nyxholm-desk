@@ -40,7 +40,7 @@ type Service struct {
 	DB     *sql.DB
 	Env    *crypto.Envelope
 	Public *http.Client // public https instances
-	Priv   *http.Client // self-hosted instances on private addresses (explicit, step-up protected flag)
+	Priv   *http.Client // self-hosted instances on private addresses (explicit flag, admin only)
 	Now    func() time.Time
 
 	mu    sync.Mutex

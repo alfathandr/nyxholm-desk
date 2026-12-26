@@ -35,7 +35,7 @@ func TestTradingOrderBookHandler(t *testing.T) {
 		t.Fatalf("unauthenticated GET /v1/trading/orderbook: got %d, want 401 (%s)", r.status, r.body)
 	}
 
-	_, access := h.onboard()
+	access := h.onboard()
 
 	// Authenticated GET with ?depth=20 proxies cleanly to trading-engine.
 	res := h.do("GET", "/v1/trading/orderbook?depth=20", nil, bearer(access))
@@ -75,8 +75,8 @@ func TestTradingOrderBookHandler(t *testing.T) {
 	}
 
 	// Unconfigured trading engine returns 503 trading_not_configured.
-	hNoTrading := newHarness(t, true)
-	_, accessNoTrading := hNoTrading.onboard()
+	hNoTrading := newHarness(t)
+	accessNoTrading := hNoTrading.onboard()
 	unconf := hNoTrading.do("GET", "/v1/trading/orderbook?depth=20", nil, bearer(accessNoTrading))
 	if unconf.status != http.StatusServiceUnavailable || unconf.json(t)["code"] != "trading_not_configured" {
 		t.Fatalf("unconfigured GET /v1/trading/orderbook: got %d %s, want 503 trading_not_configured", unconf.status, unconf.body)

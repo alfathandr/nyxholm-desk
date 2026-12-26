@@ -87,8 +87,8 @@ func TestTradingWARecipientsPerAccountRoutingMaskingAndComposer(t *testing.T) {
 	testLogSink = sink
 	t.Cleanup(func() { testLogSink = nil })
 
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	waFake := wafake.New()

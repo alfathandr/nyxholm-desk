@@ -2,23 +2,24 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/middleware"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
 
-// Handlers implements the auth operations of the generated strict server.
+// Handlers implements the auth and user operations of the generated strict server.
 type Handlers struct{ *Service }
 
 func clientInfo(ctx context.Context) (ip, country string, r *http.Request, w http.ResponseWriter) {
@@ -29,232 +30,124 @@ func clientInfo(ctx context.Context) (ip, country string, r *http.Request, w htt
 	return middleware.ClientIP(r), r.Header.Get("CF-IPCountry"), r, w
 }
 
-func (h *Handlers) actor(ctx context.Context) string {
-	if p, ok := PrincipalFrom(ctx); ok {
-		return p.Email
-	}
-	return ""
-}
-
-func (h *Handlers) record(ctx context.Context, action, outcome, ip string, detail map[string]string) {
-	h.Audit.Record(ctx, audit.Entry{Action: action, Outcome: outcome, Actor: h.actor(ctx), IP: ip, Detail: detail})
-}
-
-func toOptions(v any) (api.WebAuthnOptions, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var m api.WebAuthnOptions
-	return m, json.Unmarshal(raw, &m)
-}
-
-func ceremonyID(r *http.Request) (string, error) {
-	c, err := r.Cookie(ceremonyCookie)
-	if err != nil || c.Value == "" {
-		return "", problem.ErrBadRequest
-	}
-	return c.Value, nil
-}
-
-func lockedErr(until time.Time, w http.ResponseWriter) error {
-	w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(until).Seconds())+1))
-	return problem.Err(http.StatusTooManyRequests, problem.CodeLocked, "Too many failed attempts. Try again later.")
-}
-
-// GetAuthStatus reports onboarding/session state. Only Cloudflare Access is required.
-func (h *Handlers) GetAuthStatus(ctx context.Context, _ api.GetAuthStatusRequestObject) (api.GetAuthStatusResponseObject, error) {
+// record writes an audit entry for the signed-in caller.
+func (h *Handlers) record(ctx context.Context, action, outcome string, detail map[string]string) {
 	p, _ := PrincipalFrom(ctx)
-	n, err := h.Passkeys.Count(ctx)
-	if err != nil {
-		return nil, err
-	}
-	locale := api.AuthStatusLocale("en")
-	if r := httpctx.Request(ctx); r != nil {
-		if c, err := r.Cookie("NYX_LOCALE"); err == nil && c.Value == "id" {
-			locale = "id"
-		}
-	}
-	return api.GetAuthStatus200JSONResponse{
-		AccessEmail: openapi_types.Email(p.Email), HasPasskey: n > 0, Authenticated: p.Session != nil,
-		Locale: locale,
-	}, nil
+	h.recordAs(ctx, p.Email, action, outcome, detail)
 }
 
-// registrationAllowed enforces: the very first passkey needs only Access; later ones need session + step-up.
-func (h *Handlers) registrationAllowed(ctx context.Context, r *http.Request, count int) error {
-	if count == 0 {
-		return nil
-	}
-	return h.RequireStepUp(ctx, r)
+func (h *Handlers) recordAs(ctx context.Context, actor, action, outcome string, detail map[string]string) {
+	ip, _, _, _ := clientInfo(ctx)
+	h.Audit.Record(ctx, audit.Entry{Action: action, Outcome: outcome, Actor: actor, IP: ip, Detail: detail})
 }
 
-func (h *Handlers) BeginPasskeyRegistration(ctx context.Context, req api.BeginPasskeyRegistrationRequestObject) (api.BeginPasskeyRegistrationResponseObject, error) {
-	ip, _, r, w := clientInfo(ctx)
-	n, err := h.Passkeys.Count(ctx)
-	if err != nil {
-		return nil, err
+// userError turns an error of Users into the response for it.
+func (h *Handlers) userError(ctx context.Context, err error) error {
+	var locked *LockedError
+	switch {
+	case errors.As(err, &locked):
+		_, _, _, w := clientInfo(ctx)
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(locked.Until.Sub(h.Sessions.now()).Seconds())+1)))
+		return problem.Err(http.StatusTooManyRequests, problem.CodeLocked, "Terlalu banyak percobaan. Coba lagi nanti.")
+	case errors.Is(err, ErrBadLogin):
+		return problem.Err(http.StatusUnauthorized, "invalid_credentials", "Email atau password salah.")
+	case errors.Is(err, ErrPasswordLength):
+		return problem.Err(http.StatusUnprocessableEntity, "password_length", "Password harus 12 sampai 128 karakter.")
+	case errors.Is(err, ErrEmail):
+		return problem.Err(http.StatusUnprocessableEntity, "invalid_email", "Alamat email tidak valid.")
+	case errors.Is(err, ErrEmailTaken):
+		return problem.Err(http.StatusConflict, "email_taken", "Email ini sudah dipakai pengguna lain.")
+	case errors.Is(err, ErrAdminUser):
+		return problem.Err(http.StatusForbidden, "admin_managed_on_server", "Akun admin hanya diubah lewat perintah di server.")
+	case errors.Is(err, ErrNoUser):
+		return problem.ErrNotFound
 	}
-	if err := h.registrationAllowed(ctx, r, n); err != nil {
-		h.record(ctx, audit.ActionPasskeyRegistered, audit.Denied, ip, map[string]string{"stage": "begin"})
-		return nil, err
-	}
-	opts, cid, err := h.Passkeys.BeginRegistration(ctx, req.Body.DeviceLabel)
-	if err != nil {
-		return nil, err
-	}
-	out, err := toOptions(opts)
-	if err != nil {
-		return nil, err
-	}
-	h.setCookie(w, ceremonyCookie, cid, int(ceremonyTTL.Seconds()))
-	return api.BeginPasskeyRegistration200JSONResponse(out), nil
+	return err
 }
 
-func (h *Handlers) FinishPasskeyRegistration(ctx context.Context, req api.FinishPasskeyRegistrationRequestObject) (api.FinishPasskeyRegistrationResponseObject, error) {
+// me describes the signed-in user to the browser.
+func (h *Handlers) me(ctx context.Context, user *db.User) (api.Me, error) {
+	bots, err := h.Users.BotsOf(ctx, user)
+	if err != nil {
+		return api.Me{}, err
+	}
+	id, err := uuid.Parse(user.ID)
+	return api.Me{
+		Id: id, Email: user.Email, Name: user.Name, Role: api.Role(user.Role), Bots: botIDs(bots),
+		TradingReady: h.HasEngine(Principal{Email: user.Email, User: user, Bots: bots}),
+	}, err
+}
+
+func botIDs(bots []string) []api.BotId {
+	out := make([]api.BotId, 0, len(bots))
+	for _, b := range bots {
+		out = append(out, api.BotId(b))
+	}
+	return out
+}
+
+func botNames(bots []api.BotId) []string {
+	out := make([]string, 0, len(bots))
+	for _, b := range bots {
+		out = append(out, string(b))
+	}
+	return out
+}
+
+// tokens sets the refresh cookie and returns the body of a login or refresh.
+func (h *Handlers) tokens(ctx context.Context, is *Issued, user *db.User) (api.SessionTokens, error) {
+	_, _, _, w := clientInfo(ctx)
+	me, err := h.me(ctx, user)
+	if err != nil {
+		return api.SessionTokens{}, err
+	}
+	h.setCookie(w, refreshCookie, is.RefreshToken, is.RefreshExpiry.Sub(h.Sessions.now()))
+	return api.SessionTokens{AccessToken: is.AccessToken, ExpiresAt: is.AccessExpiry, User: me}, nil
+}
+
+// Login starts a session. Every refusal looks the same, whether or not the email is registered.
+func (h *Handlers) Login(ctx context.Context, req api.LoginRequestObject) (api.LoginResponseObject, error) {
 	ip, country, r, w := clientInfo(ctx)
-	cid, err := ceremonyID(r)
-	if err != nil {
-		return nil, err
+	device := ""
+	if c, err := r.Cookie(deviceCookie); err == nil {
+		device = h.Tokens.VerifyDevice(c.Value)
 	}
-	raw, err := json.Marshal(req.Body.Credential)
-	if err != nil {
-		return nil, problem.ErrBadRequest
-	}
-	label := ""
-	if req.Body.DeviceLabel != nil {
-		label = *req.Body.DeviceLabel
-	}
-
-	h.regMu.Lock() // the "first passkey" decision and the insert must be atomic
-	n, err := h.Passkeys.Count(ctx)
+	user, err := h.Users.Login(ctx, Attempt{Email: req.Body.Email, Password: req.Body.Password, IP: ip, Device: device})
+	var is *Issued
 	if err == nil {
-		err = h.registrationAllowed(ctx, r, n)
+		is, err = h.Sessions.Create(ctx, user, Device{Label: summarizeUserAgent(r.UserAgent()), IP: ip, Country: country}, deref(req.Body.Remember))
 	}
-	var id string
-	if err == nil {
-		id, label, err = h.Passkeys.FinishRegistration(ctx, cid, raw, label)
-	}
-	h.regMu.Unlock()
-	h.setCookie(w, ceremonyCookie, "", -1)
-
 	if err != nil {
-		h.record(ctx, audit.ActionPasskeyRegistered, audit.Failure, ip, nil)
-		if errors.Is(err, ErrCeremony) || errors.Is(err, ErrPasskey) {
-			return nil, problem.ErrBadRequest
+		// What was typed is not recorded unless it is a known email: people paste passwords into the wrong field.
+		actor := ""
+		if user != nil {
+			actor = user.Email
 		}
-		return nil, err
-	}
-	h.record(ctx, audit.ActionPasskeyRegistered, audit.Success, ip, map[string]string{"passkey": id})
-
-	if p, ok := PrincipalFrom(ctx); ok && p.Session != nil { // adding a device while signed in
-		at, exp, err := h.Tokens.IssueAccess(p.Session.ID)
-		if err != nil {
-			return nil, err
+		var locked *LockedError
+		if errors.As(err, &locked) {
+			h.recordAs(ctx, actor, audit.ActionLockout, audit.Denied, nil)
+		} else if errors.Is(err, ErrBadLogin) {
+			h.recordAs(ctx, actor, audit.ActionLogin, audit.Failure, nil)
 		}
-		return api.FinishPasskeyRegistration200JSONResponse{AccessToken: at, ExpiresAt: exp}, nil
+		return nil, h.userError(ctx, err)
 	}
-	// First passkey: registration doubles as the first login.
-	is, err := h.Sessions.Create(ctx, deviceLabel(label, r), ip, country, id)
+	if owner := user.ID + "|"; len(device) <= len(owner) || device[:len(owner)] != owner {
+		device = newDevice(user.ID)
+	}
+	marker, err := h.Tokens.IssueDevice(device)
 	if err != nil {
 		return nil, err
 	}
-	h.setCookie(w, refreshCookie, is.RefreshToken, int(RefreshTTL.Seconds()))
-	return api.FinishPasskeyRegistration200JSONResponse{AccessToken: is.AccessToken, ExpiresAt: is.AccessExpiry}, nil
+	out, err := h.tokens(ctx, is, user)
+	if err != nil {
+		return nil, err
+	}
+	h.setCookie(w, deviceCookie, marker, deviceTTL)
+	h.recordAs(ctx, user.Email, audit.ActionLogin, audit.Success, map[string]string{"country": country})
+	return api.Login200JSONResponse(out), nil
 }
 
-func deviceLabel(label string, r *http.Request) string {
-	if label != "" {
-		return label
-	}
-	if ua := r.UserAgent(); ua != "" {
-		if len(ua) > 80 {
-			ua = ua[:80]
-		}
-		return ua
-	}
-	return "Unknown device"
-}
-
-func (h *Handlers) BeginPasskeyLogin(ctx context.Context, _ api.BeginPasskeyLoginRequestObject) (api.BeginPasskeyLoginResponseObject, error) {
-	ip, _, _, w := clientInfo(ctx)
-	if locked, until, err := h.Lockout.Check(ctx, "login:"+ip); err != nil {
-		return nil, err
-	} else if locked {
-		return nil, lockedErr(until, w)
-	}
-	if n, err := h.Passkeys.Count(ctx); err != nil {
-		return nil, err
-	} else if n == 0 {
-		return nil, problem.Err(http.StatusConflict, "no_passkey", "No passkey registered yet")
-	}
-	opts, cid, err := h.Passkeys.BeginAssertion(ctx, KindLogin)
-	if err != nil {
-		return nil, err
-	}
-	out, err := toOptions(opts)
-	if err != nil {
-		return nil, err
-	}
-	h.setCookie(w, ceremonyCookie, cid, int(ceremonyTTL.Seconds()))
-	return api.BeginPasskeyLogin200JSONResponse(out), nil
-}
-
-// failAttempt records a failed login/step-up attempt and applies the exponential lock.
-func (h *Handlers) failAttempt(ctx context.Context, action, key, ip string, cause error) {
-	outcome := audit.Failure
-	detail := map[string]string{}
-	if errors.Is(cause, ErrCloneWarning) {
-		h.record(ctx, audit.ActionCloneWarning, audit.Denied, ip, nil)
-		detail["reason"] = "clone_warning"
-	}
-	n, until, err := h.Lockout.Fail(ctx, key)
-	if err != nil {
-		h.Log.Error("lockout write failed", "err", err)
-	}
-	if !until.IsZero() && until.Unix() > 0 {
-		h.record(ctx, audit.ActionLockout, audit.Denied, ip, map[string]string{"failures": strconv.Itoa(n)})
-	}
-	h.record(ctx, action, outcome, ip, detail)
-}
-
-func (h *Handlers) FinishPasskeyLogin(ctx context.Context, req api.FinishPasskeyLoginRequestObject) (api.FinishPasskeyLoginResponseObject, error) {
-	ip, country, r, w := clientInfo(ctx)
-	key := "login:" + ip
-	if locked, until, err := h.Lockout.Check(ctx, key); err != nil {
-		return nil, err
-	} else if locked {
-		return nil, lockedErr(until, w)
-	}
-	cid, err := ceremonyID(r)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(req.Body.Credential)
-	if err != nil {
-		return nil, problem.ErrBadRequest
-	}
-	pk, err := h.Passkeys.FinishAssertion(ctx, KindLogin, cid, raw)
-	h.setCookie(w, ceremonyCookie, "", -1)
-	if err != nil {
-		if errors.Is(err, ErrCeremony) {
-			return nil, problem.ErrBadRequest
-		}
-		if errors.Is(err, ErrPasskey) || errors.Is(err, ErrCloneWarning) {
-			h.failAttempt(ctx, audit.ActionLogin, key, ip, err)
-			return nil, problem.Err(http.StatusUnauthorized, problem.CodeUnauthenticated, "Passkey verification failed")
-		}
-		return nil, err
-	}
-	_ = h.Lockout.Success(ctx, key)
-	is, err := h.Sessions.create(ctx, deviceLabel("", r), ip, country, pk, req.Body.RememberDevice != nil && *req.Body.RememberDevice)
-	if err != nil {
-		return nil, err
-	}
-	h.setCookie(w, refreshCookie, is.RefreshToken, int(is.RefreshExpiry.Sub(h.Sessions.now()).Seconds()))
-	h.record(ctx, audit.ActionLogin, audit.Success, ip, map[string]string{"passkey": pk, "country": country})
-	return api.FinishPasskeyLogin200JSONResponse{AccessToken: is.AccessToken, ExpiresAt: is.AccessExpiry}, nil
-}
+func deref(b *bool) bool { return b != nil && *b }
 
 func (h *Handlers) RefreshSession(ctx context.Context, _ api.RefreshSessionRequestObject) (api.RefreshSessionResponseObject, error) {
 	ip, _, r, w := clientInfo(ctx)
@@ -265,16 +158,20 @@ func (h *Handlers) RefreshSession(ctx context.Context, _ api.RefreshSessionReque
 	is, err := h.Sessions.Refresh(ctx, c.Value, ip)
 	switch {
 	case err == nil:
-		h.setCookie(w, refreshCookie, is.RefreshToken, int(is.RefreshExpiry.Sub(h.Sessions.now()).Seconds()))
-		return api.RefreshSession200JSONResponse{AccessToken: is.AccessToken, ExpiresAt: is.AccessExpiry}, nil
+		user, err := h.Users.st.GetUser(ctx, is.UserID)
+		if err != nil {
+			return nil, err
+		}
+		out, err := h.tokens(ctx, is, &user)
+		return api.RefreshSession200JSONResponse(out), err
 	case errors.Is(err, ErrRefreshRace):
 		return nil, problem.Err(http.StatusConflict, "refresh_race", "Refresh already in progress")
 	case errors.Is(err, ErrReuseDetected):
-		h.setCookie(w, refreshCookie, "", -1)
-		h.record(ctx, audit.ActionReuseDetected, audit.Denied, ip, nil)
+		h.clearCookie(w, refreshCookie)
+		h.record(ctx, audit.ActionReuseDetected, audit.Denied, nil)
 		return nil, problem.Err(http.StatusUnauthorized, "session_revoked", "Session revoked")
 	case errors.Is(err, ErrInvalidRefresh):
-		h.setCookie(w, refreshCookie, "", -1)
+		h.clearCookie(w, refreshCookie)
 		return nil, problem.ErrUnauthenticated
 	default:
 		return nil, err
@@ -282,16 +179,16 @@ func (h *Handlers) RefreshSession(ctx context.Context, _ api.RefreshSessionReque
 }
 
 func (h *Handlers) Logout(ctx context.Context, _ api.LogoutRequestObject) (api.LogoutResponseObject, error) {
-	ip, _, _, w := clientInfo(ctx)
+	_, _, _, w := clientInfo(ctx)
 	p, err := requireSession(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := h.Sessions.Revoke(ctx, p.Session.ID); err != nil {
+	if _, err := h.Sessions.Revoke(ctx, p.User.ID, p.Session.ID); err != nil {
 		return nil, err
 	}
-	h.setCookie(w, refreshCookie, "", -1)
-	h.record(ctx, audit.ActionLogout, audit.Success, ip, nil)
+	h.clearCookie(w, refreshCookie)
+	h.record(ctx, audit.ActionLogout, audit.Success, nil)
 	return api.Logout204Response{}, nil
 }
 
@@ -300,7 +197,7 @@ func (h *Handlers) ListSessions(ctx context.Context, _ api.ListSessionsRequestOb
 	if err != nil {
 		return nil, err
 	}
-	rows, err := h.Sessions.List(ctx)
+	rows, err := h.Sessions.List(ctx, p.User.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -317,142 +214,148 @@ func (h *Handlers) ListSessions(ctx context.Context, _ api.ListSessionsRequestOb
 }
 
 func (h *Handlers) RevokeAllSessions(ctx context.Context, _ api.RevokeAllSessionsRequestObject) (api.RevokeAllSessionsResponseObject, error) {
-	ip, _, _, _ := clientInfo(ctx)
 	p, err := requireSession(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := h.Sessions.RevokeAllExcept(ctx, p.Session.ID); err != nil {
+	if err := h.Sessions.RevokeAllExcept(ctx, p.User.ID, p.Session.ID); err != nil {
 		return nil, err
 	}
-	h.record(ctx, audit.ActionSessionRevoked, audit.Success, ip, map[string]string{"scope": "all-others"})
+	h.record(ctx, audit.ActionSessionRevoked, audit.Success, map[string]string{"scope": "all-others"})
 	return api.RevokeAllSessions204Response{}, nil
 }
 
 func (h *Handlers) RevokeSession(ctx context.Context, req api.RevokeSessionRequestObject) (api.RevokeSessionResponseObject, error) {
-	ip, _, _, _ := clientInfo(ctx)
-	if _, err := requireSession(ctx); err != nil {
+	p, err := requireSession(ctx)
+	if err != nil {
 		return nil, err
 	}
-	ok, err := h.Sessions.Revoke(ctx, req.Id.String())
+	ok, err := h.Sessions.Revoke(ctx, p.User.ID, req.Id.String())
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, problem.ErrNotFound
 	}
-	h.record(ctx, audit.ActionSessionRevoked, audit.Success, ip, map[string]string{"session": req.Id.String()})
+	h.record(ctx, audit.ActionSessionRevoked, audit.Success, map[string]string{"session": req.Id.String()})
 	return api.RevokeSession204Response{}, nil
 }
 
-func (h *Handlers) ListPasskeys(ctx context.Context, _ api.ListPasskeysRequestObject) (api.ListPasskeysResponseObject, error) {
-	if _, err := requireSession(ctx); err != nil {
-		return nil, err
-	}
-	rows, err := h.Passkeys.st.ListPasskeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]api.Passkey, 0, len(rows))
-	for _, p := range rows {
-		id, _ := uuid.Parse(p.ID)
-		it := api.Passkey{Id: id, Label: p.Label, CreatedAt: time.Unix(p.CreatedAt, 0).UTC(), Prf: p.Prf == 1}
-		if p.LastUsedAt.Valid {
-			t := time.Unix(p.LastUsedAt.Int64, 0).UTC()
-			it.LastUsedAt = &t
-		}
-		items = append(items, it)
-	}
-	return api.ListPasskeys200JSONResponse{Items: items}, nil
-}
-
-func (h *Handlers) DeletePasskey(ctx context.Context, req api.DeletePasskeyRequestObject) (api.DeletePasskeyResponseObject, error) {
-	ip, _, _, _ := clientInfo(ctx)
-	ok, err := h.Passkeys.Delete(ctx, req.Id.String())
-	if errors.Is(err, ErrLastPasskey) {
-		return nil, problem.Err(http.StatusConflict, "last_passkey", "The last passkey cannot be removed")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, problem.ErrNotFound
-	}
-	h.record(ctx, audit.ActionPasskeyDeleted, audit.Success, ip, map[string]string{"passkey": req.Id.String()})
-	return api.DeletePasskey204Response{}, nil
-}
-
-func (h *Handlers) BeginStepUp(ctx context.Context, req api.BeginStepUpRequestObject) (api.BeginStepUpResponseObject, error) {
-	ip, _, r, w := clientInfo(ctx)
+// ChangePassword replaces the caller's own password.
+func (h *Handlers) ChangePassword(ctx context.Context, req api.ChangePasswordRequestObject) (api.ChangePasswordResponseObject, error) {
 	p, err := requireSession(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if req.Params.AllowTrusted != nil && *req.Params.AllowTrusted {
-		cookie, err := r.Cookie(refreshCookie)
-		if err != nil {
-			return nil, problem.ErrUnauthenticated
+	err = h.Users.ChangePassword(ctx, p.User, p.Session.ID, req.Body.CurrentPassword, req.Body.NewPassword)
+	if errors.Is(err, ErrBadLogin) {
+		h.record(ctx, audit.ActionPasswordChanged, audit.Failure, nil)
+		// Not 401: the session is fine, and the browser would try to renew it.
+		return nil, problem.Err(http.StatusUnprocessableEntity, "wrong_password", "Password sekarang salah.")
+	}
+	if err != nil {
+		return nil, h.userError(ctx, err)
+	}
+	h.record(ctx, audit.ActionPasswordChanged, audit.Success, nil)
+	return api.ChangePassword204Response{}, nil
+}
+
+func managedUser(u db.User, bots []string, seen int64) (api.ManagedUser, error) {
+	id, err := uuid.Parse(u.ID)
+	out := api.ManagedUser{
+		Id: id, Email: u.Email, Name: u.Name, Role: api.Role(u.Role), Active: !u.DisabledAt.Valid,
+		Bots: botIDs(bots), CreatedAt: time.Unix(u.CreatedAt, 0).UTC(),
+	}
+	if seen > 0 {
+		t := time.Unix(seen, 0).UTC()
+		out.LastSeenAt = &t
+	}
+	return out, err
+}
+
+// ListUsers returns every user to an admin.
+func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.ListUsersResponseObject, error) {
+	items, err := h.listUsers(ctx)
+	return api.ListUsers200JSONResponse{Items: items}, err
+}
+
+func (h *Handlers) listUsers(ctx context.Context) ([]api.ManagedUser, error) {
+	rows, err := h.Users.st.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	access, err := h.Users.st.ListBotAccess(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bots := map[string][]string{}
+	for _, a := range access {
+		bots[a.UserID] = append(bots[a.UserID], a.BotID)
+	}
+	items := make([]api.ManagedUser, 0, len(rows))
+	for _, row := range rows {
+		allowed := bots[row.User.ID]
+		if row.User.Role == string(api.Admin) {
+			allowed = AllBots
 		}
-		until := h.Sessions.BrowserSessionUntil(p.Session, cookie.Value)
-		if until.IsZero() {
-			return nil, problem.ErrUnauthenticated
-		}
-		tok, exp, err := h.Tokens.IssueOperationStepUp(p.Session.ID, until)
+		item, err := managedUser(row.User, allowed, row.LastSeenAt)
 		if err != nil {
 			return nil, err
 		}
-		h.record(ctx, audit.ActionStepUp, audit.Success, ip, map[string]string{"method": "browser_session"})
-		return api.BeginStepUp201JSONResponse{Token: tok, ExpiresAt: exp}, nil
+		items = append(items, item)
 	}
-	opts, cid, err := h.Passkeys.BeginAssertion(ctx, KindStepUp)
-	if err != nil {
-		return nil, err
-	}
-	out, err := toOptions(opts)
-	if err != nil {
-		return nil, err
-	}
-	h.setCookie(w, ceremonyCookie, cid, int(ceremonyTTL.Seconds()))
-	return api.BeginStepUp200JSONResponse(out), nil
+	return items, nil
 }
 
-func (h *Handlers) FinishStepUp(ctx context.Context, req api.FinishStepUpRequestObject) (api.FinishStepUpResponseObject, error) {
-	ip, _, r, w := clientInfo(ctx)
-	p, err := requireSession(ctx)
+// CreateUser adds a user. Admins cannot be created here.
+func (h *Handlers) CreateUser(ctx context.Context, req api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
+	bots := botNames(req.Body.Bots)
+	user, err := h.Users.Create(ctx, req.Body.Email, req.Body.Name, req.Body.Password, bots)
+	if err != nil {
+		return nil, h.userError(ctx, err)
+	}
+	h.record(ctx, audit.ActionUserCreated, audit.Success, map[string]string{"user": user.Email})
+	out, err := managedUser(*user, bots, 0)
+	return api.CreateUser201JSONResponse(out), err
+}
+
+// UpdateUser changes the name, status or bots of a user.
+func (h *Handlers) UpdateUser(ctx context.Context, req api.UpdateUserRequestObject) (api.UpdateUserResponseObject, error) {
+	c := Change{Name: req.Body.Name, Active: req.Body.Active}
+	if req.Body.Bots != nil {
+		c.Bots = botNames(*req.Body.Bots)
+	}
+	id := req.Id.String()
+	if err := h.Users.Update(ctx, id, c); err != nil {
+		return nil, h.userError(ctx, err)
+	}
+	items, err := h.listUsers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	key := "stepup:" + p.Session.ID
-	if locked, until, err := h.Lockout.Check(ctx, key); err != nil {
-		return nil, err
-	} else if locked {
-		return nil, lockedErr(until, w)
-	}
-	cid, err := ceremonyID(r)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(req.Body.Credential)
-	if err != nil {
-		return nil, problem.ErrBadRequest
-	}
-	_, err = h.Passkeys.FinishAssertion(ctx, KindStepUp, cid, raw)
-	h.setCookie(w, ceremonyCookie, "", -1)
-	if err != nil {
-		if errors.Is(err, ErrCeremony) {
-			return nil, problem.ErrBadRequest
+	for _, u := range items {
+		if u.Id != req.Id {
+			continue
 		}
-		if errors.Is(err, ErrPasskey) || errors.Is(err, ErrCloneWarning) {
-			h.failAttempt(ctx, audit.ActionStepUp, key, ip, err)
-			return nil, problem.Err(http.StatusUnauthorized, problem.CodeUnauthenticated, "Passkey verification failed")
+		detail := map[string]string{"user": u.Email}
+		if c.Active != nil {
+			detail["active"] = strconv.FormatBool(*c.Active)
 		}
-		return nil, err
+		if c.Bots != nil {
+			detail["bots"] = strings.Join(c.Bots, ",")
+		}
+		h.record(ctx, audit.ActionUserUpdated, audit.Success, detail)
+		return api.UpdateUser200JSONResponse(u), nil
 	}
-	_ = h.Lockout.Success(ctx, key)
-	tok, exp, err := h.Tokens.IssueStepUp(p.Session.ID)
+	return nil, sql.ErrNoRows
+}
+
+// ResetUserPassword gives a user a new password chosen by the admin.
+func (h *Handlers) ResetUserPassword(ctx context.Context, req api.ResetUserPasswordRequestObject) (api.ResetUserPasswordResponseObject, error) {
+	user, err := h.Users.ResetPassword(ctx, req.Id.String(), req.Body.Password)
 	if err != nil {
-		return nil, err
+		return nil, h.userError(ctx, err)
 	}
-	h.record(ctx, audit.ActionStepUp, audit.Success, ip, nil)
-	return api.FinishStepUp200JSONResponse{Token: tok, ExpiresAt: exp}, nil
+	h.record(ctx, audit.ActionUserPassword, audit.Success, map[string]string{"user": user.Email})
+	return api.ResetUserPassword204Response{}, nil
 }

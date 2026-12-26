@@ -108,7 +108,7 @@ type Service struct {
 	DB     *sql.DB
 	Env    *crypto.Envelope
 	Public *http.Client // public https instances (timeout: 0 for streaming, request ctx bounds metadata calls)
-	Priv   *http.Client // self-hosted private/loopback/http instances (owner step-up gated)
+	Priv   *http.Client // self-hosted private/loopback/http instances (admin only)
 	Now    func() time.Time
 
 	mu sync.Mutex

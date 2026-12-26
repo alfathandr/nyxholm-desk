@@ -13,8 +13,8 @@ import (
 )
 
 func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	// Start fake OpenWA instance and create a second session so multi-session dropdown is exercised

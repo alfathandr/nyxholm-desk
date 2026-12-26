@@ -13,8 +13,8 @@ import (
 )
 
 func TestTradingAIConfigAndHermesBridge(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	// Fake Hermes server for profile test + completion + SSE stream

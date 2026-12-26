@@ -83,7 +83,7 @@ func guardHarness(t *testing.T) (*harness, map[string]string, *atomic.Value, *gu
 	t.Cleanup(engine.Close)
 
 	h := newTradingHarness(t, engine.URL)
-	_, access := h.onboard()
+	access := h.onboard()
 	hdr := bearer(access)
 	waFake := wafake.New()
 	t.Cleanup(waFake.Close)

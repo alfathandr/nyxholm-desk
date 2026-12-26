@@ -27,13 +27,14 @@ import (
 
 // Options replaces outbound dependencies in tests.
 type Options struct {
-	HTTPClient *http.Client
 	// PublicHTTP overrides the client for OpenWA, Hermes and the trading engine (tests).
 	PublicHTTP *http.Client
 	// FXHTTP overrides the client for the public exchange rate sources (tests stay offline).
 	FXHTTP *http.Client
 	// TradingEngineURL overrides NYX_TRADING_ENGINE_URL (tests).
 	TradingEngineURL string
+	// PasswordCost makes password hashing cheap in tests (zero = auth.DefaultCost).
+	PasswordCost auth.Cost
 }
 
 // Wired is the assembled gateway.
@@ -62,32 +63,14 @@ func (w *Wired) NewTradingEgressServer(addr string) *http.Server {
 
 // Build assembles every service from configuration.
 func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger, opt Options) (*Wired, error) {
-	hc := opt.HTTPClient
-	if hc == nil {
-		hc = egress.NewPolicy(egress.DefaultHosts...).Client(15 * time.Second)
-	}
-	tokens, err := auth.NewTokens(cfg.KEK)
-	if err != nil {
-		return nil, err
-	}
 	env, err := crypto.NewEnvelope(cfg.KEK)
 	if err != nil {
 		return nil, err
 	}
-	passkeys, err := auth.NewPasskeys(st, cfg.RPID, cfg.AppOrigin.String(), cfg.AllowedEmail)
+	rec := audit.New(st, log)
+	svc, err := auth.NewService(cfg, st, rec, log, opt.PasswordCost)
 	if err != nil {
 		return nil, err
-	}
-	rec := audit.New(st, log)
-	svc := &auth.Service{
-		Cfg:      cfg,
-		Access:   auth.NewAccessVerifier(cfg.AccessTeamDomain, cfg.AccessAUD, cfg.AllowedEmail, hc),
-		Tokens:   tokens,
-		Sessions: auth.NewSessions(st, tokens),
-		Passkeys: passkeys,
-		Lockout:  auth.NewLockout(st),
-		Audit:    rec,
-		Log:      log,
 	}
 	stat := status.New(cfg.Version, cfg.Build, statusChecks(cfg, st)...)
 
@@ -198,13 +181,15 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 			return nil, fmt.Errorf("configure trading engine proxy: %w", terr)
 		}
 		feat.Trading = tradingSvc
-		tradingWS = svc.AccessGate(&tradingx.WSHandler{
+		tradingWS = &tradingx.WSHandler{ // the one-time ticket stands in for the bearer token
 			Svc:          tradingSvc,
 			SessionValid: svc.Sessions.Valid,
 			// Extra origins keep their scheme, so the WebSocket check requires https for them.
 			OriginHosts: append([]string{cfg.AppOrigin.Host}, cfg.ExtraOrigins...),
-		})
-		tradingChat = svc.AccessGate(svc.SessionGate(tradingSvc.ChatStreamHandler()))
+		}
+		if tradingChat, err = feat.guard("POST /v1/trading/chat/stream", tradingSvc.ChatStreamHandler()); err != nil {
+			return nil, err
+		}
 	}
 	stat.Add(status.Check{ID: "trading", Run: func(ctx context.Context) (string, string) {
 		if tradingSvc == nil {
@@ -220,21 +205,6 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 	if err != nil {
 		return nil, err
 	}
-	waH := svc.AccessGate(svc.SessionGate(feat.WAHandler()))
-	tradingAIH := svc.AccessGate(svc.SessionGate(feat.TradingAIHandler()))
-	tradingAutopilotH := svc.AccessGate(svc.SessionGate(feat.TradingAutopilotHandler()))
-	tradingInstrumentH := svc.AccessGate(svc.SessionGate(feat.TradingInstrumentHandler()))
-	tradingKillSwitchResetH := svc.AccessGate(svc.SessionGate(feat.TradingKillSwitchResetHandler()))
-	tradingIndicatorSettingsH := svc.AccessGate(svc.SessionGate(feat.TradingIndicatorSettingsHandler()))
-	tradingStrategiesH := svc.AccessGate(svc.SessionGate(feat.TradingStrategiesHandler()))
-	tradingPythonBotsH := svc.AccessGate(svc.SessionGate(feat.TradingPythonBotsHandler()))
-	tradingOrderBookH := svc.AccessGate(svc.SessionGate(feat.TradingOrderBookHandler()))
-	tradingPerformanceH := svc.AccessGate(svc.SessionGate(feat.TradingPerformanceHandler()))
-	tradingSeasonH := svc.AccessGate(svc.SessionGate(feat.TradingSeasonHandler()))
-	tradingRatchetPermissionH := svc.AccessGate(svc.SessionGate(feat.TradingRatchetPermissionHandler()))
-	tradingNotifH := svc.AccessGate(svc.SessionGate(feat.TradingNotificationsHandler()))
-	tradingEventsH := svc.AccessGate(svc.SessionGate(feat.TradingEventsHandler()))
-	tradingAccountsH := svc.AccessGate(svc.SessionGate(feat.TradingAccountsHandler()))
 	// FX rates (USD/IDR and crosses) refreshed in the background. The broker quote comes from the trading engine
 	// (read-only GET /v1/trading/quote?symbol=USDIDR). While the engine lacks that endpoint the provider reports
 	// ErrNotAvailable and the service uses Frankfurter / open.er-api.
@@ -248,34 +218,52 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 	}
 	go fxSvc.Run(ctx)
 	feat.TradingFX = fxSvc
-	tradingFxH := svc.AccessGate(svc.SessionGate(fxSvc.Handler()))
-	tradingAIRouterH := svc.AccessGate(svc.SessionGate(feat.TradingAIRouterHandler()))
 
-	return &Wired{V1: v1, TradingWS: tradingWS, TradingChat: tradingChat, TradingSvc: tradingSvc, TradingEgressProxy: tradingEgress, WA: waH, WASvc: waSvc, Hermes: svc.AccessGate(svc.SessionGate(feat.HermesHandler())), HermesSvc: hermesSvc, Extra: map[string]http.Handler{
-		"/v1/auth/device/":                                   svc.AccessGate(svc.DeviceAuthHandler()),
-		"/v1/trading/ai/":                                    tradingAIH,
-		"/v1/trading/ai-router/":                             tradingAIRouterH,
-		"/v1/trading/autopilot/":                             tradingAutopilotH,
-		"/v1/trading/instrument":                             tradingInstrumentH,
-		"/v1/trading/kill-switch/reset":                      tradingKillSwitchResetH,
-		"/v1/trading/indicator-settings":                     tradingIndicatorSettingsH,
-		"/v1/trading/strategies":                             tradingStrategiesH,
-		"/v1/trading/strategies/":                            tradingStrategiesH,
-		"/v1/trading/python-bots":                            tradingPythonBotsH,
-		"/v1/trading/python-bots/":                           tradingPythonBotsH,
-		"GET /v1/trading/fx":                                 tradingFxH,
-		"/v1/trading/orderbook":                              tradingOrderBookH,
-		"/v1/trading/performance/":                           tradingPerformanceH,
-		"/v1/trading/season/":                                tradingSeasonH,
-		"POST /v1/trading/positions/{id}/ratchet-permission": tradingRatchetPermissionH,
-		"/v1/trading/notifications/":                         tradingNotifH,
-		"/v1/trading/events":                                 tradingEventsH,
-		"/v1/trading/events/":                                tradingEventsH,
-		"/v1/trading/accounts":                               tradingAccountsH,
-		"/v1/trading/accounts/":                              tradingAccountsH,
+	bots, strategies := feat.TradingPythonBotsHandler(), feat.TradingStrategiesHandler()
+	events, accounts := feat.TradingEventsHandler(), feat.TradingAccountsHandler()
+	extra := map[string]http.Handler{
+		"/v1/trading/ai/":                                    feat.TradingAIHandler(),
+		"/v1/trading/ai-router/":                             feat.TradingAIRouterHandler(),
+		"/v1/trading/autopilot/":                             feat.TradingAutopilotHandler(),
+		"/v1/trading/instrument":                             feat.TradingInstrumentHandler(),
+		"/v1/trading/kill-switch/reset":                      feat.TradingKillSwitchResetHandler(),
+		"/v1/trading/indicator-settings":                     feat.TradingIndicatorSettingsHandler(),
+		"/v1/trading/strategies":                             strategies,
+		"/v1/trading/strategies/":                            strategies,
+		"/v1/trading/python-bots":                            bots,
+		"/v1/trading/python-bots/":                           bots,
+		"GET /v1/trading/fx":                                 fxSvc.Handler(),
+		"/v1/trading/orderbook":                              feat.TradingOrderBookHandler(),
+		"/v1/trading/performance/":                           feat.TradingPerformanceHandler(),
+		"/v1/trading/season/":                                feat.TradingSeasonHandler(),
+		"POST /v1/trading/positions/{id}/ratchet-permission": feat.TradingRatchetPermissionHandler(),
+		"/v1/trading/notifications/":                         feat.TradingNotificationsHandler(),
+		"/v1/trading/events":                                 events,
+		"/v1/trading/events/":                                events,
+		"/v1/trading/accounts":                               accounts,
+		"/v1/trading/accounts/":                              accounts,
 		"/v1/public/trading/chart":                           feat.PublicTradingChartHandler(),
 		"/v1/public/trading/board":                           feat.PublicTradingBoardHandler(),
-	}, St: st, Auth: svc, Features: feat, Sessions: svc.Sessions, log: log}, nil
+	}
+	for pattern, h := range extra {
+		if extra[pattern], err = feat.guard(pattern, h); err != nil {
+			return nil, err
+		}
+	}
+	waH, err := feat.guard("/v1/wa/", feat.WAHandler())
+	if err != nil {
+		return nil, err
+	}
+	hermesH, err := feat.guard("/v1/hermes/", feat.HermesHandler())
+	if err != nil {
+		return nil, err
+	}
+
+	return &Wired{
+		V1: v1, TradingWS: tradingWS, TradingChat: tradingChat, TradingSvc: tradingSvc, TradingEgressProxy: tradingEgress,
+		WA: waH, WASvc: waSvc, Hermes: hermesH, HermesSvc: hermesSvc, Extra: extra,
+		St: st, Auth: svc, Features: feat, Sessions: svc.Sessions, log: log,
+	}, nil
 }
 
 // statusChecks defines the system status report. Details are generic by design.
@@ -303,6 +291,9 @@ func (w *Wired) Run(ctx context.Context) {
 		case <-t.C:
 			if err := w.Sessions.Prune(ctx); err != nil {
 				w.log.Error("prune used refresh tokens failed", "err", err)
+			}
+			if err := w.Auth.Users.Lockout.Prune(ctx); err != nil {
+				w.log.Error("prune login attempts failed", "err", err)
 			}
 		}
 	}

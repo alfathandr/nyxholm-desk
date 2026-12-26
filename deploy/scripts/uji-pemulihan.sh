@@ -36,8 +36,8 @@ FROM pg_tables WHERE schemaname = 'app' OR schemaname LIKE 'engine\_%' ORDER BY 
 SQL
 }
 gateway() { # berkas url; menjalankan gateway asli sampai /healthz menjawab, lalu mematikannya
-  env NYX_ENV=dev NYX_HTTP_ADDR=127.0.0.1:18081 NYX_APP_ORIGIN=http://localhost:3000 NYX_WEBAUTHN_RP_ID=localhost \
-    NYX_ALLOWED_EMAIL=uji@example.com NYX_ACCESS_DISABLED=1 NYX_KEK_FILE="$kerja/kek" NYX_DATABASE_URL_FILE="$1" \
+  env NYX_ENV=dev NYX_HTTP_ADDR=127.0.0.1:18081 NYX_APP_ORIGIN=http://localhost:3000 \
+    NYX_KEK_FILE="$kerja/kek" NYX_DATABASE_URL_FILE="$1" \
     "$kerja/gateway" >"$kerja/gateway.log" 2>&1 &
   local pid=$! ok=0
   for _ in $(seq 1 50); do

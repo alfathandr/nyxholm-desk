@@ -27,7 +27,7 @@ func TestLockoutExponentialBackoff(t *testing.T) {
 	l.now = func() time.Time { return now }
 
 	for i := 1; i <= 4; i++ {
-		n, until, err := l.Fail(ctx, "ip:1")
+		n, until, err := l.Fail(ctx, "ip:1", l.Threshold)
 		if err != nil || n != i || !until.IsZero() && until.Unix() != 0 {
 			t.Fatalf("failure %d should not lock: n=%d until=%v err=%v", i, n, until, err)
 		}
@@ -37,7 +37,7 @@ func TestLockoutExponentialBackoff(t *testing.T) {
 	}
 	want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}
 	for i, d := range want {
-		n, until, _ := l.Fail(ctx, "ip:1")
+		n, until, _ := l.Fail(ctx, "ip:1", l.Threshold)
 		if n != 5+i || until.Sub(now) != d {
 			t.Fatalf("failure %d: want lock %v, got n=%d lock=%v", 5+i, d, n, until.Sub(now))
 		}
@@ -54,7 +54,7 @@ func TestLockoutCapsClearsAndIsolatesKeys(t *testing.T) {
 	l.now = func() time.Time { return now }
 	var last time.Duration
 	for i := 0; i < 30; i++ {
-		_, until, _ := l.Fail(ctx, "a")
+		_, until, _ := l.Fail(ctx, "a", l.Threshold)
 		last = until.Sub(now)
 	}
 	if last != time.Hour {
@@ -68,7 +68,7 @@ func TestLockoutCapsClearsAndIsolatesKeys(t *testing.T) {
 		t.Fatal("lock must expire")
 	}
 	_ = l.Success(ctx, "a")
-	if n, _, _ := l.Fail(ctx, "a"); n != 1 {
+	if n, _, _ := l.Fail(ctx, "a", l.Threshold); n != 1 {
 		t.Fatalf("success must reset the counter, got %d", n)
 	}
 }
@@ -79,10 +79,10 @@ func TestLockoutOldFailuresExpire(t *testing.T) {
 	now := time.Unix(10_000, 0)
 	l.now = func() time.Time { return now }
 	for i := 0; i < 4; i++ {
-		_, _, _ = l.Fail(ctx, "a")
+		_, _, _ = l.Fail(ctx, "a", l.Threshold)
 	}
 	now = now.Add(25 * time.Hour)
-	if n, _, _ := l.Fail(ctx, "a"); n != 1 {
+	if n, _, _ := l.Fail(ctx, "a", l.Threshold); n != 1 {
 		t.Fatalf("failures older than 24h must not count, got %d", n)
 	}
 }
@@ -93,13 +93,13 @@ func TestFailuresThatArriveTogetherAllCount(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
-			if _, _, err := l.Fail(ctx, "ip:1"); err != nil {
+			if _, _, err := l.Fail(ctx, "ip:1", l.Threshold); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	wg.Wait()
-	if n, _, _ := l.Fail(ctx, "ip:1"); n != 13 {
+	if n, _, _ := l.Fail(ctx, "ip:1", l.Threshold); n != 13 {
 		t.Fatalf("failures = %d, want 13", n)
 	}
 }

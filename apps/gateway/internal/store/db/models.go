@@ -18,6 +18,11 @@ type Audit struct {
 	Detail  string
 }
 
+type BotAccess struct {
+	UserID string
+	BotID  string
+}
+
 type DeskEvent struct {
 	ID                string
 	Ts                string
@@ -115,16 +120,6 @@ type LoginAttempt struct {
 	UpdatedAt   int64
 }
 
-type Passkey struct {
-	ID           string
-	CredentialID []byte
-	Credential   []byte
-	Label        string
-	Prf          int64
-	CreatedAt    int64
-	LastUsedAt   sql.NullInt64
-}
-
 type RememberedSession struct {
 	SessionID string
 	ExpiresAt int64
@@ -132,12 +127,12 @@ type RememberedSession struct {
 
 type Session struct {
 	ID          string
+	UserID      string
 	FamilyID    string
 	RefreshHash []byte
 	DeviceLabel string
 	Ip          string
 	Country     string
-	PasskeyID   sql.NullString
 	CreatedAt   int64
 	LastSeenAt  int64
 	ExpiresAt   int64
@@ -205,6 +200,16 @@ type UsedRefresh struct {
 	SessionID string
 	FamilyID  string
 	UsedAt    int64
+}
+
+type User struct {
+	ID           string
+	Email        string
+	Name         string
+	Role         string
+	PasswordHash string
+	CreatedAt    int64
+	DisabledAt   sql.NullInt64
 }
 
 type WaConnection struct {

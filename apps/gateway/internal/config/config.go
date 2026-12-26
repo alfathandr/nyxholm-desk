@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -35,15 +34,10 @@ type Config struct {
 	HTTPAddr  string
 	AppOrigin *url.URL
 	// ExtraOrigins are additional exact https origins ("https://host[:port]") accepted by the cross-origin
-	// check and the trading WebSocket. They never affect redirects, webhooks or WebAuthn; empty = AppOrigin only.
+	// check and the trading WebSocket. They never affect redirects or webhooks; empty = AppOrigin only.
 	ExtraOrigins []string
 	// APIOrigin is the public origin of the gateway for signed webhooks (api.<domain>); defaults to AppOrigin.
 	APIOrigin              *url.URL
-	RPID                   string
-	AllowedEmail           string
-	AccessTeamDomain       string
-	AccessAUD              string
-	AccessDisabled         bool   // local/e2e only; rejected unless Env=dev and AppOrigin is localhost
 	DatabaseURL            string // PostgreSQL URL with the password: never log it
 	LogLevel               slog.Level
 	KEK                    []byte
@@ -95,15 +89,10 @@ func Load(src Source) (*Config, error) {
 	}
 
 	c := &Config{
-		Env:              Env(get("NYX_ENV", "")),
-		HTTPAddr:         get("NYX_HTTP_ADDR", ":8080"),
-		RPID:             get("NYX_WEBAUTHN_RP_ID", ""),
-		AllowedEmail:     strings.ToLower(get("NYX_ALLOWED_EMAIL", "")),
-		AccessTeamDomain: get("NYX_ACCESS_TEAM_DOMAIN", ""),
-		AccessAUD:        get("NYX_ACCESS_AUD", ""),
-		AccessDisabled:   get("NYX_ACCESS_DISABLED", "") == "1",
-		Version:          get("NYX_VERSION", "dev"),
-		Build:            get("NYX_BUILD", ""),
+		Env:      Env(get("NYX_ENV", "")),
+		HTTPAddr: get("NYX_HTTP_ADDR", ":8080"),
+		Version:  get("NYX_VERSION", "dev"),
+		Build:    get("NYX_BUILD", ""),
 	}
 
 	if c.Env != EnvDev && c.Env != EnvProd {
@@ -158,27 +147,6 @@ func Load(src Source) (*Config, error) {
 			c.APIOrigin = &url.URL{Scheme: "http", Host: ao.Host}
 		default:
 			fail("NYX_API_ORIGIN must use https (http only for localhost in dev)")
-		}
-	}
-
-	if c.AppOrigin != nil && c.RPID != c.AppOrigin.Hostname() {
-		fail("NYX_WEBAUTHN_RP_ID (%q) must equal the host of NYX_APP_ORIGIN (ADR-0006)", c.RPID)
-	}
-
-	if a, err := mail.ParseAddress(c.AllowedEmail); err != nil || a.Address != c.AllowedEmail {
-		fail("NYX_ALLOWED_EMAIL must be a valid email address")
-	}
-
-	if c.AccessDisabled {
-		if c.Env != EnvDev || c.AppOrigin == nil || !isLocalhost(c.AppOrigin.Hostname()) {
-			fail("NYX_ACCESS_DISABLED=1 is only allowed in dev with a localhost origin")
-		}
-	} else {
-		if c.AccessTeamDomain == "" || strings.ContainsAny(c.AccessTeamDomain, "/: ") {
-			fail("NYX_ACCESS_TEAM_DOMAIN must be a bare host such as team.cloudflareaccess.com")
-		}
-		if c.AccessAUD == "" {
-			fail("NYX_ACCESS_AUD is required")
 		}
 	}
 

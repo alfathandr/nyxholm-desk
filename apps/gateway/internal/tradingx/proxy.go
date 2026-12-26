@@ -372,6 +372,29 @@ type WSHandler struct {
 	Svc          *Service
 	SessionValid func(ctx context.Context, authSession string) bool
 	OriginHosts  []string
+	// Recheck is how often an open connection checks its session again (0 = every 15 seconds).
+	Recheck time.Duration
+}
+
+// watchSession ends the connection once its session is revoked, expired or its user is disabled.
+func (h *WSHandler) watchSession(ctx context.Context, stop context.CancelFunc, session string) {
+	every := h.Recheck
+	if every <= 0 {
+		every = 15 * time.Second
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !h.SessionValid(ctx, session) {
+				stop()
+				return
+			}
+		}
+	}
 }
 
 func (h *WSHandler) upstreamWSURL() string {
@@ -454,6 +477,9 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.SessionValid != nil {
+		go h.watchSession(ctx, cancel, authSession)
+	}
 	go relay(upstreamWS, clientWS)
 	go relay(clientWS, upstreamWS)
 	wg.Wait()

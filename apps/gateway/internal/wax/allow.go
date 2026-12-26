@@ -26,8 +26,8 @@ func Allowed(method, path string) bool {
 	return true
 }
 
-// StepUp reports whether a call changes the connection or the session itself and therefore needs a recent step-up (WA-03).
-func StepUp(method, path string) bool {
+// ChangesSession reports whether a call creates, removes or ends an OpenWA session, which goes to the audit log.
+func ChangesSession(method, path string) bool {
 	switch {
 	case method == http.MethodPost && path == "/api/sessions":
 		return true

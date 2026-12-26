@@ -14,7 +14,7 @@ import (
 type Lockout struct {
 	st        *store.Store
 	now       func() time.Time
-	Threshold int
+	Threshold int // for one email or device
 	Base      time.Duration
 	Max       time.Duration
 }
@@ -37,8 +37,8 @@ func (l *Lockout) Check(ctx context.Context, key string) (bool, time.Time, error
 	return l.now().Before(until), until, nil
 }
 
-// Fail records a failed attempt and returns the failure count and any lock deadline.
-func (l *Lockout) Fail(ctx context.Context, key string) (failures int, until time.Time, err error) {
+// Fail records a failed attempt, locks key from threshold failures on, and returns the failure count and any lock deadline.
+func (l *Lockout) Fail(ctx context.Context, key string, threshold int) (failures int, until time.Time, err error) {
 	// Read and write in one transaction: failures that arrive together must all count.
 	err = l.st.Tx(ctx, func(q *db.Queries) error {
 		failures, until = 1, time.Time{}
@@ -50,9 +50,9 @@ func (l *Lockout) Fail(ctx context.Context, key string) (failures int, until tim
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if failures >= l.Threshold {
+		if failures >= threshold {
 			d := l.Base
-			for i := l.Threshold; i < failures && d < l.Max; i++ {
+			for i := threshold; i < failures && d < l.Max; i++ {
 				d *= 2
 			}
 			d = min(d, l.Max)
@@ -69,3 +69,11 @@ func (l *Lockout) Fail(ctx context.Context, key string) (failures int, until tim
 func (l *Lockout) Success(ctx context.Context, key string) error {
 	return l.st.ClearLoginAttempt(ctx, key)
 }
+
+// Prune deletes counters that no longer count.
+func (l *Lockout) Prune(ctx context.Context) error {
+	return l.st.PruneLoginAttempts(ctx, l.now().Add(-24*time.Hour).Unix())
+}
+
+// SetNowForTests replaces the clock. Test-only.
+func (l *Lockout) SetNowForTests(now func() time.Time) { l.now = now }

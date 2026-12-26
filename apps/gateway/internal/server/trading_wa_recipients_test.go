@@ -13,8 +13,8 @@ import (
 )
 
 func TestTradingWARecipientsCRUDAndRouting(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 
 	waFake := wafake.New()

@@ -25,7 +25,7 @@ func (f fakeUnitsFX) UnitsPerUSD(cur string) (float64, error) {
 }
 
 func TestInternalCredentialsCarryAccountUnitsPerUsd(t *testing.T) {
-	h := newHarness(t, true)
+	h := newHarness(t)
 	h.feat.TradingFX = fakeUnitsFX{rates: map[string]float64{"EUR": 0.925123456789, "JPY": 150.5, "EUC": 92.5}}
 	px := h.wired.TradingEgressProxy
 	px.SetProxyToken("tok-fx")
@@ -71,7 +71,7 @@ func TestInternalCredentialsCarryAccountUnitsPerUsd(t *testing.T) {
 }
 
 func TestInternalCredentialsWithoutFXService(t *testing.T) {
-	h := newHarness(t, true)
+	h := newHarness(t)
 	h.feat.TradingFX = nil
 	px := h.wired.TradingEgressProxy
 	px.SetProxyToken("tok-fx")
@@ -93,8 +93,8 @@ func TestInternalCredentialsWithoutFXService(t *testing.T) {
 // Testing the connection of the active account teaches the registry its currency; the engine must then
 // re-fetch the credentials so it gets the matching rate.
 func TestTestActiveAccountReactivatesEngineWhenCurrencyLearned(t *testing.T) {
-	h := newHarness(t, true)
-	_, access := h.onboard()
+	h := newHarness(t)
+	access := h.onboard()
 	hdr := bearer(access)
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
