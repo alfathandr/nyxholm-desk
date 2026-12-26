@@ -1,0 +1,5 @@
+# Salin ke crontab pemilik stack (crontab -e). Sesuaikan foldernya bila berbeda.
+# Cadangan harian 18.40 UTC (01.40 WIB). Tujuan dan kuncinya dibaca dari .env.
+40 18 * * * cd "$HOME/docker-deployment/nyxholm-desk" && ./scripts/cadangkan.sh >> cadangan.log 2>&1
+# Pencatatan memori selama masa uji. Hapus baris ini setelah Fase 7.
+*/5 * * * * cd "$HOME/docker-deployment/nyxholm-desk" && ./scripts/ukur.sh >> ukuran.log 2>&1

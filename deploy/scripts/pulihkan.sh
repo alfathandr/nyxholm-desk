@@ -9,7 +9,7 @@ set -euo pipefail
 berkas="$(realpath "${1:?berkas cadangan}")"
 kunci="$(realpath "${2:?berkas kunci privat age}")"
 cd "$(dirname "$0")/.."
-PG="${PG_JALANKAN-docker compose exec -T postgres}"
+PG="${PG_JALANKAN-docker compose exec -T desk-db}"
 # shellcheck disable=SC2086
 psql_() { $PG psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
 

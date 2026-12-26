@@ -142,35 +142,24 @@ jobs:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -y -q age rclone shellcheck postgresql-16
-      - run: shellcheck deploy/scripts/buat-skema.sh deploy/scripts/cadangkan.sh deploy/scripts/pulihkan.sh deploy/scripts/uji-pemulihan.sh
+      - run: shellcheck deploy/scripts/*.sh
       - run: cd apps/trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
       - run: deploy/scripts/uji-pemulihan.sh
 
-  # Memastikan ketiga image bisa dibangun, dan web sehat dengan batasan produksi.
-  image:
+  # Seluruh stack seperti di VPS: compose, skrip, dan Traefik yang sama. Image dibangun dari Dockerfile produksi.
+  stack:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { nama: web, konteks: apps/web }
-          - { nama: gateway, konteks: . }
-          - { nama: trading-engine, konteks: . }
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
-      - run: docker build -t uji-${{ matrix.nama }} -f apps/${{ matrix.nama }}/Dockerfile ${{ matrix.konteks }}
-      - name: Jalankan web seperti di produksi
-        if: matrix.nama == 'web'
+      - run: sudo apt-get update -q && sudo apt-get install -y -q age rclone
+      - name: Bangun tiga image
         run: |
-          docker run -d --name uji --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m uji-web
-          for _ in $(seq 1 30); do
-            st="$(docker inspect -f '{{.State.Health.Status}}' uji)"
-            [ "$st" = healthy ] && break
-            sleep 2
-          done
-          docker logs uji
-          [ "$st" = healthy ] && [ "$(docker inspect -f '{{.Config.User}}' uji)" = 65532:65532 ]
+          docker build -t uji-web -f apps/web/Dockerfile apps/web & web=$!
+          docker build -t uji-gateway -f apps/gateway/Dockerfile . & gateway=$!
+          docker build -t uji-trading-engine -f apps/trading-engine/Dockerfile . & engine=$!
+          wait "$web" && wait "$gateway" && wait "$engine"
+      - run: deploy/scripts/uji-stack.sh

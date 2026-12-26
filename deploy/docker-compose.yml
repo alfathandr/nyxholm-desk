@@ -1,19 +1,118 @@
-# Nyxholm Trading di VPS yang sama dengan Nyxholm, sebagai stack Compose sendiri di hostnya sendiri. Lihat docs/deploy.md.
-#   APP_HOST/v1/auth, /v1/trading, /v1/public/trading  -> gateway Nyxholm yang sudah berjalan
-#   APP_HOST sisanya                                   -> container ini
-# Browser memanggil /v1 di host yang sama, karena gateway tidak mengizinkan panggilan lintas host (tanpa CORS).
-# Modul Nyxholm lain (mail, ssh, vault, dan seterusnya) tidak dibuka di host ini.
-# Container ini hanya menyajikan halaman. Tidak ada rahasia, volume, atau koneksi ke gateway.
+# Nyxholm Desk di VPS dengan Traefik (jaringan eksternal proxy_net). Lihat docs/deploy.md.
+#   APP_HOST/v1/*   -> desk-gateway
+#   APP_HOST/*      -> desk-web
+# Berdampingan dengan stack Nyxholm lama tanpa menyentuhnya. Di proxy_net, nama service menjadi alamat yang terlihat
+# oleh semua stack, jadi semuanya berawalan desk-. Service bernama "gateway" di sini akan ikut menerima permintaan
+# yang ditujukan ke gateway Nyxholm lama.
 name: nyxholm-desk
 
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
 services:
-  web:
-    image: ${NYXTRADE_IMAGE:-ghcr.io/alfathandr/nyxholm-desk-web}:${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}
+  desk-db:
+    <<: *hardened
+    image: postgres:16-bookworm
+    container_name: nyxholm_desk_db
+    user: "999:999"
+    # Superuser hanya dipakai lewat soket di dalam container (docker compose exec). Dari jaringan butuh kata sandi.
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --locale=C.UTF-8
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=100, -c, log_min_duration_statement=2000]
+    secrets: [postgres_password]
+    volumes: ["desk-db:/var/lib/postgresql/data"]
+    tmpfs: ["/tmp:size=64m,mode=1777", "/var/run/postgresql:size=1m,uid=999,gid=999,mode=775"]
+    networks: [internal]
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, postgres]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 60s
+    cpus: 1
+    mem_limit: 512m
+
+  desk-gateway:
+    <<: *hardened
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-gateway:${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}
+    container_name: nyxholm_desk_gateway
+    depends_on: { desk-db: { condition: service_healthy } }
+    environment:
+      NYX_ENV: prod
+      NYX_VERSION: ${NYXTRADE_TAG}
+      NYX_HTTP_ADDR: ":8080"
+      NYX_APP_ORIGIN: https://${APP_HOST:?isi APP_HOST di .env}
+      NYX_LOG_LEVEL: ${NYX_LOG_LEVEL:-info}
+      NYX_KEK_FILE: /run/secrets/kek
+      NYX_DATABASE_URL_FILE: /run/secrets/app_database_url
+      NYX_ENGINES_HOST: desk-engine
+      NYX_ENGINES_DATABASE_URL_FILE: /run/secrets/penyedia_database_url
+      NYX_ENGINES_TOKEN_FILE: /run/secrets/engines_token
+      NYX_TRADING_EGRESS_PROXY_ADDR: ":8091"
+      # Kalender ekonomi. Host Exness selalu diizinkan.
+      NYX_TRADING_EGRESS_HOSTS: www.bls.gov,www.bea.gov,www.federalreserve.gov
+    secrets: [kek, app_database_url, penyedia_database_url, engines_token]
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    networks: [proxy_net, internal]
+    healthcheck:
+      test: [CMD, /gateway, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 20s
+    cpus: 1
+    mem_limit: 512m
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy_net"
+      # Host Nyxholm lama dikecualikan, supaya salah isi APP_HOST tidak menutupnya. trade.alfathandr.tech dilepas di Fase 8.
+      - "traefik.http.routers.nyxdesk-api.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && !Host(`trade.alfathandr.tech`) && PathPrefix(`/v1/`)"
+      - "traefik.http.routers.nyxdesk-api.priority=100"
+      - "traefik.http.routers.nyxdesk-api.entrypoints=websecure"
+      - "traefik.http.routers.nyxdesk-api.tls=true"
+      - "traefik.http.routers.nyxdesk-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}"
+      - "traefik.http.routers.nyxdesk-api.middlewares=nyxdesk-cloudflare"
+      - "traefik.http.routers.nyxdesk-api.service=nyxdesk-api"
+      - "traefik.http.services.nyxdesk-api.loadbalancer.server.port=8080"
+      # Gateway mempercayai CF-Connecting-IP untuk membatasi percobaan login. Permintaan yang tidak datang dari
+      # Cloudflare ditolak 403, karena pengirimnya bisa mengarang header itu. Sumber: https://www.cloudflare.com/ips/
+      - &hanya-cloudflare "traefik.http.middlewares.nyxdesk-cloudflare.ipallowlist.sourcerange=${CLOUDFLARE_IPS:-173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32}"
+
+  # Satu container, satu proses engine per pengguna. Tidak punya akses internet: semua keluar lewat gateway.
+  desk-engine:
+    <<: *hardened
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-trading-engine:${NYXTRADE_TAG}
+    container_name: nyxholm_desk_engine
+    init: true
+    depends_on: { desk-gateway: { condition: service_healthy } }
+    environment:
+      NYX_ENV: prod
+      NYX_LOG_LEVEL: ${NYX_LOG_LEVEL:-info}
+      NYX_GATEWAY_INTERNAL_URL: http://desk-gateway:8091
+      NYX_ENGINES_TOKEN_FILE: /run/secrets/engines_token
+      # Dipakai untuk semua akun, karena formulir akun tidak menanyakannya.
+      EXN_DISCOVERY_BASE_URL: ${EXN_DISCOVERY_BASE_URL:-https://api.exness.com}
+    secrets: [engines_token]
+    volumes: ["desk-engine:/data"]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    networks: [internal]
+    # Pengawas menunggu engine sampai 20 detik.
+    stop_grace_period: 40s
+    cpus: 2
+    # Tiap engine paling banyak 512 MB dan biasanya jauh di bawahnya. Naikkan bila pengguna bertambah.
+    mem_limit: ${ENGINE_MEMORI:-1600m}
+
+  desk-web:
+    <<: *hardened
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-web:${NYXTRADE_TAG}
     container_name: nyxholm_desk_web
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
     tmpfs: ["/tmp:size=16m,mode=1777"]
     networks: [proxy_net]
     cpus: 0.5
@@ -21,22 +120,33 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=proxy_net"
-      # app.alfathandr.tech dikecualikan supaya salah isi APP_HOST tidak menutup Nyxholm lama.
-      - "traefik.http.routers.nyxdesk-web.rule=Host(`${APP_HOST:?isi APP_HOST di .env}`) && !Host(`app.alfathandr.tech`)"
+      - "traefik.http.routers.nyxdesk-web.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && !Host(`trade.alfathandr.tech`)"
       - "traefik.http.routers.nyxdesk-web.priority=50"
       - "traefik.http.routers.nyxdesk-web.entrypoints=websecure"
       - "traefik.http.routers.nyxdesk-web.tls=true"
       - "traefik.http.routers.nyxdesk-web.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}"
+      - "traefik.http.routers.nyxdesk-web.middlewares=nyxdesk-cloudflare"
+      # Ditulis di kedua container, supaya halaman tetap terbuka saat gateway dinyalakan ulang.
+      - *hanya-cloudflare
       - "traefik.http.routers.nyxdesk-web.service=nyxdesk-web"
       - "traefik.http.services.nyxdesk-web.loadbalancer.server.port=3000"
-      # Service nyxholm-gateway didefinisikan oleh stack Nyxholm. Di sini hanya dirujuk.
-      - "traefik.http.routers.nyxdesk-api.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && (PathPrefix(`/v1/auth`) || PathPrefix(`/v1/trading`) || PathPrefix(`/v1/public/trading`))"
-      - "traefik.http.routers.nyxdesk-api.priority=100"
-      - "traefik.http.routers.nyxdesk-api.entrypoints=websecure"
-      - "traefik.http.routers.nyxdesk-api.tls=true"
-      - "traefik.http.routers.nyxdesk-api.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}"
-      - "traefik.http.routers.nyxdesk-api.service=nyxholm-gateway@docker"
 
 networks:
   proxy_net:
     external: true
+  # Tanpa jalan ke internet. Database dan engine hanya ada di sini.
+  internal:
+    internal: true
+
+volumes:
+  desk-db:
+    name: nyxholm_desk_db
+  desk-engine:
+    name: nyxholm_desk_engine
+
+secrets:
+  postgres_password: { file: ./secrets/postgres_password }
+  kek: { file: ./secrets/kek }
+  app_database_url: { file: ./secrets/app_database_url }
+  penyedia_database_url: { file: ./secrets/penyedia_database_url }
+  engines_token: { file: ./secrets/engines_token }

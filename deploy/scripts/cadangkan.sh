@@ -3,16 +3,21 @@
 # Yang ada di VPS hanya kunci publik, jadi berkas cadangan tidak bisa dibuka dari VPS. Kunci privat disimpan pemilik.
 # Dijalankan setiap hari lewat cron. Gagal di langkah mana pun membuat skrip keluar dengan kode bukan nol.
 #
+# Kedua nilai wajib di bawah dibaca dari .env bila tidak diberikan lewat lingkungan.
+#
 # CADANGAN_KUNCI   kunci publik age, diawali age1 (wajib)
 # CADANGAN_TUJUAN  tujuan rclone di luar VPS, misalnya r2:nyxholm-cadangan (wajib)
 # CADANGAN_DIR     folder lokal (bawaan: deploy/cadangan), disimpan 7 hari. Di tujuan 30 hari
-# PG_JALANKAN      cara menjalankan pg_dump (bawaan: docker compose exec -T postgres)
+# PG_JALANKAN      cara menjalankan pg_dump (bawaan: docker compose exec -T desk-db)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+value() { if [[ -f .env ]]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
+CADANGAN_KUNCI="${CADANGAN_KUNCI:-$(value CADANGAN_KUNCI)}"
+CADANGAN_TUJUAN="${CADANGAN_TUJUAN:-$(value CADANGAN_TUJUAN)}"
 : "${CADANGAN_KUNCI:?isi dengan kunci publik age}" "${CADANGAN_TUJUAN:?isi dengan tujuan rclone}"
 [[ "$CADANGAN_KUNCI" == age1* ]] || { echo "CADANGAN_KUNCI harus kunci publik (age1...)" >&2; exit 2; }
-PG="${PG_JALANKAN-docker compose exec -T postgres}"
+PG="${PG_JALANKAN-docker compose exec -T desk-db}"
 dir="${CADANGAN_DIR:-cadangan}"
 mkdir -p "$dir"
 berkas="$dir/nyxholm-$(date -u +%Y%m%dT%H%M%SZ).sql.gz.age"

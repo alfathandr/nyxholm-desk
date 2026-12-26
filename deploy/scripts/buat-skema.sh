@@ -8,15 +8,15 @@
 #   ./scripts/buat-skema.sh app
 #   ./scripts/buat-skema.sh penyedia
 #
-# PG_JALANKAN   cara menjalankan psql (bawaan: docker compose exec -T postgres)
-# DB_HOST       alamat server di dalam URL (bawaan: postgres:5432)
+# PG_JALANKAN   cara menjalankan psql (bawaan: docker compose exec -T desk-db)
+# DB_HOST       alamat server di dalam URL (bawaan: desk-db:5432)
 # RAHASIA_DIR   folder berkas rahasia (bawaan: deploy/secrets)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 nama="${1:-}"
 [[ "$nama" =~ ^(app|penyedia)$ ]] || { echo "nama: app atau penyedia" >&2; exit 2; }
-PG="${PG_JALANKAN-docker compose exec -T postgres}"
+PG="${PG_JALANKAN-docker compose exec -T desk-db}"
 DB=nyxholm
 dir="${RAHASIA_DIR:-secrets}"
 berkas="$dir/${nama}_database_url"
@@ -57,7 +57,7 @@ ALTER ROLE $nama LOGIN NOSUPERUSER NOCREATEDB $hak NOREPLICATION NOBYPASSRLS CON
 $isi
 COMMIT;
 SQL
-printf 'postgresql://%s:%s@%s/%s' "$nama" "$sandi" "${DB_HOST:-postgres:5432}" "$DB" > "$berkas.baru"
+printf 'postgresql://%s:%s@%s/%s' "$nama" "$sandi" "${DB_HOST:-desk-db:5432}" "$DB" > "$berkas.baru"
 mv "$berkas.baru" "$berkas"
 milik=("$berkas")
 if [[ $nama = penyedia && ! -s "$dir/engines_token" ]]; then

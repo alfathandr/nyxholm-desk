@@ -19,3 +19,5 @@ __pycache__/
 deploy/secrets/
 deploy/cadangan/
 .coverage
+deploy/*.log
+deploy/ukuran.csv
