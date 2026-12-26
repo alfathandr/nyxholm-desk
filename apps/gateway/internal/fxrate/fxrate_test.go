@@ -2,7 +2,6 @@ package fxrate
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"math"
 	"net/http"
@@ -11,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 type fakeBroker struct {
@@ -202,14 +202,12 @@ func TestStaleKeepsCache(t *testing.T) {
 }
 
 func TestPersistAndLoad(t *testing.T) {
-	db, err := sql.Open("sqlite", "file:fxtest?mode=memory&cache=shared")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE fx_rates (base TEXT NOT NULL, quote TEXT NOT NULL, rate REAL NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (base, quote))`); err != nil {
-		t.Fatal(err)
-	}
+	defer st.Close()
+	db := st.DB
 	fr := srv(200, frV2)
 	defer fr.Close()
 	s := newSvc(t, fr.URL, "")

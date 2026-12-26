@@ -90,7 +90,7 @@ func TestSystemStatusReportsUnconfiguredServices(t *testing.T) {
 	h := newHarness(t, true)
 	_, access := h.onboard()
 	got := statusMap(t, h, access)
-	want := map[string]string{"gateway": "ok", "sqlite": "ok", "whatsapp": "unconfigured", "hermes": "unconfigured", "trading": "unconfigured"}
+	want := map[string]string{"gateway": "ok", "database": "ok", "whatsapp": "unconfigured", "hermes": "unconfigured", "trading": "unconfigured"}
 	if len(got) != len(want) {
 		t.Fatalf("components: %v", got)
 	}

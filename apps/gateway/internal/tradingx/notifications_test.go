@@ -2,11 +2,8 @@ package tradingx
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
 func TestNormalizeWARecipientAndValidation(t *testing.T) {
@@ -62,26 +59,7 @@ func TestNormalizeWARecipientAndValidation(t *testing.T) {
 }
 
 func TestSaveAndLoadWANotificationConfig(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	_, err = db.Exec(`
-		CREATE TABLE trading_wa_notifications (
-			id           INTEGER PRIMARY KEY CHECK (id = 1),
-			enabled      INTEGER NOT NULL DEFAULT 0,
-			wa_session   TEXT NOT NULL DEFAULT '',
-			recipients   TEXT NOT NULL DEFAULT '[]',
-			notify_open  INTEGER NOT NULL DEFAULT 1,
-			notify_close INTEGER NOT NULL DEFAULT 1,
-			notify_sltp  INTEGER NOT NULL DEFAULT 1,
-			updated_at   INTEGER NOT NULL DEFAULT 0
-		);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	db := newRecipientDB(t)
 	ctx := context.Background()
 	def, err := LoadWANotificationConfig(ctx, db)
 	if err != nil || def.Enabled || !def.NotifyOpen || !def.NotifyClose || !def.NotifySLTP || len(def.Recipients) != 0 {

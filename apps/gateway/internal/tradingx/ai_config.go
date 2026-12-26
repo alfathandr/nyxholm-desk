@@ -95,7 +95,7 @@ func LoadAIConfig(ctx context.Context, db *sql.DB) (AIConfig, error) {
 	return cfg, nil
 }
 
-// SaveAIConfig validates and persists the singleton Trading AI configuration to SQLite.
+// SaveAIConfig validates and persists the singleton Trading AI configuration.
 func SaveAIConfig(ctx context.Context, db *sql.DB, in AIConfig) (AIConfig, error) {
 	cfg, err := ValidateAIConfig(in)
 	if err != nil {
@@ -108,7 +108,7 @@ func SaveAIConfig(ctx context.Context, db *sql.DB, in AIConfig) (AIConfig, error
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO trading_ai_config (
 			id, mode, hermes_profile_id, hermes_model, hermes_provider, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?)
+		) VALUES (1, $1, $2, $3, $4, $5)
 		ON CONFLICT(id) DO UPDATE SET
 			mode = excluded.mode,
 			hermes_profile_id = excluded.hermes_profile_id,

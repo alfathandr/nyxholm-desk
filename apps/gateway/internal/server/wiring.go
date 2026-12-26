@@ -282,7 +282,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 func statusChecks(cfg *config.Config, st *store.Store) []status.Check {
 	return []status.Check{
 		{ID: "gateway", Run: func(context.Context) (string, string) { return status.OK, "v" + cfg.Version }},
-		{ID: "sqlite", Run: func(ctx context.Context) (string, string) {
+		{ID: "database", Run: func(ctx context.Context) (string, string) {
 			if err := st.Ping(ctx); err != nil {
 				return status.Down, "database unreachable"
 			}

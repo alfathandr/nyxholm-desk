@@ -2,7 +2,7 @@
 CREATE TABLE wa_connection (
   id            TEXT PRIMARY KEY CHECK (id = 'main'),
   url           TEXT NOT NULL,
-  enc_key       BLOB NOT NULL,
-  allow_private INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL
+  enc_key       BYTEA NOT NULL,
+  allow_private BIGINT NOT NULL DEFAULT 0,
+  created_at    BIGINT NOT NULL
 );

@@ -17,7 +17,7 @@ const (
 
 func sealedBlobs(t *testing.T, db *sql.DB, id string) (key, secret []byte) {
 	t.Helper()
-	if err := db.QueryRow(`SELECT sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=?`, id).Scan(&key, &secret); err != nil {
+	if err := db.QueryRow(`SELECT sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=$1`, id).Scan(&key, &secret); err != nil {
 		t.Fatal(err)
 	}
 	return
@@ -71,7 +71,7 @@ func TestStoredTamperIsRejected(t *testing.T) {
 	for name, off := range map[string]int{"version": 0, "nonceK": blobNonceK, "wrappedDEK": blobNonceK + 12 + 3, "nonceD": blobNonceD, "ciphertext": len(k) - 1} {
 		bad := append([]byte(nil), k...)
 		bad[off] ^= 0x01
-		if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=? WHERE id=?`, bad, a.ID); err != nil {
+		if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2`, bad, a.ID); err != nil {
 			t.Fatal(err)
 		}
 		if c, err := s.Credentials(ctx, a.ID); err == nil || c.APIKey != "" || c.APISecret != "" {
@@ -79,14 +79,14 @@ func TestStoredTamperIsRejected(t *testing.T) {
 		}
 	}
 	// Truncation is rejected as well.
-	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=? WHERE id=?`, k[:20], a.ID); err != nil {
+	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2`, k[:20], a.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Credentials(ctx, a.ID); err == nil {
 		t.Fatal("truncated blob accepted")
 	}
 	// Restoring the original blob works again, so the failures above came from the tamper only.
-	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=? WHERE id=?`, k, a.ID); err != nil {
+	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2`, k, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := s.Credentials(ctx, a.ID); err != nil || c.APIKey != "KEY-abc" {

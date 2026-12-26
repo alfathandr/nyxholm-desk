@@ -15,7 +15,7 @@ func TestRouterDropsRetiredRole(t *testing.T) {
 		"backtrade_replay_agent":{"primaryModel":"gemini-4-neon","primaryEffort":"low","timeoutSeconds":45},
 		"whatsapp_message_composer":{"primaryModel":"gemini-4-neon","primaryEffort":"low","timeoutSeconds":4},
 		"position_guardian":{"primaryModel":"gemini-4-neon","primaryEffort":"low","timeoutSeconds":12}}}`
-	if _, err := db.ExecContext(ctx, `INSERT INTO trading_ai_router (id, config_json, revision, updated_at) VALUES (1, ?, 5, 1)`, old); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO trading_ai_router (id, config_json, revision, updated_at) VALUES (1, $1, 5, 1)`, old); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadRouterConfig(ctx, db)

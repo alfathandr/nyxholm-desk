@@ -88,7 +88,7 @@ func (s *Sessions) create(ctx context.Context, deviceLabel, ip, country, passkey
 		exp = now.Add(rememberedTTL)
 	}
 	pk := sql.NullString{String: passkeyID, Valid: passkeyID != ""}
-	tx, err := s.st.DB.BeginTx(ctx, nil)
+	tx, err := store.BeginWrite(ctx, s.st.DB)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (s *Sessions) create(ctx context.Context, deviceLabel, ip, country, passkey
 		return nil, err
 	}
 	if remember {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO remembered_sessions (session_id, expires_at) VALUES (?, ?)", id, exp.Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO remembered_sessions (session_id, expires_at) VALUES ($1, $2)", id, exp.Unix()); err != nil {
 			return nil, err
 		}
 	}
@@ -149,7 +149,7 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken, ip string) (*Issue
 	}
 	exp := now.Add(RefreshTTL)
 	var remembered int64
-	if err := s.st.DB.QueryRowContext(ctx, "SELECT COALESCE((SELECT expires_at FROM remembered_sessions WHERE session_id = ?), 0)", sess.ID).Scan(&remembered); err != nil {
+	if err := s.st.DB.QueryRowContext(ctx, "SELECT COALESCE((SELECT expires_at FROM remembered_sessions WHERE session_id = $1), 0)", sess.ID).Scan(&remembered); err != nil {
 		return nil, err
 	}
 	if remembered != 0 {
@@ -159,7 +159,11 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken, ip string) (*Issue
 		if err := q.InsertUsedRefresh(ctx, db.InsertUsedRefreshParams{Hash: h, SessionID: sess.ID, FamilyID: sess.FamilyID, UsedAt: now.Unix()}); err != nil {
 			return err
 		}
-		return q.RotateSessionRefresh(ctx, db.RotateSessionRefreshParams{RefreshHash: nh, LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(), Ip: ip, ID: sess.ID})
+		n, err := q.RotateSessionRefresh(ctx, db.RotateSessionRefreshParams{RefreshHash: nh, LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(), Ip: ip, ID: sess.ID, OldHash: h})
+		if err == nil && n == 0 {
+			return ErrRefreshRace // another request rotated this token between the read above and here
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err

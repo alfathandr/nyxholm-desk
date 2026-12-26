@@ -19,12 +19,13 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) *harness {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir()+"/g.db")
+	st, err := store.Open(ctx, pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

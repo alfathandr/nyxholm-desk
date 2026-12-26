@@ -2,15 +2,17 @@ package auth
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func memStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir()+"/a.db")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,5 +84,22 @@ func TestLockoutOldFailuresExpire(t *testing.T) {
 	now = now.Add(25 * time.Hour)
 	if n, _, _ := l.Fail(ctx, "a"); n != 1 {
 		t.Fatalf("failures older than 24h must not count, got %d", n)
+	}
+}
+
+func TestFailuresThatArriveTogetherAllCount(t *testing.T) {
+	ctx := context.Background()
+	l := NewLockout(memStore(t))
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			if _, _, err := l.Fail(ctx, "ip:1"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n, _, _ := l.Fail(ctx, "ip:1"); n != 13 {
+		t.Fatalf("failures = %d, want 13", n)
 	}
 }

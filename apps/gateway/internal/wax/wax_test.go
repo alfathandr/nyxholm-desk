@@ -10,6 +10,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax/wafake"
 )
 
@@ -17,7 +18,7 @@ func setup(t *testing.T) (*Service, *wafake.Server) {
 	t.Helper()
 	f := wafake.New()
 	t.Cleanup(f.Close)
-	st, err := store.Open(context.Background(), t.TempDir()+"/w.db")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

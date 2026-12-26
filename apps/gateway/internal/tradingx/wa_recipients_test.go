@@ -3,22 +3,21 @@ package tradingx
 import (
 	"context"
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func newRecipientDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	t.Cleanup(func() { _ = st.Close() })
+	return st.DB
 }
 
 func TestNormalizeAndMask(t *testing.T) {
@@ -103,41 +102,9 @@ func TestSelectRecipients(t *testing.T) {
 	}
 }
 
-func TestLegacyRecipientsMigration(t *testing.T) {
-	db := newRecipientDB(t)
-	ctx := context.Background()
-	for _, f := range []string{"0021_trading_notifications.sql", "0022_trading_notifications_sltp.sql", "0028_trading_wa_recipients.sql"} {
-		if f == "0028_trading_wa_recipients.sql" {
-			if _, err := db.Exec(`INSERT INTO trading_wa_notifications (id, enabled, wa_session, recipients, notify_open, notify_close, notify_sltp) VALUES (1,1,'main','["6281111111111","6282222222222"]',1,0,0)`); err != nil {
-				t.Fatal(err)
-			}
-		}
-		b, err := os.ReadFile("../store/migrations/" + f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(b)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-	}
-	list, err := ListWARecipients(ctx, db)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("list=%+v err=%v", list, err)
-	}
-	if list[0].Label != "Penerima 1" || list[1].Label != "Penerima 2" || !list[0].Enabled || list[0].AccountScope != ScopeAll {
-		t.Fatalf("unexpected rows %+v", list)
-	}
-	if got := strings.Join(list[0].Categories, ","); got != "execution,audit_cooldown,system_health,daily_report" {
-		t.Fatalf("categories = %s", got)
-	}
-}
-
 func TestRecipientCRUDAndLimit(t *testing.T) {
 	db := newRecipientDB(t)
 	ctx := context.Background()
-	if _, err := db.Exec(`CREATE TABLE trading_wa_recipients (id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', number TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, account_scope TEXT NOT NULL DEFAULT 'all', account_ids TEXT NOT NULL DEFAULT '[]', categories TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`); err != nil {
-		t.Fatal(err)
-	}
 	r, err := CreateWARecipient(ctx, db, WARecipientInput{Number: "0812-3456-7890", AccountScope: ScopeSelected, AccountIDs: []string{"x"}, Categories: []string{CategoryExecution}})
 	if err != nil || r.Number != "6281234567890" || r.Label != "Penerima 1" {
 		t.Fatalf("create: %+v %v", r, err)

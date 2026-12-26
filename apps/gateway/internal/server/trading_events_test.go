@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,11 +18,11 @@ import (
 type deskLLMFake struct {
 	delay   time.Duration
 	content string
-	calls   int
+	calls   atomic.Int32
 }
 
 func (d *deskLLMFake) Invoke(ctx context.Context, role string, req tradingx.AIRouterRequest) (tradingx.AIRouterResult, error) {
-	d.calls++
+	d.calls.Add(1)
 	select {
 	case <-time.After(d.delay):
 	case <-ctx.Done():
@@ -129,14 +130,14 @@ func TestDeskComposerTimeoutAndCriticalBypass(t *testing.T) {
 	start := time.Now()
 	_, _, id := fireDesk(h, closePayload)
 	ev := waitDelivery(t, h, id, tradingx.DeliverySent)
-	if ev.Composer != "deterministic" || fake.calls != 1 || time.Since(start) > 2*time.Second || !strings.Contains(string(ev.WADeliveryDetail), "composer timeout") {
-		t.Fatalf("composer=%q calls=%d detail=%s", ev.Composer, fake.calls, ev.WADeliveryDetail)
+	if ev.Composer != "deterministic" || fake.calls.Load() != 1 || time.Since(start) > 2*time.Second || !strings.Contains(string(ev.WADeliveryDetail), "composer timeout") {
+		t.Fatalf("composer=%q calls=%d detail=%s", ev.Composer, fake.calls.Load(), ev.WADeliveryDetail)
 	}
 	// CRITICAL never calls the LLM.
 	_, _, id = fireDesk(h, `{"event":"feed_stale","severity":"critical","instrument":"XAUUSD"}`)
 	waitDelivery(t, h, id, tradingx.DeliverySent)
-	if fake.calls != 1 {
-		t.Fatalf("critical event called the composer (%d calls)", fake.calls)
+	if fake.calls.Load() != 1 {
+		t.Fatalf("critical event called the composer (%d calls)", fake.calls.Load())
 	}
 }
 

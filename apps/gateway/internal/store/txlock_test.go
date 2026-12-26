@@ -2,42 +2,41 @@ package store
 
 import (
 	"context"
+	"strconv"
+	"sync"
 	"testing"
-	"time"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
 
-// A transaction that reads before it writes must wait for a concurrent writer, not fail with SQLITE_BUSY_SNAPSHOT.
-func TestTxReadThenWriteSurvivesConcurrentWriter(t *testing.T) {
+// A transaction that reads before it writes must see the result of every transaction before it.
+func TestTxReadThenWriteLosesNothing(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, t.TempDir()+"/g.db")
-	if err != nil {
+	s := open(t)
+	if err := s.SetKV(ctx, db.SetKVParams{Key: "n", Value: []byte("0")}); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE uji (n INTEGER)`); err != nil {
-		t.Fatal(err)
+	const workers, rounds = 6, 10
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range rounds {
+				err := s.Tx(ctx, func(q *db.Queries) error {
+					v, err := q.GetKV(ctx, "n")
+					if err != nil {
+						return err
+					}
+					n, _ := strconv.Atoi(string(v))
+					return q.SetKV(ctx, db.SetKVParams{Key: "n", Value: []byte(strconv.Itoa(n + 1))})
+				})
+				if err != nil {
+					t.Error(err)
+				}
+			}
+		})
 	}
-	other := make(chan error, 1)
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM uji`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		_, err := s.DB.ExecContext(ctx, `INSERT INTO uji VALUES (1)`)
-		other <- err
-	}()
-	time.Sleep(100 * time.Millisecond)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO uji VALUES (2)`); err != nil {
-		t.Fatalf("write after read: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-other; err != nil {
-		t.Fatalf("concurrent writer: %v", err)
+	wg.Wait()
+	if v, _ := s.GetKV(ctx, "n"); string(v) != strconv.Itoa(workers*rounds) {
+		t.Fatalf("n = %s, want %d", v, workers*rounds)
 	}
 }

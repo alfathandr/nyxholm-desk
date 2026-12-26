@@ -374,7 +374,7 @@ func (s *Service) persist(ctx context.Context, usd map[string]float64, source st
 		if q != "IDR" && source == SourceBroker {
 			src = SourceFrankfurter
 		}
-		_, err := s.db.ExecContext(ctx, `INSERT INTO fx_rates(base, quote, rate, source, updated_at) VALUES('USD', ?, ?, ?, ?)
+		_, err := s.db.ExecContext(ctx, `INSERT INTO fx_rates(base, quote, rate, source, updated_at) VALUES('USD', $1, $2, $3, $4)
 ON CONFLICT(base, quote) DO UPDATE SET rate=excluded.rate, source=excluded.source, updated_at=excluded.updated_at`,
 			q, r, src, at.Unix())
 		if err != nil {

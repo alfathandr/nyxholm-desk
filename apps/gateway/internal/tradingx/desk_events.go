@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,7 +160,7 @@ func InsertDeskEvent(ctx context.Context, db *sql.DB, ev DeskEvent) error {
 		INSERT INTO desk_events (id, ts, ts_wib, wib_date, account_id, account_alias, account_type, instrument,
 			category, event, severity, structured_payload, rendered_message, composer,
 			wa_delivery_status, wa_delivery_detail, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		ev.ID, ev.TS, ev.TSWib, ev.WibDate, ev.AccountID, ev.AccountAlias, ev.AccountType, ev.Instrument,
 		ev.Category, ev.Event, ev.Severity, rawOrEmpty(ev.StructuredPayload), ev.RenderedMessage, ev.Composer,
 		ev.WADeliveryStatus, rawOrEmpty(ev.WADeliveryDetail), ev.CreatedAt)
@@ -168,7 +169,7 @@ func InsertDeskEvent(ctx context.Context, db *sql.DB, ev DeskEvent) error {
 
 // UpdateDeskEventMessage stores the final rendered text and the composer that produced it.
 func UpdateDeskEventMessage(ctx context.Context, db *sql.DB, id, message, composer string) error {
-	_, err := db.ExecContext(ctx, `UPDATE desk_events SET rendered_message=?, composer=? WHERE id=?`, message, composer, id)
+	_, err := db.ExecContext(ctx, `UPDATE desk_events SET rendered_message=$1, composer=$2 WHERE id=$3`, message, composer, id)
 	return err
 }
 
@@ -178,7 +179,7 @@ func UpdateDeskEventDelivery(ctx context.Context, db *sql.DB, id, status string,
 	if err != nil || detail == nil {
 		b = []byte("{}")
 	}
-	_, err = db.ExecContext(ctx, `UPDATE desk_events SET wa_delivery_status=?, wa_delivery_detail=? WHERE id=?`, status, string(b), id)
+	_, err = db.ExecContext(ctx, `UPDATE desk_events SET wa_delivery_status=$1, wa_delivery_detail=$2 WHERE id=$3`, status, string(b), id)
 	return err
 }
 
@@ -227,46 +228,50 @@ func escapeLike(s string) string {
 func ListDeskEvents(ctx context.Context, db *sql.DB, q DeskEventQuery) ([]DeskEvent, string, error) {
 	var where []string
 	var args []any
+	filter := func(condition string, value any) {
+		args = append(args, value)
+		where = append(where, condition+"$"+strconv.Itoa(len(args)))
+	}
 	if v := strings.TrimSpace(q.AccountID); v != "" {
-		where, args = append(where, "account_id = ?"), append(args, v)
+		filter("account_id = ", v)
 	}
 	if v := strings.TrimSpace(q.Category); v != "" {
 		if !ValidCategory(v) {
 			return nil, "", fmt.Errorf("%w: unknown category %q", ErrInvalidDeskQuery, v)
 		}
-		where, args = append(where, "category = ?"), append(args, v)
+		filter("category = ", v)
 	}
 	if v := strings.ToUpper(strings.TrimSpace(q.Severity)); v != "" {
 		if v != DeskSeverityCritical && v != DeskSeverityActionable && v != DeskSeverityInfo {
 			return nil, "", fmt.Errorf("%w: unknown severity %q", ErrInvalidDeskQuery, q.Severity)
 		}
-		where, args = append(where, "severity = ?"), append(args, v)
+		filter("severity = ", v)
 	}
 	if v := strings.TrimSpace(q.DateWib); v != "" {
 		if _, err := time.Parse("2006-01-02", v); err != nil {
 			return nil, "", fmt.Errorf("%w: dateWib must be YYYY-MM-DD", ErrInvalidDeskQuery)
 		}
-		where, args = append(where, "wib_date = ?"), append(args, v)
+		filter("wib_date = ", v)
 	}
 	from, err := parseDeskBound(q.From, false)
 	if err != nil {
 		return nil, "", err
 	}
 	if from != "" {
-		where, args = append(where, "ts >= ?"), append(args, from)
+		filter("ts >= ", from)
 	}
 	to, err := parseDeskBound(q.To, true)
 	if err != nil {
 		return nil, "", err
 	}
 	if to != "" {
-		where, args = append(where, "ts <= ?"), append(args, to)
+		filter("ts <= ", to)
 	}
 	if v := strings.TrimSpace(q.Q); v != "" {
-		where, args = append(where, `rendered_message LIKE ? ESCAPE '\'`), append(args, "%"+escapeLike(v)+"%")
+		filter("rendered_message ILIKE ", "%"+escapeLike(v)+"%")
 	}
 	if v := strings.TrimSpace(q.Cursor); v != "" {
-		where, args = append(where, "id < ?"), append(args, v)
+		filter("id < ", v)
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -280,8 +285,8 @@ func ListDeskEvents(ctx context.Context, db *sql.DB, q DeskEventQuery) ([]DeskEv
 	if len(where) > 0 {
 		sqlText += " WHERE " + strings.Join(where, " AND ")
 	}
-	sqlText += " ORDER BY id DESC LIMIT ?"
 	args = append(args, limit+1)
+	sqlText += " ORDER BY id DESC LIMIT $" + strconv.Itoa(len(args))
 	rows, err := db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, "", err
@@ -321,7 +326,7 @@ func scanDeskEvent(sc interface{ Scan(...any) error }) (DeskEvent, error) {
 // GetDeskEvent returns one event or ErrDeskEventNotFound.
 func GetDeskEvent(ctx context.Context, db *sql.DB, id string) (DeskEvent, error) {
 	row := db.QueryRowContext(ctx, `SELECT id, ts, ts_wib, wib_date, account_id, account_alias, account_type, instrument, category, event, severity,
-		structured_payload, rendered_message, composer, wa_delivery_status, wa_delivery_detail, created_at FROM desk_events WHERE id = ?`, strings.TrimSpace(id))
+		structured_payload, rendered_message, composer, wa_delivery_status, wa_delivery_detail, created_at FROM desk_events WHERE id = $1`, strings.TrimSpace(id))
 	ev, err := scanDeskEvent(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeskEvent{}, ErrDeskEventNotFound
@@ -335,7 +340,7 @@ func CleanupDeskEvents(ctx context.Context, db *sql.DB, now time.Time, retention
 		retention = DeskEventRetention
 	}
 	cutoff := now.UTC().Add(-retention).Format(deskTSLayout)
-	res, err := db.ExecContext(ctx, `DELETE FROM desk_events WHERE ts < ?`, cutoff)
+	res, err := db.ExecContext(ctx, `DELETE FROM desk_events WHERE ts < $1`, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -363,7 +368,7 @@ func LoadDeskSettings(ctx context.Context, db *sql.DB) (DeskSettings, error) {
 func SaveDeskSettings(ctx context.Context, db *sql.DB, in DeskSettings) (DeskSettings, error) {
 	in.UpdatedAt = time.Now().Unix()
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO desk_event_settings (id, composer_enabled, send_info_to_wa, updated_at) VALUES (1, ?, ?, ?)
+		INSERT INTO desk_event_settings (id, composer_enabled, send_info_to_wa, updated_at) VALUES (1, $1, $2, $3)
 		ON CONFLICT(id) DO UPDATE SET composer_enabled=excluded.composer_enabled, send_info_to_wa=excluded.send_info_to_wa, updated_at=excluded.updated_at`,
 		b2i(in.ComposerEnabled), b2i(in.SendInfoToWA), in.UpdatedAt)
 	if err != nil {

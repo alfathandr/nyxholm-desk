@@ -8,11 +8,12 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func TestRecordStoresEntryAndStripsSecrets(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir()+"/a.db")
+	st, err := store.Open(ctx, pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestRecordStoresEntryAndStripsSecrets(t *testing.T) {
 
 func TestRecordSurvivesStoreFailure(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, t.TempDir()+"/a.db")
+	st, _ := store.Open(ctx, pgtest.URL(t))
 	_ = st.Close()
 	New(st, slog.New(slog.DiscardHandler)).Record(ctx, Entry{Action: ActionLogin, Outcome: Failure}) // must not panic
 }

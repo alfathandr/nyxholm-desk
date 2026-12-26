@@ -13,11 +13,12 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func newTestSvc(t *testing.T, client *http.Client) *Service {
 	t.Helper()
-	st, err := store.Open(context.Background(), ":memory:")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -175,3 +175,43 @@ func TestConstantTimeEqual(t *testing.T) {
 		t.Fatal("ConstantTimeEqual")
 	}
 }
+
+func TestOneRefreshTokenUsedTogetherRotatesOnce(t *testing.T) {
+	s, _ := newSessions(t)
+	ctx := context.Background()
+	first, err := s.Create(ctx, "d", "1.1.1.1", "ID", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		next *Issued
+		err  error
+	}
+	results := make(chan result, 6)
+	start := make(chan struct{})
+	for range cap(results) {
+		go func() {
+			<-start
+			next, err := s.Refresh(ctx, first.RefreshToken, "1.1.1.1")
+			results <- result{next, err}
+		}()
+	}
+	close(start)
+	var winner *Issued
+	for range cap(results) {
+		switch r := <-results; {
+		case r.err == nil && winner == nil:
+			winner = r.next
+		case r.err == nil:
+			t.Fatal("two requests rotated the same token")
+		case !errors.Is(r.err, ErrRefreshRace):
+			t.Fatalf("err = %v, want ErrRefreshRace", r.err)
+		}
+	}
+	if winner == nil {
+		t.Fatal("no request got a new token")
+	}
+	if _, err := s.Refresh(ctx, winner.RefreshToken, "1.1.1.1"); err != nil {
+		t.Fatalf("the new token must work: %v", err)
+	}
+}

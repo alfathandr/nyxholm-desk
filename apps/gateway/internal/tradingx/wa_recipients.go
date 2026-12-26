@@ -199,7 +199,7 @@ func ListWARecipients(ctx context.Context, db *sql.DB) ([]WARecipient, error) {
 	if db == nil {
 		return []WARecipient{}, nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+recipientCols+` FROM trading_wa_recipients ORDER BY created_at, rowid`)
+	rows, err := db.QueryContext(ctx, `SELECT `+recipientCols+` FROM trading_wa_recipients ORDER BY created_at, seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func ListWARecipients(ctx context.Context, db *sql.DB) ([]WARecipient, error) {
 
 // GetWARecipient loads one recipient.
 func GetWARecipient(ctx context.Context, db *sql.DB, id string) (WARecipient, error) {
-	r, err := scanRecipient(db.QueryRowContext(ctx, `SELECT `+recipientCols+` FROM trading_wa_recipients WHERE id = ?`, id))
+	r, err := scanRecipient(db.QueryRowContext(ctx, `SELECT `+recipientCols+` FROM trading_wa_recipients WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return WARecipient{}, ErrRecipientNotFound
 	}
@@ -228,11 +228,11 @@ func writeRecipient(ctx context.Context, db *sql.DB, r WARecipient, insert bool)
 	ids, _ := json.Marshal(r.AccountIDs)
 	cats, _ := json.Marshal(r.Categories)
 	if insert {
-		_, err := db.ExecContext(ctx, `INSERT INTO trading_wa_recipients (`+recipientCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+		_, err := db.ExecContext(ctx, `INSERT INTO trading_wa_recipients (`+recipientCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			r.ID, r.Label, r.Number, b2i(r.Enabled), r.AccountScope, string(ids), string(cats), r.CreatedAt, r.UpdatedAt)
 		return err
 	}
-	_, err := db.ExecContext(ctx, `UPDATE trading_wa_recipients SET label=?, number=?, enabled=?, account_scope=?, account_ids=?, categories=?, updated_at=? WHERE id=?`,
+	_, err := db.ExecContext(ctx, `UPDATE trading_wa_recipients SET label=$1, number=$2, enabled=$3, account_scope=$4, account_ids=$5, categories=$6, updated_at=$7 WHERE id=$8`,
 		r.Label, r.Number, b2i(r.Enabled), r.AccountScope, string(ids), string(cats), r.UpdatedAt, r.ID)
 	return err
 }
@@ -309,7 +309,7 @@ func UpdateWARecipient(ctx context.Context, db *sql.DB, id string, in WARecipien
 
 // SetWARecipientEnabled flips the enabled flag.
 func SetWARecipientEnabled(ctx context.Context, db *sql.DB, id string, enabled bool) (WARecipient, error) {
-	res, err := db.ExecContext(ctx, `UPDATE trading_wa_recipients SET enabled=?, updated_at=? WHERE id=?`, b2i(enabled), time.Now().Unix(), id)
+	res, err := db.ExecContext(ctx, `UPDATE trading_wa_recipients SET enabled=$1, updated_at=$2 WHERE id=$3`, b2i(enabled), time.Now().Unix(), id)
 	if err != nil {
 		return WARecipient{}, err
 	}
@@ -321,7 +321,7 @@ func SetWARecipientEnabled(ctx context.Context, db *sql.DB, id string, enabled b
 
 // DeleteWARecipient removes a recipient.
 func DeleteWARecipient(ctx context.Context, db *sql.DB, id string) error {
-	res, err := db.ExecContext(ctx, `DELETE FROM trading_wa_recipients WHERE id=?`, id)
+	res, err := db.ExecContext(ctx, `DELETE FROM trading_wa_recipients WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}

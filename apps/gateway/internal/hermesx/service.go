@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 )
 
 // Errors returned by Service.
@@ -284,7 +285,7 @@ func (s *Service) load(ctx context.Context, id string, withKey bool) ([]record, 
 	q := `SELECT id,name,slug,description,color,base_url,enc_key,allow_private,default_provider,default_model,reasoning_effort,service_tier,system_prompt,is_default,position,created_at FROM hermes_profiles`
 	var args []any
 	if id != "" {
-		q += ` WHERE id=?`
+		q += ` WHERE id=$1`
 		args = append(args, id)
 	}
 	q += ` ORDER BY is_default DESC, position ASC, created_at ASC`
@@ -328,7 +329,7 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := store.BeginWrite(ctx, s.DB)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -360,7 +361,7 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 			id,name,slug,description,color,base_url,enc_key,allow_private,
 			default_provider,default_model,reasoning_effort,service_tier,system_prompt,
 			is_default,position,created_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			sp.ID, sp.Name, sp.Slug, sp.Description, sp.Color, sp.BaseURL, enc, b2i(sp.AllowPrivate),
 			sp.DefaultProvider, sp.DefaultModel, sp.ReasoningEffort, sp.ServiceTier, sp.SystemPrompt,
 			b2i(sp.IsDefault), n, now,
@@ -375,14 +376,14 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 	}
 
 	if sp.IsDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET is_default=0 WHERE id<>?`, sp.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET is_default=0 WHERE id<>$1`, sp.ID); err != nil {
 			return Profile{}, err
 		}
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET
-		name=?, slug=?, description=?, color=?, base_url=?, allow_private=?,
-		default_provider=?, default_model=?, reasoning_effort=?, service_tier=?, system_prompt=?, is_default=?
-		WHERE id=?`,
+		name=$1, slug=$2, description=$3, color=$4, base_url=$5, allow_private=$6,
+		default_provider=$7, default_model=$8, reasoning_effort=$9, service_tier=$10, system_prompt=$11, is_default=$12
+		WHERE id=$13`,
 		sp.Name, sp.Slug, sp.Description, sp.Color, sp.BaseURL, b2i(sp.AllowPrivate),
 		sp.DefaultProvider, sp.DefaultModel, sp.ReasoningEffort, sp.ServiceTier, sp.SystemPrompt, b2i(sp.IsDefault), sp.ID,
 	)
@@ -397,7 +398,7 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 		if err != nil {
 			return Profile{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET enc_key=? WHERE id=?`, enc, sp.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET enc_key=$1 WHERE id=$2`, enc, sp.ID); err != nil {
 			return Profile{}, err
 		}
 	}
@@ -411,7 +412,7 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 func (s *Service) Delete(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM hermes_profiles WHERE id=?`, id)
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM hermes_profiles WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -435,7 +436,7 @@ func (s *Service) UpdateDefaults(ctx context.Context, id, provider, model, reaso
 	if len(provider) > 80 || len(model) > 160 || len(systemPrompt) > 16000 || !effOK[reasoningEffort] || !tierOK[serviceTier] {
 		return Profile{}, ErrBadConfig
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE hermes_profiles SET default_provider=?, default_model=?, reasoning_effort=?, service_tier=?, system_prompt=? WHERE id=?`,
+	res, err := s.DB.ExecContext(ctx, `UPDATE hermes_profiles SET default_provider=$1, default_model=$2, reasoning_effort=$3, service_tier=$4, system_prompt=$5 WHERE id=$6`,
 		provider, model, reasoningEffort, serviceTier, systemPrompt, id)
 	if err != nil {
 		return Profile{}, err
@@ -465,7 +466,7 @@ func (s *Service) UpdateProfileDisplay(ctx context.Context, id, name, descriptio
 		}
 		color = cur.Color
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE hermes_profiles SET name=?, description=?, color=? WHERE id=?`,
+	res, err := s.DB.ExecContext(ctx, `UPDATE hermes_profiles SET name=$1, description=$2, color=$3 WHERE id=$4`,
 		name, description, color, id)
 	if err != nil {
 		return Profile{}, err

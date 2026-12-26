@@ -22,6 +22,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 const (
@@ -53,7 +54,7 @@ func (offline) RoundTrip(*http.Request) (*http.Response, error) {
 func newHarness(t *testing.T, accessDisabled bool) *harness {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir()+"/g.db")
+	st, err := store.Open(ctx, pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

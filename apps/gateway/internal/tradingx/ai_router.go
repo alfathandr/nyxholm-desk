@@ -496,7 +496,7 @@ func SaveRouterConfig(ctx context.Context, db *sql.DB, in AIRouterConfig) (AIRou
 		return AIRouterConfig{}, err
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO trading_ai_router (id, config_json, revision, updated_at) VALUES (1, ?, 1, ?)
+		INSERT INTO trading_ai_router (id, config_json, revision, updated_at) VALUES (1, $1, 1, $2)
 		ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json,
 			revision = trading_ai_router.revision + 1, updated_at = excluded.updated_at`,
 		string(raw), cfg.UpdatedAt); err != nil {

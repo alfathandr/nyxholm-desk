@@ -43,8 +43,8 @@ type Config struct {
 	AllowedEmail           string
 	AccessTeamDomain       string
 	AccessAUD              string
-	AccessDisabled         bool // local/e2e only; rejected unless Env=dev and AppOrigin is localhost
-	DataDir                string
+	AccessDisabled         bool   // local/e2e only; rejected unless Env=dev and AppOrigin is localhost
+	DatabaseURL            string // PostgreSQL URL with the password: never log it
 	LogLevel               slog.Level
 	KEK                    []byte
 	HermesProfiles         []HermesProfile
@@ -102,7 +102,6 @@ func Load(src Source) (*Config, error) {
 		AccessTeamDomain: get("NYX_ACCESS_TEAM_DOMAIN", ""),
 		AccessAUD:        get("NYX_ACCESS_AUD", ""),
 		AccessDisabled:   get("NYX_ACCESS_DISABLED", "") == "1",
-		DataDir:          get("NYX_DATA_DIR", "/data"),
 		Version:          get("NYX_VERSION", "dev"),
 		Build:            get("NYX_BUILD", ""),
 	}
@@ -183,9 +182,7 @@ func Load(src Source) (*Config, error) {
 		}
 	}
 
-	if !strings.HasPrefix(c.DataDir, "/") && c.Env == EnvProd {
-		fail("NYX_DATA_DIR must be absolute in prod")
-	}
+	c.DatabaseURL = secret("NYX_DATABASE_URL_FILE", true)
 
 	kekB64 := secret("NYX_KEK_FILE", true)
 	if kekB64 != "" {

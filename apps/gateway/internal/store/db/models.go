@@ -197,6 +197,7 @@ type TradingWaRecipient struct {
 	Categories   string
 	CreatedAt    int64
 	UpdatedAt    int64
+	Seq          sql.NullInt64
 }
 
 type UsedRefresh struct {

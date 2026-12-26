@@ -933,7 +933,7 @@ func (r *AIRouter) mutate(ctx context.Context, key string, fn func(s *AIModelSta
 	_, _ = r.DB.ExecContext(pctx, `
 		INSERT INTO trading_ai_model_status (model, status, paused_until, last_error, last_latency_ms, calls_total,
 			failures_total, last_used_at, role_counters_json, last_error_kind, last_ok_at, last_fail_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT(model) DO UPDATE SET status = excluded.status, paused_until = excluded.paused_until,
 			last_error = excluded.last_error, last_latency_ms = excluded.last_latency_ms,
 			calls_total = excluded.calls_total, failures_total = excluded.failures_total,

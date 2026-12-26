@@ -287,7 +287,7 @@ func SaveWANotificationConfigWith(ctx context.Context, db *sql.DB, in WANotifica
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO trading_wa_notifications (
 			id, enabled, wa_session, recipients, notify_open, notify_close, notify_sltp, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (1, $1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT(id) DO UPDATE SET
 			enabled      = excluded.enabled,
 			wa_session   = excluded.wa_session,

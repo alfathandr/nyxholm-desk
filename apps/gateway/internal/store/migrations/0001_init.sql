@@ -2,53 +2,53 @@
 
 CREATE TABLE kv (
   key        TEXT PRIMARY KEY,
-  value      BLOB NOT NULL,
-  updated_at INTEGER NOT NULL
+  value      BYTEA NOT NULL,
+  updated_at BIGINT NOT NULL
 );
 
 CREATE TABLE passkeys (
   id            TEXT PRIMARY KEY,
-  credential_id BLOB NOT NULL UNIQUE,
-  credential    BLOB NOT NULL,  -- JSON go-webauthn Credential (public key, sign count, flags)
+  credential_id BYTEA NOT NULL UNIQUE,
+  credential    BYTEA NOT NULL,  -- JSON go-webauthn Credential (public key, sign count, flags)
   label         TEXT NOT NULL,
-  prf           INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL,
-  last_used_at  INTEGER
+  prf           BIGINT NOT NULL DEFAULT 0,
+  created_at    BIGINT NOT NULL,
+  last_used_at  BIGINT
 );
 
 CREATE TABLE sessions (
   id           TEXT PRIMARY KEY,
   family_id    TEXT NOT NULL,
-  refresh_hash BLOB NOT NULL UNIQUE,  -- SHA-256 of the refresh token; the token itself is never stored
+  refresh_hash BYTEA NOT NULL UNIQUE,  -- SHA-256 of the refresh token; the token itself is never stored
   device_label TEXT NOT NULL,
   ip           TEXT NOT NULL,
   country      TEXT NOT NULL DEFAULT '',
   passkey_id   TEXT,
-  created_at   INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL,
-  expires_at   INTEGER NOT NULL,
-  revoked_at   INTEGER
+  created_at   BIGINT NOT NULL,
+  last_seen_at BIGINT NOT NULL,
+  expires_at   BIGINT NOT NULL,
+  revoked_at   BIGINT
 );
 CREATE INDEX sessions_family ON sessions(family_id);
 
 -- Hashes of already-rotated refresh tokens, to detect reuse (token theft, blueprint §4.5).
 CREATE TABLE used_refresh (
-  hash       BLOB PRIMARY KEY,
+  hash       BYTEA PRIMARY KEY,
   session_id TEXT NOT NULL,
   family_id  TEXT NOT NULL,
-  used_at    INTEGER NOT NULL
+  used_at    BIGINT NOT NULL
 );
 
 CREATE TABLE login_attempts (
   key          TEXT PRIMARY KEY,
-  failures     INTEGER NOT NULL,
-  locked_until INTEGER NOT NULL,
-  updated_at   INTEGER NOT NULL
+  failures     BIGINT NOT NULL,
+  locked_until BIGINT NOT NULL,
+  updated_at   BIGINT NOT NULL
 );
 
 CREATE TABLE audit (
   id      TEXT PRIMARY KEY,
-  at      INTEGER NOT NULL,
+  at      BIGINT NOT NULL,
   action  TEXT NOT NULL,
   outcome TEXT NOT NULL,
   actor   TEXT NOT NULL DEFAULT '',

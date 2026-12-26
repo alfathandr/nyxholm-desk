@@ -2,16 +2,17 @@ package store
 
 import (
 	"context"
-	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func open(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	s, err := Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +21,7 @@ func open(t *testing.T) *Store {
 }
 
 func TestOpenMigratesAndIsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "n.db")
+	path := pgtest.URL(t)
 	ctx := context.Background()
 	s, err := Open(ctx, path)
 	if err != nil {
@@ -44,27 +45,39 @@ func TestOpenMigratesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestSQLiteUsesWALAndForeignKeys(t *testing.T) {
+func TestForeignKeysAreEnforced(t *testing.T) {
 	s := open(t)
-	var mode string
-	if err := s.DB.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
-		t.Fatalf("journal_mode = %q (%v)", mode, err)
-	}
-	var fk int
-	_ = s.DB.QueryRow("PRAGMA foreign_keys").Scan(&fk)
-	if fk != 1 {
+	if _, err := s.DB.Exec(`INSERT INTO remembered_sessions (session_id, expires_at) VALUES ('none', 1)`); err == nil {
 		t.Fatal("foreign keys must be on")
 	}
 }
 
-func TestMemoryStore(t *testing.T) {
-	s, err := Open(context.Background(), ":memory:")
-	if err != nil {
-		t.Fatal(err)
+func TestOpenRefusesABadURLWithoutQuotingIt(t *testing.T) {
+	_, err := Open(context.Background(), "postgresql://u:rahasia@host:notaport/db")
+	if err == nil || strings.Contains(err.Error(), "rahasia") {
+		t.Fatalf("err = %v", err)
 	}
-	defer func() { _ = s.Close() }()
-	if n, err := s.CountPasskeys(context.Background()); err != nil || n != 0 {
-		t.Fatalf("count=%d err=%v", n, err)
+	if _, err := Open(context.Background(), pgtest.URL(t)+"_missing"); err == nil || !strings.Contains(err.Error(), "search_path") {
+		t.Fatalf("a missing schema must be refused: %v", err)
+	}
+}
+
+func TestTwoGatewaysStartTogether(t *testing.T) {
+	url := pgtest.URL(t)
+	errs := make(chan error, 4)
+	for range cap(errs) {
+		go func() {
+			s, err := Open(context.Background(), url)
+			if err == nil {
+				err = s.Close()
+			}
+			errs <- err
+		}()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

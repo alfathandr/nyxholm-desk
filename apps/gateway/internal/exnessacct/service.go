@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 )
 
 // Errors.
@@ -255,7 +256,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Account, error) {
 	}
 	now := s.Now().Unix()
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO exness_accounts (id, alias, platform, account_id, server_label, mode, account_type, currency, leverage,
- sealed_api_key, sealed_api_secret, discovery_base_url, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+ sealed_api_key, sealed_api_secret, discovery_base_url, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		id, in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Leverage, k, sec, in.DiscoveryBaseURL, enabled, now, now)
 	if err != nil {
 		return Account{}, err
@@ -279,7 +280,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := store.BeginWrite(ctx, s.DB)
 	if err != nil {
 		return Account{}, err
 	}
@@ -288,8 +289,8 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 	if enabled {
 		en = 1
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET alias=?, platform=?, account_id=?, server_label=?, mode=?, account_type=?,
- currency=CASE WHEN ?<>'' THEN ? ELSE currency END, leverage=CASE WHEN ?>0 THEN ? ELSE leverage END, discovery_base_url=?, enabled=?, updated_at=? WHERE id=?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET alias=$1, platform=$2, account_id=$3, server_label=$4, mode=$5, account_type=$6,
+ currency=CASE WHEN $7<>'' THEN $8 ELSE currency END, leverage=CASE WHEN $9>0 THEN $10 ELSE leverage END, discovery_base_url=$11, enabled=$12, updated_at=$13 WHERE id=$14`,
 		in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Currency, in.Leverage, in.Leverage,
 		in.DiscoveryBaseURL, en, s.Now().Unix(), id); err != nil {
 		return Account{}, err
@@ -299,7 +300,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 		if err != nil {
 			return Account{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_key=? WHERE id=?`, k, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2`, k, id); err != nil {
 			return Account{}, err
 		}
 	}
@@ -308,12 +309,12 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 		if err != nil {
 			return Account{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_secret=? WHERE id=?`, sec, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_secret=$1 WHERE id=$2`, sec, id); err != nil {
 			return Account{}, err
 		}
 	}
 	if !enabled && cur.IsActive {
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE id=?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE id=$1`, id); err != nil {
 			return Account{}, err
 		}
 	}
@@ -332,9 +333,9 @@ func (s *Service) Enable(ctx context.Context, id string, enabled bool) (Account,
 	if enabled {
 		en = 1
 	}
-	q := `UPDATE exness_accounts SET enabled=?, updated_at=? WHERE id=?`
+	q := `UPDATE exness_accounts SET enabled=$1, updated_at=$2 WHERE id=$3`
 	if !enabled {
-		q = `UPDATE exness_accounts SET enabled=?, is_active=0, updated_at=? WHERE id=?`
+		q = `UPDATE exness_accounts SET enabled=$1, is_active=0, updated_at=$2 WHERE id=$3`
 	}
 	if _, err := s.DB.ExecContext(ctx, q, en, s.Now().Unix(), id); err != nil {
 		return Account{}, err
@@ -344,7 +345,7 @@ func (s *Service) Enable(ctx context.Context, id string, enabled bool) (Account,
 
 // Delete removes an account.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM exness_accounts WHERE id=?`, id)
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM exness_accounts WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -356,7 +357,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 
 // Get returns one account.
 func (s *Service) Get(ctx context.Context, id string) (Account, error) {
-	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=?`, id))
+	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=$1`, id))
 }
 
 // Active returns the active account or ErrNotFound.
@@ -391,15 +392,15 @@ func (s *Service) SetActive(ctx context.Context, id string) (Account, error) {
 	if !a.Enabled {
 		return Account{}, ErrDisabled
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := store.BeginWrite(ctx, s.DB)
 	if err != nil {
 		return Account{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>$1`, id); err != nil {
 		return Account{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=1, updated_at=? WHERE id=?`, s.Now().Unix(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=1, updated_at=$1 WHERE id=$2`, s.Now().Unix(), id); err != nil {
 		return Account{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -412,7 +413,7 @@ func (s *Service) SetActive(ctx context.Context, id string) (Account, error) {
 func (s *Service) Credentials(ctx context.Context, id string) (Credentials, error) {
 	var c Credentials
 	var k, sec []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT id, alias, account_id, discovery_base_url, account_type, mode, currency, enabled, sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=?`, id).
+	err := s.DB.QueryRowContext(ctx, `SELECT id, alias, account_id, discovery_base_url, account_type, mode, currency, enabled, sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=$1`, id).
 		Scan(&c.ID, &c.Alias, &c.AccountID, &c.DiscoveryBaseURL, &c.AccountType, &c.Mode, &c.Currency, new(int), &k, &sec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
@@ -460,10 +461,10 @@ func (s *Service) RecordTest(ctx context.Context, id string, r TestResult) (Acco
 	if r.OK && r.SpecsSynced {
 		synced = 1
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET last_test_at=?, last_test_status=?, last_test_message=?,
- currency=CASE WHEN ?<>'' THEN ? ELSE currency END, leverage=CASE WHEN ?>0 THEN ? ELSE leverage END,
- detected_account_type=CASE WHEN ?<>'' THEN ? ELSE detected_account_type END,
- spec_synced_at=CASE WHEN ?=1 THEN ? ELSE spec_synced_at END, updated_at=? WHERE id=?`,
+	if _, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET last_test_at=$1, last_test_status=$2, last_test_message=$3,
+ currency=CASE WHEN $4<>'' THEN $5 ELSE currency END, leverage=CASE WHEN $6>0 THEN $7 ELSE leverage END,
+ detected_account_type=CASE WHEN $8<>'' THEN $9 ELSE detected_account_type END,
+ spec_synced_at=CASE WHEN $10=1 THEN $11 ELSE spec_synced_at END, updated_at=$12 WHERE id=$13`,
 		now, status, msg, r.Currency, r.Currency, r.Leverage, r.Leverage, r.DetectedAccountType, r.DetectedAccountType, synced, now, now, id); err != nil {
 		return Account{}, err
 	}
@@ -472,6 +473,6 @@ func (s *Service) RecordTest(ctx context.Context, id string, r TestResult) (Acco
 
 // Deactivate clears the active flag of id.
 func (s *Service) Deactivate(ctx context.Context, id string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0, updated_at=? WHERE id=?`, s.Now().Unix(), id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0, updated_at=$1 WHERE id=$2`, s.Now().Unix(), id)
 	return err
 }

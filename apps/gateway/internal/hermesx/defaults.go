@@ -22,7 +22,7 @@ type RuntimeDefaults struct {
 func (s *Service) GetRuntimeDefaults(ctx context.Context) (RuntimeDefaults, error) {
 	var defaults RuntimeDefaults
 	var raw string
-	err := s.DB.QueryRowContext(ctx, "SELECT value FROM hermes_settings WHERE key=?", runtimeDefaultsKey).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, "SELECT value FROM hermes_settings WHERE key=$1", runtimeDefaultsKey).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaults, nil
 	}
@@ -45,7 +45,7 @@ func (s *Service) SetRuntimeDefaults(ctx context.Context, defaults RuntimeDefaul
 	if err != nil {
 		return RuntimeDefaults{}, err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO hermes_settings(key,value,updated_at) VALUES(?,?,?)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO hermes_settings(key,value,updated_at) VALUES($1,$2,$3)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
 		runtimeDefaultsKey, string(raw), s.Now().UnixMilli())
 	return defaults, err

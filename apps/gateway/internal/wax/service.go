@@ -179,7 +179,7 @@ func (s *Service) Connect(ctx context.Context, rawURL, key string, allowPrivate 
 	if allowPrivate {
 		p = 1
 	}
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO wa_connection(id,url,enc_key,allow_private,created_at) VALUES('main',?,?,?,?)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO wa_connection(id,url,enc_key,allow_private,created_at) VALUES('main',$1,$2,$3,$4)
 		ON CONFLICT(id) DO UPDATE SET url=excluded.url, enc_key=excluded.enc_key, allow_private=excluded.allow_private`, u, ek, p, s.Now().Unix()); err != nil {
 		return Info{}, err
 	}

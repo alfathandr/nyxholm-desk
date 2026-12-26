@@ -18,16 +18,16 @@ CREATE TABLE IF NOT EXISTS desk_events (
     wa_delivery_status TEXT NOT NULL DEFAULT 'not_applicable'
         CHECK (wa_delivery_status IN ('not_applicable','queued','sent','partial','failed','skipped_info','disabled')),
     wa_delivery_detail TEXT NOT NULL DEFAULT '{}',
-    created_at         INTEGER NOT NULL DEFAULT 0
+    created_at         BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS desk_events_account_ts ON desk_events(account_id, ts);
 CREATE INDEX IF NOT EXISTS desk_events_category_ts ON desk_events(category, ts);
 CREATE INDEX IF NOT EXISTS desk_events_wib_date ON desk_events(wib_date);
 
 CREATE TABLE IF NOT EXISTS desk_event_settings (
-    id               INTEGER PRIMARY KEY CHECK (id = 1),
-    composer_enabled INTEGER NOT NULL DEFAULT 0,
-    send_info_to_wa  INTEGER NOT NULL DEFAULT 0,
-    updated_at       INTEGER NOT NULL DEFAULT 0
+    id               BIGINT PRIMARY KEY CHECK (id = 1),
+    composer_enabled BIGINT NOT NULL DEFAULT 0,
+    send_info_to_wa  BIGINT NOT NULL DEFAULT 0,
+    updated_at       BIGINT NOT NULL DEFAULT 0
 );
-INSERT OR IGNORE INTO desk_event_settings (id, composer_enabled, send_info_to_wa, updated_at) VALUES (1, 0, 0, 0);
+INSERT INTO desk_event_settings (id, composer_enabled, send_info_to_wa, updated_at) VALUES (1, 0, 0, 0) ON CONFLICT DO NOTHING;

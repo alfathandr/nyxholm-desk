@@ -17,10 +17,10 @@ func validEnv() (map[string]string, map[string]string) {
 		"NYX_ALLOWED_EMAIL":      "alfathandr@gmail.com",
 		"NYX_ACCESS_TEAM_DOMAIN": "alfath.cloudflareaccess.com",
 		"NYX_ACCESS_AUD":         "aud123",
-		"NYX_DATA_DIR":           "/data",
+		"NYX_DATABASE_URL_FILE":  "/run/secrets/gateway_database_url",
 		"NYX_KEK_FILE":           "/run/secrets/kek",
 	}
-	files := map[string]string{"/run/secrets/kek": kek + "\n"}
+	files := map[string]string{"/run/secrets/kek": kek + "\n", "/run/secrets/gateway_database_url": "postgresql://app@db/nyxholm\n"}
 	return env, files
 }
 
@@ -42,7 +42,7 @@ func TestLoadValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AppOrigin.String() != "https://app.alfathandr.tech" || len(c.KEK) != 32 || c.HTTPAddr != ":8080" {
+	if c.AppOrigin.String() != "https://app.alfathandr.tech" || len(c.KEK) != 32 || c.HTTPAddr != ":8080" || c.DatabaseURL != "postgresql://app@db/nyxholm" {
 		t.Fatalf("unexpected config: %+v", c)
 	}
 }
@@ -64,7 +64,7 @@ func TestLoadFailsClosed(t *testing.T) {
 		},
 		"non-base64 kek":          func(_, f map[string]string) { f["/run/secrets/kek"] = "!!!" },
 		"bad log level":           func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
-		"relative data dir":       func(e, _ map[string]string) { e["NYX_DATA_DIR"] = "data" },
+		"missing database url":    func(e, _ map[string]string) { delete(e, "NYX_DATABASE_URL_FILE") },
 		"access disabled in prod": func(e, _ map[string]string) { e["NYX_ACCESS_DISABLED"] = "1" },
 	}
 	for name, mutate := range cases {

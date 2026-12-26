@@ -397,7 +397,7 @@ func TestTradingAccountRestoreFailureIsAudited(t *testing.T) {
 
 	// Make the restore fail: remove the row while the engine call is failing.
 	fe.onDeact = func() {
-		_, _ = h.feat.ExnessAcct.DB.ExecContext(context.Background(), `DELETE FROM exness_accounts WHERE id=?`, id)
+		_, _ = h.feat.ExnessAcct.DB.ExecContext(context.Background(), `DELETE FROM exness_accounts WHERE id=$1`, id)
 	}
 	r = h.do("POST", "/v1/trading/accounts/"+id+"/enable", map[string]any{"enabled": false}, hdr)
 	if r.status != http.StatusBadGateway || strings.Contains(string(r.body), "KEY-RS-1") || strings.Contains(string(r.body), "SEC-RS-1") {

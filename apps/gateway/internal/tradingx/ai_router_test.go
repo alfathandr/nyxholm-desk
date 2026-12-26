@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 type fakeRouterRuntime struct {
@@ -347,7 +348,7 @@ func TestRouterLegacyBackwardCompat(t *testing.T) {
 
 func TestRouterPersistenceSQLite(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir()+"/nyx.db")
+	st, err := store.Open(ctx, pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

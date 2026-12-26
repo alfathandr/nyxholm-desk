@@ -11,7 +11,7 @@ import (
 )
 
 const clearLoginAttempt = `-- name: ClearLoginAttempt :exec
-DELETE FROM login_attempts WHERE key = ?
+DELETE FROM login_attempts WHERE key = $1
 `
 
 func (q *Queries) ClearLoginAttempt(ctx context.Context, key string) error {
@@ -31,7 +31,7 @@ func (q *Queries) CountPasskeys(ctx context.Context) (int64, error) {
 }
 
 const createPasskey = `-- name: CreatePasskey :exec
-INSERT INTO passkeys (id, credential_id, credential, label, prf, created_at) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO passkeys (id, credential_id, credential, label, prf, created_at) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreatePasskeyParams struct {
@@ -57,7 +57,7 @@ func (q *Queries) CreatePasskey(ctx context.Context, arg CreatePasskeyParams) er
 
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateSessionParams struct {
@@ -90,7 +90,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const deletePasskey = `-- name: DeletePasskey :execrows
-DELETE FROM passkeys WHERE id = ?
+DELETE FROM passkeys WHERE id = $1
 `
 
 func (q *Queries) DeletePasskey(ctx context.Context, id string) (int64, error) {
@@ -102,7 +102,7 @@ func (q *Queries) DeletePasskey(ctx context.Context, id string) (int64, error) {
 }
 
 const getKV = `-- name: GetKV :one
-SELECT value FROM kv WHERE key = ?
+SELECT value FROM kv WHERE key = $1
 `
 
 func (q *Queries) GetKV(ctx context.Context, key string) ([]byte, error) {
@@ -113,7 +113,7 @@ func (q *Queries) GetKV(ctx context.Context, key string) ([]byte, error) {
 }
 
 const getLoginAttempt = `-- name: GetLoginAttempt :one
-SELECT "key", failures, locked_until, updated_at FROM login_attempts WHERE key = ?
+SELECT key, failures, locked_until, updated_at FROM login_attempts WHERE key = $1
 `
 
 func (q *Queries) GetLoginAttempt(ctx context.Context, key string) (LoginAttempt, error) {
@@ -129,7 +129,7 @@ func (q *Queries) GetLoginAttempt(ctx context.Context, key string) (LoginAttempt
 }
 
 const getPasskey = `-- name: GetPasskey :one
-SELECT id, credential_id, credential, label, prf, created_at, last_used_at FROM passkeys WHERE id = ?
+SELECT id, credential_id, credential, label, prf, created_at, last_used_at FROM passkeys WHERE id = $1
 `
 
 func (q *Queries) GetPasskey(ctx context.Context, id string) (Passkey, error) {
@@ -148,7 +148,7 @@ func (q *Queries) GetPasskey(ctx context.Context, id string) (Passkey, error) {
 }
 
 const getPasskeyByCredentialID = `-- name: GetPasskeyByCredentialID :one
-SELECT id, credential_id, credential, label, prf, created_at, last_used_at FROM passkeys WHERE credential_id = ?
+SELECT id, credential_id, credential, label, prf, created_at, last_used_at FROM passkeys WHERE credential_id = $1
 `
 
 func (q *Queries) GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (Passkey, error) {
@@ -167,7 +167,7 @@ func (q *Queries) GetPasskeyByCredentialID(ctx context.Context, credentialID []b
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE id = ?
+SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE id = $1
 `
 
 func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
@@ -190,7 +190,7 @@ func (q *Queries) GetSession(ctx context.Context, id string) (Session, error) {
 }
 
 const getSessionByRefreshHash = `-- name: GetSessionByRefreshHash :one
-SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE refresh_hash = ?
+SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE refresh_hash = $1
 `
 
 func (q *Queries) GetSessionByRefreshHash(ctx context.Context, refreshHash []byte) (Session, error) {
@@ -213,7 +213,7 @@ func (q *Queries) GetSessionByRefreshHash(ctx context.Context, refreshHash []byt
 }
 
 const getUsedRefresh = `-- name: GetUsedRefresh :one
-SELECT hash, session_id, family_id, used_at FROM used_refresh WHERE hash = ?
+SELECT hash, session_id, family_id, used_at FROM used_refresh WHERE hash = $1
 `
 
 func (q *Queries) GetUsedRefresh(ctx context.Context, hash []byte) (UsedRefresh, error) {
@@ -229,7 +229,7 @@ func (q *Queries) GetUsedRefresh(ctx context.Context, hash []byte) (UsedRefresh,
 }
 
 const insertAudit = `-- name: InsertAudit :exec
-INSERT INTO audit (id, at, action, outcome, actor, ip, detail) VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO audit (id, at, action, outcome, actor, ip, detail) VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertAuditParams struct {
@@ -256,7 +256,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 }
 
 const insertUsedRefresh = `-- name: InsertUsedRefresh :exec
-INSERT OR IGNORE INTO used_refresh (hash, session_id, family_id, used_at) VALUES (?, ?, ?, ?)
+INSERT INTO used_refresh (hash, session_id, family_id, used_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
 `
 
 type InsertUsedRefreshParams struct {
@@ -277,7 +277,7 @@ func (q *Queries) InsertUsedRefresh(ctx context.Context, arg InsertUsedRefreshPa
 }
 
 const listActiveSessions = `-- name: ListActiveSessions :many
-SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC
+SELECT id, family_id, refresh_hash, device_label, ip, country, passkey_id, created_at, last_seen_at, expires_at, revoked_at FROM sessions WHERE revoked_at IS NULL AND expires_at > $1 ORDER BY last_seen_at DESC
 `
 
 func (q *Queries) ListActiveSessions(ctx context.Context, expiresAt int64) ([]Session, error) {
@@ -316,11 +316,11 @@ func (q *Queries) ListActiveSessions(ctx context.Context, expiresAt int64) ([]Se
 }
 
 const listAudit = `-- name: ListAudit :many
-SELECT id, at, "action", outcome, actor, ip, detail FROM audit
-WHERE (CAST(?1 AS INTEGER) = 0 OR at < ?1 OR (at = ?1 AND id < ?2))
-  AND (CAST(?3 AS TEXT) = '' OR action = CAST(?3 AS TEXT))
+SELECT id, at, action, outcome, actor, ip, detail FROM audit
+WHERE (CAST($1 AS BIGINT) = 0 OR at < $1 OR (at = $1 AND id < $2))
+  AND (CAST($3 AS TEXT) = '' OR action = CAST($3 AS TEXT))
 ORDER BY at DESC, id DESC
-LIMIT ?4
+LIMIT CAST($4 AS BIGINT)
 `
 
 type ListAuditParams struct {
@@ -402,7 +402,7 @@ func (q *Queries) ListPasskeys(ctx context.Context) ([]Passkey, error) {
 }
 
 const pruneUsedRefresh = `-- name: PruneUsedRefresh :exec
-DELETE FROM used_refresh WHERE used_at < ?
+DELETE FROM used_refresh WHERE used_at < $1
 `
 
 func (q *Queries) PruneUsedRefresh(ctx context.Context, usedAt int64) error {
@@ -411,7 +411,7 @@ func (q *Queries) PruneUsedRefresh(ctx context.Context, usedAt int64) error {
 }
 
 const revokeAllSessions = `-- name: RevokeAllSessions :exec
-UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL
+UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL
 `
 
 func (q *Queries) RevokeAllSessions(ctx context.Context, revokedAt sql.NullInt64) error {
@@ -420,7 +420,7 @@ func (q *Queries) RevokeAllSessions(ctx context.Context, revokedAt sql.NullInt64
 }
 
 const revokeAllSessionsExcept = `-- name: RevokeAllSessionsExcept :exec
-UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND id <> ?
+UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL AND id <> $2
 `
 
 type RevokeAllSessionsExceptParams struct {
@@ -434,7 +434,7 @@ func (q *Queries) RevokeAllSessionsExcept(ctx context.Context, arg RevokeAllSess
 }
 
 const revokeFamily = `-- name: RevokeFamily :exec
-UPDATE sessions SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL
+UPDATE sessions SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL
 `
 
 type RevokeFamilyParams struct {
@@ -448,7 +448,7 @@ func (q *Queries) RevokeFamily(ctx context.Context, arg RevokeFamilyParams) erro
 }
 
 const revokeSession = `-- name: RevokeSession :execrows
-UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL
+UPDATE sessions SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL
 `
 
 type RevokeSessionParams struct {
@@ -464,8 +464,9 @@ func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) (i
 	return result.RowsAffected()
 }
 
-const rotateSessionRefresh = `-- name: RotateSessionRefresh :exec
-UPDATE sessions SET refresh_hash = ?, last_seen_at = ?, expires_at = ?, ip = ? WHERE id = ?
+const rotateSessionRefresh = `-- name: RotateSessionRefresh :execrows
+UPDATE sessions SET refresh_hash = $1, last_seen_at = $2, expires_at = $3, ip = $4
+WHERE id = $5 AND refresh_hash = $6
 `
 
 type RotateSessionRefreshParams struct {
@@ -474,21 +475,27 @@ type RotateSessionRefreshParams struct {
 	ExpiresAt   int64
 	Ip          string
 	ID          string
+	OldHash     []byte
 }
 
-func (q *Queries) RotateSessionRefresh(ctx context.Context, arg RotateSessionRefreshParams) error {
-	_, err := q.db.ExecContext(ctx, rotateSessionRefresh,
+// Zero rows: another request rotated this token first.
+func (q *Queries) RotateSessionRefresh(ctx context.Context, arg RotateSessionRefreshParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rotateSessionRefresh,
 		arg.RefreshHash,
 		arg.LastSeenAt,
 		arg.ExpiresAt,
 		arg.Ip,
 		arg.ID,
+		arg.OldHash,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setKV = `-- name: SetKV :exec
-INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+INSERT INTO kv (key, value, updated_at) VALUES ($1, $2, $3)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
 `
 
@@ -504,7 +511,7 @@ func (q *Queries) SetKV(ctx context.Context, arg SetKVParams) error {
 }
 
 const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = ? WHERE id = ?
+UPDATE sessions SET last_seen_at = $1 WHERE id = $2
 `
 
 type TouchSessionParams struct {
@@ -518,7 +525,7 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) erro
 }
 
 const updatePasskeyCredential = `-- name: UpdatePasskeyCredential :exec
-UPDATE passkeys SET credential = ?, last_used_at = ? WHERE id = ?
+UPDATE passkeys SET credential = $1, last_used_at = $2 WHERE id = $3
 `
 
 type UpdatePasskeyCredentialParams struct {
@@ -533,7 +540,7 @@ func (q *Queries) UpdatePasskeyCredential(ctx context.Context, arg UpdatePasskey
 }
 
 const upsertLoginAttempt = `-- name: UpsertLoginAttempt :exec
-INSERT INTO login_attempts (key, failures, locked_until, updated_at) VALUES (?, ?, ?, ?)
+INSERT INTO login_attempts (key, failures, locked_until, updated_at) VALUES ($1, $2, $3, $4)
 ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until, updated_at = excluded.updated_at
 `
 

@@ -9,17 +9,17 @@ CREATE TABLE IF NOT EXISTS exness_accounts (
   account_type           TEXT NOT NULL DEFAULT 'auto' CHECK (account_type IN ('auto','standard_cent','standard','pro','raw_spread','zero')),
   detected_account_type  TEXT NOT NULL DEFAULT '',
   currency               TEXT NOT NULL DEFAULT '',
-  leverage               INTEGER NOT NULL DEFAULT 0,
-  sealed_api_key         BLOB NOT NULL,
-  sealed_api_secret      BLOB NOT NULL,
+  leverage               BIGINT NOT NULL DEFAULT 0,
+  sealed_api_key         BYTEA NOT NULL,
+  sealed_api_secret      BYTEA NOT NULL,
   discovery_base_url     TEXT NOT NULL DEFAULT '',
-  enabled                INTEGER NOT NULL DEFAULT 1,
-  is_active              INTEGER NOT NULL DEFAULT 0,
-  last_test_at           INTEGER NOT NULL DEFAULT 0,
+  enabled                BIGINT NOT NULL DEFAULT 1,
+  is_active              BIGINT NOT NULL DEFAULT 0,
+  last_test_at           BIGINT NOT NULL DEFAULT 0,
   last_test_status       TEXT NOT NULL DEFAULT '',
   last_test_message      TEXT NOT NULL DEFAULT '',
-  spec_synced_at         INTEGER NOT NULL DEFAULT 0,
-  created_at             INTEGER NOT NULL,
-  updated_at             INTEGER NOT NULL
+  spec_synced_at         BIGINT NOT NULL DEFAULT 0,
+  created_at             BIGINT NOT NULL,
+  updated_at             BIGINT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS exness_accounts_one_active ON exness_accounts(is_active) WHERE is_active = 1;

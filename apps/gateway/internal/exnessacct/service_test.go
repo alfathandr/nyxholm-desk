@@ -6,15 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
 func newSvc(t *testing.T) *Service {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir()+"/g.db")
+	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +43,7 @@ func TestCRUDAndSealing(t *testing.T) {
 		t.Fatalf("unexpected account %+v", a)
 	}
 	var blob []byte
-	if err := s.DB.QueryRow(`SELECT sealed_api_key FROM exness_accounts WHERE id=?`, a.ID).Scan(&blob); err != nil {
+	if err := s.DB.QueryRow(`SELECT sealed_api_key FROM exness_accounts WHERE id=$1`, a.ID).Scan(&blob); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(blob, []byte("KEY-abc")) {
@@ -53,7 +55,7 @@ func TestCRUDAndSealing(t *testing.T) {
 	}
 	// aad binding: swapping blobs between accounts must fail.
 	b, _ := s.Create(ctx, in("Kedua"))
-	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=(SELECT sealed_api_key FROM exness_accounts WHERE id=?) WHERE id=?`, a.ID, b.ID); err != nil {
+	if _, err := s.DB.Exec(`UPDATE exness_accounts SET sealed_api_key=(SELECT sealed_api_key FROM exness_accounts WHERE id=$1) WHERE id=$2`, a.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Credentials(ctx, b.ID); err == nil {
@@ -178,7 +180,7 @@ func TestOnlyOneActive(t *testing.T) {
 		t.Fatalf("active creds: %+v %v", c, err)
 	}
 	// The DB itself refuses a second active row.
-	if _, err := s.DB.Exec(`UPDATE exness_accounts SET is_active=1 WHERE id=?`, a.ID); err == nil {
+	if _, err := s.DB.Exec(`UPDATE exness_accounts SET is_active=1 WHERE id=$1`, a.ID); err == nil {
 		t.Fatal("unique index should block two active accounts")
 	}
 	// Disabling the active account deactivates it; disabled accounts cannot be activated.
@@ -210,5 +212,32 @@ func TestRecordTest(t *testing.T) {
 func TestMask(t *testing.T) {
 	if MaskAccountID("123456784821") != "••••4821" || MaskAccountID("12") != "••••12" || MaskAccountID("") != "" {
 		t.Fatal("mask")
+	}
+}
+
+func TestActivatedTogetherLeavesOneActive(t *testing.T) {
+	s, ctx := newSvc(t), context.Background()
+	var ids []string
+	for _, alias := range []string{"a", "b", "c", "d"} {
+		a, err := s.Create(ctx, in(alias))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, a.ID)
+	}
+	for range 5 {
+		var wg sync.WaitGroup
+		for _, id := range ids {
+			wg.Go(func() {
+				if _, err := s.SetActive(ctx, id); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		var n int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM exness_accounts WHERE is_active=1`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("active = %d (%v)", n, err)
+		}
 	}
 }

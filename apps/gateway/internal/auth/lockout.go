@@ -38,27 +38,29 @@ func (l *Lockout) Check(ctx context.Context, key string) (bool, time.Time, error
 }
 
 // Fail records a failed attempt and returns the failure count and any lock deadline.
-func (l *Lockout) Fail(ctx context.Context, key string) (int, time.Time, error) {
-	failures := 1
-	if a, err := l.st.GetLoginAttempt(ctx, key); err == nil {
-		// Failures older than 24h no longer count.
-		if l.now().Sub(time.Unix(a.UpdatedAt, 0)) < 24*time.Hour {
-			failures = int(a.Failures) + 1
+func (l *Lockout) Fail(ctx context.Context, key string) (failures int, until time.Time, err error) {
+	// Read and write in one transaction: failures that arrive together must all count.
+	err = l.st.Tx(ctx, func(q *db.Queries) error {
+		failures, until = 1, time.Time{}
+		if a, err := q.GetLoginAttempt(ctx, key); err == nil {
+			// Failures older than 24h no longer count.
+			if l.now().Sub(time.Unix(a.UpdatedAt, 0)) < 24*time.Hour {
+				failures = int(a.Failures) + 1
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return 0, time.Time{}, err
-	}
-	var until time.Time
-	if failures >= l.Threshold {
-		d := l.Base
-		for i := l.Threshold; i < failures && d < l.Max; i++ {
-			d *= 2
+		if failures >= l.Threshold {
+			d := l.Base
+			for i := l.Threshold; i < failures && d < l.Max; i++ {
+				d *= 2
+			}
+			d = min(d, l.Max)
+			until = l.now().Add(d)
 		}
-		d = min(d, l.Max)
-		until = l.now().Add(d)
-	}
-	err := l.st.UpsertLoginAttempt(ctx, db.UpsertLoginAttemptParams{
-		Key: key, Failures: int64(failures), LockedUntil: until.Unix(), UpdatedAt: l.now().Unix(),
+		return q.UpsertLoginAttempt(ctx, db.UpsertLoginAttemptParams{
+			Key: key, Failures: int64(failures), LockedUntil: until.Unix(), UpdatedAt: l.now().Unix(),
+		})
 	})
 	return failures, until, err
 }
