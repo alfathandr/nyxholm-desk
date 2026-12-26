@@ -20,6 +20,15 @@ func validEnv() (map[string]string, map[string]string) {
 	return env, files
 }
 
+func withEngines(env, files map[string]string) {
+	env["NYX_ENGINES_HOST"] = "trading-engine"
+	env["NYX_ENGINES_DATABASE_URL_FILE"] = "/run/secrets/engines_database_url"
+	env["NYX_ENGINES_TOKEN_FILE"] = "/run/secrets/engines_token"
+	env["NYX_TRADING_EGRESS_PROXY_ADDR"] = ":8091"
+	files["/run/secrets/engines_database_url"] = "postgresql://penyedia@db/nyxholm"
+	files["/run/secrets/engines_token"] = strings.Repeat("t", 40)
+}
+
 func load(env, files map[string]string) (*Config, error) {
 	return Load(Source{
 		Getenv: func(k string) string { return env[k] },
@@ -43,6 +52,15 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+func TestLoadEngines(t *testing.T) {
+	env, files := validEnv()
+	withEngines(env, files)
+	c, err := load(env, files)
+	if err != nil || c.EnginesHost != "trading-engine" || c.EnginesDatabaseURL == "" || len(c.EnginesToken) != 40 {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
 func TestLoadFailsClosed(t *testing.T) {
 	cases := map[string]func(env, files map[string]string){
 		"missing env":         func(e, _ map[string]string) { delete(e, "NYX_ENV") },
@@ -54,9 +72,12 @@ func TestLoadFailsClosed(t *testing.T) {
 		"short kek": func(_, f map[string]string) {
 			f["/run/secrets/kek"] = base64.StdEncoding.EncodeToString(make([]byte, 16))
 		},
-		"non-base64 kek":       func(_, f map[string]string) { f["/run/secrets/kek"] = "!!!" },
-		"bad log level":        func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
-		"missing database url": func(e, _ map[string]string) { delete(e, "NYX_DATABASE_URL_FILE") },
+		"non-base64 kek":           func(_, f map[string]string) { f["/run/secrets/kek"] = "!!!" },
+		"bad log level":            func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
+		"short engine token":       func(e, f map[string]string) { withEngines(e, f); f["/run/secrets/engines_token"] = "short" },
+		"engines without database": func(e, f map[string]string) { withEngines(e, f); delete(e, "NYX_ENGINES_DATABASE_URL_FILE") },
+		"engines without proxy":    func(e, f map[string]string) { withEngines(e, f); delete(e, "NYX_TRADING_EGRESS_PROXY_ADDR") },
+		"missing database url":     func(e, _ map[string]string) { delete(e, "NYX_DATABASE_URL_FILE") },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

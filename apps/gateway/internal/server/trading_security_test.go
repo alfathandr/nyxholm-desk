@@ -138,7 +138,7 @@ func TestSecurityExnessResponsesLogsAndAuditNeverLeakSecrets(t *testing.T) {
 	assertClean(t, "validation error", string(r.body), bad...)
 
 	// Service level view (Get) as JSON.
-	acc, err := h.feat.ExnessAcct.Get(t.Context(), id)
+	acc, err := h.feat.ExnessAcct.Get(h.own(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,12 +177,12 @@ func TestSecurityInternalCredentialsEndpointNotLogged(t *testing.T) {
 	t.Cleanup(func() { testLogSink = nil })
 
 	h := newHarness(t)
-	a, err := h.feat.ExnessAcct.Create(t.Context(), exnessacct.Input{Alias: "X", AccountID: secAcctID, APIKey: secKey, APISecret: secSecret})
+	a, err := h.feat.ExnessAcct.Create(h.own(), exnessacct.Input{Alias: "X", AccountID: secAcctID, APIKey: secKey, APISecret: secSecret})
 	if err != nil {
 		t.Fatal(err)
 	}
 	px := h.wired.TradingEgressProxy
-	px.SetProxyToken("tok-sec")
+	h.engineToken("tok-sec")
 	for _, tok := range []string{"", "bad"} {
 		req := httptest.NewRequest(http.MethodGet, "/internal/trading/accounts/"+a.ID+"/credentials", nil)
 		if tok != "" {

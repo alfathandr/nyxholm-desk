@@ -81,8 +81,12 @@ func (s *Service) authorize(r *http.Request, rule Rule) (Principal, error) {
 	default:
 		return p, problem.ErrForbidden
 	}
-	if rule.Engine && !s.HasEngine(p) {
-		return p, problem.ErrNoAccount
+	if rule.Engine {
+		if ok, err := s.HasEngine(r.Context(), p.User); err != nil {
+			return p, err
+		} else if !ok {
+			return p, problem.ErrNoAccount
+		}
 	}
 	return p, nil
 }

@@ -96,7 +96,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	openPayload := `{"event":"position_opened","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","stopLoss":"2635.00","takeProfit":"2650.00","source":"manual"}`
 	reqOpen := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(openPayload))
 	recOpen := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recOpen, reqOpen)
+	h.fromEngine(recOpen, reqOpen)
 	if recOpen.Code != http.StatusOK || !strings.Contains(recOpen.Body.String(), `"sentCount":2`) {
 		t.Fatalf("expected 200 with sentCount:2 for position_opened, got %d %s", recOpen.Code, recOpen.Body.String())
 	}
@@ -104,7 +104,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	sltpPayload := `{"event":"sltp_modified","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","currentPrice":"2643.50","oldStopLoss":"2635.00","stopLoss":"2640.32","oldTakeProfit":"2650.00","takeProfit":"2650.00","floatingPnl":"17.50","lockedPnl":"0.05","changeKind":"break_even","source":"ai_agent"}`
 	reqSltp := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(sltpPayload))
 	recSltp := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recSltp, reqSltp)
+	h.fromEngine(recSltp, reqSltp)
 	if recSltp.Code != http.StatusOK || !strings.Contains(recSltp.Body.String(), `"sentCount":2`) {
 		t.Fatalf("expected 200 with sentCount:2 for sltp_modified, got %d %s", recSltp.Code, recSltp.Body.String())
 	}
@@ -112,7 +112,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	closePayload := `{"event":"position_closed","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","exitPrice":"2650.00","netPnl":"49.65","balance":"10049.65","source":"tp","closeTrigger":"tp"}`
 	reqClose := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(closePayload))
 	recClose := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recClose, reqClose)
+	h.fromEngine(recClose, reqClose)
 	if recClose.Code != http.StatusOK || !strings.Contains(recClose.Body.String(), `"sentCount":2`) {
 		t.Fatalf("expected 200 with sentCount:2 for position_closed, got %d %s", recClose.Code, recClose.Body.String())
 	}
@@ -145,13 +145,13 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	}
 	reqSkip := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(openPayload))
 	recSkip := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recSkip, reqSkip)
+	h.fromEngine(recSkip, reqSkip)
 	if recSkip.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 when notifyOpen=false, got %d %s", recSkip.Code, recSkip.Body.String())
 	}
 	reqSkipSltp := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(sltpPayload))
 	recSkipSltp := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recSkipSltp, reqSkipSltp)
+	h.fromEngine(recSkipSltp, reqSkipSltp)
 	if recSkipSltp.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 when notifySltp=false, got %d %s", recSkipSltp.Code, recSkipSltp.Body.String())
 	}
@@ -160,7 +160,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	schedStartPayload := `{"event":"autopilot_schedule","mode":"real","instrument":"BTCUSD","source":"autopilot","changeKind":"started","scheduleWindow":"08:00-22:00 WIB"}`
 	reqSchedStart := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(schedStartPayload))
 	recSchedStart := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recSchedStart, reqSchedStart)
+	h.fromEngine(recSchedStart, reqSchedStart)
 	if recSchedStart.Code != http.StatusOK || !strings.Contains(recSchedStart.Body.String(), `"sentCount":1`) {
 		t.Fatalf("expected 200 with sentCount:1 for autopilot_schedule started, got %d %s", recSchedStart.Code, recSchedStart.Body.String())
 	}
@@ -168,7 +168,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	schedStopPayload := `{"event":"autopilot_schedule","mode":"real","instrument":"BTCUSD","source":"autopilot","changeKind":"stopped","scheduleWindow":"08:00-22:00 WIB"}`
 	reqSchedStop := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(schedStopPayload))
 	recSchedStop := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(recSchedStop, reqSchedStop)
+	h.fromEngine(recSchedStop, reqSchedStop)
 	if recSchedStop.Code != http.StatusOK || !strings.Contains(recSchedStop.Body.String(), `"sentCount":1`) {
 		t.Fatalf("expected 200 with sentCount:1 for autopilot_schedule stopped, got %d %s", recSchedStop.Code, recSchedStop.Body.String())
 	}

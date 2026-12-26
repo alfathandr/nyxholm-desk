@@ -237,7 +237,7 @@ func TestTradingRealManualActionsSendWhatsApp(t *testing.T) {
 		}
 	}
 	// Desk event rows: execution category, actionable for orders and critical for the kill switch.
-	evs, _, err := tradingx.ListDeskEvents(context.Background(), h.st.DB, tradingx.DeskEventQuery{Limit: 20})
+	evs, _, err := tradingx.ListDeskEvents(h.own(), h.st.DB, tradingx.DeskEventQuery{Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}

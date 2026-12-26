@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
 
 const someID = "00000000-0000-4000-8000-000000000000"
@@ -97,10 +99,15 @@ var routeAccess = map[string]map[string]who{
 	"/v1/trading/orderbook":          {"GET /v1/trading/orderbook": onEngine},
 	"/v1/trading/performance/":       {"GET /v1/trading/performance/summary": onEngine},
 	"/v1/trading/season/":            {"POST /v1/trading/season/reset": onEngine, "GET /v1/trading/season/archives": onEngine},
-	"/v1/trading/accounts":           {"GET /v1/trading/accounts": onEngine, "POST /v1/trading/accounts": onEngine},
+	"/v1/trading/accounts":           {"GET /v1/trading/accounts": signedIn, "POST /v1/trading/accounts": signedIn},
 	"/v1/trading/accounts/": {
-		"PUT /v1/trading/accounts/x": onEngine, "DELETE /v1/trading/accounts/x": onEngine, "POST /v1/trading/accounts/x/activate": onEngine,
-		"POST /v1/trading/accounts/x/enable": onEngine, "POST /v1/trading/accounts/x/test": onEngine,
+		"PUT /v1/trading/accounts/x": signedIn, "DELETE /v1/trading/accounts/x": signedIn, "POST /v1/trading/accounts/x/activate": signedIn,
+		"POST /v1/trading/accounts/x/enable": signedIn, "POST /v1/trading/accounts/x/test": signedIn,
+	},
+	"GET /v1/users/trading": {"GET /v1/users/trading": adminOnly},
+	"/v1/users/{id}/trading/": {
+		"GET /v1/users/" + someID + "/trading/account": adminOnly, "GET /v1/users/" + someID + "/trading/performance/summary": adminOnly,
+		"POST /v1/users/" + someID + "/trading/positions": adminOnly,
 	},
 	"GET /v1/trading/fx":                                 {"GET /v1/trading/fx": signedIn},
 	"/v1/public/trading/chart":                           {"GET /v1/public/trading/chart": everybody},
@@ -256,7 +263,7 @@ func TestEveryEndpointForAdminUserAndGuest(t *testing.T) {
 	h := newTradingHarness(t, engine.URL)
 	h.onboard()
 	ownEngine := map[string]bool{"punya@example.com": true, "tanpa-bot@example.com": true}
-	h.svc.HasEngine = func(p auth.Principal) bool { return p.IsAdmin() || ownEngine[p.Email] }
+	h.svc.HasEngine = func(_ context.Context, u *db.User) (bool, error) { return u.Email == email || ownEngine[u.Email], nil }
 
 	callers := []struct {
 		name string
@@ -376,7 +383,7 @@ func TestUserSeesOnlyAllowedBots(t *testing.T) {
 	engine := newSpyEngine(t)
 	h := newTradingHarness(t, engine.URL)
 	admin := h.onboard()
-	h.svc.HasEngine = func(auth.Principal) bool { return true }
+	h.svc.HasEngine = func(context.Context, *db.User) (bool, error) { return true, nil }
 	bots := func(b *harness, access string) []string {
 		var got []string
 		r := b.do("GET", "/v1/trading/python-bots", nil, bearer(access))

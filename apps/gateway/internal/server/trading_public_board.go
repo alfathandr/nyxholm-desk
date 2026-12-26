@@ -336,7 +336,7 @@ func (f *Features) PublicTradingBoardHandler() http.Handler {
 			writePublicError(w, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
-		res := src.get(r.Context())
+		res := src.get(f.asDeskOwner(r.Context()))
 		if res.board == nil {
 			writePublicError(w, res.status, res.code)
 			return

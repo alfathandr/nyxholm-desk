@@ -399,7 +399,7 @@ func (f *Features) CreateTradingWsTicket(ctx context.Context, _ api.CreateTradin
 	if !ok || p.Session == nil {
 		return nil, problem.ErrUnauthenticated
 	}
-	tok, exp, err := f.Trading.IssueTicket(p.Session.ID)
+	tok, exp, err := f.Trading.IssueTicket(ctx, p.Session.ID)
 	if err != nil {
 		return nil, err
 	}

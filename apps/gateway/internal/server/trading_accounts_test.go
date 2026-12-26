@@ -83,15 +83,15 @@ func TestTradingAccountsAPI(t *testing.T) {
 	fe := &fakeEngine{}
 	h.feat.Trading = newFakeEngine(t, fe)
 
-	create := func(alias string) map[string]any {
-		r := h.do("POST", "/v1/trading/accounts", map[string]any{"alias": alias, "accountId": "1234-5678-4821", "apiKey": "KEY-SECRET-1", "apiSecret": "SEC-SECRET-2", "mode": "real"}, hdr)
+	create := func(alias, number string) map[string]any {
+		r := h.do("POST", "/v1/trading/accounts", map[string]any{"alias": alias, "accountId": number, "apiKey": "KEY-SECRET-1", "apiSecret": "SEC-SECRET-2", "mode": "real"}, hdr)
 		if r.status != http.StatusCreated {
 			t.Fatalf("create status=%d %s", r.status, r.body)
 		}
 		return r.json(t)
 	}
-	a := create("Utama")
-	b := create("Kedua")
+	a := create("Utama", "1234-5678-4821")
+	b := create("Kedua", "1234-5678-9932")
 	idA, idB := a["id"].(string), b["id"].(string)
 
 	list := h.do("GET", "/v1/trading/accounts", nil, hdr)
@@ -142,7 +142,7 @@ func TestTradingAccountsAPI(t *testing.T) {
 	if r := h.do("POST", "/v1/trading/accounts/"+idA+"/activate", nil, hdr); r.status != http.StatusBadGateway {
 		t.Fatalf("expected 502 got %d %s", r.status, r.body)
 	}
-	cur, err := h.feat.ExnessAcct.Active(t.Context())
+	cur, err := h.feat.ExnessAcct.Active(h.own())
 	if err != nil || cur.ID != idB {
 		t.Fatalf("active not rolled back: %+v %v", cur, err)
 	}
@@ -151,7 +151,7 @@ func TestTradingAccountsAPI(t *testing.T) {
 	if r := h.do("PUT", "/v1/trading/accounts/"+idA, map[string]any{"alias": "Utama baru", "accountId": "123456784821", "mode": "real"}, hdr); r.status != 200 {
 		t.Fatalf("update %d %s", r.status, r.body)
 	}
-	if c, _ := h.feat.ExnessAcct.Credentials(t.Context(), idA); c.APIKey != "KEY-SECRET-1" {
+	if c, _ := h.feat.ExnessAcct.Credentials(h.own(), idA); c.APIKey != "KEY-SECRET-1" {
 		t.Fatal("secret lost on update")
 	}
 
@@ -205,7 +205,7 @@ func TestTradingAccountEnableRoute(t *testing.T) {
 	if acc["enabled"] != false || acc["isActive"] != false {
 		t.Fatalf("disable result: %+v", acc)
 	}
-	if _, err := h.feat.ExnessAcct.Active(t.Context()); !errors.Is(err, exnessacct.ErrNotFound) {
+	if _, err := h.feat.ExnessAcct.Active(h.own()); !errors.Is(err, exnessacct.ErrNotFound) {
 		t.Fatalf("expected no active account, got %v", err)
 	}
 
@@ -225,15 +225,15 @@ func TestTradingAccountEnableRoute(t *testing.T) {
 
 func TestInternalAccountCredentialsRequireToken(t *testing.T) {
 	h := newHarness(t)
-	a, err := h.feat.ExnessAcct.Create(t.Context(), exnessInput("Utama"))
+	a, err := h.feat.ExnessAcct.Create(h.own(), exnessInput("Utama"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.feat.ExnessAcct.SetActive(t.Context(), a.ID); err != nil {
+	if _, err := h.feat.ExnessAcct.SetActive(h.own(), a.ID); err != nil {
 		t.Fatal(err)
 	}
 	px := h.wired.TradingEgressProxy
-	px.SetProxyToken("tok-123")
+	h.engineToken("tok-123")
 
 	call := func(path, tok string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -305,7 +305,7 @@ func TestTradingAccountEnableNotifiesEngine(t *testing.T) {
 	if strings.Contains(string(r.body), "KEY-ENA-1") || strings.Contains(string(r.body), "SEC-ENA-1") {
 		t.Fatalf("leak: %s", r.body)
 	}
-	cur, err := h.feat.ExnessAcct.Active(t.Context())
+	cur, err := h.feat.ExnessAcct.Active(h.own())
 	if err != nil || cur.ID != id || !cur.Enabled {
 		t.Fatalf("not rolled back: %+v %v", cur, err)
 	}
@@ -361,7 +361,7 @@ func TestTradingAccountDeleteActiveDeactivatesEngine(t *testing.T) {
 	if strings.Contains(string(r.body), "KEY-DEL-1") || strings.Contains(string(r.body), "SEC-DEL-1") {
 		t.Fatalf("leak: %s", r.body)
 	}
-	if cur, err := h.feat.ExnessAcct.Active(t.Context()); err != nil || cur.ID != id {
+	if cur, err := h.feat.ExnessAcct.Active(h.own()); err != nil || cur.ID != id {
 		t.Fatalf("registry must be unchanged: %+v %v", cur, err)
 	}
 
@@ -373,7 +373,7 @@ func TestTradingAccountDeleteActiveDeactivatesEngine(t *testing.T) {
 	if len(fe.calls) != 1 || fe.calls[0] != "POST /v1/trading/accounts/deactivate" {
 		t.Fatalf("calls: %v", fe.calls)
 	}
-	if _, err := h.feat.ExnessAcct.Get(t.Context(), id); !errors.Is(err, exnessacct.ErrNotFound) {
+	if _, err := h.feat.ExnessAcct.Get(h.own(), id); !errors.Is(err, exnessacct.ErrNotFound) {
 		t.Fatalf("not deleted: %v", err)
 	}
 

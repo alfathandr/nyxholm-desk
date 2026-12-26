@@ -2,7 +2,6 @@ package tradingx
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 )
 
 const (
@@ -37,8 +37,10 @@ type ConnectProxy struct {
 	dialTimeout  time.Duration
 	keepAlive    time.Duration
 	idleTimeout  time.Duration
-	sem          chan struct{}
-	proxyToken   string
+	semMu        sync.Mutex
+	sems         map[string]chan struct{} // open tunnels per engine
+	identify     func(token string) (userID string, ok bool)
+	supervisor   http.Handler
 	log          *slog.Logger
 
 	peerMu          sync.Mutex
@@ -87,7 +89,7 @@ func NewConnectProxy(log *slog.Logger, extraHosts ...string) *ConnectProxy {
 		dialTimeout:  15 * time.Second,
 		keepAlive:    30 * time.Second,
 		idleTimeout:  defaultTunnelIdleTimeout,
-		sem:          make(chan struct{}, defaultMaxConnectTunnels),
+		sems:         map[string]chan struct{}{},
 		log:          log,
 		lookupNetIP:  net.DefaultResolver.LookupNetIP,
 	}
@@ -112,10 +114,16 @@ func (p *ConnectProxy) SetAllowedPeerHost(host string) {
 	p.peerCacheExp = time.Time{}
 }
 
-// SetProxyToken configures an optional constant-time Proxy-Authorization shared token.
-func (p *ConnectProxy) SetProxyToken(token string) {
-	p.proxyToken = strings.TrimSpace(token)
+// SetIdentify tells the proxy whose engine holds a token. Until it is set nobody may call.
+func (p *ConnectProxy) SetIdentify(identify func(token string) (userID string, ok bool)) {
+	p.identify = identify
 }
+
+// SetSupervisorHandler serves SupervisorPath, which has a token of its own.
+func (p *ConnectProxy) SetSupervisorHandler(h http.Handler) { p.supervisor = h }
+
+// SupervisorPath is where the engine supervisor asks which engines to run.
+const SupervisorPath = "/internal/engines/sync"
 
 // SetInternalHandler attaches an internal-only HTTP handler served strictly to authorized
 // backend peers (trading-engine) on POST /internal/trading/* paths and the GET/PUT paths in internalBridgeAllowed.
@@ -137,32 +145,48 @@ func NewConnectProxyServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func (p *ConnectProxy) proxyAuthValid(hdr string) bool {
-	if p.proxyToken == "" {
-		return true
-	}
+// authToken reads the token of an Authorization or Proxy-Authorization header (Bearer, or the Basic password).
+func authToken(hdr string) string {
 	hdr = strings.TrimSpace(hdr)
-	if hdr == "" {
-		return false
-	}
-	var candidate string
-	if strings.HasPrefix(strings.ToLower(hdr), "bearer ") {
-		candidate = strings.TrimSpace(hdr[7:])
-	} else if strings.HasPrefix(strings.ToLower(hdr), "basic ") {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(hdr[6:]))
+	kind, value, _ := strings.Cut(hdr, " ")
+	switch strings.ToLower(kind) {
+	case "bearer":
+		return strings.TrimSpace(value)
+	case "basic":
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
 		if err != nil {
-			return false
+			return ""
 		}
-		text := string(raw)
-		if idx := strings.IndexByte(text, ':'); idx >= 0 {
-			candidate = text[idx+1:]
-		} else {
-			candidate = text
+		if _, password, ok := strings.Cut(string(raw), ":"); ok {
+			return password
 		}
-	} else {
-		return false
+		return string(raw)
 	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(p.proxyToken)) == 1
+	return ""
+}
+
+// caller returns the owner of the calling engine, and false when no header carries a valid token.
+func (p *ConnectProxy) caller(hdrs ...string) (string, bool) {
+	for _, hdr := range hdrs {
+		if token := authToken(hdr); token != "" && p.identify != nil {
+			if id, ok := p.identify(token); ok {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
+// tunnels is the semaphore of one engine, so a busy engine cannot take the tunnels of the others.
+func (p *ConnectProxy) tunnels(id string) chan struct{} {
+	p.semMu.Lock()
+	defer p.semMu.Unlock()
+	sem, ok := p.sems[id]
+	if !ok {
+		sem = make(chan struct{}, defaultMaxConnectTunnels)
+		p.sems[id] = sem
+	}
+	return sem
 }
 
 func (p *ConnectProxy) peerAllowed(ctx context.Context, remoteAddr string) bool {
@@ -255,7 +279,6 @@ func (p *ConnectProxy) dialUpstream(ctx context.Context, addr string) (net.Conn,
 	return dialer.DialContext(ctx, "tcp", addr)
 }
 
-// ServeHTTP handles HTTP CONNECT tunnels and peer-authorized internal trading bridge requests.
 // internalBridgeAllowed lists the method and path pairs forwarded to the peer-verified internal trading bridge.
 func internalBridgeAllowed(method, path string) bool {
 	switch method {
@@ -271,18 +294,28 @@ func internalBridgeAllowed(method, path string) bool {
 	return false
 }
 
+// ServeHTTP handles HTTP CONNECT tunnels and peer-authorized internal trading bridge requests.
 func (p *ConnectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if p.supervisor != nil && r.URL.Path == SupervisorPath && r.Method != http.MethodConnect {
+		if !p.peerAllowed(r.Context(), r.RemoteAddr) {
+			http.Error(w, "peer not authorized", http.StatusForbidden)
+			return
+		}
+		p.supervisor.ServeHTTP(w, r)
+		return
+	}
 	if internalBridgeAllowed(r.Method, r.URL.Path) && p.internalHandler != nil && strings.HasPrefix(r.URL.Path, "/internal/trading/") {
 		if !p.peerAllowed(r.Context(), r.RemoteAddr) {
 			p.log.Warn("trading internal peer rejected", "remote", r.RemoteAddr, "path", r.URL.Path)
 			http.Error(w, "peer not authorized", http.StatusForbidden)
 			return
 		}
-		if p.proxyToken != "" && !p.proxyAuthValid(r.Header.Get("Authorization")) && !p.proxyAuthValid(r.Header.Get("Proxy-Authorization")) {
+		id, ok := p.caller(r.Header.Get("Authorization"), r.Header.Get("Proxy-Authorization"))
+		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		p.internalHandler.ServeHTTP(w, r)
+		p.internalHandler.ServeHTTP(w, r.WithContext(owner.With(r.Context(), id)))
 		return
 	}
 
@@ -298,7 +331,8 @@ func (p *ConnectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !p.proxyAuthValid(r.Header.Get("Proxy-Authorization")) {
+	id, ok := p.caller(r.Header.Get("Proxy-Authorization"))
+	if !ok {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="nyxholm-trading-egress"`)
 		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 		return
@@ -311,9 +345,10 @@ func (p *ConnectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sem := p.tunnels(id)
 	select {
-	case p.sem <- struct{}{}:
-		defer func() { <-p.sem }()
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
 	default:
 		http.Error(w, "too many active egress tunnels", http.StatusServiceUnavailable)
 		return

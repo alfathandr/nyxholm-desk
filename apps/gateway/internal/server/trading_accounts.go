@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/engines"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
@@ -42,6 +43,12 @@ func (f *Features) exnessProblem(w http.ResponseWriter, r *http.Request, err err
 	switch {
 	case errors.Is(err, exnessacct.ErrNotFound):
 		problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Account not found")
+	case errors.Is(err, exnessacct.ErrTaken):
+		problem.Write(w, r, http.StatusConflict, "account_taken", "Nomor akun Exness ini sudah terdaftar.")
+	case errors.Is(err, engines.ErrNoMemory):
+		problem.Write(w, r, http.StatusServiceUnavailable, "engine_no_memory", "Memori server tidak cukup untuk menyalakan akun trading baru. Hubungi admin.")
+	case errors.Is(err, engines.ErrNotReady), errors.Is(err, engines.ErrNone):
+		problem.Write(w, r, http.StatusServiceUnavailable, "engine_starting", "Akun trading masih disiapkan. Coba lagi sebentar.")
 	case errors.Is(err, exnessacct.ErrDisabled):
 		problem.Write(w, r, http.StatusConflict, "account_disabled", "Account is disabled")
 	case errors.Is(err, exnessacct.ErrValidation):
@@ -193,7 +200,6 @@ func (f *Features) exnessSave(ctx context.Context, w http.ResponseWriter, r *htt
 	} else {
 		if prev, gerr := f.ExnessAcct.Get(ctx, id); gerr == nil && prev.IsActive {
 			reactivate = in.APIKey != "" || in.APISecret != "" ||
-				(strings.TrimSpace(in.AccountID) != "" && in.AccountID != prev.AccountID) ||
 				in.DiscoveryBaseURL != prev.DiscoveryBaseURL
 			if reactivate && f.Trading == nil {
 				problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
@@ -253,6 +259,10 @@ func (f *Features) exnessDelete(ctx context.Context, w http.ResponseWriter, r *h
 func (f *Features) exnessActivate(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) {
 	if f.Trading == nil {
 		problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
+		return
+	}
+	if err := f.engineReady(ctx); err != nil {
+		f.exnessProblem(w, r, err)
 		return
 	}
 	prev, prevErr := f.ExnessAcct.Active(ctx)
@@ -324,6 +334,10 @@ func (f *Features) exnessTest(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	acc, err := f.ExnessAcct.Get(ctx, id)
 	if err != nil {
+		f.exnessProblem(w, r, err)
+		return
+	}
+	if err := f.engineReady(ctx); err != nil {
 		f.exnessProblem(w, r, err)
 		return
 	}

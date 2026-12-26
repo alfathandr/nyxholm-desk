@@ -19,6 +19,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
@@ -146,6 +147,43 @@ func (h *harness) onboard() string {
 		h.t.Fatal(err)
 	}
 	return h.mustLogin(email, password)
+}
+
+// admin creates the admin if there is none and returns the id.
+func (h *harness) admin() string {
+	h.t.Helper()
+	if _, err := h.svc.Users.EnsureAdmin(context.Background(), email, "Pemilik", password); err != nil {
+		h.t.Fatal(err)
+	}
+	u, err := h.st.GetUserByEmail(context.Background(), email)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return u.ID
+}
+
+// own is a context that works on what the admin owns.
+func (h *harness) own() context.Context {
+	h.t.Helper()
+	var id string
+	_ = h.st.DB.QueryRow(`SELECT id FROM users WHERE email = $1`, email).Scan(&id)
+	if id == "" {
+		id = h.admin()
+	}
+	return owner.With(h.t.Context(), id)
+}
+
+// engineToken makes token the token of the admin's engine.
+func (h *harness) engineToken(token string) {
+	id := owner.From(h.own())
+	h.wired.TradingEgressProxy.SetIdentify(func(got string) (string, bool) { return id, got == token })
+}
+
+// fromEngine sends a request the way the admin's engine does.
+func (h *harness) fromEngine(w http.ResponseWriter, r *http.Request) {
+	h.engineToken("engine")
+	r.Header.Set("Authorization", "Bearer engine")
+	h.wired.TradingEgressProxy.ServeHTTP(w, r)
 }
 
 // friend creates a user with the given bots and signs in on a browser of its own.

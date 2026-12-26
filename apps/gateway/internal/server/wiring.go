@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -16,11 +15,13 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/engines"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/fxrate"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/hermesx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/status"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax"
 )
@@ -31,7 +32,7 @@ type Options struct {
 	PublicHTTP *http.Client
 	// FXHTTP overrides the client for the public exchange rate sources (tests stay offline).
 	FXHTTP *http.Client
-	// TradingEngineURL overrides NYX_TRADING_ENGINE_URL (tests).
+	// TradingEngineURL is one engine for every user (tests).
 	TradingEngineURL string
 	// PasswordCost makes password hashing cheap in tests (zero = auth.DefaultCost).
 	PasswordCost auth.Cost
@@ -146,41 +147,42 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		}
 	}
 	tradingEgress := tradingx.NewConnectProxy(log, egressHosts...)
-	if cfg.TradingProxyToken != "" {
-		tradingEgress.SetProxyToken(cfg.TradingProxyToken)
-	}
 	tradingEgress.SetInternalHandler(feat.TradingInternalAIHandler())
 
-	tradingURL := opt.TradingEngineURL
-	if tradingURL == "" {
-		tradingURL = cfg.TradingEngineURL
-	}
 	var (
 		tradingSvc  *tradingx.Service
 		tradingWS   http.Handler
 		tradingChat http.Handler
 	)
-	if tradingURL != "" {
-		if u, uerr := url.Parse(tradingURL); uerr == nil && u.Hostname() != "" {
-			host := u.Hostname()
-			isLoopback := strings.EqualFold(host, "localhost")
-			if ip, perr := netip.ParseAddr(host); perr == nil && ip.IsLoopback() {
-				isLoopback = true
-			}
-			if !isLoopback {
-				tradingEgress.SetAllowedPeerHost(host)
-			}
+	tClient := egress.NewPolicy("*").AllowPrivateDestinations().Client(30 * time.Second)
+	if opt.PublicHTTP != nil {
+		tClient = opt.PublicHTTP
+	}
+	switch {
+	case opt.TradingEngineURL != "":
+		if tradingSvc, err = tradingx.NewService(opt.TradingEngineURL, tClient); err != nil {
+			return nil, fmt.Errorf("configure trading engine proxy: %w", err)
 		}
-		tClient := egress.NewPolicy("*").AllowPrivateDestinations().Client(30 * time.Second)
-		if opt.PublicHTTP != nil {
-			tClient = opt.PublicHTTP
+	case cfg.EnginesHost != "":
+		reg, err := engines.New(st.DB, engines.Config{
+			KEK: cfg.KEK, Host: cfg.EnginesHost, ProvisionURL: cfg.EnginesDatabaseURL, SupervisorToken: cfg.EnginesToken,
+		}, log)
+		if err != nil {
+			return nil, err
 		}
-		var terr error
-		tradingSvc, terr = tradingx.NewService(tradingURL, tClient)
-		if terr != nil {
-			return nil, fmt.Errorf("configure trading engine proxy: %w", terr)
+		ip, perr := netip.ParseAddr(cfg.EnginesHost)
+		if !strings.EqualFold(cfg.EnginesHost, "localhost") && (perr != nil || !ip.IsLoopback()) {
+			tradingEgress.SetAllowedPeerHost(cfg.EnginesHost)
 		}
+		tradingEgress.SetIdentify(reg.Identify)
+		tradingEgress.SetSupervisorHandler(reg)
+		svc.HasEngine = func(ctx context.Context, u *db.User) (bool, error) { return reg.Has(ctx, u.ID) }
+		feat.Engines = reg
+		tradingSvc = tradingx.NewRoutedService(reg.Target, tClient)
+	}
+	if tradingSvc != nil {
 		feat.Trading = tradingSvc
+		svc.AccessChanged = feat.stopRevokedBotsNow
 		tradingWS = &tradingx.WSHandler{ // the one-time ticket stands in for the bearer token
 			Svc:          tradingSvc,
 			SessionValid: svc.Sessions.Valid,
@@ -214,7 +216,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 	}
 	fxSvc := fxrate.New(st.DB, fxHTTP, log, fxrate.IntervalFromEnv())
 	if tradingSvc != nil {
-		fxSvc.SetBroker(fxrate.NewEngineQuoteProvider(tradingSvc))
+		fxSvc.SetBroker(fxrate.NewEngineQuoteProvider(deskEngine{feat}))
 	}
 	go fxSvc.Run(ctx)
 	feat.TradingFX = fxSvc
@@ -242,6 +244,8 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"/v1/trading/events/":                                events,
 		"/v1/trading/accounts":                               accounts,
 		"/v1/trading/accounts/":                              accounts,
+		"GET /v1/users/trading":                              feat.UsersTradingHandler(),
+		"/v1/users/{id}/trading/":                            feat.UserTradingHandler(),
 		"/v1/public/trading/chart":                           feat.PublicTradingChartHandler(),
 		"/v1/public/trading/board":                           feat.PublicTradingBoardHandler(),
 	}
@@ -279,9 +283,11 @@ func statusChecks(cfg *config.Config, st *store.Store) []status.Check {
 	}
 }
 
-// Run starts the background jobs until ctx is cancelled: desk event cleanup and refresh-token hash pruning (hourly).
+// Run starts the background jobs until ctx is cancelled: desk event cleanup, stopping bots a user may no longer use,
+// and refresh-token hash pruning (hourly).
 func (w *Wired) Run(ctx context.Context) {
 	go w.Features.RunDeskEventsCleanup(ctx)
+	go w.Features.RunBotAccess(ctx)
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {

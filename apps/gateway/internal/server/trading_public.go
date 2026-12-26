@@ -468,7 +468,7 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 		var visibility struct {
 			Enabled *bool `json:"enabled"`
 		}
-		_, err := f.Trading.ForwardJSON(r.Context(), http.MethodGet,
+		_, err := f.Trading.ForwardJSON(f.asDeskOwner(r.Context()), http.MethodGet,
 			"/v1/trading/autopilot/public-chart", nil, "", &visibility)
 		if err != nil || visibility.Enabled == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
@@ -501,7 +501,7 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 			return
 		}
 
-		ctx := r.Context()
+		ctx := f.asDeskOwner(r.Context())
 		var st api.TradingStatus
 		stOK := false
 		if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/status", nil, "", &st); err == nil {

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 )
 
 const (
@@ -78,26 +80,42 @@ func (e *UpstreamProblem) Error() string {
 	return fmt.Sprintf("trading-engine HTTP %d (%s): %s", e.Status, e.Code, e.Title)
 }
 
-type wsTicket struct {
-	sessionID string
+// Target is one running engine. Token is sent with every request; the engine refuses any other caller.
+type Target struct {
+	URL   *url.URL
+	Token string
+}
+
+func (t Target) header() http.Header {
+	h := http.Header{}
+	if t.Token != "" {
+		h.Set("Authorization", "Bearer "+t.Token)
+	}
+	return h
+}
+
+// Ticket is what a WebSocket ticket stands for: a session and the owner of the engine it opens.
+type Ticket struct {
+	SessionID string
+	Owner     string
 	expiresAt time.Time
 }
 
 // Service proxies authenticated REST, SSE, and WebSocket traffic to apps/trading-engine
-// over the internal Docker backend network.
+// over the internal Docker backend network. The context of each call decides whose engine answers.
 type Service struct {
-	baseURL    *url.URL
+	target     func(ctx context.Context) (Target, error)
 	httpClient *http.Client
 	longClient *http.Client
 	sseClient  *http.Client
-	wsSem      chan struct{}
 
 	mu      sync.Mutex
-	tickets map[string]wsTicket
+	open    map[string]int // open WebSockets per owner
+	tickets map[string]Ticket
 	now     func() time.Time
 }
 
-// NewService constructs a proxy service pointing strictly at baseURL (e.g. http://trading-engine:8090).
+// NewService constructs a proxy service with one engine for every caller. Only tests use it.
 func NewService(baseURL string, httpClient *http.Client) (*Service, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -106,6 +124,11 @@ func NewService(baseURL string, httpClient *http.Client) (*Service, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported trading engine scheme: %q", u.Scheme)
 	}
+	return NewRoutedService(func(context.Context) (Target, error) { return Target{URL: u}, nil }, httpClient), nil
+}
+
+// NewRoutedService constructs a proxy service that asks target for the engine of each call.
+func NewRoutedService(target func(ctx context.Context) (Target, error), httpClient *http.Client) *Service {
 	hc := httpClient
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -123,19 +146,33 @@ func NewService(baseURL string, httpClient *http.Client) (*Service, error) {
 		Timeout:   0, // SSE stream must not time out mid-conversation
 	}
 	return &Service{
-		baseURL:    u,
+		target:     target,
 		httpClient: hc,
 		longClient: lc,
 		sseClient:  sse,
-		wsSem:      make(chan struct{}, defaultMaxWSClients),
-		tickets:    map[string]wsTicket{},
+		open:       map[string]int{},
+		tickets:    map[string]Ticket{},
 		now:        time.Now,
-	}, nil
+	}
+}
+
+// newRequest addresses the engine of the owner in ctx.
+func (s *Service) newRequest(ctx context.Context, method, pathAndQuery string, body io.Reader) (*http.Request, error) {
+	t, err := s.target(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, t.URL.String()+pathAndQuery, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = t.header()
+	return req, nil
 }
 
 // Health probes GET /healthz on trading-engine.
 func (s *Service) Health(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL.String()+"/healthz", nil)
+	req, err := s.newRequest(ctx, http.MethodGet, "/healthz", nil)
 	if err != nil {
 		return err
 	}
@@ -169,8 +206,7 @@ func (s *Service) ForwardJSON(
 		bodyReader = bytes.NewReader(raw)
 	}
 
-	target := s.baseURL.String() + pathAndQuery
-	req, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
+	req, err := s.newRequest(ctx, method, pathAndQuery, bodyReader)
 	if err != nil {
 		return 0, err
 	}
@@ -216,8 +252,7 @@ func (s *Service) ForwardRaw(
 	method string,
 	pathAndQuery string,
 ) (int, string, string, []byte, error) {
-	target := s.baseURL.String() + pathAndQuery
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
+	req, err := s.newRequest(ctx, method, pathAndQuery, nil)
 	if err != nil {
 		return 0, "", "", nil, err
 	}
@@ -244,8 +279,9 @@ func (s *Service) ForwardRaw(
 	return resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), raw, nil
 }
 
-// IssueTicket mints a 30-second single-use ticket bound to sessionID for GET /v1/trading/ws.
-func (s *Service) IssueTicket(sessionID string) (string, time.Time, error) {
+// IssueTicket mints a 30-second single-use ticket for GET /v1/trading/ws, bound to sessionID and to the owner in ctx.
+// The limit counts per owner, so one user cannot push out the tickets of another.
+func (s *Service) IssueTicket(ctx context.Context, sessionID string) (string, time.Time, error) {
 	var b [24]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", time.Time{}, err
@@ -261,42 +297,64 @@ func (s *Service) IssueTicket(sessionID string) (string, time.Time, error) {
 			delete(s.tickets, k)
 		}
 	}
-	for len(s.tickets) >= maxActiveTickets {
+	for id := owner.From(ctx); ; {
 		var oldestKey string
 		var oldestExp time.Time
+		mine := 0
 		for k, v := range s.tickets {
+			if v.Owner != id {
+				continue
+			}
+			mine++
 			if oldestKey == "" || v.expiresAt.Before(oldestExp) {
 				oldestKey = k
 				oldestExp = v.expiresAt
 			}
 		}
-		if oldestKey == "" {
+		if mine < maxActiveTickets {
 			break
 		}
 		delete(s.tickets, oldestKey)
 	}
-	s.tickets[tok] = wsTicket{sessionID: sessionID, expiresAt: exp}
+	s.tickets[tok] = Ticket{SessionID: sessionID, Owner: owner.From(ctx), expiresAt: exp}
 	return tok, exp, nil
 }
 
-// RedeemTicket atomically consumes a one-time WebSocket ticket and returns its auth session ID.
-func (s *Service) RedeemTicket(tok string) (string, bool) {
+// RedeemTicket atomically consumes a one-time WebSocket ticket and returns what it stands for.
+func (s *Service) RedeemTicket(tok string) (Ticket, bool) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
-		return "", false
+		return Ticket{}, false
 	}
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.tickets[tok]
 	if !ok {
-		return "", false
+		return Ticket{}, false
 	}
 	delete(s.tickets, tok)
 	if !entry.expiresAt.After(now) {
-		return "", false
+		return Ticket{}, false
 	}
-	return entry.sessionID, true
+	return entry, true
+}
+
+// acquireWS counts one more open WebSocket of an owner, up to the limit.
+func (s *Service) acquireWS(id string) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open[id] >= defaultMaxWSClients {
+		return nil, false
+	}
+	s.open[id]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.open[id]--; s.open[id] == 0 {
+			delete(s.open, id)
+		}
+	}, true
 }
 
 // ChatStreamHandler proxies POST /v1/trading/chat/stream with unbuffered SSE flushing.
@@ -315,14 +373,9 @@ func (s *Service) ChatStreamHandler() http.Handler {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		req, err := http.NewRequestWithContext(
-			r.Context(),
-			http.MethodPost,
-			s.baseURL.String()+"/v1/trading/chat/stream",
-			bytes.NewReader(body),
-		)
+		req, err := s.newRequest(r.Context(), http.MethodPost, "/v1/trading/chat/stream", bytes.NewReader(body))
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, "trading engine unavailable", http.StatusBadGateway)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -397,8 +450,8 @@ func (h *WSHandler) watchSession(ctx context.Context, stop context.CancelFunc, s
 	}
 }
 
-func (h *WSHandler) upstreamWSURL() string {
-	u := *h.Svc.baseURL
+func upstreamWSURL(t Target) string {
+	u := *t.URL
 	if u.Scheme == "https" {
 		u.Scheme = "wss"
 	} else {
@@ -415,19 +468,24 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "trading engine not configured", http.StatusServiceUnavailable)
 		return
 	}
-	authSession, ok := h.Svc.RedeemTicket(r.URL.Query().Get("ticket"))
+	ticket, ok := h.Svc.RedeemTicket(r.URL.Query().Get("ticket"))
+	authSession := ticket.SessionID
 	if !ok || (h.SessionValid != nil && !h.SessionValid(r.Context(), authSession)) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	select {
-	case h.Svc.wsSem <- struct{}{}:
-		defer func() { <-h.Svc.wsSem }()
-	default:
+	engine, err := h.Svc.target(owner.With(r.Context(), ticket.Owner))
+	if err != nil {
+		http.Error(w, "trading engine unavailable", http.StatusBadGateway)
+		return
+	}
+	release, ok := h.Svc.acquireWS(ticket.Owner)
+	if !ok {
 		http.Error(w, "too many trading websocket connections", http.StatusTooManyRequests)
 		return
 	}
+	defer release()
 
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{})
@@ -446,8 +504,9 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	dialCtx, dialCancel := context.WithTimeout(ctx, 10*time.Second)
-	upstreamWS, _, err := websocket.Dial(dialCtx, h.upstreamWSURL(), &websocket.DialOptions{
+	upstreamWS, _, err := websocket.Dial(dialCtx, upstreamWSURL(engine), &websocket.DialOptions{
 		HTTPClient: h.Svc.sseClient,
+		HTTPHeader: engine.header(),
 	})
 	dialCancel()
 	if err != nil {

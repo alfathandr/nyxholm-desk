@@ -71,10 +71,14 @@ func (h *Handlers) me(ctx context.Context, user *db.User) (api.Me, error) {
 	if err != nil {
 		return api.Me{}, err
 	}
+	ready, err := h.HasEngine(ctx, user)
+	if err != nil {
+		return api.Me{}, err
+	}
 	id, err := uuid.Parse(user.ID)
 	return api.Me{
 		Id: id, Email: user.Email, Name: user.Name, Role: api.Role(user.Role), Bots: botIDs(bots),
-		TradingReady: h.HasEngine(Principal{Email: user.Email, User: user, Bots: bots}),
+		TradingReady: ready,
 	}, err
 }
 
@@ -328,6 +332,9 @@ func (h *Handlers) UpdateUser(ctx context.Context, req api.UpdateUserRequestObje
 	id := req.Id.String()
 	if err := h.Users.Update(ctx, id, c); err != nil {
 		return nil, h.userError(ctx, err)
+	}
+	if h.AccessChanged != nil && (c.Active != nil || c.Bots != nil) {
+		h.AccessChanged(ctx, id)
 	}
 	items, err := h.listUsers(ctx)
 	if err != nil {

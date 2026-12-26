@@ -42,9 +42,10 @@ type Config struct {
 	LogLevel               slog.Level
 	KEK                    []byte
 	HermesProfiles         []HermesProfile
-	TradingEngineURL       string   // e.g. http://trading-engine:8090 (on Docker internal backend network)
+	EnginesHost            string   // host name of the engine container on the internal network ("" = no trading)
+	EnginesDatabaseURL     string   // PostgreSQL URL of the user that creates engine schemas: never log it
+	EnginesToken           string   // shared secret of the engine supervisor
 	TradingEgressProxyAddr string   // e.g. :8091 (allowlisted HTTP CONNECT proxy on backend network, ADR-0018 Option A)
-	TradingProxyToken      string   // optional shared secret for Proxy-Authorization on :8091
 	TradingEgressHosts     []string // extra allowlisted hostnames for trading egress CONNECT proxy
 	Version                string
 	Build                  string
@@ -195,9 +196,17 @@ func Load(src Source) (*Config, error) {
 		fail("Hermes profiles must use separate API keys")
 	}
 
-	c.TradingEngineURL = get("NYX_TRADING_ENGINE_URL", "")
 	c.TradingEgressProxyAddr = get("NYX_TRADING_EGRESS_PROXY_ADDR", "")
-	c.TradingProxyToken = get("NYX_TRADING_PROXY_TOKEN", "")
+	if c.EnginesHost = get("NYX_ENGINES_HOST", ""); c.EnginesHost != "" {
+		c.EnginesDatabaseURL = secret("NYX_ENGINES_DATABASE_URL_FILE", true)
+		c.EnginesToken = secret("NYX_ENGINES_TOKEN_FILE", true)
+		if len(c.EnginesToken) < 32 {
+			fail("the secret in NYX_ENGINES_TOKEN_FILE must have 32 characters or more")
+		}
+		if c.TradingEgressProxyAddr == "" {
+			fail("NYX_TRADING_EGRESS_PROXY_ADDR is required with NYX_ENGINES_HOST")
+		}
+	}
 	if rawHosts := get("NYX_TRADING_EGRESS_HOSTS", ""); rawHosts != "" {
 		for _, part := range strings.Split(rawHosts, ",") {
 			if h := strings.TrimSpace(part); h != "" {

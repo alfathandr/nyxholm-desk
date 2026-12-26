@@ -64,7 +64,7 @@ func TestTradingAIRouterAdviseWithTaskRole(t *testing.T) {
 	advise := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/internal/trading/ai/advise", bytes.NewBufferString(body))
 		rec := httptest.NewRecorder()
-		h.wired.TradingEgressProxy.ServeHTTP(rec, req)
+		h.fromEngine(rec, req)
 		return rec
 	}
 
@@ -452,7 +452,7 @@ func TestTradingAIRouterClaudeViaAnthropicProviderAndHonestTestCall(t *testing.T
 	mu.Unlock()
 	areq := httptest.NewRequest(http.MethodPost, "/internal/trading/ai/advise", bytes.NewBufferString(`{"systemPrompt":"sys","userPayload":"{}","taskRole":"fast_scanner_and_guard"}`))
 	arec := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(arec, areq)
+	h.fromEngine(arec, areq)
 	if arec.Code != http.StatusBadGateway || arec.Header().Get("X-Trading-AI-Hold") != "1" || !strings.Contains(arec.Body.String(), "all_models_failed") {
 		t.Fatalf("limited chain must hold: %d %s", arec.Code, arec.Body.String())
 	}

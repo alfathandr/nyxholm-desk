@@ -281,6 +281,10 @@ func (f *Features) testTradingAIConfig(ctx context.Context, cfg tradingx.AIConfi
 func (f *Features) TradingInternalAIHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if strings.HasPrefix(r.URL.Path, "/internal/trading/ai") && !f.ownerIsAdmin(ctx) {
+			http.Error(w, "AI is not available for this engine", http.StatusForbidden)
+			return
+		}
 		switch r.URL.Path {
 		case "/internal/trading/ai/chat/stream":
 			f.handleInternalTradingChatStream(ctx, w, r)

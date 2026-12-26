@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
@@ -126,7 +127,7 @@ func (h *deskRouterHook) OnFallback(_ context.Context, ev tradingx.AIRouterEvent
 		Event: "router_fallback", Severity: "warning", Category: tradingx.CategorySystemHealth,
 		Reason: ev.Message, Model: tradingx.FlexString(ev.ToModel),
 	}
-	go h.p.ingest(context.Background(), te, raw, ingestOpts{noLLM: true, throttleKey: "fb:" + ev.Role + ":" + ev.ToModel, composerRole: ev.Role == tradingx.RoleWhatsAppMessageComposer})
+	go h.p.ingest(h.p.f.asDeskOwner(context.Background()), te, raw, ingestOpts{noLLM: true, throttleKey: "fb:" + ev.Role + ":" + ev.ToModel, composerRole: ev.Role == tradingx.RoleWhatsAppMessageComposer})
 }
 
 func (h *deskRouterHook) OnAllFailed(_ context.Context, err *tradingx.AllModelsFailedError) {
@@ -140,7 +141,7 @@ func (h *deskRouterHook) OnAllFailed(_ context.Context, err *tradingx.AllModelsF
 		Event: "llm_all_failed", Severity: "critical", Category: tradingx.CategorySystemHealth,
 		Reason: fmt.Sprintf("Semua model AI untuk peran %s gagal. Engine menahan entry baru.", label),
 	}
-	go h.p.ingest(context.Background(), te, raw, ingestOpts{noLLM: true, throttleKey: "fail:" + err.Role, composerRole: err.Role == tradingx.RoleWhatsAppMessageComposer})
+	go h.p.ingest(h.p.f.asDeskOwner(context.Background()), te, raw, ingestOpts{noLLM: true, throttleKey: "fail:" + err.Role, composerRole: err.Role == tradingx.RoleWhatsAppMessageComposer})
 }
 
 type ingestOpts struct {
@@ -206,6 +207,7 @@ func (p *deskPipe) ingest(ctx context.Context, ev tradingx.TradeNotificationEven
 	acct, accountID := f.deskAccount(ctx, strings.TrimSpace(ev.AccountID))
 	ev.AccountID = accountID
 	row := tradingx.NewDeskEvent(now)
+	row.UserID = owner.From(ctx)
 	row.AccountID, row.AccountAlias, row.AccountType = accountID, acct.Alias, acct.Type
 	row.Instrument = strings.TrimSpace(ev.Instrument)
 	row.Category, row.Event, row.Severity = category, strings.ToLower(strings.TrimSpace(ev.Event)), tradingx.DeskSeverity(ev.Severity)
@@ -223,6 +225,9 @@ func (p *deskPipe) ingest(ctx context.Context, ev tradingx.TradeNotificationEven
 	)
 	settings, _ := tradingx.LoadDeskSettings(ctx, f.St.DB)
 	switch {
+	case !f.ownerIsAdmin(ctx):
+		// The recipients and the composer below belong to the admin. Users get their own in phase 6.
+		status, detail.Reason = tradingx.DeliveryNotApplicable, "no_recipients"
 	case row.Severity == tradingx.DeskSeverityInfo && category != tradingx.CategoryDailyReport && !settings.SendInfoToWA:
 		status = tradingx.DeliverySkippedInfo
 	case o.composerRole:

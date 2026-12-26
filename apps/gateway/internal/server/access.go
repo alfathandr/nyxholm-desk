@@ -20,7 +20,7 @@ var (
 )
 
 // routeRules holds the access rule of every route outside api/openapi.yaml. Everything that spends AI tokens is
-// for the admin only. Notifications and events still belong to one desk, so they stay with the admin too.
+// for the admin only. Notifications and events are for the admin's own engine until every user has their own (phase 6).
 // The python-bots rules depend on the request, see botRule.
 var routeRules = map[string]auth.Rule{
 	"/v1/wa/":                                            admin,
@@ -40,8 +40,10 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/orderbook":                              trader,
 	"/v1/trading/performance/":                           trader,
 	"/v1/trading/season/":                                trader,
-	"/v1/trading/accounts":                               trader,
-	"/v1/trading/accounts/":                              trader,
+	"/v1/trading/accounts":                               member, // the first account is what starts an engine
+	"/v1/trading/accounts/":                              member,
+	"GET /v1/users/trading":                              admin,
+	"/v1/users/{id}/trading/":                            admin,
 	"GET /v1/trading/fx":                                 member,
 	"/v1/public/trading/chart":                           guest,
 	"/v1/public/trading/board":                           guest,

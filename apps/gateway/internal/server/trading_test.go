@@ -34,7 +34,7 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 	origin, _ := url.Parse(appOr)
 	cfg := &config.Config{
 		Env: config.EnvDev, AppOrigin: origin, KEK: bytes.Repeat([]byte{7}, 32),
-		Version: "0.1.0-test", Build: "abc1234", TradingEngineURL: tradingURL,
+		Version: "0.1.0-test", Build: "abc1234",
 		ExtraOrigins: extraOrigins,
 	}
 	log := slog.New(slog.DiscardHandler)

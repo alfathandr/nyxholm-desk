@@ -27,7 +27,7 @@ func (rt rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 func internalBridgeCall(t *testing.T, h *harness, method, path, token string, hdr map[string]string, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	px := h.wired.TradingEgressProxy
-	px.SetProxyToken("tok-123")
+	h.engineToken("tok-123")
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)

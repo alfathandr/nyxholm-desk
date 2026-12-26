@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 )
 
 // Desk event severities.
@@ -41,6 +43,7 @@ const deskTSLayout = "2006-01-02T15:04:05.000Z"
 
 // DeskEvent is one row of the desk event log.
 type DeskEvent struct {
+	UserID            string          `json:"-"` // owner of the engine that reported it
 	ID                string          `json:"id"`
 	TS                string          `json:"ts"`
 	TSWib             string          `json:"tsWib"`
@@ -159,11 +162,11 @@ func InsertDeskEvent(ctx context.Context, db *sql.DB, ev DeskEvent) error {
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO desk_events (id, ts, ts_wib, wib_date, account_id, account_alias, account_type, instrument,
 			category, event, severity, structured_payload, rendered_message, composer,
-			wa_delivery_status, wa_delivery_detail, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+			wa_delivery_status, wa_delivery_detail, created_at, user_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		ev.ID, ev.TS, ev.TSWib, ev.WibDate, ev.AccountID, ev.AccountAlias, ev.AccountType, ev.Instrument,
 		ev.Category, ev.Event, ev.Severity, rawOrEmpty(ev.StructuredPayload), ev.RenderedMessage, ev.Composer,
-		ev.WADeliveryStatus, rawOrEmpty(ev.WADeliveryDetail), ev.CreatedAt)
+		ev.WADeliveryStatus, rawOrEmpty(ev.WADeliveryDetail), ev.CreatedAt, ev.UserID)
 	return err
 }
 
@@ -224,7 +227,7 @@ func escapeLike(s string) string {
 	return r.Replace(s)
 }
 
-// ListDeskEvents returns events newest first plus the cursor of the next page ("" when exhausted).
+// ListDeskEvents returns the events of the owner in ctx, newest first plus the cursor of the next page ("" when exhausted).
 func ListDeskEvents(ctx context.Context, db *sql.DB, q DeskEventQuery) ([]DeskEvent, string, error) {
 	var where []string
 	var args []any
@@ -232,6 +235,7 @@ func ListDeskEvents(ctx context.Context, db *sql.DB, q DeskEventQuery) ([]DeskEv
 		args = append(args, value)
 		where = append(where, condition+"$"+strconv.Itoa(len(args)))
 	}
+	filter("user_id = ", owner.From(ctx))
 	if v := strings.TrimSpace(q.AccountID); v != "" {
 		filter("account_id = ", v)
 	}
@@ -282,9 +286,7 @@ func ListDeskEvents(ctx context.Context, db *sql.DB, q DeskEventQuery) ([]DeskEv
 	}
 	sqlText := `SELECT id, ts, ts_wib, wib_date, account_id, account_alias, account_type, instrument, category, event, severity,
 		structured_payload, rendered_message, composer, wa_delivery_status, wa_delivery_detail, created_at FROM desk_events`
-	if len(where) > 0 {
-		sqlText += " WHERE " + strings.Join(where, " AND ")
-	}
+	sqlText += " WHERE " + strings.Join(where, " AND ")
 	args = append(args, limit+1)
 	sqlText += " ORDER BY id DESC LIMIT $" + strconv.Itoa(len(args))
 	rows, err := db.QueryContext(ctx, sqlText, args...)
@@ -323,10 +325,10 @@ func scanDeskEvent(sc interface{ Scan(...any) error }) (DeskEvent, error) {
 	return ev, nil
 }
 
-// GetDeskEvent returns one event or ErrDeskEventNotFound.
+// GetDeskEvent returns one event of the owner in ctx or ErrDeskEventNotFound.
 func GetDeskEvent(ctx context.Context, db *sql.DB, id string) (DeskEvent, error) {
 	row := db.QueryRowContext(ctx, `SELECT id, ts, ts_wib, wib_date, account_id, account_alias, account_type, instrument, category, event, severity,
-		structured_payload, rendered_message, composer, wa_delivery_status, wa_delivery_detail, created_at FROM desk_events WHERE id = $1`, strings.TrimSpace(id))
+		structured_payload, rendered_message, composer, wa_delivery_status, wa_delivery_detail, created_at FROM desk_events WHERE id = $1 AND user_id = $2`, strings.TrimSpace(id), owner.From(ctx))
 	ev, err := scanDeskEvent(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeskEvent{}, ErrDeskEventNotFound

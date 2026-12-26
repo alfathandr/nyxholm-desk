@@ -4,9 +4,7 @@ package exnessacct
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"net/url"
 	"strings"
@@ -14,7 +12,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 )
 
@@ -23,6 +25,8 @@ var (
 	ErrNotFound   = errors.New("exnessacct: account not found")
 	ErrValidation = errors.New("exnessacct: invalid input")
 	ErrDisabled   = errors.New("exnessacct: account is disabled")
+	// ErrTaken: the account number is already registered, by this user or another one.
+	ErrTaken = errors.New("exnessacct: account number is already registered")
 )
 
 // Allowed enum values.
@@ -32,7 +36,8 @@ var (
 	types     = map[string]bool{"auto": true, "standard_cent": true, "standard": true, "pro": true, "raw_spread": true, "zero": true}
 )
 
-// Service stores accounts.
+// Service stores accounts. Every method works on the accounts of the owner in its context (package owner), so an
+// id of somebody else is ErrNotFound.
 type Service struct {
 	DB  *sql.DB
 	Env *crypto.Envelope
@@ -209,13 +214,19 @@ func validate(in *Input, creating bool) error {
 	return nil
 }
 
-func newID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	h := hex.EncodeToString(b)
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+// accountUUID is the same for the same user and account number. The engine files the history under this id, so an
+// account that is deleted and added again gets its history back.
+func accountUUID(userID, number string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("exness:"+userID+":"+number)).String()
+}
+
+// taken turns a violation of the unique account number into ErrTaken.
+func taken(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && (pg.ConstraintName == "exness_accounts_number" || pg.ConstraintName == "exness_accounts_pkey") {
+		return ErrTaken
+	}
+	return err
 }
 
 const cols = `id, alias, platform, account_id, server_label, mode, account_type, detected_account_type, currency, leverage,
@@ -241,7 +252,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Account, error) {
 	if err := validate(&in, true); err != nil {
 		return Account{}, err
 	}
-	id := newID()
+	id := accountUUID(owner.From(ctx), in.AccountID)
 	k, err := s.Env.Seal([]byte(in.APIKey), aad(id))
 	if err != nil {
 		return Account{}, err
@@ -256,10 +267,10 @@ func (s *Service) Create(ctx context.Context, in Input) (Account, error) {
 	}
 	now := s.Now().Unix()
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO exness_accounts (id, alias, platform, account_id, server_label, mode, account_type, currency, leverage,
- sealed_api_key, sealed_api_secret, discovery_base_url, enabled, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		id, in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Leverage, k, sec, in.DiscoveryBaseURL, enabled, now, now)
+ sealed_api_key, sealed_api_secret, discovery_base_url, enabled, created_at, updated_at, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		id, in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Leverage, k, sec, in.DiscoveryBaseURL, enabled, now, now, owner.From(ctx))
 	if err != nil {
-		return Account{}, err
+		return Account{}, taken(err)
 	}
 	return s.Get(ctx, id)
 }
@@ -275,6 +286,9 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 	}
 	if err := validate(&in, false); err != nil {
 		return Account{}, err
+	}
+	if in.AccountID != cur.AccountID {
+		return Account{}, verr("the account number cannot change; add the other account instead")
 	}
 	enabled := cur.Enabled
 	if in.Enabled != nil {
@@ -293,7 +307,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
  currency=CASE WHEN $7<>'' THEN $8 ELSE currency END, leverage=CASE WHEN $9>0 THEN $10 ELSE leverage END, discovery_base_url=$11, enabled=$12, updated_at=$13 WHERE id=$14`,
 		in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Currency, in.Leverage, in.Leverage,
 		in.DiscoveryBaseURL, en, s.Now().Unix(), id); err != nil {
-		return Account{}, err
+		return Account{}, taken(err)
 	}
 	if in.APIKey != "" {
 		k, err := s.Env.Seal([]byte(in.APIKey), aad(id))
@@ -345,7 +359,7 @@ func (s *Service) Enable(ctx context.Context, id string, enabled bool) (Account,
 
 // Delete removes an account.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM exness_accounts WHERE id=$1`, id)
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM exness_accounts WHERE id=$1 AND user_id=$2`, id, owner.From(ctx))
 	if err != nil {
 		return err
 	}
@@ -357,17 +371,17 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 
 // Get returns one account.
 func (s *Service) Get(ctx context.Context, id string) (Account, error) {
-	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=$1`, id))
+	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=$1 AND user_id=$2`, id, owner.From(ctx)))
 }
 
 // Active returns the active account or ErrNotFound.
 func (s *Service) Active(ctx context.Context) (Account, error) {
-	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE is_active=1`))
+	return scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE is_active=1 AND user_id=$1`, owner.From(ctx)))
 }
 
 // List returns all accounts, active first.
 func (s *Service) List(ctx context.Context) ([]Account, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM exness_accounts ORDER BY is_active DESC, created_at, id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE user_id=$1 ORDER BY is_active DESC, created_at, id`, owner.From(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +411,7 @@ func (s *Service) SetActive(ctx context.Context, id string) (Account, error) {
 		return Account{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>$1`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>$1 AND user_id=$2`, id, owner.From(ctx)); err != nil {
 		return Account{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=1, updated_at=$1 WHERE id=$2`, s.Now().Unix(), id); err != nil {
@@ -413,7 +427,7 @@ func (s *Service) SetActive(ctx context.Context, id string) (Account, error) {
 func (s *Service) Credentials(ctx context.Context, id string) (Credentials, error) {
 	var c Credentials
 	var k, sec []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT id, alias, account_id, discovery_base_url, account_type, mode, currency, enabled, sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=$1`, id).
+	err := s.DB.QueryRowContext(ctx, `SELECT id, alias, account_id, discovery_base_url, account_type, mode, currency, enabled, sealed_api_key, sealed_api_secret FROM exness_accounts WHERE id=$1 AND user_id=$2`, id, owner.From(ctx)).
 		Scan(&c.ID, &c.Alias, &c.AccountID, &c.DiscoveryBaseURL, &c.AccountType, &c.Mode, &c.Currency, new(int), &k, &sec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
@@ -473,6 +487,6 @@ func (s *Service) RecordTest(ctx context.Context, id string, r TestResult) (Acco
 
 // Deactivate clears the active flag of id.
 func (s *Service) Deactivate(ctx context.Context, id string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0, updated_at=$1 WHERE id=$2`, s.Now().Unix(), id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0, updated_at=$1 WHERE id=$2 AND user_id=$3`, s.Now().Unix(), id, owner.From(ctx))
 	return err
 }

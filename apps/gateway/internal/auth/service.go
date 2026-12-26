@@ -11,6 +11,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
@@ -30,9 +31,10 @@ type Service struct {
 	Users    *Users
 	Audit    *audit.Recorder
 	Log      *slog.Logger
-	// HasEngine reports whether the caller has a trading engine of their own. Only the admin has one until
-	// engines run per user, and nobody may reach the engine of somebody else.
-	HasEngine func(Principal) bool
+	// HasEngine reports whether a user has a trading engine of their own.
+	HasEngine func(ctx context.Context, user *db.User) (bool, error)
+	// AccessChanged runs after an admin changed the bots or the status of a user.
+	AccessChanged func(ctx context.Context, userID string)
 }
 
 // NewService wires the auth layer. A zero cost means DefaultCost.
@@ -45,7 +47,7 @@ func NewService(cfg *config.Config, st *store.Store, rec *audit.Recorder, log *s
 	return &Service{
 		Cfg: cfg, Tokens: tokens, Sessions: sessions, Audit: rec, Log: log,
 		Users:     &Users{st: st, Passwords: NewPasswords(cost), Lockout: NewLockout(st), Sessions: sessions},
-		HasEngine: Principal.IsAdmin,
+		HasEngine: func(_ context.Context, u *db.User) (bool, error) { return u.Role == string(api.Admin), nil },
 	}, nil
 }
 
@@ -73,8 +75,11 @@ func (p Principal) MayUseBot(bot string) bool { return p.User != nil && slices.C
 
 type principalKey struct{}
 
-// WithPrincipal stores p in ctx.
+// WithPrincipal stores p in ctx and makes the caller the owner of everything done with it.
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	if p.User != nil {
+		ctx = owner.With(ctx, p.User.ID)
+	}
 	return context.WithValue(ctx, principalKey{}, p)
 }
 

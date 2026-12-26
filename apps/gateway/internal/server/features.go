@@ -10,6 +10,7 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/engines"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/hermesx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
@@ -30,6 +31,8 @@ type Features struct {
 	WA      *wax.Service
 	Hermes  *hermesx.Service
 	Trading *tradingx.Service
+	// Engines knows which user has which engine (nil = trading is not configured).
+	Engines *engines.Registry
 	// TradingFX converts account-currency amounts to IDR for WhatsApp trade alerts (nil = off).
 	TradingFX tradingx.IDRConverter
 	// ExnessAcct is the sealed Exness account registry.

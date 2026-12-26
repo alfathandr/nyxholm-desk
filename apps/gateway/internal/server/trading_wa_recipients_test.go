@@ -22,13 +22,13 @@ func TestTradingWARecipientsCRUDAndRouting(t *testing.T) {
 	if _, err := h.wired.WASvc.Connect(context.Background(), waFake.URL, wafake.Key, true); err != nil {
 		t.Fatal(err)
 	}
-	accA, err := h.feat.ExnessAcct.Create(t.Context(), exnessInput("Akun A"))
+	accA, err := h.feat.ExnessAcct.Create(h.own(), exnessInput("Akun A"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	in2 := exnessInput("Akun B")
 	in2.AccountID = "987654321"
-	accB, err := h.feat.ExnessAcct.Create(t.Context(), in2)
+	accB, err := h.feat.ExnessAcct.Create(h.own(), in2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestTradingWARecipientsCRUDAndRouting(t *testing.T) {
 	fire := func(payload string) (int, string) {
 		req := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(payload))
 		rec := httptest.NewRecorder()
-		h.wired.TradingEgressProxy.ServeHTTP(rec, req)
+		h.fromEngine(rec, req)
 		return rec.Code, rec.Body.String()
 	}
 	closeEv := func(acc string) string {

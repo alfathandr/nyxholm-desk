@@ -97,19 +97,19 @@ func TestTradingWARecipientsPerAccountRoutingMaskingAndComposer(t *testing.T) {
 	if _, err := h.wired.WASvc.Connect(context.Background(), waProxy.URL, wafake.Key, true); err != nil {
 		t.Fatal(err)
 	}
-	accA, err := h.feat.ExnessAcct.Create(t.Context(), exnessInput("Akun A"))
+	accA, err := h.feat.ExnessAcct.Create(h.own(), exnessInput("Akun A"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	inB := exnessInput("Akun B")
 	inB.AccountID = "987654321"
-	accB, err := h.feat.ExnessAcct.Create(t.Context(), inB)
+	accB, err := h.feat.ExnessAcct.Create(h.own(), inB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	inC := exnessInput("Akun C")
 	inC.AccountID = "555444333"
-	accC, err := h.feat.ExnessAcct.Create(t.Context(), inC)
+	accC, err := h.feat.ExnessAcct.Create(h.own(), inC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestTradingWARecipientsPerAccountRoutingMaskingAndComposer(t *testing.T) {
 	if code != http.StatusNoContent {
 		t.Fatalf("akun C: %d", code)
 	}
-	evC, _ := tradingx.GetDeskEvent(context.Background(), h.st.DB, idC)
+	evC, _ := tradingx.GetDeskEvent(h.own(), h.st.DB, idC)
 	if evC.WADeliveryStatus != tradingx.DeliveryNotApplicable || !strings.Contains(string(evC.WADeliveryDetail), "no_recipients") || evC.AccountID != accC.ID {
 		t.Fatalf("akun C: %+v %s", evC, evC.WADeliveryDetail)
 	}

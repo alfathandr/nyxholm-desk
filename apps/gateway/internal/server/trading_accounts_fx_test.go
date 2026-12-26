@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestInternalCredentialsCarryAccountUnitsPerUsd(t *testing.T) {
 	h := newHarness(t)
 	h.feat.TradingFX = fakeUnitsFX{rates: map[string]float64{"EUR": 0.925123456789, "JPY": 150.5, "EUC": 92.5}}
 	px := h.wired.TradingEgressProxy
-	px.SetProxyToken("tok-fx")
+	h.engineToken("tok-fx")
 
 	cases := []struct {
 		currency string
@@ -42,10 +43,11 @@ func TestInternalCredentialsCarryAccountUnitsPerUsd(t *testing.T) {
 		{"VND", ""}, // no rate in the cache: never a guess
 		{"", ""},    // currency not known yet
 	}
-	for _, c := range cases {
+	for i, c := range cases {
 		in := exnessInput("Akun " + c.currency)
 		in.Currency = c.currency
-		a, err := h.feat.ExnessAcct.Create(t.Context(), in)
+		in.AccountID = "1234567" + strconv.Itoa(i)
+		a, err := h.feat.ExnessAcct.Create(h.own(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,10 +76,10 @@ func TestInternalCredentialsWithoutFXService(t *testing.T) {
 	h := newHarness(t)
 	h.feat.TradingFX = nil
 	px := h.wired.TradingEgressProxy
-	px.SetProxyToken("tok-fx")
+	h.engineToken("tok-fx")
 	in := exnessInput("Tanpa FX")
 	in.Currency = "EUR"
-	a, err := h.feat.ExnessAcct.Create(t.Context(), in)
+	a, err := h.feat.ExnessAcct.Create(h.own(), in)
 	if err != nil {
 		t.Fatal(err)
 	}

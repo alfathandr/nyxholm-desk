@@ -2,8 +2,8 @@ package exnessacct
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
+	"strconv"
 	"testing"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
@@ -24,13 +24,12 @@ func sealedBlobs(t *testing.T, db *sql.DB, id string) (key, secret []byte) {
 }
 
 func TestSealedBlobsUseUniqueNoncesAndNeverContainPlaintext(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	seenK, seenD := map[string]bool{}, map[string]bool{}
 	seenCT := map[string]bool{}
 	for i := 0; i < 20; i++ {
 		// Same plaintext every time: only fresh nonces and DEKs can make the blobs differ.
-		a, err := s.Create(ctx, Input{Alias: "A" + string(rune('a'+i)), AccountID: "99887766", APIKey: "SAME-KEY-VALUE", APISecret: "SAME-KEY-VALUE", Mode: "demo"})
+		a, err := s.Create(ctx, Input{Alias: "A" + string(rune('a'+i)), AccountID: strconv.Itoa(99887700 + i), APIKey: "SAME-KEY-VALUE", APISecret: "SAME-KEY-VALUE", Mode: "demo"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,8 +59,7 @@ func TestSealedBlobsUseUniqueNoncesAndNeverContainPlaintext(t *testing.T) {
 }
 
 func TestStoredTamperIsRejected(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, err := s.Create(ctx, in("Utama"))
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +93,7 @@ func TestStoredTamperIsRejected(t *testing.T) {
 }
 
 func TestWrongKEKIsRejected(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, err := s.Create(ctx, in("Utama"))
 	if err != nil {
 		t.Fatal(err)

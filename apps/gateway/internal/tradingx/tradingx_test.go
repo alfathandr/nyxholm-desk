@@ -59,6 +59,8 @@ func TestConnectProxyAllowlistPolicy(t *testing.T) {
 	// Disallowed CONNECT target must return 403
 	req2 := httptest.NewRequest(http.MethodConnect, "http://evil.com:443", nil)
 	req2.Host = "evil.com:443"
+	req2.Header.Set("Proxy-Authorization", "Bearer tok")
+	p.SetIdentify(func(token string) (string, bool) { return "u1", token == "tok" })
 	rec2 := httptest.NewRecorder()
 	p.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusForbidden {
@@ -88,6 +90,7 @@ func TestConnectProxyTunnelFullDuplex(t *testing.T) {
 
 	_, echoPort, _ := net.SplitHostPort(echoLn.Addr().String())
 	p := NewConnectProxy(slog.New(slog.DiscardHandler), "localhost").AllowForTests(echoPort)
+	p.SetIdentify(func(token string) (string, bool) { return "u1", token == "tok" })
 	proxySrv := httptest.NewServer(p)
 	defer proxySrv.Close()
 
@@ -98,7 +101,7 @@ func TestConnectProxyTunnelFullDuplex(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	_, err = io.WriteString(conn, "CONNECT localhost:"+echoPort+" HTTP/1.1\r\nHost: localhost:"+echoPort+"\r\n\r\n")
+	_, err = io.WriteString(conn, "CONNECT localhost:"+echoPort+" HTTP/1.1\r\nHost: localhost:"+echoPort+"\r\nProxy-Authorization: Basic dTE6dG9r\r\n\r\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +154,7 @@ func TestWSTicketSingleUseExpiryAndRelay(t *testing.T) {
 	// Expired ticket fails
 	now := time.Now()
 	svc.now = func() time.Time { return now }
-	expiredTok, _, err := svc.IssueTicket("sess-1")
+	expiredTok, _, err := svc.IssueTicket(t.Context(), "sess-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +165,7 @@ func TestWSTicketSingleUseExpiryAndRelay(t *testing.T) {
 
 	// Valid ticket works once and rejects replay
 	svc.now = time.Now
-	tok, _, err := svc.IssueTicket("sess-valid")
+	tok, _, err := svc.IssueTicket(t.Context(), "sess-valid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +189,7 @@ func TestWSTicketSingleUseExpiryAndRelay(t *testing.T) {
 	}
 
 	// Re-issue ticket since the first attempt redeemed it before Accept
-	tok2, _, err := svc.IssueTicket("sess-valid")
+	tok2, _, err := svc.IssueTicket(t.Context(), "sess-valid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +243,8 @@ func TestConnectProxyIsolationWildcardRejectionAndWSConnectionCap(t *testing.T) 
 		t.Fatalf("unauthorized peer IP must receive 403, got %d", unauthRec.Code)
 	}
 
-	// 3. [H-03] Optional Proxy-Authorization shared token returns 407 on missing/wrong token
-	p.SetProxyToken("egress-shared-token")
+	// 3. [H-03] Proxy-Authorization returns 407 on missing/wrong token
+	p.SetIdentify(func(token string) (string, bool) { return "u1", token == "egress-shared-token" })
 	authPeerReq := httptest.NewRequest(http.MethodConnect, "http://evil.com:443", nil)
 	authPeerReq.Host = "evil.com:443"
 	authPeerReq.RemoteAddr = "172.20.0.5:51235" // authorized trading-engine IP, missing token
@@ -265,7 +268,7 @@ func TestConnectProxyIsolationWildcardRejectionAndWSConnectionCap(t *testing.T) 
 		t.Fatal(err)
 	}
 	for i := range maxActiveTickets + 15 {
-		if _, _, ierr := svc.IssueTicket("sess-" + string(rune('a'+(i%26)))); ierr != nil {
+		if _, _, ierr := svc.IssueTicket(t.Context(), "sess-"+string(rune('a'+(i%26)))); ierr != nil {
 			t.Fatal(ierr)
 		}
 	}
@@ -276,17 +279,25 @@ func TestConnectProxyIsolationWildcardRejectionAndWSConnectionCap(t *testing.T) 
 		t.Fatalf("ticket map exceeded cap: got %d > %d", ticketCount, maxActiveTickets)
 	}
 
-	// Fill wsSem to capacity and verify 9th connection receives 429 Too Many Requests
+	// Open connections up to the cap and verify 9th connection receives 429 Too Many Requests
 	for range defaultMaxWSClients {
-		svc.wsSem <- struct{}{}
+		if _, ok := svc.acquireWS(""); !ok {
+			t.Fatal("a connection below the cap was refused")
+		}
 	}
-	tok, _, _ := svc.IssueTicket("sess-cap")
+	tok, _, _ := svc.IssueTicket(t.Context(), "sess-cap")
 	wsHandler := &WSHandler{Svc: svc}
 	wsReq := httptest.NewRequest(http.MethodGet, "/v1/trading/ws?ticket="+tok, nil)
 	wsRec := httptest.NewRecorder()
 	wsHandler.ServeHTTP(wsRec, wsReq)
 	if wsRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("saturated WS semaphore must return 429, got %d", wsRec.Code)
+	}
+	// Another user is not affected, neither by open connections nor by tickets.
+	if release, ok := svc.acquireWS("u2"); !ok {
+		t.Fatal("the cap must count per user")
+	} else {
+		release()
 	}
 }
 

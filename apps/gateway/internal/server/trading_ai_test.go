@@ -89,7 +89,7 @@ func TestTradingAIConfigAndHermesBridge(t *testing.T) {
 	// 3. Internal bridge /internal/trading/ai/advise routes to selected Hermes profile
 	advReq := httptest.NewRequest(http.MethodPost, "/internal/trading/ai/advise", bytes.NewBufferString(`{"systemPrompt":"json only","userPayload":"{}"}`))
 	advRec := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(advRec, advReq)
+	h.fromEngine(advRec, advReq)
 	if advRec.Code != http.StatusOK || !strings.Contains(advRec.Body.String(), `"providerLabel":"Hermes: Gold Desk (hermes-trading)"`) {
 		t.Fatalf("internal advise failed: status=%d body=%s", advRec.Code, advRec.Body.String())
 	}
@@ -111,7 +111,7 @@ func TestTradingAIConfigAndHermesBridge(t *testing.T) {
 	// 4. Internal bridge /internal/trading/ai/chat/stream streams SSE deltas from selected Hermes profile
 	chatReq := httptest.NewRequest(http.MethodPost, "/internal/trading/ai/chat/stream", bytes.NewBufferString(`{"systemPrompt":"sys","messages":[{"role":"user","content":"hi"}]}`))
 	chatRec := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(chatRec, chatReq)
+	h.fromEngine(chatRec, chatReq)
 	if chatRec.Code != http.StatusOK || !strings.Contains(chatRec.Body.String(), "XAU bullish") {
 		t.Fatalf("internal chat stream failed: status=%d body=%s", chatRec.Code, chatRec.Body.String())
 	}

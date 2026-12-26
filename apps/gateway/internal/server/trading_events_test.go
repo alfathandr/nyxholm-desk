@@ -52,7 +52,7 @@ func deskSetup(t *testing.T) (*harness, map[string]string, *deskPipe) {
 func fireDesk(h *harness, payload string) (int, string, string) {
 	req := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(payload))
 	rec := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(rec, req)
+	h.fromEngine(rec, req)
 	return rec.Code, rec.Body.String(), rec.Header().Get("X-Desk-Event-Id")
 }
 
@@ -60,7 +60,7 @@ func waitDelivery(t *testing.T, h *harness, id string, want string) tradingx.Des
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		ev, err := tradingx.GetDeskEvent(context.Background(), h.st.DB, id)
+		ev, err := tradingx.GetDeskEvent(h.own(), h.st.DB, id)
 		if err == nil && ev.WADeliveryStatus == want {
 			return ev
 		}
@@ -104,7 +104,7 @@ func TestDeskEventInfoNotSent(t *testing.T) {
 	if code != http.StatusNoContent || id == "" || sent != 0 {
 		t.Fatalf("code=%d sent=%d", code, sent)
 	}
-	ev, _ := tradingx.GetDeskEvent(context.Background(), h.st.DB, id)
+	ev, _ := tradingx.GetDeskEvent(h.own(), h.st.DB, id)
 	if ev.WADeliveryStatus != tradingx.DeliverySkippedInfo || ev.Severity != tradingx.DeskSeverityInfo {
 		t.Fatalf("got %+v", ev)
 	}
@@ -151,7 +151,7 @@ func TestDeskRouterFallbackWritesEvent(t *testing.T) {
 	hook.OnAllFailed(context.Background(), &tradingx.AllModelsFailedError{Role: tradingx.RoleFastScannerAndGuard})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		evs, _, _ := tradingx.ListDeskEvents(context.Background(), h.st.DB, tradingx.DeskEventQuery{Category: tradingx.CategorySystemHealth})
+		evs, _, _ := tradingx.ListDeskEvents(h.own(), h.st.DB, tradingx.DeskEventQuery{Category: tradingx.CategorySystemHealth})
 		if len(evs) == 2 {
 			names := evs[0].Event + "," + evs[1].Event
 			if !strings.Contains(names, "router_fallback") || !strings.Contains(names, "llm_all_failed") {
@@ -205,7 +205,7 @@ func TestDeskEventsReadEndpoints(t *testing.T) {
 	// Internal read path.
 	req := httptest.NewRequest(http.MethodGet, "/internal/trading/events?category=system_health", nil)
 	rec := httptest.NewRecorder()
-	h.wired.TradingEgressProxy.ServeHTTP(rec, req)
+	h.fromEngine(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "feed_stale") {
 		t.Fatalf("internal: %d %s", rec.Code, rec.Body.String())
 	}

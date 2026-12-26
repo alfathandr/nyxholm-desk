@@ -5,16 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
-func newSvc(t *testing.T) *Service {
+// newSvc returns a registry and the context of its first user.
+func newSvc(t *testing.T) (*Service, context.Context) {
 	t.Helper()
 	st, err := store.Open(context.Background(), pgtest.URL(t))
 	if err != nil {
@@ -25,16 +29,29 @@ func newSvc(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(st.DB, env)
+	s := New(st.DB, env)
+	return s, newUser(t, s, "u1")
 }
 
+func newUser(t *testing.T, s *Service, id string) context.Context {
+	t.Helper()
+	if _, err := s.DB.Exec(`INSERT INTO users (id, email, name, role, password_hash, created_at) VALUES ($1, $1, '', 'user', '', 0)`, id); err != nil {
+		t.Fatal(err)
+	}
+	return owner.With(t.Context(), id)
+}
+
+// in is an account whose number follows from the alias; "Utama" has 123456784821.
 func in(alias string) Input {
-	return Input{Alias: alias, AccountID: "1234 5678-4821", APIKey: "  KEY-abc\n", APISecret: "\tSECRET-xyz \n", Mode: "demo"}
+	number := "1234 5678-4821"
+	if alias != "Utama" {
+		number = fmt.Sprintf("9%07d", crc32.ChecksumIEEE([]byte(alias))%10000000)
+	}
+	return Input{Alias: alias, AccountID: number, APIKey: "  KEY-abc\n", APISecret: "\tSECRET-xyz \n", Mode: "demo"}
 }
 
 func TestCRUDAndSealing(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, err := s.Create(ctx, in("Utama"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +81,7 @@ func TestCRUDAndSealing(t *testing.T) {
 
 	// Update with empty secrets keeps them.
 	up := in("Utama 2")
-	up.APIKey, up.APISecret = "", ""
+	up.AccountID, up.APIKey, up.APISecret = "", "", ""
 	got, err := s.Update(ctx, a.ID, up)
 	if err != nil || got.Alias != "Utama 2" {
 		t.Fatalf("update: %+v %v", got, err)
@@ -102,8 +119,7 @@ func TestCRUDAndSealing(t *testing.T) {
 }
 
 func TestUpdateKeepsAccountIDWhenEmpty(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, err := s.Create(ctx, in("Utama"))
 	if err != nil {
 		t.Fatal(err)
@@ -122,17 +138,15 @@ func TestUpdateKeepsAccountIDWhenEmpty(t *testing.T) {
 	if _, err := s.Update(ctx, a.ID, up); !errors.Is(err, ErrValidation) {
 		t.Fatalf("expected validation error, got %v", err)
 	}
-	// A provided new account id is stored.
+	// Another account number would mix two histories.
 	up.AccountID = "9988-7766"
-	got, err = s.Update(ctx, a.ID, up)
-	if err != nil || got.AccountID != "99887766" {
-		t.Fatalf("new account id not stored: %+v %v", got, err)
+	if _, err := s.Update(ctx, a.ID, up); !errors.Is(err, ErrValidation) {
+		t.Fatalf("a new number needs a new account: %v", err)
 	}
 }
 
 func TestValidation(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	cases := map[string]func(*Input){
 		"empty alias":  func(i *Input) { i.Alias = "  " },
 		"long alias":   func(i *Input) { i.Alias = strings.Repeat("a", 61) },
@@ -153,8 +167,7 @@ func TestValidation(t *testing.T) {
 }
 
 func TestOnlyOneActive(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, _ := s.Create(ctx, in("A"))
 	b, _ := s.Create(ctx, in("B"))
 	if _, err := s.SetActive(ctx, a.ID); err != nil {
@@ -196,8 +209,7 @@ func TestOnlyOneActive(t *testing.T) {
 }
 
 func TestRecordTest(t *testing.T) {
-	ctx := context.Background()
-	s := newSvc(t)
+	s, ctx := newSvc(t)
 	a, _ := s.Create(ctx, in("A"))
 	got, err := s.RecordTest(ctx, a.ID, TestResult{OK: true, Message: "ok", Currency: "usd", Leverage: 500, DetectedAccountType: "pro", SpecsSynced: true})
 	if err != nil || got.LastTestStatus != "ok" || got.Currency != "USD" || got.Leverage != 500 || got.DetectedAccountType != "pro" || got.SpecSyncedAt == 0 {
@@ -216,7 +228,7 @@ func TestMask(t *testing.T) {
 }
 
 func TestActivatedTogetherLeavesOneActive(t *testing.T) {
-	s, ctx := newSvc(t), context.Background()
+	s, ctx := newSvc(t)
 	var ids []string
 	for _, alias := range []string{"a", "b", "c", "d"} {
 		a, err := s.Create(ctx, in(alias))
@@ -239,5 +251,76 @@ func TestActivatedTogetherLeavesOneActive(t *testing.T) {
 		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM exness_accounts WHERE is_active=1`).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("active = %d (%v)", n, err)
 		}
+	}
+}
+
+func TestUsersNeverMeet(t *testing.T) {
+	s, first := newSvc(t)
+	second := newUser(t, s, "u2")
+	a, err := s.Create(first, in("Utama"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One Exness account belongs to one user, whoever tries.
+	for _, ctx := range []context.Context{first, second} {
+		if _, err := s.Create(ctx, in("Utama")); !errors.Is(err, ErrTaken) {
+			t.Fatalf("the same number again: %v", err)
+		}
+	}
+	b, err := s.Create(second, in("Lain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each user has an active account of their own.
+	for ctx, id := range map[context.Context]string{first: a.ID, second: b.ID} {
+		if _, err := s.SetActive(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ctx, id := range map[context.Context]string{first: a.ID, second: b.ID} {
+		if got, err := s.Active(ctx); err != nil || got.ID != id {
+			t.Fatalf("active: %+v %v", got, err)
+		}
+		if list, _ := s.List(ctx); len(list) != 1 || list[0].ID != id {
+			t.Fatalf("list: %+v", list)
+		}
+	}
+	// Nothing works on the account of somebody else, or without an owner.
+	for _, ctx := range []context.Context{second, context.Background()} {
+		calls := map[string]func() error{
+			"get":         func() error { _, err := s.Get(ctx, a.ID); return err },
+			"credentials": func() error { _, err := s.Credentials(ctx, a.ID); return err },
+			"update":      func() error { _, err := s.Update(ctx, a.ID, Input{Alias: "x"}); return err },
+			"enable":      func() error { _, err := s.Enable(ctx, a.ID, false); return err },
+			"activate":    func() error { _, err := s.SetActive(ctx, a.ID); return err },
+			"test":        func() error { _, err := s.RecordTest(ctx, a.ID, TestResult{OK: true}); return err },
+			"delete":      func() error { return s.Delete(ctx, a.ID) },
+		}
+		for name, call := range calls {
+			if err := call(); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		_ = s.Deactivate(ctx, a.ID)
+	}
+	if got, err := s.Active(first); err != nil || got.Alias != "Utama" {
+		t.Fatalf("the account changed: %+v %v", got, err)
+	}
+}
+
+func TestDeletedAccountComesBackWithItsID(t *testing.T) {
+	s, ctx := newSvc(t)
+	a, _ := s.Create(ctx, in("Utama"))
+	if err := s.Delete(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Create(ctx, in("Utama"))
+	if err != nil || b.ID != a.ID {
+		t.Fatalf("%s then %s: %v", a.ID, b.ID, err)
+	}
+	// Another user with the same number later must not find that history.
+	_ = s.Delete(ctx, a.ID)
+	if c, err := s.Create(newUser(t, s, "u2"), in("Utama")); err != nil || c.ID == a.ID {
+		t.Fatalf("another user: %+v %v", c, err)
 	}
 }
