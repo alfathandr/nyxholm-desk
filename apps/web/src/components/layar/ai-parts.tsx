@@ -61,6 +61,7 @@ export function Feed({
   const chat = useChat();
   const list = useDecisions();
   const items = useMemo(() => [...list, ...chat.messages].sort((a, b) => a.at - b.at), [list, chat.messages]);
+  if (ai.data === null) return null;
   if (!ai.data || !live)
     return drawer ? null : (
       <Load name="AI Autopilot" as="feed" of={ai}>

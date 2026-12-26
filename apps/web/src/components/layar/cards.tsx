@@ -73,6 +73,7 @@ export function BotTiles() {
   const views = useBotViews();
   return (
     <Load name="Bot" as="tiles" space={370} of={[useBots(), useAutopilot()]}>
+      {views.length ? null : <Empty>Belum ada bot yang diizinkan untuk akun Anda.</Empty>}
       <div className="ly-two">
         {views.map((b) => (
           <BotTile

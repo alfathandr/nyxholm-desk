@@ -7,6 +7,7 @@ import { cumulative, heroView, performance, PERIODS, periodStart, trades, type P
 import { useAccount, useAudit, useAutopilot, useDesk, useHistory, useInstruments, usePositions } from "@/lib/desk/data";
 import { useBusy } from "@/lib/desk/act";
 import { useBotViews, useLock, useNoAccount, usePositionViews } from "@/lib/desk/views";
+import { useAdmin } from "@/lib/session";
 import { slots } from "./actions";
 import { Connect } from "./akun";
 import { Hud, useDecisions } from "./ai-parts";
@@ -116,6 +117,7 @@ function Table() {
 export function Beranda() {
   const { screen } = useUi();
   const none = useNoAccount();
+  const admin = useAdmin();
   if (screen.layout === "mobile") return <Mobile />;
   const tablet = screen.layout === "tablet";
   return (
@@ -143,9 +145,13 @@ export function Beranda() {
       <div className="nx-scroll ly-col">
         <Head title="Bot trading" more="Kelola bot" href="/bot" />
         <BotTiles />
-        <Head title="Keputusan AI" more="Buka AI" href="/ai" />
-        <Hud />
-        {tablet ? null : <LastDecisions />}
+        {admin ? (
+          <>
+            <Head title="Keputusan AI" more="Buka AI" href="/ai" />
+            <Hud />
+            {tablet ? null : <LastDecisions />}
+          </>
+        ) : null}
       </div>
     </div>
   );

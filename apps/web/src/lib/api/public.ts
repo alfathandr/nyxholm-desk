@@ -9,7 +9,7 @@ import type {
   TradingTimeframe,
 } from "@/lib/api/types/trading";
 import { API } from "../config";
-import { AccessExpiredError, NoAnswerError, problem } from "./errors";
+import { NoAnswerError, problem } from "./errors";
 import { readStream } from "./sse";
 
 /*
@@ -146,9 +146,8 @@ async function get(path: string, init: RequestInit): Promise<Response> {
     if (init.signal?.aborted) throw e;
     throw new NoAnswerError("Server tidak menjawab.", 0);
   }
-  /* Path tamu belum dibuka di Cloudflare Access. */
   if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))
-    throw new AccessExpiredError("Halaman tamu belum dibuka untuk umum.", res.status);
+    throw new NoAnswerError("Server tidak menjawab.", res.status);
   if (!res.ok) throw problem(res.status, await res.json().catch(() => null), Number(res.headers.get("Retry-After")) || undefined);
   return res;
 }

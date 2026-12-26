@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loginMessage } from "@/components/masuk/login-message";
 import { curve } from "@/components/masuk/market-hero";
-import { AccessExpiredError, ApiError, NoAnswerError } from "@/lib/api/http";
+import { ApiError, NoAnswerError } from "@/lib/api/http";
 import { token } from "@/lib/api/token";
 
 const calls: string[] = [];
+const sent: unknown[] = [];
+const user = { id: "u1", email: "a@example.com", name: "A", role: "admin", bots: [], tradingReady: true };
 let answers: Record<string, (() => Response | Promise<Response>)[]> = {};
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
 const good =
   (ttl = 900_000) =>
   () =>
-    new Response(JSON.stringify({ accessToken: `t${calls.length}`, expiresAt: new Date(Date.now() + ttl).toISOString() }));
+    new Response(JSON.stringify({ accessToken: `t${calls.length}`, expiresAt: new Date(Date.now() + ttl).toISOString(), user }));
 const race = json(409, { code: "refresh_race" });
 const denied = json(401, { code: "unauthenticated" });
 const count = (path: string) => calls.filter((c) => c === path).length;
@@ -25,10 +27,12 @@ async function load() {
 beforeEach(() => {
   vi.useFakeTimers();
   calls.length = 0;
-  answers = { "/auth/status": [json(200, { hasPasskey: true })] };
-  vi.stubGlobal("fetch", async (url: string) => {
+  sent.length = 0;
+  answers = {};
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = url.replace("/v1", "");
     calls.push(path);
+    sent.push(typeof init.body === "string" ? JSON.parse(init.body) : undefined);
     const list = answers[path] ?? [];
     const next = list.length > 1 ? list.shift() : list[0];
     if (!next) throw new TypeError("putus");
@@ -78,23 +82,15 @@ describe("sesi", () => {
     expect(s.sessionState().phase).toBe("anonymous");
   });
 
-  it("401 juga di status berarti host belum masuk aplikasi Access", async () => {
-    answers["/auth/refresh"] = [denied];
-    answers["/auth/status"] = [denied];
-    const s = await load();
-    expect(await s.renew()).toBe(false);
-    expect(s.sessionState().phase).toBe("no-access");
-  });
-
-  it("401 menghapus token dan membaca status passkey", async () => {
+  it("401 menghapus token dan identitas pengguna", async () => {
     answers["/auth/refresh"] = [good(), denied];
-    answers["/auth/status"] = [json(200, { hasPasskey: false })];
     const s = await load();
     await s.renew();
     expect(s.token.get()).toBeTruthy();
+    expect(s.sessionState().user).toEqual(user);
     await s.renew();
     expect(s.token.get()).toBeUndefined();
-    expect(s.sessionState()).toEqual({ phase: "anonymous", hasPasskey: false, refused: false });
+    expect(s.sessionState()).toEqual({ phase: "anonymous", user: null, refused: false });
   });
 
   it("memperbarui di 80% umur token, dan tidak keluar saat server tidak menjawab", async () => {
@@ -118,6 +114,36 @@ describe("sesi", () => {
     expect(s.sessionState().phase).toBe("unreachable");
   });
 
+  it("login mengirim email, password, dan pilihan ingat, lalu sesi berlaku", async () => {
+    answers["/auth/login"] = [good()];
+    const s = await load();
+    await s.login("a@example.com", "password-contoh", false);
+    expect(sent.at(-1)).toEqual({ email: "a@example.com", password: "password-contoh", remember: false });
+    expect(s.sessionState()).toEqual({ phase: "authenticated", user, refused: false });
+  });
+
+  it("login yang ditolak tidak mencoba refresh dan tidak membuka sesi", async () => {
+    answers["/auth/login"] = [json(401, { code: "invalid_credentials", title: "Email atau password salah." })];
+    const s = await load();
+    await expect(s.login("a@example.com", "salah", true)).rejects.toMatchObject({ code: "invalid_credentials" });
+    expect(calls).toEqual(["/auth/login"]);
+    expect(s.sessionState().phase).not.toBe("authenticated");
+  });
+
+  it("keluar dari semua perangkat mencabut sesi lain dulu, baru sesi ini", async () => {
+    answers["/auth/refresh"] = [good()];
+    const s = await load();
+    await s.renew();
+    /* Sesi lain gagal dicabut: jangan mengaku sudah keluar dari semuanya. */
+    await expect(s.logoutEverywhere()).rejects.toMatchObject({ name: "NoAnswerError" });
+    expect(s.sessionState().phase).toBe("authenticated");
+    const gone = () => new Response(null, { status: 204 });
+    Object.assign(answers, { "/auth/sessions": [gone], "/auth/logout": [gone] });
+    await s.logoutEverywhere();
+    expect(calls.slice(-2)).toEqual(["/auth/sessions", "/auth/logout"]);
+    expect(s.sessionState()).toMatchObject({ phase: "anonymous", user: null });
+  });
+
   it("logout yang gagal tidak mengaku berhasil", async () => {
     answers["/auth/refresh"] = [good()];
     answers["/auth/logout"] = [];
@@ -134,11 +160,10 @@ describe("sesi", () => {
 
 it("pesan login", () => {
   expect(loginMessage(new ApiError("x", 429, "temporarily_locked", [], 61))).toContain("2 menit");
-  expect(loginMessage(new ApiError("x", 409, "no_passkey"))).toContain("Daftarkan");
+  expect(loginMessage(new ApiError("x", 429, "temporarily_locked", [], 30))).toContain("30 detik");
+  expect(loginMessage(new ApiError("x", 429, "temporarily_locked"))).toContain("nanti");
+  expect(loginMessage(new ApiError("Email atau password salah.", 401, "invalid_credentials"))).toBe("Email atau password salah.");
   expect(loginMessage(new NoAnswerError("x", 0))).toContain("tidak menjawab");
-  expect(loginMessage(new AccessExpiredError("Sesi habis", 302))).toBe("Sesi habis");
-  expect(loginMessage(new DOMException("x", "NotAllowedError"))).toContain("dibatalkan");
-  expect(loginMessage(new DOMException("x", "SecurityError"))).toContain("perangkat lain");
 });
 
 it("garis harga memenuhi kotaknya, juga saat harga datar atau kosong", () => {

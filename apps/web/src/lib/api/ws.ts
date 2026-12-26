@@ -1,5 +1,5 @@
 import { API } from "../config";
-import { AccessExpiredError, ApiError } from "./http";
+import { ApiError } from "./http";
 import { tradingApi } from "./trading";
 import type { TradingWsMessage } from "./types/market";
 
@@ -34,8 +34,7 @@ export function openSocket(h: SocketHandlers): () => void {
       ({ ticket } = await tradingApi.wsTicket());
     } catch (e) {
       if (closed) return;
-      if (e instanceof AccessExpiredError || (e instanceof ApiError && (e.status === 401 || e.status === 403)))
-        return h.onState("stopped", e);
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return h.onState("stopped", e);
       return retry();
     }
     if (closed) return;

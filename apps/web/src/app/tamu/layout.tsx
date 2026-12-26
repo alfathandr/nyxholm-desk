@@ -6,7 +6,7 @@ import icon from "../../../public/icon-192.png";
 
 export const metadata: Metadata = {
   title: "Mode tamu | Nyxholm Trading",
-  /* Dari berkas statis build, karena /icon-192.png berada di balik Cloudflare Access. */
+  /* Dari berkas statis build, supaya halaman tamu tidak bergantung pada berkas milik aplikasi utama. */
   icons: { icon: icon.src },
 };
 

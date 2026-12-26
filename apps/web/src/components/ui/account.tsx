@@ -55,6 +55,7 @@ export function ProfileSwitcher({
   defaultOpen = false,
   onHero,
   onManage,
+  links = [],
   onInstall,
   onLogout,
   locked,
@@ -116,6 +117,11 @@ export function ProfileSwitcher({
               Kelola profile
             </Button>
           ) : null}
+          {links.map((l) => (
+            <Button key={l.label} variant="ghost" icon={l.icon} block onClick={l.onClick}>
+              {l.label}
+            </Button>
+          ))}
           {onInstall ? (
             <Button
               variant="ghost"

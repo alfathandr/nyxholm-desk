@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
 import { ownServer } from "./server";
 
-const PAGES = ["/login", "/", "/pasar", "/terminal", "/bot", "/ai", "/tamu", "/tamu/xauusd"];
+const PAGES = ["/login", "/", "/pasar", "/terminal", "/bot", "/ai", "/akun", "/pengguna", "/tamu", "/tamu/xauusd"];
 async function watch(page: Page) {
   const bad: string[] = [];
   await page.exposeFunction("langgar", (s: string) => void bad.push(s));

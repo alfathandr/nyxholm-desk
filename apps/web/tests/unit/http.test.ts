@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AccessExpiredError, ApiError, NoAnswerError, onUnauthorized, problem, request } from "@/lib/api/http";
+import { ApiError, NoAnswerError, onUnauthorized, problem, request } from "@/lib/api/http";
 import { token } from "@/lib/api/token";
 
 const reply = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status });
@@ -76,9 +76,9 @@ describe("request", () => {
     },
   );
 
-  it("mengenali pengalihan Cloudflare Access", async () => {
+  it("pengalihan bukan jawaban server, dan tidak diikuti", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 302, headers: { location: "https://login.example" } }));
-    await expect(request("/x")).rejects.toBeInstanceOf(AccessExpiredError);
+    await expect(request("/x")).rejects.toBeInstanceOf(NoAnswerError);
     expect(fetchMock.mock.calls[0]![1].redirect).toBe("manual");
   });
 

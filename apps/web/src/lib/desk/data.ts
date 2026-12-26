@@ -1,33 +1,33 @@
 "use client";
 
-import { QueryCache, QueryClient, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { QueryClient, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { BotId, Candle, Symbol4 } from "@/components/ui/types";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
-import { AccessExpiredError, ApiError } from "@/lib/api/http";
+import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
+import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
 import type { BotChartActivity, PythonBotId } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingTimeframe } from "@/lib/api/types/trading";
 import { price, toNumber } from "@/lib/format";
+import { useAdmin } from "@/lib/session";
 import { historyFrom } from "./account";
 import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
 import { nameClosed, nameOpen } from "./owners";
-import { markAccessExpired, useLink } from "./link";
+import { useLink } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
 import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
 import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
 
 export const makeClient = () =>
   new QueryClient({
-    queryCache: new QueryCache({ onError: (e) => e instanceof AccessExpiredError && markAccessExpired() }),
     defaultOptions: {
       queries: {
         staleTime: 2000,
         /* Penolakan 4xx tidak berubah dengan diulang. */
-        retry: (n, e) =>
-          !(e instanceof AccessExpiredError || (e instanceof ApiError && e.status >= 400 && e.status < 500)) && n < 2,
+        retry: (n, e) => !(e instanceof ApiError && e.status >= 400 && e.status < 500) && n < 2,
         retryDelay: (n) => 1000 * 2 ** n,
       },
     },
@@ -58,12 +58,15 @@ export const usePositions = (background = false) =>
   });
 export const useOrders = () =>
   useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: 5000 });
-export const useAutopilot = () =>
-  useQuery({
+/** AI Autopilot hanya untuk admin. Untuk pengguna lain datanya null, tanpa bertanya ke server. */
+export const useAutopilot = () => {
+  const admin = useAdmin();
+  return useQuery({
     queryKey: keys.autopilot,
-    queryFn: ({ signal }) => autopilotApi.state(50, signal),
-    refetchInterval: 5000,
+    queryFn: ({ signal }): Promise<TradingAutopilotState | null> => (admin ? autopilotApi.state(50, signal) : Promise.resolve(null)),
+    refetchInterval: admin ? 5000 : false,
   });
+};
 export const useBots = () =>
   useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
 

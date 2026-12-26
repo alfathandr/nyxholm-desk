@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Icon } from "@/components/ui/base";
 import type { Symbol4 } from "@/components/ui/types";
-import { AccessExpiredError, ApiError } from "@/lib/api/errors";
+import { ApiError } from "@/lib/api/errors";
 import { publicApi } from "@/lib/api/public";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { BASE_PATH } from "@/lib/config";
@@ -64,9 +64,7 @@ export function Failed({ error, again }: { error: unknown; again: () => void }) 
       <div className="caption">
         {closed
           ? "Pemilik mematikan tampilan publik untuk sementara."
-          : error instanceof AccessExpiredError
-            ? error.message
-            : "Server tidak menjawab. Halaman mencoba lagi sendiri."}
+          : "Server tidak menjawab. Halaman mencoba lagi sendiri."}
       </div>
       <Button variant="neutral" size="s" icon="refresh" onClick={again}>
         Coba lagi

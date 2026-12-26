@@ -6,7 +6,7 @@ import type { Symbol4 } from "@/components/ui/types";
 import { BOTS } from "@/components/ui/base";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
-import { AccessExpiredError, ApiError } from "@/lib/api/http";
+import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
 import type { PythonBotId } from "@/lib/api/types/bots";
 import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
@@ -14,10 +14,10 @@ import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
 import { ownerOf, symbolOf } from "@/lib/desk/base";
 import { keys } from "@/lib/desk/keys";
-import { markAccessExpired } from "@/lib/desk/link";
 import type { PositionView } from "@/lib/desk/orders";
 import { explain, explainText } from "@/lib/desk/reasons";
 import { lot } from "@/lib/format";
+import { useAdmin } from "@/lib/session";
 import { useUi, type Panel } from "./ui-state";
 
 type Side = "buy" | "sell";
@@ -54,6 +54,7 @@ export const slots = {
 export function useActions() {
   const qc = useQueryClient();
   const { say, open } = useUi();
+  const admin = useAdmin();
   return useMemo(() => {
     /* Dibatasi supaya tombol tidak terkunci lama saat jaringan lambat. */
     const reload = (all?: boolean) =>
@@ -94,7 +95,6 @@ export function useActions() {
           say(`${UNSURE}${why} ${o.unsure}`, true);
         }
       } else if (out.state === "failed") {
-        if (out.error instanceof AccessExpiredError) markAccessExpired();
         if (!o.failed?.(out.error)) say(explain(out.error), true);
       }
       return out.state === "ok" || found;
@@ -196,7 +196,7 @@ export function useActions() {
       open({
         kind: "confirm",
         title: `Jadikan ${sym} aktif?`,
-        body: "Instrumen aktif berlaku untuk seluruh sistem. Order manual, chart utama, dan AI Autopilot pindah ke instrumen ini. Harus tidak ada posisi atau pending order.",
+        body: `Instrumen aktif berlaku untuk seluruh sistem. Order manual${admin ? ", chart utama, dan AI Autopilot" : " dan chart utama"} pindah ke instrumen ini. Harus tidak ada posisi atau pending order.`,
         facts: [
           { label: "Sekarang", value: from ?? "-" },
           { label: "Menjadi", value: sym },
@@ -216,6 +216,7 @@ export function useActions() {
       });
     };
 
+    const uses = admin ? "Order, chat AI, dan bot" : "Order dan bot";
     const accountsNow = () => qc.getQueryData<Awaited<ReturnType<typeof accountsApi.list>>>(keys.accounts);
     const pickProfile = (p: { id: string; name: string; detail: string }) => {
       const a = accountsNow()?.accounts.find((x) => x.id === p.id);
@@ -225,8 +226,8 @@ export function useActions() {
         title: status()?.mode === "none" ? `Hubungkan ${p.name}?` : `Ganti ke ${p.name}?`,
         body:
           status()?.mode === "none"
-            ? "Order, chat AI, dan bot memakai akun Exness ini."
-            : "Order, chat AI, dan bot pindah ke akun ini. Posisi di akun sebelumnya tetap terbuka di broker. AI Autopilot dan batas risiko mengikuti simpanan akun ini.",
+            ? `${uses} memakai akun Exness ini.`
+            : `${uses} pindah ke akun ini. Posisi di akun sebelumnya tetap terbuka di broker. ${admin ? "AI Autopilot dan batas" : "Batas"} risiko mengikuti simpanan akun ini.`,
         facts: [
           { label: "Profile", value: p.name },
           { label: "Akun", value: p.detail },
@@ -374,11 +375,11 @@ export function useActions() {
         slot: slots.halt,
         sig: "jeda-semua",
         send: async (key) => {
-          const r = await Promise.allSettled([botsApi.pauseAll(key), autopilotApi.stop(crypto.randomUUID())]);
+          const r = await Promise.allSettled([botsApi.pauseAll(key), ...(admin ? [autopilotApi.stop(crypto.randomUUID())] : [])]);
           const bad = r.find((x) => x.status === "rejected");
           if (bad) throw bad.reason;
         },
-        done: "Semua bot dijeda dan AI Autopilot dimatikan. Posisi tetap terbuka.",
+        done: `Semua bot dijeda${admin ? " dan AI Autopilot dimatikan" : ""}. Posisi tetap terbuka.`,
         unsure: "Periksa status setiap bot.",
       });
     const killAll = () =>
@@ -435,6 +436,6 @@ export function useActions() {
       halt,
       reload,
     };
-  }, [qc, say, open]);
+  }, [qc, say, open, admin]);
 }
 export type Actions = ReturnType<typeof useActions>;

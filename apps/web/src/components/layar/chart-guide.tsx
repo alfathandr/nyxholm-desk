@@ -126,6 +126,7 @@ export function ChartGuide({
   on,
   hint,
   aside,
+  ai = true,
   onOpen,
 }: {
   g: ChartGeometry;
@@ -135,6 +136,8 @@ export function ChartGuide({
   hint: boolean;
   /** Tombolnya di kiri, karena kotak rekomendasi sedang tampil di kanan. */
   aside: boolean;
+  /** Akun ini bisa berisi order dari AI Autopilot. */
+  ai?: boolean;
   onOpen: (open: boolean) => void;
 }) {
   const place = { top: g.top + 4, left: g.plot - 8 };
@@ -147,7 +150,7 @@ export function ChartGuide({
   const part = (groups: typeof SIGNS) =>
     groups
       .filter(([, , of]) => !of || on[of])
-      .map(([title, rows]) => [title, rows.filter(([, , , of]) => !of || on[of])] as const)
+      .map(([title, rows]) => [title, rows.filter(([, name, , of]) => (!of || on[of]) && (ai || name !== BOTS.ai_autopilot.name))] as const)
       .filter(([, rows]) => rows.length)
       .map(([title, rows]) => (
         <section key={title} className={rows.length > 5 ? "is-long" : undefined} aria-label={title}>

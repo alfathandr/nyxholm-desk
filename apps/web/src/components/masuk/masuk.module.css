@@ -81,6 +81,10 @@
   flex-direction: column;
   gap: 12px;
 }
+.fields {
+  display: grid;
+  gap: 12px;
+}
 .form :where(h1, p) {
   margin: 0;
 }
@@ -92,23 +96,6 @@
   height: 1px;
   background: var(--line);
 }
-.qr {
-  justify-self: center;
-  align-self: center;
-  width: 208px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  background: #fff;
-}
-.qr svg {
-  display: block;
-  width: 100%;
-}
-.code {
-  text-align: center;
-  letter-spacing: 0.12em;
-}
-
 @media (min-width: 768px) {
   .hero {
     min-height: calc(640 / 1194 * 100dvh);

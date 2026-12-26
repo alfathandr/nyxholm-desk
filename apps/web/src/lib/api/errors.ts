@@ -21,11 +21,6 @@ export class NoAnswerError extends ApiError {
   override readonly name = "NoAnswerError";
 }
 
-/** Sesi Cloudflare Access habis. Hanya muat ulang halaman penuh yang bisa memperbaikinya. */
-export class AccessExpiredError extends ApiError {
-  override readonly name = "AccessExpiredError";
-}
-
 function lines(value: unknown): string[] {
   if (value == null || value === "") return [];
   if (typeof value === "string") return [value];

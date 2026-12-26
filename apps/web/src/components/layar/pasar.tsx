@@ -14,6 +14,7 @@ import { Hud } from "./ai-parts";
 import { BotRows, Calendar } from "./cards";
 import { Empty, Head, Load, Pill } from "./parts";
 import { MobileTitle } from "./shell";
+import { useAdmin } from "@/lib/session";
 import { useUi } from "./ui-state";
 
 const BARS = 84;
@@ -162,6 +163,7 @@ function Updated() {
 
 export function Pasar() {
   const { screen, sym } = useUi();
+  const admin = useAdmin();
   const i = useInstruments().find((x) => x.symbol === sym)!;
   const at = <Head tall title={`Bot di ${sym}`} more="Kelola bot" href="/bot" />;
   if (screen.layout === "mobile")
@@ -206,8 +208,12 @@ export function Pasar() {
         <div className="nx-scroll ly-col">
           <Head tall title="Kalender ekonomi" />
           <Calendar />
-          <Head tall title="Analisa AI" more="Buka AI" href="/ai" />
-          <Hud />
+          {admin ? (
+            <>
+              <Head tall title="Analisa AI" more="Buka AI" href="/ai" />
+              <Hud />
+            </>
+          ) : null}
         </div>
       </div>
     );
@@ -224,15 +230,17 @@ export function Pasar() {
       </div>
       <div className="nx-scroll ly-col">
         <Selected i={i} height={screen.land ? 340 : 380} />
-        <div className="ly-two" style={{ alignItems: "start", gap: 12 }}>
+        <div className={admin ? "ly-two" : undefined} style={{ alignItems: "start", gap: 12 }}>
           <div className="ly-col">
             <Head title="Kalender ekonomi" />
             <Calendar />
           </div>
-          <div className="ly-col">
-            <Head title="Analisa AI" more="Buka AI" href="/ai" />
-            <Hud />
-          </div>
+          {admin ? (
+            <div className="ly-col">
+              <Head title="Analisa AI" more="Buka AI" href="/ai" />
+              <Hud />
+            </div>
+          ) : null}
         </div>
         {screen.land ? null : (
           <div className="ly-two t-bots">

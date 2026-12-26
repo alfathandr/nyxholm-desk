@@ -49,10 +49,11 @@ export function ChartBotFilter({
   history,
   onHistory,
   compact,
+  hide = [],
 }: ChartBotFilterProps) {
   return (
     <div className={cx("nx-botfilter", compact && "is-compact")} role="group" aria-label="Tampilkan order di chart">
-      {ORDER.map((b) => {
+      {ORDER.filter((b) => !hide.includes(b)).map((b) => {
         const on = value.includes(b);
         return (
           <button

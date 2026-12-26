@@ -1,24 +1,20 @@
 import { useSyncExternalStore } from "react";
-import { authApi, type DeviceRequest, type SessionTokens } from "./api/auth";
-import { AccessExpiredError, ApiError, onUnauthorized } from "./api/http";
+import { authApi, type Me, type SessionTokens } from "./api/auth";
+import { ApiError, onUnauthorized } from "./api/http";
 import { token } from "./api/token";
 
-/**
- * `unreachable`: server tidak menjawab saat aplikasi dibuka, jadi status login belum diketahui.
- * `access-expired`: Cloudflare Access meminta login ulang, hanya bisa lewat muat ulang halaman.
- * `no-access`: gateway tidak menerima bukti login Cloudflare Access, jadi host ini belum masuk aplikasi Access Nyxholm.
- */
-export type SessionPhase = "loading" | "anonymous" | "authenticated" | "unreachable" | "access-expired" | "no-access";
+/** `unreachable`: server tidak menjawab saat aplikasi dibuka, jadi status login belum diketahui. */
+export type SessionPhase = "loading" | "anonymous" | "authenticated" | "unreachable";
 export interface SessionState {
   phase: SessionPhase;
-  /** false: akun Nyxholm belum punya passkey, dan pendaftarannya dilakukan di Nyxholm lama. */
-  hasPasskey: boolean;
-  /** Gateway menolak origin ini, jadi semua cara masuk akan gagal. */
+  /** Terisi selama `authenticated`. Hak aksesnya tetap diperiksa server di setiap permintaan. */
+  user: Me | null;
+  /** Gateway menolak origin ini, jadi login akan gagal. */
   refused: boolean;
 }
 
 /**
- * Cookie refresh dipakai bersama Nyxholm lama dan berputar setiap kali dipakai. Bila aplikasi lain baru saja memutarnya,
+ * Cookie refresh berputar setiap kali dipakai. Bila jendela lain baru saja memutarnya,
  * server menjawab 409 `refresh_race` selama 10 detik, lalu menganggapnya pencurian dan mencabut semua sesi.
  * Total jeda di sini harus jauh di bawah 10 detik.
  */
@@ -26,7 +22,7 @@ const RACE_DELAYS = [300, 700, 1500, 2500];
 const RETRY_DELAY = 5000;
 const LOCK = "nyxtrade.session";
 
-let state: SessionState = { phase: "loading", hasPasskey: true, refused: false };
+let state: SessionState = { phase: "loading", user: null, refused: false };
 const listeners = new Set<() => void>();
 function set(next: Partial<SessionState>): void {
   state = { ...state, ...next };
@@ -56,13 +52,13 @@ function signIn(t: SessionTokens): void {
   const expiresAt = Date.parse(t.expiresAt);
   token.set(t.accessToken, expiresAt);
   plan(Math.max((expiresAt - Date.now()) * 0.8, 1000));
-  set({ phase: "authenticated", hasPasskey: true, refused: false });
+  set({ phase: "authenticated", user: t.user, refused: false });
 }
 
-function signOut(phase: SessionPhase = "anonymous"): void {
+function signOut(): void {
   clearTimeout(timer);
   token.clear();
-  set({ phase });
+  set({ phase: "anonymous", user: null });
 }
 
 async function refreshOnce(): Promise<boolean> {
@@ -71,7 +67,6 @@ async function refreshOnce(): Promise<boolean> {
       signIn(await authApi.refresh());
       return true;
     } catch (e) {
-      if (e instanceof AccessExpiredError) return (signOut("access-expired"), false);
       const race = e instanceof ApiError && e.code === "refresh_race";
       const delay = RACE_DELAYS[i];
       if (race && delay !== undefined) {
@@ -81,12 +76,6 @@ async function refreshOnce(): Promise<boolean> {
       /* 403: gateway belum menerima origin ini. Layar login yang menjelaskannya, bukan "server tidak menjawab". */
       if (race || (e instanceof ApiError && (e.status === 401 || e.code === "cross_origin_denied"))) {
         set({ refused: e instanceof ApiError && e.code === "cross_origin_denied" });
-        try {
-          set({ hasPasskey: (await authApi.status()).hasPasskey });
-        } catch (x) {
-          /* Status terbuka tanpa sesi. 401 di sini hanya datang dari pemeriksaan Access di gateway. */
-          if (x instanceof ApiError && x.status === 401) return (signOut("no-access"), false);
-        }
         return (signOut(), false);
       }
       /* Server tidak menjawab. Sesi yang sudah berjalan tidak dianggap berakhir, cukup dicoba lagi. */
@@ -140,23 +129,12 @@ function wake(): void {
   if (state.phase === "unreachable" || (state.phase === "authenticated" && Date.now() >= renewAt)) void renew();
 }
 
-export async function loginWithPasskey(rememberDevice: boolean): Promise<void> {
-  const credential = await authApi.assertPasskey();
-  signIn(await exclusive(() => authApi.finishLogin(credential, rememberDevice)));
+export async function login(email: string, password: string, remember: boolean): Promise<void> {
+  signIn(await exclusive(() => authApi.login(email, password, remember)));
   tell("masuk");
 }
 
-/** Satu kali tanya. Saat disetujui, sesi langsung terpasang. */
-export async function pollDevice(device: DeviceRequest): Promise<"pending" | "expired" | "rejected" | "approved"> {
-  const r = await exclusive(() => authApi.devicePoll(device));
-  if (r.status === "approved") {
-    signIn(r);
-    tell("masuk");
-  }
-  return r.status;
-}
-
-/** Berlaku juga untuk Nyxholm lama bila hostnya sama, karena cookie sesinya satu. Gagal berarti sesi di server masih hidup. */
+/** Gagal berarti sesi di server masih hidup. */
 export async function logout(): Promise<void> {
   try {
     await authApi.logout();
@@ -167,10 +145,18 @@ export async function logout(): Promise<void> {
   tell("keluar");
 }
 
+/** Cabut semua sesi milik akun ini, termasuk yang sedang dipakai. */
+export async function logoutEverywhere(): Promise<void> {
+  await authApi.revokeOthers();
+  await logout();
+}
+
 export const sessionState = (): SessionState => state;
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
-const SERVER: SessionState = { phase: "loading", hasPasskey: true, refused: false };
+const SERVER: SessionState = { phase: "loading", user: null, refused: false };
 export const useSession = (): SessionState => useSyncExternalStore(subscribe, sessionState, () => SERVER);
+/** Hanya untuk tampilan. Yang memutuskan boleh atau tidak adalah server. */
+export const useAdmin = (): boolean => useSession().user?.role === "admin";

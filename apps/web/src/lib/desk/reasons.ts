@@ -1,5 +1,5 @@
 /** Penolakan backend menjadi kalimat. Kode yang tidak dikenal tampil apa adanya, tidak pernah disembunyikan. */
-import { AccessExpiredError, ApiError } from "@/lib/api/http";
+import { ApiError } from "@/lib/api/http";
 import { price, toNumber } from "@/lib/format";
 import { plain } from "./base";
 
@@ -86,7 +86,6 @@ const ENGLISH: [RegExp, string][] = [
 ];
 
 export function explain(e: unknown): string {
-  if (e instanceof AccessExpiredError) return "Sesi Cloudflare Access habis. Muat ulang halaman.";
   if (!(e instanceof ApiError)) return "Aplikasi gagal memproses permintaan. Muat ulang halaman, lalu periksa posisi.";
   if (e.status === 429 && !/\d/.test(e.message))
     return `Terlalu banyak aksi.${toNumber(e.retryAfter) ? ` Coba lagi dalam ${e.retryAfter} detik.` : " Tunggu sebentar."}`;

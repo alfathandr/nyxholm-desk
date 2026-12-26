@@ -106,7 +106,7 @@ for (const [w, h] of [
     await page.setViewportSize({ width: w, height: h });
     await heavy(page);
     await heavyBoard(page);
-    for (const path of ["", "/pasar", "/terminal", "/bot", "/ai", "/tamu", "/tamu/btcusd"]) {
+    for (const path of ["", "/pasar", "/terminal", "/bot", "/ai", "/akun", "/pengguna", "/tamu", "/tamu/btcusd"]) {
       await page.goto(at(path));
       await expect(page.locator(".nx-card, .nx-irow, .nx-feed").first()).toBeVisible();
       await expect(page.locator(".nx-sk")).toHaveCount(0);

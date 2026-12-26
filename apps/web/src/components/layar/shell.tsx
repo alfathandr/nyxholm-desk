@@ -12,7 +12,7 @@ import { startLink, useLink } from "@/lib/desk/link";
 import { resetActs, useBusy } from "@/lib/desk/act";
 import { useCondition, useOffline, useMode, useProfiles } from "@/lib/desk/views";
 import { applyUpdate, install, postponeUpdate, usePwa } from "@/lib/pwa";
-import { logout } from "@/lib/session";
+import { logout, useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { ChatProvider } from "./chat";
 import { DeskAlerts } from "./desk-alerts";
@@ -50,9 +50,10 @@ export function DeskProvider({ children }: { children: ReactNode }) {
 
 function Nav({ rail }: { rail?: boolean }) {
   const at = usePathname();
+  const admin = useAdmin();
   return (
     <nav className={cx("nx-nav", rail ? "nx-nav-rail" : "nx-nav-bar ly-bar")} aria-label="Navigasi utama">
-      {NAV.map(([href, label, icon]) => {
+      {NAV.filter(([href]) => admin || href !== "/ai").map(([href, label, icon]) => {
         const on = at === href;
         return (
           <Link
@@ -77,6 +78,8 @@ const UNKNOWN = { list: [{ id: "-", name: "Akun", detail: "Belum dimuat", connec
 export function Profile({ hero }: { hero?: boolean }) {
   const p = useProfiles() ?? UNKNOWN;
   const { say, open } = useUi();
+  const router = useRouter();
+  const admin = useAdmin();
   const pwa = usePwa();
   const act = useActions();
   const lock = useOffline();
@@ -93,6 +96,10 @@ export function Profile({ hero }: { hero?: boolean }) {
       locked={!!lock || busy}
       onChange={pick}
       onHero={!!hero}
+      links={[
+        { icon: "user", label: "Akun dan perangkat", onClick: () => router.push("/akun") },
+        ...(admin ? [{ icon: "users", label: "Pengguna", onClick: () => router.push("/pengguna") }] : []),
+      ]}
       {...(pwa.install ? { onInstall: () => (pwa.install === "ios" ? open({ kind: "install" }) : void install()) } : {})}
       onLogout={() => void leave()}
     />
@@ -103,8 +110,11 @@ export function Share({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const share = () => open({ kind: "share", of: "portfolio" });
   return <IconButton icon="share" label="Bagikan portfolio" variant={variant} onClick={share} />;
 }
+/** Notifikasi masih milik admin saja. Nomor WhatsApp per pengguna menyusul di Fase 6. */
 export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const { open } = useUi();
+  const admin = useAdmin();
+  if (!admin) return null;
   return <IconButton icon="bell" label="Notifikasi" variant={variant} onClick={() => open({ kind: "notif" })} />;
 }
 
@@ -128,16 +138,11 @@ function Kill() {
 
 /** Keadaan yang membuat angka di layar tidak bisa dipercaya sebagai harga sekarang. */
 function Alert() {
-  const { alert, reload } = useCondition();
+  const { alert } = useCondition();
   if (!alert) return null;
   return (
     <div role="alert" className="label ly-alert">
       <span>{alert}</span>
-      {reload ? (
-        <Button variant="neutral" size="s" onClick={() => location.reload()}>
-          Muat ulang
-        </Button>
-      ) : null}
     </div>
   );
 }
@@ -161,7 +166,7 @@ function NewVersion() {
   );
 }
 
-const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI" };
+const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/akun": "Akun", "/pengguna": "Pengguna" };
 function Topbar() {
   const at = usePathname();
   const router = useRouter();

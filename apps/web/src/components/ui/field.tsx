@@ -1,0 +1,49 @@
+"use client";
+
+import { useId, useState } from "react";
+import { cx, IconButton } from "./base";
+
+export interface TextFieldProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> {
+  label: string;
+  hint?: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+/** Kolom teks. Password punya tombol untuk melihat isinya. */
+export function TextField({ label, hint, value, onChange, type = "text", className, disabled, ...rest }: TextFieldProps) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  const secret = type === "password";
+  return (
+    <div className={cx("nx-field", className)}>
+      <label htmlFor={id} className="label">
+        {label}
+      </label>
+      <div className="nx-text-box">
+        <input
+          id={id}
+          type={secret && shown ? "text" : type}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          aria-describedby={hint ? `${id}h` : undefined}
+          {...rest}
+        />
+        {secret ? (
+          <IconButton
+            variant="ghost"
+            icon={shown ? "eye-off" : "eye"}
+            label={shown ? "Sembunyikan password" : "Lihat password"}
+            disabled={disabled}
+            onClick={() => setShown(!shown)}
+          />
+        ) : null}
+      </div>
+      {hint ? (
+        <span id={`${id}h`} className="caption nx-muted">
+          {hint}
+        </span>
+      ) : null}
+    </div>
+  );
+}

@@ -12,10 +12,8 @@ export interface Link {
   online: boolean;
   /** Data REST sudah dimuat ulang sejak sambungan terakhir terbuka. */
   synced: boolean;
-  /** Cloudflare Access meminta login ulang. Hanya muat ulang halaman yang bisa memperbaikinya. */
-  accessExpired: boolean;
 }
-const START: Link = { socket: "connecting", online: true, synced: false, accessExpired: false };
+const START: Link = { socket: "connecting", online: true, synced: false };
 let state = START;
 const listeners = new Set<() => void>();
 function set(next: Partial<Link>): void {
@@ -28,7 +26,6 @@ const AWAY = 5000;
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
 export const linkState = () => state;
-export const markAccessExpired = () => !state.accessExpired && set({ accessExpired: true });
 export const useLink = (): Link =>
   useSyncExternalStore(
     (l) => {
@@ -91,7 +88,7 @@ export function startLink(qc: QueryClient): () => void {
   let hiddenAt = 0;
   const visible = () => {
     if (document.visibilityState === "hidden") hiddenAt = Date.now();
-    else if (hiddenAt && Date.now() - hiddenAt >= AWAY && state.online && !state.accessExpired) online();
+    else if (hiddenAt && Date.now() - hiddenAt >= AWAY && state.online) online();
   };
   set({ ...START, online: navigator.onLine });
   window.addEventListener("online", online);

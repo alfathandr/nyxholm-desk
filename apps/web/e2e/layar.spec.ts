@@ -136,7 +136,7 @@ test("harga bergerak dari WebSocket, putus, lalu tersambung lagi", async ({ page
   expect(snapshots).toBeGreaterThanOrEqual(3);
 });
 
-test("offline, harga basi, dan sesi Access habis diberi tahu di layar", async ({ page, context }) => {
+test("offline dan harga basi diberi tahu di layar", async ({ page, context }) => {
   await open(page, "");
   await expect(title(page, "Beranda")).toBeVisible();
   await context.setOffline(true);
@@ -148,13 +148,6 @@ test("offline, harga basi, dan sesi Access habis diberi tahu di layar", async ({
   await patch(page, "**/v1/trading/status", (b) => Object.assign(b["quote"] as object, { isStale: true }));
   await page.reload();
   await expect(page.locator(".ly-alert")).toContainText("Harga basi.");
-
-  await page.route("**/v1/trading/**", (r) =>
-    r.fulfill({ status: 302, headers: { location: "https://contoh.cloudflareaccess.com/login" } }),
-  );
-  await page.reload();
-  await expect(page.locator(".ly-alert")).toContainText("Sesi Cloudflare Access habis.");
-  await expect(page.getByRole("button", { name: "Muat ulang" })).toBeVisible();
 });
 
 test("panel gagal, memuat, dan kosong", async ({ page }) => {

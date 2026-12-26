@@ -20,6 +20,8 @@ import {
   IconMinus,
   IconPlus,
   IconSearch,
+  IconUser,
+  IconUsers,
   IconX,
   IconAlertTriangle,
   IconTrendingUp,
@@ -174,6 +176,8 @@ const ICONS: Record<string, TablerIcon> = {
 };
 /** Ikon yang tidak ada di desain. */
 const EXTRA: Record<string, TablerIcon> = {
+  user: IconUser,
+  users: IconUsers,
   info: IconHelpCircle,
   hint: IconBulb,
   frvp: IconAlignLeft2,

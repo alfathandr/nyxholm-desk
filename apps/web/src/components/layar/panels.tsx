@@ -13,6 +13,7 @@ import { useAudit, useAutopilot, useBots, useDesk, useEvents, usePositions } fro
 import type { PositionView } from "@/lib/desk/orders";
 import { useBotViews, useCondition, useLock, useOffline, usePending, usePositionViews } from "@/lib/desk/views";
 import { clock } from "@/lib/format";
+import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { CardHead, Dialog, Load } from "./parts";
 import { SharePortfolio, SharePosition, ShareTrade } from "./share";
@@ -35,7 +36,7 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
     if (!v) return;
     if (key === "enabled") return act.toggleBot(v, next.enabled, back);
     if ("scanInterval" in next) return setDraft((d) => ({ ...d, [key]: next[key as keyof AiSettings] }));
-    if (key === "aiGuard") return act.setAiGuard(v, next.aiGuard);
+    if (key === "aiGuard") return act.setAiGuard(v, !!next.aiGuard);
     const sym = SYMBOLS.find((s) => next.instruments.includes(s) !== v.instruments.includes(s));
     if (sym) act.setBotInstrument(v, sym, next.instruments.includes(sym), back);
   };
@@ -258,6 +259,7 @@ function Stop() {
   const { close } = useUi();
   const lock = useOffline();
   const act = useActions();
+  const admin = useAdmin();
   const [doing, setDoing] = useState<"bots" | "all" | null>(null);
   const positions = usePositions().data?.items.length;
   const orders = usePending().length;
@@ -270,11 +272,11 @@ function Stop() {
       <span className="nx-grab" aria-hidden />
       <h2 className="title">Hentikan bot</h2>
       <p className="body nx-muted">
-        Hentikan bot saja menjeda semua bot dan mematikan AI Autopilot. Posisi tetap terbuka dengan SL dan TP yang sama.
+        Hentikan bot saja menjeda semua bot{admin ? " dan mematikan AI Autopilot" : ""}. Posisi tetap terbuka dengan SL dan TP yang sama.
       </p>
       <p className="body nx-muted">
         Tutup semua posisi menjalankan kill switch: semua posisi ditutup di harga pasar termasuk posisi manual, semua pending
-        order dibatalkan, bot dan AI Autopilot mati, lalu trading terkunci sampai Anda membukanya.
+        order dibatalkan, {admin ? "bot dan AI Autopilot" : "bot"} mati, lalu trading terkunci sampai Anda membukanya.
       </p>
       <dl className="nx-facts">
         <div>

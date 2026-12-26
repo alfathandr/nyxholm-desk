@@ -5,14 +5,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AiFeedItem } from "@/components/ui/types";
 import { botsApi } from "@/lib/api/bots";
 import { CHAT_MAX_CHARS, streamChat, type ChatTurn } from "@/lib/api/chat";
-import { AccessExpiredError, NoAnswerError } from "@/lib/api/http";
+import { NoAnswerError } from "@/lib/api/http";
 import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
 import type { BotsOverview } from "@/lib/api/types/bots";
 import type { TradingStatus } from "@/lib/api/types/trading";
 import { aiEnabled } from "@/lib/desk/ai";
 import { plain } from "@/lib/desk/base";
 import { keys } from "@/lib/desk/keys";
-import { markAccessExpired } from "@/lib/desk/link";
 import { explain } from "@/lib/desk/reasons";
 import { clock } from "@/lib/format";
 import { useUi } from "./ui-state";
@@ -121,7 +120,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         .then(() => edit(id, (m) => ({ ...m, text: m.text || "Agent tidak mengirim jawaban." })))
         .catch((e: unknown) => {
           if (ctrl.signal.aborted) return;
-          if (e instanceof AccessExpiredError) markAccessExpired();
           const why =
             e instanceof NoAnswerError
               ? "Jawaban terputus. Bila Anda meminta order, periksa posisi sebelum mengirim ulang."

@@ -52,7 +52,7 @@ async function cacheFirst(event) {
   const hit = await cache?.match(event.request, { ignoreVary: true });
   if (hit) return hit;
   const res = await fetch(event.request);
-  /* Pengalihan berarti halaman login Cloudflare Access, bukan berkasnya. */
+  /* Pengalihan berarti jawaban perantara, bukan berkasnya. */
   if (cache && res.status === 200 && res.type === "basic" && !res.redirected)
     event.waitUntil(cache.put(event.request, res.clone()).catch(() => undefined));
   return res;

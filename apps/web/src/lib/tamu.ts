@@ -10,7 +10,7 @@ import type {
   Symbol4,
   TradeRowProps,
 } from "@/components/ui/types";
-import { AccessExpiredError, ApiError } from "./api/errors";
+import { ApiError } from "./api/errors";
 import { publicApi, type GuestBoard, type GuestInstrument, type GuestPosition, type PublicChartResponse } from "./api/public";
 import { ownerOf, plain, SYMBOL_NAME, SYMBOLS, symbolOf, usd } from "./desk/base";
 import { candlesOf, dayStats } from "./desk/market";
@@ -100,8 +100,8 @@ export async function loadBoard(signal?: AbortSignal): Promise<Board> {
     try {
       return { ...(await publicApi.board(signal)), limited: false };
     } catch (e) {
-      /* 404 dan 401: rute belum ada. Pengalihan: path-nya belum dibuka di Cloudflare Access. */
-      const missing = e instanceof AccessExpiredError || (e instanceof ApiError && [401, 404].includes(e.status) && !isClosed(e));
+      /* 404 dan 401: rute belum ada. */
+      const missing = e instanceof ApiError && [401, 404].includes(e.status) && !isClosed(e);
       if (!missing) throw e;
       missingUntil = Date.now() + RECHECK;
     }

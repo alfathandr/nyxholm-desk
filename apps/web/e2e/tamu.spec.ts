@@ -95,7 +95,7 @@ test("kode dan jejak pemilik tidak ikut dimuat di halaman tamu", async ({ page, 
   expect(await context.cookies()).toEqual([]);
 });
 
-test("aset halaman tamu hanya dari path yang dibuka di Cloudflare Access", async ({ page }) => {
+test("aset halaman tamu hanya dari path tamu, berkas statis, dan API publik", async ({ page }) => {
   const paths = new Set<string>();
   page.on("request", (r) => r.url().startsWith("http") && paths.add(new URL(r.url()).pathname));
   await page.goto(at("/tamu"));
@@ -132,19 +132,16 @@ test("server sekarang: hanya instrumen aktif, tanpa riwayat dan chat, tanpa angk
   await expect(page.locator(".ly-chart canvas")).toHaveCount(0);
 });
 
-test("dimatikan pemilik, belum dibuka di Access, dan server mati dibedakan", async ({ page }) => {
-  let how: "closed" | "access" | "down" = "closed";
+test("dimatikan pemilik dan server mati dibedakan", async ({ page }) => {
+  let how: "closed" | "down" = "closed";
   await page.route("**/v1/public/**", (r) =>
     how === "closed"
       ? r.fulfill(problem(404, "public_chart_disabled"))
-      : how === "access"
-        ? r.fulfill({ status: 302, headers: { location: "https://contoh.invalid/login" } })
-        : r.fulfill(problem(503, "unavailable")),
+      : r.fulfill(problem(503, "unavailable")),
   );
   const alert = page.locator(".ly-empty");
   for (const [state, text] of [
     ["closed", "Pemilik mematikan tampilan publik"],
-    ["access", "Halaman tamu belum dibuka untuk umum."],
     ["down", "Server tidak menjawab."],
   ] as const) {
     how = state;

@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { ChartBotFilter, Segmented } from "@/components/ui";
 import { SYMBOLS } from "@/lib/desk/base";
+import { useAdmin } from "@/lib/session";
 import { Feed, Hud, Logs, Plan } from "./ai-parts";
 import { Head, Pill } from "./parts";
 import { MobileTitle } from "./shell";
@@ -21,7 +23,17 @@ function Filter({ compact }: { compact?: boolean }) {
   return <ChartBotFilter compact={!!compact} value={logFilter} onChange={setLogFilter} />;
 }
 
+/** Fitur berbiaya AI hanya untuk admin. Server juga menolaknya. */
 export function Ai() {
+  const admin = useAdmin();
+  const router = useRouter();
+  useEffect(() => {
+    if (!admin) router.replace("/");
+  }, [admin, router]);
+  return admin ? <Agent /> : null;
+}
+
+function Agent() {
   const { screen, sym, setSym } = useUi();
   const [tab, setTab] = useState<(typeof TABS)[number]["value"]>("live");
   const pick = (

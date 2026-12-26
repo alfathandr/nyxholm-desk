@@ -27,6 +27,8 @@ export interface ButtonProps {
   loading?: boolean;
   disabled?: boolean;
   onClick?: () => void;
+  type?: "button" | "submit";
+  "aria-label"?: string;
   children: ReactNode;
 }
 export interface IconButtonProps {
@@ -107,6 +109,8 @@ export interface ProfileSwitcherProps {
   value: string;
   onChange?: (id: string) => void;
   onManage?: () => void;
+  /** Tujuan lain di bawah daftar profile. */
+  links?: { icon: string; label: string; onClick: () => void }[];
   onInstall?: () => void;
   onLogout?: () => void;
   locked?: boolean;
@@ -201,7 +205,7 @@ export interface InstrumentChipsProps {
   label?: string;
 }
 export type AiSettings = { enabled: boolean; scanInterval: number; guardInterval: number };
-export type PythonBotSettings = { enabled: boolean; instruments: Symbol4[]; aiGuard: boolean };
+export type PythonBotSettings = { enabled: boolean; instruments: Symbol4[]; aiGuard?: boolean };
 export interface BotSettingsProps {
   bot: BotId;
   value: AiSettings | PythonBotSettings;
@@ -371,6 +375,8 @@ export interface ChartBotFilterProps {
   history?: boolean;
   onHistory?: (v: boolean) => void;
   compact?: boolean;
+  /** Pembuat yang tidak pernah ada di akun ini. */
+  hide?: BotId[];
 }
 export interface ChartToolbarProps {
   timeframe: "M1" | "M5" | "M15" | "H1" | "H4";

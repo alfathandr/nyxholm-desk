@@ -22,6 +22,7 @@ function Cards({ picked, onPick, audit }: { picked?: BotKey | undefined; onPick:
   const lock = useLock();
   const busy = useBusy();
   const views = useBotViews();
+  if (!views.length) return <Empty>Belum ada bot yang diizinkan untuk akun Anda.</Empty>;
   return views.map((view) => {
     const { settings: _s, today: _t, month: _m, monthSince: _d, note: _n, ...b } = view;
     return (
@@ -69,8 +70,10 @@ const Audit = ({ bot }: { bot: BotKey }) => (
 
 export function Bot() {
   const { screen, open } = useUi();
-  const [picked, setPicked] = useState<BotKey>("mm_hunter");
+  const [chosen, setPicked] = useState<BotKey>("mm_hunter");
   const views = useBotViews();
+  /* Bot yang dipilih bisa saja tidak diizinkan untuk pengguna ini. */
+  const picked = views.length && !views.some((v) => v.bot === chosen) ? views[0]!.bot : chosen;
   const killed = !!useStatus().data?.haltActive;
   const none = useNoAccount();
   const of = [useBots(), useAutopilot()];

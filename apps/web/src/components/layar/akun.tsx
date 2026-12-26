@@ -4,6 +4,7 @@ import { Button } from "@/components/ui";
 import { useBusy } from "@/lib/desk/act";
 import { useAccounts } from "@/lib/desk/data";
 import { useOffline, useProfiles } from "@/lib/desk/views";
+import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { Load } from "./parts";
 
@@ -14,12 +15,13 @@ export function Connect() {
   const act = useActions();
   const offline = useOffline();
   const busy = useBusy().has(slots.account);
+  const admin = useAdmin();
   const list = (profiles?.list ?? []).filter((p) => p.id !== profiles?.value);
   return (
     <section className="nx-card" aria-label="Hubungkan akun Exness">
       <h2 className="heading">Hubungkan akun Exness</h2>
       <p className="body nx-muted">
-        Chart dan Rekomendasi Entry tetap berjalan. Order, chat AI, dan bot baru bisa dipakai setelah akun terhubung.
+        Chart dan Rekomendasi Entry tetap berjalan. {admin ? "Order, chat AI, dan bot" : "Order dan bot"} baru bisa dipakai setelah akun terhubung.
       </p>
       <Load name="Akun" as="lines" of={accounts}>
         {list.map((p) => (

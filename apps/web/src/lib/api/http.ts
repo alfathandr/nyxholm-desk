@@ -1,5 +1,5 @@
 import { API } from "../config";
-import { AccessExpiredError, NoAnswerError, problem } from "./errors";
+import { NoAnswerError, problem } from "./errors";
 import { token } from "./token";
 
 export * from "./errors";
@@ -55,9 +55,9 @@ export async function send(path: string, o: SendOptions = {}): Promise<Response>
       if (o.signal?.aborted) throw e;
       throw new NoAnswerError("Tidak ada jawaban dari server", 0);
     }
-    /* API tidak pernah mengalihkan. Pengalihan berarti Cloudflare Access meminta login ulang. */
+    /* API tidak pernah mengalihkan, jadi pengalihan datang dari perantara dan nasib permintaannya tidak diketahui. */
     if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))
-      throw new AccessExpiredError("Sesi Cloudflare Access habis. Muat ulang halaman.", res.status);
+      throw new NoAnswerError("Jawaban datang dari perantara, bukan dari server", res.status);
     return res;
   };
   let res = await once();

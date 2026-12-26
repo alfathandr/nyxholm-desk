@@ -8,13 +8,15 @@
  *   normal, basi (harga berhenti), putus (WebSocket diputus), ditolak (risk guard menolak order),
  *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai),
  *   batas (429, terlalu banyak aksi), requote (202 dengan isi penolakan broker),
- *   belum-masuk (cookie sesi tidak ada; login passkey dan perangkat lain berhasil).
+ *   belum-masuk (cookie sesi tidak ada; login dengan password contoh berhasil).
+ * Password contoh: "password-contoh". Role dan izin pengguna yang masuk diubah lewat POST /__mock/user {...}.
  */
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
+import type { DeviceSession, ManagedUser, Me } from "../../src/lib/api/auth.ts";
 import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
@@ -59,6 +61,28 @@ function asGateway<T extends { botId?: string | null; botName?: string | null }>
   const origin = !botId ? null : botId === "ai_autopilot" ? "AI_AUTOPILOT" : botId === "manual" ? "MANUAL" : "PYTHON_BOT";
   return { ...rest, [field]: origin };
 }
+const PASSWORD = "password-contoh";
+const ADMIN: Me = {
+  id: "u-admin",
+  email: "pemilik@example.com",
+  name: "Pemilik",
+  role: "admin",
+  bots: ["mm_hunter", "trend_runner"],
+  tradingReady: true,
+};
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const sessions = (): DeviceSession[] => [
+  { id: "s-1", deviceLabel: "Chrome di Windows", ip: "192.0.2.10", country: "ID", createdAt: ago(3000), lastSeenAt: ago(0), current: true },
+  { id: "s-2", deviceLabel: "Safari di iPhone", ip: "192.0.2.44", country: "ID", createdAt: ago(9000), lastSeenAt: ago(95), current: false },
+  { id: "s-3", deviceLabel: "Firefox di Linux", createdAt: ago(20_000), lastSeenAt: ago(4300), current: false },
+];
+const users = (): ManagedUser[] => [
+  { id: ADMIN.id, email: ADMIN.email, name: ADMIN.name, role: "admin", active: true, bots: [], createdAt: ago(90_000), lastSeenAt: ago(1) },
+  { id: "u-2", email: "teman@example.com", name: "Teman Satu", role: "user", active: true, bots: ["mm_hunter"], createdAt: ago(40_000), lastSeenAt: ago(600) },
+  { id: "u-3", email: "teman.kedua.dengan.alamat.panjang@example.com", name: "Teman Dua", role: "user", active: false, bots: [], createdAt: ago(30_000) },
+];
+/** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
+const ADMIN_ONLY = /^\/(users|trading\/(autopilot|chat|events)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const fresh = () => ({
   scenario: "normal" as Scenario,
   mode: "real" as TradingMode,
@@ -72,7 +96,11 @@ const fresh = () => ({
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
-  polls: 0,
+  /** Pengguna yang sedang masuk. */
+  user: { ...ADMIN } as Me,
+  password: PASSWORD,
+  sessions: sessions(),
+  users: users(),
   tickets: new Set<string>(),
   answers: new Map<string, { status: number; body: unknown }>(),
   calls: [] as Call[],
@@ -137,40 +165,89 @@ export async function startMock(port = 0): Promise<MockServer> {
       throw new Problem(409, "live_confirmation_required", "Mode live membutuhkan konfirmasi");
   };
 
+  const mayUse = (id: string) => s.user.role === "admin" || (s.user.bots as string[]).includes(id);
+  const checkPassword = (v: unknown) => {
+    const n = [...String(v ?? "")].length;
+    if (n < 12 || n > 128) throw new Problem(422, "password_length", "Password harus 12 sampai 128 karakter.");
+  };
+  /** Ditolak sebelum sampai ke engine, sama seperti di gateway. */
+  const access = (path: string) => {
+    if (path.startsWith("/auth/") || path.startsWith("/public/")) return;
+    if (s.user.role !== "admin" && ADMIN_ONLY.test(path)) throw new Problem(403, "forbidden", "Fitur ini hanya untuk admin.");
+    if (path.startsWith("/trading/") && !s.user.tradingReady)
+      throw new Problem(409, "no_exness_account", "Akun trading belum disiapkan.");
+    const id = /^\/trading\/python-bots\/(mm_hunter|trend_runner)(\/|$)/.exec(path)?.[1];
+    /* Backtest menjadi sumber Rekomendasi Entry, yang terbuka untuk semua pengguna. */
+    if (id && !path.endsWith("/backtest") && !mayUse(id))
+      throw new Problem(403, "bot_not_allowed", "Bot ini belum diizinkan untuk akun Anda.");
+  };
+
   function route(method: string, path: string, q: URLSearchParams, body: Body): unknown {
     const [, area = "", ...p] = path.split("/");
     const is = (m: string, pattern: string) => {
       const want = pattern.split("/");
+      if (!pattern) return method === m && !p.length;
       return method === m && want.length === p.length && want.every((w, i) => w === "*" || w === p[i]);
     };
     if (area === "auth") {
       const out = s.scenario === "belum-masuk";
-      const tokens = () => ({ accessToken: randomUUID(), expiresAt: new Date(Date.now() + 600_000).toISOString() });
-      const enter = () => (scenario("normal"), tokens());
+      const tokens = () => ({
+        accessToken: randomUUID(),
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        user: s.user,
+      });
       if (is("POST", "refresh")) {
         if (out) throw new Problem(401, "unauthenticated", "Authentication required");
         return tokens();
       }
-      if (is("GET", "status"))
-        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: !out };
-      if (is("POST", "passkey/login/begin"))
-        return { publicKey: { challenge: randomUUID().replaceAll("-", ""), rpId: "localhost", userVerification: "required" } };
-      if (is("POST", "passkey/login/finish")) return enter();
-      if (is("POST", "logout")) return scenario("belum-masuk");
-      if (is("POST", "device/start")) {
-        s.polls = 0;
-        return {
-          requestId: randomUUID(),
-          pollKey: randomUUID(),
-          approveKey: "kunci-contoh",
-          userCode: "7KQM-X4RT",
-          deviceSummary: "Chrome, Linux",
-          expiresAt: new Date(Date.now() + 180_000).toISOString(),
-        };
+      if (is("POST", "login")) {
+        if (String(body["email"]).toLowerCase() !== s.user.email || body["password"] !== s.password)
+          throw new Problem(401, "invalid_credentials", "Email atau password salah.");
+        scenario("normal");
+        return tokens();
       }
-      /* Disetujui pada pertanyaan ketiga. */
-      if (is("POST", "device/poll")) return ++s.polls < 3 ? { status: "pending" } : { status: "approved", ...enter() };
-      if (is("POST", "device/reject")) return { ok: true };
+      if (is("POST", "logout")) return scenario("belum-masuk");
+      if (is("GET", "sessions")) return { items: s.sessions };
+      if (is("DELETE", "sessions")) return void (s.sessions = s.sessions.filter((x) => x.current));
+      if (is("DELETE", "sessions/*")) return void (s.sessions = s.sessions.filter((x) => x.id !== p[1]));
+      if (is("PUT", "password")) {
+        if (body["currentPassword"] !== s.password) throw new Problem(422, "wrong_password", "Password sekarang salah.");
+        checkPassword(body["newPassword"]);
+        s.password = String(body["newPassword"]);
+        return void (s.sessions = s.sessions.filter((x) => x.current));
+      }
+    }
+    if (area === "users") {
+      if (is("GET", "")) return { items: s.users };
+      if (is("POST", "")) {
+        const email = String(body["email"]).trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new Problem(422, "invalid_email", "Alamat email tidak valid.");
+        checkPassword(body["password"]);
+        if (s.users.some((u) => u.email === email)) throw new Problem(409, "email_taken", "Email ini sudah dipakai.");
+        const made: ManagedUser = {
+          id: randomUUID(),
+          email,
+          name: String(body["name"] || email),
+          role: "user",
+          active: true,
+          bots: body["bots"] as ManagedUser["bots"],
+          createdAt: new Date().toISOString(),
+        };
+        s.users = [...s.users, made];
+        return made;
+      }
+      const u = s.users.find((x) => x.id === p[0]);
+      if (!u) throw new Problem(404, "not_found", "Pengguna tidak ditemukan");
+      if (u.role === "admin") throw new Problem(403, "admin_managed_on_server", "Admin dikelola lewat perintah di server.");
+      if (is("PATCH", "*")) {
+        Object.assign(u, body);
+        if (!u.active) delete u.lastSeenAt;
+        return u;
+      }
+      if (is("PUT", "*/password")) {
+        checkPassword(body["password"]);
+        return void delete u.lastSeenAt;
+      }
     }
     if (area === "public" && is("GET", "trading/chart")) {
       const want = q.get("instrument");
@@ -214,7 +291,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "python-bots/coordination/exposure")) return sample.exposure();
       if (is("GET", "autopilot/state")) return s.autopilot;
       if (is("GET", "python-bots"))
-        return { engineMode: s.mode, activeInstrument: s.instrument, killSwitchActive: s.halt, items: s.bots };
+        return { engineMode: s.mode, activeInstrument: s.instrument, killSwitchActive: s.halt, items: s.bots.filter((b) => mayUse(b.botId)) };
       if (is("GET", "python-bots/instruments/specs")) return { accountProfile: "raw_spread", items: sample.specs() };
       if (is("GET", "python-bots/trades"))
         return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
@@ -424,6 +501,7 @@ export async function startMock(port = 0): Promise<MockServer> {
     try {
       const body = await read(req);
       if (url.pathname === "/__mock/scenario") return (scenario(body["name"] as Scenario), json(200, { name: s.scenario }));
+      if (url.pathname === "/__mock/user") return (Object.assign(s.user, body), json(200, s.user));
       if (url.pathname === "/__mock/reset") return (reset(), json(200, {}));
       if (url.pathname === "/__mock/calls") return json(200, s.calls);
       if (!url.pathname.startsWith("/v1/")) return json(404, fail(new Problem(404, "not_found", "Bukan path API")).body);
@@ -435,6 +513,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         throw new Problem(429, "trading_write_rate_limited", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik.", 42);
       if (s.scenario === "requote" && method === "POST" && path === "/trading/positions")
         return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
+      access(path);
       if (path === "/public/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
       if (path === "/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
 
@@ -450,6 +529,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (memo) s.answers.set(memo, answer);
       }
       if (s.scenario === "hilang" && method !== "GET" && path !== "/trading/ws-ticket") return void req.socket.destroy();
+      if (answer.status === 200 && answer.body === undefined) return void res.writeHead(204).end();
       json(answer.status, answer.body);
     } catch (e) {
       const f = fail(e);

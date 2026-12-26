@@ -372,19 +372,21 @@ export function BotSettings({
               </span>
             ) : null}
           </div>
-          <Switch
-            label="AI Autopilot"
-            hint={
-              !v.aiGuard
-                ? "Mati. Bot mengelola posisinya sendiri."
-                : open
-                  ? `Mengawal ${open} posisi bot ini. AI tidak membuka order baru.`
-                  : "Aktif. Belum ada posisi terbuka."
-            }
-            checked={v.aiGuard}
-            onChange={set("aiGuard")}
-            disabled={off}
-          />
+          {v.aiGuard === undefined ? null : (
+            <Switch
+              label="AI Autopilot"
+              hint={
+                !v.aiGuard
+                  ? "Mati. Bot mengelola posisinya sendiri."
+                  : open
+                    ? `Mengawal ${open} posisi bot ini. AI tidak membuka order baru.`
+                    : "Aktif. Belum ada posisi terbuka."
+              }
+              checked={v.aiGuard}
+              onChange={set("aiGuard")}
+              disabled={off}
+            />
+          )}
         </>
       )}
       {today || month ? (

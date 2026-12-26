@@ -119,7 +119,7 @@ export interface BotView extends Omit<BotCardProps, "onToggle" | "onSettings" | 
   note?: string;
   settings:
     | { enabled: boolean; scanInterval: number; guardInterval: number }
-    | { enabled: boolean; instruments: Symbol4[]; aiGuard: boolean };
+    | { enabled: boolean; instruments: Symbol4[]; aiGuard?: boolean };
   today: { label: string; value: string; tone?: Tone }[];
   month?: { label: string; value: string; tone?: Tone }[];
   monthSince?: string;

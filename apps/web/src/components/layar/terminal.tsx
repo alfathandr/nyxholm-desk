@@ -58,6 +58,7 @@ import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { settle, signalNote } from "@/lib/desk/signal";
 import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { lot, price } from "@/lib/format";
+import { useAdmin } from "@/lib/session";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
 import { AlertSettings } from "./alerts";
@@ -98,6 +99,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const book = useBook(sym, i.active && isCrypto(sym));
   const pending = usePending();
   const plan = usePlan();
+  const admin = useAdmin();
   const draw = useChartTools(sym, { magnet: prefs.magnet, onMagnet: () => up({ magnet: !prefs.magnet }), say });
   const signal = useSignal(i, prefs.hint);
   /* Lot order cepat. Dipakai juga oleh penggaris dan order block. */
@@ -162,6 +164,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           footer={
             <ChartBotFilter
               compact
+              hide={admin ? [] : ["ai_autopilot"]}
               value={prefs.bots}
               onChange={(bots) => up({ bots })}
               counts={countBy(all)}
@@ -192,6 +195,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
                   g={g}
                   hint={prefs.hint}
                   aside={!!box.shown}
+                  ai={admin}
                   on={{ ...on, wall: on.wall && (sym === "BTCUSD" || sym === "ETHUSD") }}
                   open={prefs.guide ?? (!dense && g.plot >= 640)}
                   onOpen={(guide) => {
@@ -231,6 +235,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     tools: draw.tools,
     stopTool: draw.stop,
     toolbar,
+    admin,
     size,
     setSize,
     indicators: INDICATORS.filter((q) => on[q.id]).length,
@@ -456,7 +461,9 @@ const ChartSettings = ({ t }: { t: T }) => (
       checked={t.prefs.history}
       onChange={(history) => t.up({ history })}
     />
-    <Switch label="Rencana AI di chart" hint="Garis titik kuning" checked={t.prefs.plan} onChange={(plan) => t.up({ plan })} />
+    {t.admin ? (
+      <Switch label="Rencana AI di chart" hint="Garis titik kuning" checked={t.prefs.plan} onChange={(plan) => t.up({ plan })} />
+    ) : null}
     <Switch
       label="Rekomendasi entry di chart"
       hint="Kotak entry, SL, dan TP. Tidak mengirim order"
@@ -497,6 +504,9 @@ export function Terminal() {
   return screen.layout === "mobile" ? <Mobile t={t} q={q} /> : <Wide t={t} q={q} onMulti={() => show(true)} />;
 }
 
+/** Tinggi bilah AI di atas tombol order, dengan jaraknya. Hanya ada untuk admin. */
+const PEEK = 62;
+
 const count = (n: number | undefined) => (n ? { count: n } : {});
 
 function Mobile({ t, q }: { t: T; q: Quick }) {
@@ -511,7 +521,8 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   const { i, sel, prefs } = t;
   useEffect(() => setMore(false), [sel?.id]);
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
-  const extra = screen.height - 844;
+  const extra = screen.height - 844 + (t.admin || !full ? 0 : PEEK);
+  const peek = t.admin ? 0 : PEEK;
   /* Tinggi catatan di bawah tombol, atau tombol "Jadikan aktif" yang lebih tinggi. */
   const note = q.activate ? 52 : 22;
   /* Ponsel mendatar: panel ada di samping chart, bukan di bawahnya. */
@@ -521,7 +532,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
     : full
       ? Math.max(260, (sel ? (more ? 318 : 494) : 518) - (draw ? 60 : 0) + extra)
       : 380 - (sel ? 0 : note);
-  const pad = full ? 182 + note : sel ? 292 : 258 + note;
+  const pad = (full ? 182 + note : sel ? 292 : 258 + note) - peek;
   const crypto = isCrypto(sym);
   const tabs = [
     { value: "pos", label: "Posisi", ...(positions ? { count: positions.length } : {}) },
@@ -587,7 +598,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
               onTimeframe={(tf) => t.up({ tf: tf as TradingTimeframe })}
               active={[...(draw ? ["draw"] : []), ...(prefs.plan ? ["plan"] : []), ...(prefs.hint ? ["hint"] : [])]}
               hint
-              hide={["camera"]}
+              hide={t.admin ? ["camera"] : ["camera", "plan"]}
               onTool={use}
               indicatorCount={t.indicators}
             />
@@ -599,7 +610,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
         </div>
         {full ? null : (
           <>
-            {prefs.plan && i.active ? <Plan /> : null}
+            {prefs.plan && i.active && t.admin ? <Plan /> : null}
             <Segmented label="Isi panel" options={tabs} value={shown} onChange={setTab} />
             {shown === "pos" ? <Positions first={sym} empty={NO_POSITION} /> : null}
             {shown === "ord" ? <Pending empty={NO_ORDER} /> : null}
@@ -612,11 +623,11 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
         <div
           aria-hidden
           className="ly-fade"
-          style={{ height: `calc(${258 + (sel ? 0 : note)}px + env(safe-area-inset-bottom))` }}
+          style={{ height: `calc(${258 + (sel ? 0 : note) - peek}px + env(safe-area-inset-bottom))` }}
         />
       )}
       <div className="ly-dock" style={{ paddingBottom: `calc(${full ? 12 : 84}px + env(safe-area-inset-bottom))` }}>
-        <Feed drawer order="newest-first" />
+        {t.admin ? <Feed drawer order="newest-first" /> : null}
         <div className="ly-dock-card">
           {sel ? (
             <section className="nx-card" aria-label="Order terpilih" style={{ padding: "8px 12px 12px", gap: 8 }}>
@@ -704,7 +715,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
   const port = !desktop && !screen.land;
   const [draw, setDraw] = useState(desktop);
   const [list, setList] = useState("pos");
-  const [picked, setSide] = useState<Side>(port ? "pos" : "ai");
+  const [picked, setSide] = useState<Side>(port || !t.admin ? "pos" : "ai");
   const [extra, setExtra] = useState<Extra | null>(null);
   const [panel, setPanel] = useState(true);
   const account = useAccount().data;
@@ -724,7 +735,9 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
       : full
         ? ["ai", "pos", "order"]
         : ["ai", "pos", "order", "plan", "bot"];
-  const valid: Side[] = crypto ? [...base, "book"] : base;
+  /* AI dan rencananya hanya untuk admin. Tablet potret menampilkan AI sebagai kolom sendiri, bukan tab. */
+  const mine = t.admin ? base : base.filter((v) => v !== "ai" && v !== "plan");
+  const valid: Side[] = crypto ? [...mine, "book"] : mine;
   const side = valid.includes(picked) ? picked : valid[0]!;
   const view = sel ? "sel" : (extra ?? side);
   const open = !full || panel || !!sel || !!extra;
@@ -881,7 +894,8 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
               ]}
               onTool={use}
               indicatorCount={t.indicators}
-              aiPanel={full}
+              aiPanel={full && t.admin}
+              hide={t.admin ? [] : ["plan"]}
               hint
             />
           </div>
@@ -952,15 +966,15 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
         ) : null}
       </div>
       {!open ? null : port ? (
-        <div className="ly-fill" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-          <div style={{ minHeight: 0 }}>{feed}</div>
+        <div className="ly-fill" style={{ display: "grid", gridTemplateColumns: t.admin ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)", gap: 12 }}>
+          {t.admin ? <div style={{ minHeight: 0 }}>{feed}</div> : null}
           <aside aria-label="Panel order" className="ly-col" style={{ minHeight: 0 }}>
             {aside}
           </aside>
         </div>
       ) : (
         <aside
-          aria-label="Panel order dan AI"
+          aria-label={t.admin ? "Panel order dan AI" : "Panel order"}
           className={desktop ? "nx-dense ly-col" : "ly-col"}
           style={{ width: desktop ? 352 : 344, flex: "none", minHeight: 0 }}
         >
