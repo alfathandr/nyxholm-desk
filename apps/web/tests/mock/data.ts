@@ -593,6 +593,7 @@ export const events = (): DeskEvent[] =>
     event: "position",
     severity: "info",
     renderedMessage,
+    waDeliveryStatus: i === 0 ? "failed" : "sent",
     createdAt: Date.now() - min * 60_000,
   }));
 

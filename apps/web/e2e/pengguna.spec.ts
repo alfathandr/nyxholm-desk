@@ -32,7 +32,7 @@ const friend = (mock: MockServer, over = {}) =>
     for (const x of [...s.positions, ...s.history]) if (x.botId === "ai_autopilot") x.botId = "manual";
   });
 /** Panggilan yang ditolak gateway untuk pengguna biasa. Layar tidak boleh memintanya sama sekali. */
-const FORBIDDEN = /^\/(users|trading\/(autopilot|chat|events)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
+const FORBIDDEN = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const forbidden = (mock: MockServer) => mock.calls().filter((c) => FORBIDDEN.test(c.path));
 const axe = async (page: Page) => {
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -286,7 +286,7 @@ test.describe("pengguna biasa", () => {
         await expect(page.locator(".nx-sk")).toHaveCount(0);
         await expect(page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "AI" })).toHaveCount(0);
         await expect(page.getByText(/Keputusan AI|Analisa AI|AI Autopilot|Rencana AI/)).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Notifikasi" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Notifikasi", exact: true })).toHaveCount(size[0] < 768 && path ? 0 : 1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
         await axe(page);
         const out = process.env["GALERI_OUT"];
@@ -326,7 +326,7 @@ test.describe("pengguna biasa", () => {
 
   test("halaman admin dialihkan ke Beranda", async ({ page, mock }) => {
     friend(mock);
-    for (const path of ["/pengguna", "/pengguna/u-3", "/ai"]) {
+    for (const path of ["/pengguna", "/pengguna/u-3", "/koneksi", "/ai"]) {
       await page.goto(at(path));
       await expect(page).toHaveURL(url());
       await expect(title(page, "Beranda")).toBeVisible();
@@ -334,6 +334,7 @@ test.describe("pengguna biasa", () => {
     await page.locator(".nx-profile-btn").click();
     await expect(page.getByRole("button", { name: "Akun dan perangkat" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Pengguna", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Koneksi", exact: true })).toHaveCount(0);
     expect(forbidden(mock)).toEqual([]);
   });
 });

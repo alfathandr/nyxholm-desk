@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
+import type { HermesProfile, WaConnection, WaSession } from "../../src/lib/api/connections.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
 import type { BotRisk, BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
@@ -111,8 +112,11 @@ const trading = (): UserTrading[] => [
     openPositionsCount: null,
   },
 ];
+/** Kunci yang diterima OpenWA dan Hermes contoh. */
+export const CONNECTION_KEY = "kunci-contoh";
+const KINDS = ["execution", "ratchet", "audit_cooldown", "system_health", "daily_report"];
 /** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
-const ADMIN_ONLY = /^\/(users|trading\/(autopilot|chat|events)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
+const ADMIN_ONLY = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const fresh = () => ({
   scenario: "normal" as Scenario,
   mode: "real" as TradingMode,
@@ -128,6 +132,16 @@ const fresh = () => ({
   accounts: sample.accounts(),
   limits: sample.riskLimits(),
   botRisk: { mm_hunter: sample.botRisk(), trend_runner: sample.botRisk() } as Record<string, BotRisk>,
+  notify: { enabled: false, number: "", categories: [...KINDS] as string[], updatedAt: 0 },
+  wa: { connected: false } as WaConnection,
+  waSessions: [
+    { id: "main", name: "Nomor meja", phone: "6281234567890", status: "connected" },
+    { id: "cadangan", name: "Cadangan", status: "qr" },
+  ] as WaSession[],
+  hermes: [] as HermesProfile[],
+  hermesUsed: "",
+  /** Kunci profil yang tersimpan ditolak Hermes. */
+  badHermes: false,
   /** Kunci terakhir yang dikirim ditolak Exness. */
   badKey: false,
   /** Pengguna yang sedang masuk. */
@@ -301,6 +315,38 @@ export async function startMock(port = 0): Promise<MockServer> {
         return void delete u.lastSeenAt;
       }
     }
+    if (area === "wa") {
+      const key = () => {
+        if (!/^https:\/\//.test(String(body["url"])) && !body["allowPrivate"]) throw new Problem(400, "bad_request", "Bad Request");
+        if (body["apiKey"] !== CONNECTION_KEY) throw new Problem(400, "whatsapp_key_rejected", "OpenWA did not accept this API key");
+      };
+      if (is("GET", "connection")) return s.wa;
+      if (is("PUT", "connection")) {
+        key();
+        return (s.wa = { connected: true, url: String(body["url"]), allowPrivate: !!body["allowPrivate"], session: "" });
+      }
+      if (is("DELETE", "connection")) return void (s.wa = { connected: false });
+      if (is("POST", "connection/test")) return { version: "0.10.6" };
+      if (is("GET", "sessions")) return { items: s.waSessions };
+      if (is("PUT", "session")) return (s.wa = { ...s.wa, session: String(body["session"]) });
+    }
+    if (area === "hermes") {
+      const probe = (k: unknown) =>
+        k === CONNECTION_KEY
+          ? { ok: true, model: "hermes-agent", models: ["hermes-agent", "hermes-lite"] }
+          : { ok: false, error: "Hermes Agent rejected the API key; check that the key belongs to the selected profile" };
+      if (is("GET", "profiles")) return { items: s.hermes };
+      if (is("POST", "test")) return probe(body["apiKey"]);
+      if (is("POST", "profiles") || is("PUT", "profiles/*")) {
+        const { apiKey: _, ...rest } = body;
+        const old = s.hermes.find((x) => x.id === p[1]);
+        const made = { ...old, ...rest, id: old?.id ?? `h-${s.hermes.length + 1}`, isDefault: old?.isDefault ?? !s.hermes.length } as HermesProfile;
+        s.hermes = old ? s.hermes.map((x) => (x === old ? made : x)) : [...s.hermes, made];
+        return made;
+      }
+      if (is("DELETE", "profiles/*")) return void (s.hermes = s.hermes.filter((x) => x.id !== p[1]));
+      if (is("POST", "profiles/*/test")) return probe(s.badHermes ? "" : CONNECTION_KEY);
+    }
     if (area === "public" && is("GET", "trading/chart")) {
       const want = q.get("instrument");
       if (want && !sample.isSym(want)) throw new Problem(400, "bad_instrument", "Instrumen tidak didukung");
@@ -338,6 +384,30 @@ export async function startMock(port = 0): Promise<MockServer> {
         return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
       if (is("GET", "risk-limits")) return { ...s.limits, activeInstrument: s.instrument };
       if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
+      if (p[0] === "notifications") {
+        const kinds = s.user.role === "admin" ? KINDS : KINDS.slice(0, 4);
+        const config = () => ({
+          config: { ...s.notify, categories: s.notify.categories.filter((k) => kinds.includes(k)) },
+          available: kinds,
+          ready: s.wa.connected && !!s.wa.session,
+        });
+        if (is("GET", "notifications/config")) return config();
+        if (is("PUT", "notifications/config")) {
+          const digits = String(body["number"]).replace(/[\s+()-]/g, "").replace(/^0/, "62");
+          if (digits ? !/^\d{8,15}$/.test(digits) : body["enabled"])
+            throw new Problem(400, "invalid_notification_settings", "invalid notification settings");
+          s.notify = { enabled: !!body["enabled"], number: digits, categories: body["categories"] as string[], updatedAt: Date.now() };
+          return config();
+        }
+        if (is("POST", "notifications/test")) {
+          if (!config().ready) throw new Problem(409, "whatsapp_not_connected", "WhatsApp is not connected");
+          return { ok: true };
+        }
+      }
+      if (p[0] === "ai") {
+        if (is("PUT", "ai/config")) s.hermesUsed = String(body["hermesProfileId"]);
+        return { config: { mode: "hermes", hermesProfileId: s.hermesUsed }, activeSummary: "", ready: s.hermes.length > 0 };
+      }
       if (is("GET", "events")) return { events: sample.events(), nextCursor: "" };
       if (is("GET", "orderbook")) return sample.orderBook(s.instrument);
       if (is("GET", "python-bots/coordination/exposure")) return sample.exposure();

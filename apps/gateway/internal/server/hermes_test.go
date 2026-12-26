@@ -73,6 +73,19 @@ func TestHermesProfilesAndModels(t *testing.T) {
 	if r := h.do("POST", "/v1/hermes/profiles/"+prof.ID+"/chat/stream", map[string]any{}, hdr); r.status != 404 {
 		t.Fatalf("chat must not exist: %d", r.status)
 	}
+
+	// Deleting the profile chosen for trading moves trading to the default profile instead of leaving it without one.
+	second := h.do("POST", "/v1/hermes/profiles", spec, hdr).json(t)["id"]
+	if r := h.do("PUT", "/v1/trading/ai/config", map[string]any{"mode": "hermes", "hermesProfileId": second}, hdr); r.status != 200 {
+		t.Fatalf("choose the second profile: %d %s", r.status, r.body)
+	}
+	if r := h.do("DELETE", "/v1/hermes/profiles/"+second.(string), nil, hdr); r.status != 204 {
+		t.Fatalf("delete: %d %s", r.status, r.body)
+	}
+	ai := h.do("GET", "/v1/trading/ai/config", nil, hdr).json(t)
+	if ai["ready"] != true || ai["config"].(map[string]any)["hermesProfileId"] != "" {
+		t.Fatalf("trading still points at the deleted profile: %v", ai)
+	}
 }
 
 func TestHermesMultiplexedProfiles(t *testing.T) {

@@ -7,8 +7,8 @@
 | 2 | Pangkas: shadow, demo sim, Hyper Scalper, modul di luar trading | Selesai |
 | 3 | PostgreSQL | Selesai |
 | 4 | Login, role, halaman Pengguna | Selesai |
-| 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai, menunggu konfirmasi pemilik |
-| 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Belum |
+| 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai |
+| 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Selesai, menunggu konfirmasi pemilik |
 | 7 | Uji di alamat terpisah | Belum |
 | 8 | Pindah ke alamat utama dan akun real | Belum |
 
@@ -156,12 +156,48 @@ Yang belum ada:
 
 | Hal | Keterangan |
 |---|---|
-| Layar untuk pengguna mengubah lot bot dan batas risiko (D8) | Nilainya tampil, tetapi belum bisa diubah dari aplikasi |
 | Jenis akun Exness diperiksa otomatis | API Exness tidak menyebutkannya, jadi label Demo atau Real mengikuti pilihan saat akun ditambahkan |
-| Notifikasi dan daftar kejadian untuk pengguna | Fase 6 |
 | `docker-compose.yml` untuk gateway, pengawas, dan PostgreSQL | Fase 7 |
 
+## Fase 6
+
+| Bagian | Sekarang |
+|---|---|
+| Lot dan risiko (D8) | Pengguna mengatur batas akun, lot, dan risiko tiap bot yang diizinkan dari halaman Bot |
+| Koneksi, admin saja | OpenWA: alamat, API key, tes, dan sesi pengirim. Hermes: beberapa profil dengan alamat, API key, model, tes, dan pilihan profil yang dipakai. Kunci disegel dan tidak dikirim balik ke browser |
+| Notifikasi, setiap pengguna | Nomor WhatsApp sendiri, jenis notifikasi, dan pesan uji di halaman Akun. Pesan uji hanya ke nomor yang tersimpan |
+| Penerima | Ditentukan gateway dari pemilik engine yang mengirim event, bukan dari isi event. Daftar penerima lama dihapus |
+| Lonceng | Tampil untuk semua pengguna, berisi event akunnya sendiri, dan menandai pesan yang gagal dikirim |
+| Komposer pesan AI dan tautan chart publik | Hanya untuk event milik admin |
+| Akses mentah ke OpenWA dari browser | Dihapus |
+
+Yang ikut diperbaiki:
+
+| Masalah | Perbaikan |
+|---|---|
+| Gateway membuang `maxTotalPositions` dan `maxTotalLots` saat batas risiko disimpan | Keduanya ditambahkan ke kontrak API |
+| Menghapus profil Hermes yang sedang dipakai membuat AI menunjuk profil yang sudah tidak ada | Kembali ke profil bawaan |
+| Menu akun tetap terbuka setelah pindah halaman dan menutupi isi layar | Menutup sendiri |
+
+Bukti DoD:
+
+| Syarat | Test |
+|---|---|
+| Notifikasi hanya sampai ke pemilik akun | `apps/web/e2e/gateway/koneksi.spec.ts`: dua pengguna, dua engine asli, OpenWA dan Hermes tiruan. Order pengguna hanya mengirim ke nomornya, order admin hanya ke nomor admin. Juga `trading_notifications_test.go` di gateway |
+| `user` tidak bisa memicu panggilan AI | `TestUsersNeverReachTheAI` memanggil semua rute sebagai `user` dengan Hermes tiruan, dan tidak satu pun sampai. Hal yang sama diperiksa di e2e setelah order |
+| Layanan mati | OpenWA dimatikan di tengah e2e: posisi tetap bisa ditutup dan kegagalan kirim tercatat |
+
+Yang perlu diketahui:
+
+| Hal | Keterangan |
+|---|---|
+| Kepemilikan nomor WhatsApp tidak diverifikasi | Pengguna bisa mengisi nomor siapa pun. Pesan uji dibatasi satu per 30 detik |
+| Satu batas kirim untuk semua pengguna | 30 pesan per menit, supaya nomor pengirim tidak diblokir WhatsApp |
+| Pengiriman ulang | Bila gagal, engine mencoba sampai tiga kali. Satu kejadian bisa tampil lebih dari sekali di lonceng |
+
 ## Belum diuji
+
+- OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal. Diuji di Fase 7.
 
 - Cadangan ke penyimpanan luar yang sebenarnya. Uji pemulihan memakai folder lokal sebagai tujuan rclone.
 - Memori PostgreSQL dengan batas 512 MB dan data berbulan-bulan. Diukur di Fase 7.

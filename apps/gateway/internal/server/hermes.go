@@ -9,6 +9,7 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/hermesx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
 
 // HermesHandler serves /v1/hermes/*: profile management, connection tests, shared
@@ -176,6 +177,10 @@ func (f *Features) HermesHandler() http.Handler {
 				writeJSON(w, http.StatusOK, p)
 			case http.MethodDelete:
 				if err := f.Hermes.Delete(ctx, id); err != nil {
+					fail(err)
+					return
+				}
+				if err := tradingx.ForgetHermesProfile(ctx, f.St.DB, id); err != nil {
 					fail(err)
 					return
 				}

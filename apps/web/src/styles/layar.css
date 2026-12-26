@@ -125,4 +125,4 @@
 @container (max-width:600px){.ly-pane-price .nx-delta{display:none}}
 /* Halaman Akun dan Pengguna: satu kolom, tetap terbaca di layar lebar. */
 .ly-narrow>*{width:100%;max-width:560px;margin-inline:auto}.ly-break{overflow-wrap:anywhere}.ly-narrow p{margin:0}
-.ly-narrow a.nx-btn-primary:hover{color:var(--on-accent)}
+.ly-narrow a.nx-btn-primary:hover{color:var(--on-accent)}.ly-narrow p a{text-decoration:underline}

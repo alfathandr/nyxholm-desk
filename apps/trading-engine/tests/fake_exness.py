@@ -3,7 +3,7 @@
     python -m tests.fake_exness 4600
 
 Every account answers only to its own API key ("kunci-10010001" for 10010001), so an engine that
-mixes two users up gets a 401 here. Accounts: 10010001 (USD), 10010002 (USC), 10010003 (USD).
+mixes two users up gets a 401 here. Accounts: 10010001, 10010003, 10010004 (USD), 10010002 (USC).
 ``GET /__uji/orders`` lists the orders received.
 """
 
@@ -72,6 +72,7 @@ ACCOUNTS = {
         Account("10010001", "USD", 5000),
         Account("10010002", "USC", 70000),
         Account("10010003", "USD", 900),
+        Account("10010004", "USD", 1500),
     )
 }
 ORDERS: list[dict[str, Any]] = []

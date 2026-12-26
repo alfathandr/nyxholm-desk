@@ -118,7 +118,16 @@ export function ProfileSwitcher({
             </Button>
           ) : null}
           {links.map((l) => (
-            <Button key={l.label} variant="ghost" icon={l.icon} block onClick={l.onClick}>
+            <Button
+              key={l.label}
+              variant="ghost"
+              icon={l.icon}
+              block
+              onClick={() => {
+                setOpen(false);
+                l.onClick();
+              }}
+            >
               {l.label}
             </Button>
           ))}

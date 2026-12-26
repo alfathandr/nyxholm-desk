@@ -9,6 +9,7 @@ import { authApi, type DeviceSession } from "@/lib/api/auth";
 import { logout, logoutEverywhere, useSession } from "@/lib/session";
 import { ExnessAccounts } from "./exness";
 import { Screen, useTask, when } from "./frame";
+import { Notifications } from "./notifications";
 
 const KEY = ["akun", "perangkat"];
 export const RULE = "12 sampai 128 karakter.";
@@ -26,6 +27,7 @@ export function AccountScreen() {
         </p>
       </section>
       <ExnessAccounts />
+      {user.tradingReady ? <Notifications /> : null}
       <Devices />
       <Password email={user.email} />
     </Screen>

@@ -95,6 +95,13 @@ func LoadAIConfig(ctx context.Context, db *sql.DB) (AIConfig, error) {
 	return cfg, nil
 }
 
+// ForgetHermesProfile puts Trading AI back on the default profile when the chosen one was deleted.
+func ForgetHermesProfile(ctx context.Context, db *sql.DB, id string) error {
+	_, err := db.ExecContext(ctx, `UPDATE trading_ai_config
+		SET hermes_profile_id='', hermes_model='', hermes_provider='' WHERE hermes_profile_id=$1`, id)
+	return err
+}
+
 // SaveAIConfig validates and persists the singleton Trading AI configuration.
 func SaveAIConfig(ctx context.Context, db *sql.DB, in AIConfig) (AIConfig, error) {
 	cfg, err := ValidateAIConfig(in)

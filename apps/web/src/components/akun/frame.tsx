@@ -53,7 +53,7 @@ const useOnline = () =>
   );
 
 /** Satu aksi pada satu waktu, dengan hasil yang tertulis di tempatnya. Tidak pernah diulang otomatis. */
-export function useTask() {
+export function useTask(reason: (e: unknown) => string | null = () => null) {
   const online = useOnline();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -65,7 +65,7 @@ export function useTask() {
       setResult({ ok: true, text: done });
       return true;
     } catch (e) {
-      setResult({ ok: false, text: loginMessage(e) });
+      setResult({ ok: false, text: reason(e) ?? loginMessage(e) });
       return false;
     } finally {
       setBusy(false);

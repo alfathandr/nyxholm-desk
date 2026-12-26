@@ -98,7 +98,12 @@ export function Profile({ hero }: { hero?: boolean }) {
       onHero={!!hero}
       links={[
         { icon: "user", label: "Akun dan perangkat", onClick: () => router.push("/akun") },
-        ...(admin ? [{ icon: "users", label: "Pengguna", onClick: () => router.push("/pengguna") }] : []),
+        ...(admin
+          ? [
+              { icon: "users", label: "Pengguna", onClick: () => router.push("/pengguna") },
+              { icon: "settings", label: "Koneksi", onClick: () => router.push("/koneksi") },
+            ]
+          : []),
       ]}
       {...(pwa.install ? { onInstall: () => (pwa.install === "ios" ? open({ kind: "install" }) : void install()) } : {})}
       onLogout={() => void leave()}
@@ -110,11 +115,8 @@ export function Share({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const share = () => open({ kind: "share", of: "portfolio" });
   return <IconButton icon="share" label="Bagikan portfolio" variant={variant} onClick={share} />;
 }
-/** Notifikasi masih milik admin saja. Nomor WhatsApp per pengguna menyusul di Fase 6. */
 export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
   const { open } = useUi();
-  const admin = useAdmin();
-  if (!admin) return null;
   return <IconButton icon="bell" label="Notifikasi" variant={variant} onClick={() => open({ kind: "notif" })} />;
 }
 
@@ -166,7 +168,7 @@ function NewVersion() {
   );
 }
 
-const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/akun": "Akun", "/pengguna": "Pengguna" };
+const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi" };
 function Topbar() {
   const at = usePathname();
   const title = at.startsWith("/pengguna/") ? "Akun pengguna" : TITLES[at];
