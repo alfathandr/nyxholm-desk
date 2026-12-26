@@ -1947,10 +1947,15 @@ class TradingRuntime:
         self, instrument: str | None, default: TickSnapshot | None
     ) -> TickSnapshot | None:
         """Quote to validate an order on a position of ``instrument``. The active instrument
-        keeps the live stream; any other instrument uses its own quote."""
+        keeps the live stream. Any other instrument uses its own quote; ``default`` counts only
+        when it belongs to that instrument."""
         if self._is_active_instrument(instrument):
             return default
-        return self.quote_for_instrument(str(instrument))
+        own = self.quote_for_instrument(str(instrument))
+        if own is None and default is not None:
+            if normalize_instrument(default.instrument) == normalize_instrument(instrument):
+                return default
+        return own
 
     def _stamp_limits_receipt(
         self, ack: TradingOperationAck, cid: str, decision: RiskDecision
