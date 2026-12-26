@@ -324,3 +324,10 @@ func TestDeletedAccountComesBackWithItsID(t *testing.T) {
 		t.Fatalf("another user: %+v %v", c, err)
 	}
 }
+
+func TestCleanSecretKeepsPEM(t *testing.T) {
+	pem := "-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----"
+	if got := CleanSecret(" " + pem + "\n"); got != pem {
+		t.Fatalf("%q", got)
+	}
+}

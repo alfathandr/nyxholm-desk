@@ -151,6 +151,9 @@ func NormalizeAccountID(s string) (string, error) {
 
 // CleanSecret strips every whitespace character (pasted keys often carry newlines or spaces).
 func CleanSecret(s string) string {
+	if t := strings.TrimSpace(s); strings.HasPrefix(t, "-----BEGIN ") {
+		return t // a PEM key needs its spaces and line breaks
+	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == 0x200b || r == 0xfeff {
 			return -1

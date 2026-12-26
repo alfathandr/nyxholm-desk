@@ -17,6 +17,7 @@ import json
 import logging
 import time
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -383,6 +384,8 @@ class ExnessRestClient:
             client_kwargs["proxy"] = self.proxy_url
 
         self._http = httpx.AsyncClient(**client_kwargs)
+        # Idempotency keys of the last mutating requests that left this process.
+        self.sent_keys: deque[str] = deque(maxlen=256)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -479,6 +482,8 @@ class ExnessRestClient:
         headers = {**signed, **extra_headers}
         url = f"{base}{path_with_query}"
 
+        if verb != "GET":
+            self.sent_keys.append(idem)
         resp = await self._http.request(verb, url, content=body_bytes, headers=headers)
         if resp.status_code >= 400:
             self._raise_api_error(resp)

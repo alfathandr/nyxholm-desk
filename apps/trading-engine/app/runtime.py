@@ -2113,6 +2113,21 @@ class TradingRuntime:
                 reason=reason, price=price, source_event_key=event_key,
             )
 
+    def _resolve_refused(self, cid: str, exc: Exception) -> None:
+        """Close the pending action of a request that certainly had no effect.
+
+        Left open it looks like an order with an unknown outcome, and the next restart or
+        reconnect would halt trading for it. A timeout, a 5xx or a 409 stays open.
+        """
+        if self.real is None or self.active_mode != "real":
+            return
+        status = getattr(exc, "http_status", None)
+        refused = status is not None and 400 <= status < 500 and status not in (408, 409)
+        sent = getattr(self.real.rest, "sent_keys", None)
+        unsent = sent is not None and not any(key.startswith(cid) for key in sent)
+        if refused or unsent:
+            self.store.resolve_pending_action(cid, status="rejected")
+
     def _record_or_resolve_real_ack(self, cid: str, ack: TradingOperationAck) -> None:
         """Keep async 202 Accepted actions unresolved until WS/operation status confirms them."""
         if ack.status in ("confirmed", "rejected", "failed"):
@@ -3943,6 +3958,7 @@ class TradingRuntime:
                 ack = await adapter.open_position(eff_req, quote, cid)
             except (ValueError, ExnessError) as exc:
                 self._trace_error(adapter.mode, "market", exc, request_id=cid)
+                self._resolve_refused(cid, exc)
                 raise
             ack = self._stamp_limits_receipt(ack, cid, decision)
             self._trace_ack("market", cid, ack)
@@ -4151,6 +4167,8 @@ class TradingRuntime:
             status = exc.http_status if isinstance(exc, ExnessError) else None
             if isinstance(exc, ValueError) or (status is not None and 400 <= status < 500):
                 self._close_intents.pop(position_id, None)  # refused; anything else may still fill
+            if adapter.mode == "real":
+                self._resolve_refused(cid, exc)
             raise
         if ack.status in ("rejected", "failed"):
             self._close_intents.pop(position_id, None)
@@ -4563,6 +4581,7 @@ class TradingRuntime:
                 ack = await adapter.place_order(eff_req, quote, cid)
             except (ValueError, ExnessError) as exc:
                 self._trace_error(adapter.mode, kind, exc, request_id=cid)
+                self._resolve_refused(cid, exc)
                 raise
             ack = self._stamp_limits_receipt(ack, cid, decision)
             if req.order_type != "sltp" and ack.status not in ("rejected", "failed"):
@@ -4869,6 +4888,7 @@ class TradingRuntime:
             ack = await adapter.modify_order(order_id, req, cid)
         except (ValueError, KeyError, ExnessError) as exc:
             self._trace_error(adapter.mode, kind, exc, **trace_order)
+            self._resolve_refused(cid, exc)
             raise
         self._trace_ack(
             kind, cid, ack, order_id=order_id, position_id=target.position_id,
@@ -4973,6 +4993,7 @@ class TradingRuntime:
             ack = await adapter.cancel_order(order_id, cid)
         except (ValueError, KeyError, ExnessError) as exc:
             self._trace_error(adapter.mode, "cancel", exc, **trace_order)
+            self._resolve_refused(cid, exc)
             raise
         self._trace_ack(
             "cancel", cid, ack, order_id=order_id, position_id=target.position_id,

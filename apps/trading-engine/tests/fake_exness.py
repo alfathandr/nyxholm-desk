@@ -53,7 +53,7 @@ class Account:
     def quote(self, instrument: str) -> tuple[str, str]:
         base = self.base(instrument)
         bid, d = price(base, time.time()), DIGITS[base]
-        return f"{bid:.{d}f}", f"{bid * 1.00005:.{d}f}"
+        return f"{bid:.{d}f}", f"{bid + 2 * 10**-d * 10**(d == 2):.{d}f}"
 
     def profit(self, p: dict[str, Any], volume: float) -> float:
         bid, ask = (float(x) for x in self.quote(p["instrument"]))
