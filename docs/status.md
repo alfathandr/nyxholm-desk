@@ -8,8 +8,8 @@
 | 3 | PostgreSQL | Selesai |
 | 4 | Login, role, halaman Pengguna | Selesai |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai |
-| 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Selesai, menunggu konfirmasi pemilik |
-| 7 | Uji di alamat terpisah | Belum |
+| 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Selesai |
+| 7 | Uji di alamat terpisah | Berkas dan panduan siap. Menunggu pemilik memasang di VPS, lalu uji 1 sampai 2 minggu |
 | 8 | Pindah ke alamat utama dan akun real | Belum |
 
 ## Asal kode
@@ -157,7 +157,6 @@ Yang belum ada:
 | Hal | Keterangan |
 |---|---|
 | Jenis akun Exness diperiksa otomatis | API Exness tidak menyebutkannya, jadi label Demo atau Real mengikuti pilihan saat akun ditambahkan |
-| `docker-compose.yml` untuk gateway, pengawas, dan PostgreSQL | Fase 7 |
 
 ## Fase 6
 
@@ -195,13 +194,33 @@ Yang perlu diketahui:
 | Satu batas kirim untuk semua pengguna | 30 pesan per menit, supaya nomor pengirim tidak diblokir WhatsApp |
 | Pengiriman ulang | Bila gagal, engine mencoba sampai tiga kali. Satu kejadian bisa tampil lebih dari sekali di lonceng |
 
+## Fase 7
+
+Pemasangan dijalankan pemilik dengan `docs/deploy.md`. DoD fase ini baru bisa diperiksa setelah bot berjalan di akun demo Exness.
+
+| Bagian | Isi |
+|---|---|
+| `deploy/docker-compose.yml` | PostgreSQL, gateway, pengawas engine, dan web. Nama service berawalan `desk-`, karena Nyxholm lama memanggil `gateway` di jaringan yang sama |
+| Akses | Hanya permintaan dari Cloudflare yang diterima. Database dan engine tidak terjangkau dari luar, dan engine tidak punya jalan langsung ke internet |
+| `siapkan.sh` | Rahasia, PostgreSQL, dan skema. Menolak membuat KEK baru bila database lama masih ada |
+| `deploy.sh` dan workflow deploy | Tiga image dengan satu tag, kembali otomatis bila gagal. Tetap manual, karena setiap pemasangan menyalakan ulang engine |
+| `python -m app.cocokkan` | Membandingkan lot, harga buka, dan hasil tiap trade bot dengan riwayat Exness |
+| `ukur.sh` | Mencatat memori tiap container dan server |
+
+Bukti sejauh ini:
+
+| Yang diperiksa | Cara |
+|---|---|
+| Seluruh stack di belakang Traefik: 403 di luar Cloudflare, login lewat HTTPS, engine menyala, rollback, cadangan, lalu pemulihan ke server kosong | `deploy/scripts/uji-stack.sh`, ikut berjalan di CI |
+| `cocokkan` cocok saat catatan sama, dan menunjuk selisih saat hasilnya diubah | `tests/test_cocokkan.py`, dan sekali secara manual dengan engine asli di depan Exness tiruan |
+| Memori tanpa akun Exness aktif | Engine 84 MB, gateway 143 MB, PostgreSQL 61 MB, web 48 MB. Bukan ukuran pemakaian sungguhan |
+
 ## Belum diuji
 
-- OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal. Diuji di Fase 7.
-
+- OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal.
 - Cadangan ke penyimpanan luar yang sebenarnya. Uji pemulihan memakai folder lokal sebagai tujuan rclone.
-- Memori PostgreSQL dengan batas 512 MB dan data berbulan-bulan. Diukur di Fase 7.
-- Login lewat HTTPS, Traefik, dan Cloudflare sungguhan, serta pengelola password di ponsel. Diuji di Fase 7.
-- Exness sungguhan. Semua test memakai broker tiruan.
+- Memori dan PostgreSQL 512 MB dengan bot aktif dan data berbulan-bulan.
+- Cloudflare dan Traefik milik VPS, sertifikat sungguhan, serta pengelola password di ponsel.
+- Exness sungguhan, termasuk batas permintaan per IP. Semua test memakai broker tiruan.
 - Penggabungan fitur dari `nyxholm-trading` baru dicoba dengan perubahan buatan di clone sementara.
-- Deploy. Compose dan skrip di `deploy/` masih milik frontend lama dan ditulis ulang di Fase 7.
+- Workflow deploy sampai ke VPS.

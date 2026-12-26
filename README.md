@@ -1,6 +1,6 @@
 # Nyxholm Desk
 
-Aplikasi trading Nyxholm dengan backend sendiri. Belum bisa dipasang, lihat `docs/status.md`.
+Aplikasi trading Nyxholm dengan backend sendiri. Kemajuan ada di `docs/status.md`.
 
 | Bagian | Isi |
 |---|---|
@@ -10,6 +10,7 @@ Aplikasi trading Nyxholm dengan backend sendiri. Belum bisa dipasang, lihat `doc
 | `api/` | Kontrak OpenAPI gateway |
 | `docs/rencana.md` | Struktur, database, hak akses, fase |
 | `docs/postgres.md` | Database: test, skema, cadangan, pemulihan |
+| `docs/deploy.md` | Memasang di VPS, memantau, cadangan, kembali ke versi lama |
 | `docs/status.md` | Kemajuan dan bukti tiap fase |
 
 ## Menjalankan test

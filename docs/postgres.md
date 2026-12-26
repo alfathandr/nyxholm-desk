@@ -19,7 +19,7 @@ Server lain dipakai lewat `TEST_DATABASE_URL`. Penggunanya harus boleh membuat s
 
 ## Membuat skema
 
-Dijalankan sekali di server baru, untuk gateway lalu untuk penyedia:
+Di VPS, `deploy/scripts/siapkan.sh` menjalankan keduanya. Tanpa skrip itu, jalankan sekali untuk gateway lalu untuk penyedia:
 
 ```bash
 ./deploy/scripts/buat-skema.sh app
@@ -47,11 +47,11 @@ Yang dipasang di VPS hanya baris `public key` (diawali `age1`), sebagai `CADANGA
 
 Kredensial Exness di dalam database disegel dengan KEK gateway. KEK tidak ikut dicadangkan, jadi simpan salinannya terpisah. Tanpa KEK, riwayat tetap pulih tetapi API key Exness, Hermes, dan OpenWA harus diisi ulang.
 
-Tujuan rclone, jadwal harian, dan layanan PostgreSQL di compose dipasang di Fase 7.
+Pemasangan jadwal harian di VPS ada di `docs/deploy.md`.
 
 ## Pemulihan
 
-Di server PostgreSQL baru yang masih kosong:
+Langkah lengkap di VPS ada di `docs/deploy.md`. Perintah intinya, di server PostgreSQL baru yang masih kosong:
 
 ```bash
 ./deploy/scripts/pulihkan.sh nyxholm-<waktu>.sql.gz.age kunci-cadangan-nyxholm.txt

@@ -15,7 +15,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 7. Hak akses diperiksa di gateway. Menyembunyikan tombol tidak cukup. Pengguna hanya bisa mencapai engine, akun, dan riwayatnya sendiri, dan engine ditentukan dari sesi, bukan dari parameter.
 8. Fitur berbiaya AI hanya untuk `admin`. Proses engine milik `user` tidak menerima alamat atau kunci AI.
 9. Jangan menyimpan token di `localStorage`, dan jangan mematikan verifikasi TLS. Rahasia tidak masuk Git, log, bundle klien, atau `NEXT_PUBLIC_*`.
-10. Workflow deploy hanya berjalan manual sampai Fase 7. Jangan mengaktifkannya lebih awal.
+10. Workflow deploy hanya berjalan manual dan dijalankan pemilik, karena setiap deploy menyalakan ulang engine semua pengguna. Jangan menambahkan pemicu otomatis.
 
 ## Batas aplikasi
 
@@ -38,6 +38,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Pemilik permintaan ada di context (`internal/owner`): dari sesi, dari token engine, atau ditetapkan server. Kode yang memanggil engine, membaca akun, atau mengirim event harus memakainya. Tanpa pemilik, panggilannya ditolak.
 - Admin membaca akun pengguna lewat `GET /v1/users/{id}/trading/...` dengan daftar bacaan tetap di `trading_users.go`. Jangan menambah rute tulis di sana.
 - Satu nomor akun Exness hanya pada satu pengguna. API secret tidak pernah dikirim kembali ke browser.
+- Nama service di `deploy/docker-compose.yml` harus berawalan `desk-`. Di `proxy_net` nama service terlihat oleh stack lain, dan Nyxholm lama memanggil `gateway`.
 - `apps/web/scripts/uji-gateway.sh` menjalankan gateway, pengawas, dan engine asli di depan Exness tiruan.
 
 ## Aturan trading
