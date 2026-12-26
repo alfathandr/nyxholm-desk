@@ -34,7 +34,13 @@ from app.instruments import (
     normalize_instrument,
 )
 from app.ledger.pairing import CLOSE_KINDS, pair_trades
-from app.public_chart import _PRIVATE_COMMENTARY, _public_commentary
+from app.public_chart import (
+    _PRIVATE_COMMENTARY,
+    PublicAutopilotCommentary,
+    PublicChartActivity,
+    PublicChartDecision,
+    _public_commentary,
+)
 from app.public_ids import PublicIds, load_or_create_key
 from app.schemas.trading import CENT_ACCOUNT_CURRENCIES, TradingExitReason, TradingSide
 from app.timeutil import parse_ts, wib_day_start
@@ -149,8 +155,8 @@ class PublicBoard(_Guest):
 
 # -- text ----------------------------------------------------------------------------------------
 
-# On top of _PRIVATE_COMMENTARY (which the older public chart also uses and which stays as it is):
-# words and figures that would tell a guest the mode, the account type, money or a limit.
+# On top of _PRIVATE_COMMENTARY: words and figures that would tell a guest the mode, the account
+# type, money or a limit.
 _BOARD_PRIVATE = re.compile(
     r"""
     \b(?:broker|exness|mt4|mt5|margin|cent|usc|simulasi|simulator|drawdown|deposit|withdraw(?:al)?|
@@ -195,6 +201,33 @@ def public_text(raw: str | None, private: Iterable[str] = ()) -> str | None:
         return None
     folded = norm.casefold()
     return None if any(w in folded for w in private) else text
+
+
+def guest_activity(rt: TradingRuntime, activity: PublicChartActivity) -> PublicChartActivity:
+    """The chart view with every AI sentence held to the rule of the board."""
+    private = private_words(rt)
+
+    def commentary(d: PublicChartDecision) -> PublicAutopilotCommentary | None:
+        if d.commentary is None:
+            return None
+        kept = {
+            k: text for k, v in d.commentary.model_dump().items()
+            if (text := public_text(v, private)) is not None
+        }
+        return PublicAutopilotCommentary(**kept) if kept else None
+
+    return activity.model_copy(update={
+        "decisions": [
+            d.model_copy(update={"commentary": commentary(d)}) for d in activity.decisions
+        ],
+        "plan_visuals": [
+            v.model_copy(update={
+                "label": public_text(v.label, private),
+                "strategy_tag": public_text(v.strategy_tag, private),
+            })
+            for v in activity.plan_visuals
+        ],
+    })
 
 
 # Fixed sentences: the audit detail names thresholds, limits and modes, so it is never forwarded.

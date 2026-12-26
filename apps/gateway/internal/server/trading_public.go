@@ -566,6 +566,9 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 		if stOK && st.Quote != nil {
 			quote := *st.Quote
 			quote.Instrument = normalizePublicInstrument(quote.Instrument)
+			// The cost follows the contract size (100 times smaller on a cent account) and the lot is
+			// the owner's limit.
+			quote.SpreadCostUsd, quote.SpreadCostLot = nil, nil
 			out.Quote = &quote
 		}
 		activityCtx, cancel := context.WithTimeout(ctx, 2*time.Second)

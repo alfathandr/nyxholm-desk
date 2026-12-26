@@ -36,6 +36,7 @@ from app.ledger.origins import (
 )
 from app.ledger.store import OptimisticConcurrencyError
 from app.no_account import NoAccountError
+from app.public_board import guest_activity
 from app.public_chart import PublicChartActivity
 from app.runtime import TradingRuntime
 from app.schemas.trading import (
@@ -252,18 +253,18 @@ async def get_public_chart_activity(
     positions = await adapter.list_positions(tick)
     if instrument is not None:
         own = rt.quote_for_instrument(instrument)
-        return rt.chart_activity.snapshot(
+        return guest_activity(rt, rt.chart_activity.snapshot(
             adapter.mode,
             instrument,
             positions,
             live_mid=float((own.bid + own.ask) / Decimal("2")) if own is not None else None,
             only_instrument=True,
             include_untagged=instrument == normalize_instrument(rt.market_data.instrument),
-        )
+        ))
     live_mid = float((tick.bid + tick.ask) / Decimal("2")) if tick is not None else None
-    return rt.chart_activity.snapshot(
+    return guest_activity(rt, rt.chart_activity.snapshot(
         adapter.mode, rt.market_data.instrument, positions, live_mid=live_mid
-    )
+    ))
 
 
 @router.get("/positions", response_model=TradingPositionsResponse, response_model_by_alias=True)
@@ -362,18 +363,12 @@ async def close_position(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> Any:
     rt = _rt(request)
-    quote = rt.market_data.latest_tick
-    if quote is None:
-        profile = get_instrument_profile(rt.active_instrument)
-        return _problem(
-            503, "no_market_quote", f"No live {profile.display_name} quote available"
-        )
     try:
         vol_dec = parse_decimal(volume, name="volume") if volume is not None else None
         return await rt.close_position_guarded(
             position_id,
             volume=vol_dec,
-            quote=quote,
+            quote=rt.market_data.latest_tick,
             client_request_id=idempotency_key or str(uuid.uuid4()),
         )
     except KeyError:

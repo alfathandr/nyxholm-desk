@@ -409,6 +409,7 @@ func TestPublicTradingChartNormalizesBrokerInstrument(t *testing.T) {
 						"instrument": sym,
 						"bid":        "3650.10",
 						"ask":        "3650.30",
+						"spreadUsd":  "0.20", "spreadCostUsd": "0.0020", "spreadCostLot": "0.35",
 					},
 				})
 			case "/v1/trading/public-chart/activity":
@@ -443,6 +444,9 @@ func TestPublicTradingChartNormalizesBrokerInstrument(t *testing.T) {
 		}
 		if got.Quote == nil || got.Quote.Instrument != "XAUUSD" {
 			t.Fatalf("expected Quote.Instrument=XAUUSD for %q, got %+v", sym, got.Quote)
+		}
+		if strings.Contains(rr.Body.String(), "spreadCost") {
+			t.Fatalf("the spread cost tells the contract size and the lot limit: %s", rr.Body.String())
 		}
 	}
 }

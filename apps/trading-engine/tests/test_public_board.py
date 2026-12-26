@@ -286,6 +286,9 @@ async def test_private_text_never_passes(tmp_path: Path, text: str) -> None:
     bot, ai = (await rt.public_board.build()).decisions
     assert (ai.market, ai.positions, ai.decision) == (None, "Aman.", None)
     assert bot.market is None and bot.actions == ["Buka BUY di 4480.00"]
+    # The chart is public too, and shows the same sentences.
+    (cycle,) = _client(rt).get("/v1/trading/public-chart/activity").json()["decisions"]
+    assert cycle["commentary"] == {"market": None, "positions": "Aman.", "decision": None}
 
 
 @pytest.mark.parametrize(
