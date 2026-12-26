@@ -443,7 +443,7 @@ function Indicators({ t }: { t: T }) {
     <IndicatorList
       items={INDICATORS.map((q) => ({ ...q, on: on[q.id] }))}
       onToggle={(id) => t.up({ on: { ...on, [id]: !on[id as IndicatorId] } })}
-      onEdit={() => say("Periode indikator diatur di Nyxholm.")}
+      onEdit={() => say("Periode indikator belum bisa diatur di aplikasi ini.")}
     />
   );
 }

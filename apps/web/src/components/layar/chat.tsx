@@ -65,7 +65,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const status = qc.getQueryData<TradingStatus>(keys.status);
       const ai = qc.getQueryData<TradingAutopilotState>(keys.autopilot);
       if (cmd === "/help") return COMMANDS.map((c) => `${c.cmd}: ${c.desc}`).join("\n");
-      if (cmd === "/model") return "Model AI tidak ditampilkan di aplikasi ini. Pengaturannya ada di Nyxholm.";
+      if (cmd === "/model") return "Model AI diatur di halaman Koneksi.";
       /* Daftar bot tidak dimuat di semua layar. */
       const bots = await qc
         .ensureQueryData<BotsOverview>({ queryKey: keys.bots, queryFn: () => botsApi.overview() })

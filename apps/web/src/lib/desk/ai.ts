@@ -26,7 +26,7 @@ export function analysisLines(analysis: string): Line[] {
 /** Pesan galat siklus memuat nama penyedia dan model, jadi isinya tidak ditampilkan. */
 const logLines = (log: TradingAutopilotLogItem): Line[] =>
   log.status === "error"
-    ? [{ label: "Keputusan", text: "Siklus AI gagal. Rinciannya ada di Nyxholm." }]
+    ? [{ label: "Keputusan", text: "Siklus AI gagal. Rinciannya ada di log engine." }]
     : analysisLines(log.analysis);
 
 /** Log AI tidak membawa instrumen. Dipakai hanya bila aksinya atau teksnya menyebut tepat satu. */
