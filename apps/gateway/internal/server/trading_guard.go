@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/mcptoken"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/middleware"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
@@ -70,7 +70,7 @@ func tradingWriteKey(ctx context.Context) string {
 
 // tradingWriteGate runs before a manual order write. It reports whether the engine is in real mode.
 // With limited set, a real-mode write is counted and refused with 429 once the session passes the cap.
-// Demo mode is never limited.
+// Without an account (mode "none") the engine refuses the write itself.
 func (f *Features) tradingWriteGate(ctx context.Context, limited bool, action string) (bool, error) {
 	real := f.tradingModeIsReal(ctx)
 	if !real || !limited {
@@ -156,7 +156,7 @@ func (f *Features) notifyManualReal(ctx context.Context, a manualRealAction) {
 	}
 	ip := ""
 	if r := httpctx.Request(ctx); r != nil {
-		ip = mcptoken.MaskIP(middleware.ClientIP(r))
+		ip = maskIP(middleware.ClientIP(r))
 	}
 	sev := a.Severity
 	if sev == "" {
@@ -186,4 +186,21 @@ func (f *Features) notifyManualReal(ctx context.Context, a manualRealAction) {
 	}
 	bg := context.WithoutCancel(ctx)
 	_ = f.deskPipeline().ingest(bg, ev, raw, ingestOpts{noLLM: true})
+}
+
+// maskIP hides the host part of an address (a.b.c.x for IPv4, first three groups for IPv6).
+func maskIP(ip string) string {
+	ip = strings.TrimSpace(ip)
+	if h, _, err := net.SplitHostPort(ip); err == nil {
+		ip = h
+	}
+	p := net.ParseIP(ip)
+	if p == nil {
+		return ""
+	}
+	if v4 := p.To4(); v4 != nil {
+		return strconv.Itoa(int(v4[0])) + "." + strconv.Itoa(int(v4[1])) + "." + strconv.Itoa(int(v4[2])) + ".x"
+	}
+	full := p.To16()
+	return net.IP(append(append([]byte{}, full[:6]...), make([]byte, 10)...)).String() + "/48"
 }

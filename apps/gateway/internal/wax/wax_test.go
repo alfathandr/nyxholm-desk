@@ -2,25 +2,18 @@ package wax
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/events"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax/wafake"
 )
 
-func setup(t *testing.T) (*Service, *wafake.Server, *events.Hub) {
+func setup(t *testing.T) (*Service, *wafake.Server) {
 	t.Helper()
 	f := wafake.New()
 	t.Cleanup(f.Close)
@@ -30,9 +23,8 @@ func setup(t *testing.T) (*Service, *wafake.Server, *events.Hub) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	env, _ := crypto.NewEnvelope(make([]byte, 32))
-	hub := events.New()
 	c := egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second)
-	return New(st.DB, env, c, c, hub), f, hub
+	return New(st.DB, env, c, c), f
 }
 
 func TestAllowlist(t *testing.T) {
@@ -64,7 +56,7 @@ func TestAllowlist(t *testing.T) {
 }
 
 func TestConnectValidatesAndSealsKey(t *testing.T) {
-	s, f, _ := setup(t)
+	s, f := setup(t)
 	ctx := context.Background()
 	if _, err := s.Connect(ctx, f.URL, "wrong-key", true); !errors.Is(err, ErrRejected) {
 		t.Fatalf("bad key must be rejected, got %v", err)
@@ -99,7 +91,7 @@ func TestConnectValidatesAndSealsKey(t *testing.T) {
 }
 
 func TestSendRateLimit(t *testing.T) {
-	s, f, _ := setup(t)
+	s, f := setup(t)
 	ctx := context.Background()
 	if _, err := s.Connect(ctx, f.URL, wafake.Key, true); err != nil {
 		t.Fatal(err)
@@ -117,73 +109,5 @@ func TestSendRateLimit(t *testing.T) {
 	now = now.Add(61 * time.Second)
 	if _, _, _, err := s.Proxy(ctx, "POST", "/api/sessions/main/messages", "", []byte(`{"chatId":"6281111111111@c.us","text":"y"}`), "application/json"); err != nil {
 		t.Fatalf("window must reopen: %v", err)
-	}
-}
-
-func TestWebhookSignatureDedupeAndRealtime(t *testing.T) {
-	s, f, hub := setup(t)
-	ctx := context.Background()
-	if _, err := s.Connect(ctx, f.URL, wafake.Key, true); err != nil {
-		t.Fatal(err)
-	}
-	ch, cancel := hub.Subscribe()
-	defer cancel()
-	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		if err := s.Verify(r.Context(), b, r.Header.Get("X-OpenWA-Signature")); err != nil {
-			w.WriteHeader(401)
-			return
-		}
-		if _, err := s.Ingest(r.Context(), b); err != nil {
-			w.WriteHeader(400)
-			return
-		}
-		w.WriteHeader(204)
-	}))
-	defer hook.Close()
-	id, tested, err := s.EnsureWebhook(ctx, "main", hook.URL)
-	if err != nil || id == "" || !tested {
-		t.Fatalf("ensure webhook: %v %q %v", err, id, tested)
-	}
-	if id2, _, _ := s.EnsureWebhook(ctx, "main", hook.URL); id2 != id {
-		t.Fatalf("webhook must be registered once: %q vs %q", id2, id)
-	}
-	n, _ := f.Webhooks()
-	if n != 1 {
-		t.Fatalf("webhooks at openwa = %d", n)
-	}
-	f.Incoming("main", "6281111111111@c.us", "Dewi", "hello there")
-	for got := false; !got; {
-		select {
-		case e := <-ch:
-			got = e.Type == "wa" && strings.Contains(string(e.Data), "hello there") // the webhook test event arrives first
-		case <-time.After(2 * time.Second):
-			t.Fatal("message not pushed")
-		}
-	}
-	// A replay of the same event is ignored; a forged one is rejected.
-	body := []byte(`{"id":"dup-1","event":"message.received","session":"main","data":{"body":"x"}}`)
-	if ok, err := s.Ingest(ctx, body); !ok || err != nil {
-		t.Fatalf("first: %v %v", ok, err)
-	}
-	if ok, _ := s.Ingest(ctx, body); ok {
-		t.Fatal("duplicate must be dropped")
-	}
-	if err := s.Verify(ctx, body, "sha256=00"); !errors.Is(err, ErrSignature) {
-		t.Fatalf("forged signature accepted: %v", err)
-	}
-	m := hmac.New(sha256.New, []byte("wrong-secret"))
-	m.Write(body)
-	if err := s.Verify(ctx, body, hex.EncodeToString(m.Sum(nil))); !errors.Is(err, ErrSignature) {
-		t.Fatalf("wrong secret accepted: %v", err)
-	}
-	// Session status changes are remembered for the status page.
-	f.Event("main", "session.disconnected", map[string]any{})
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && s.Statuses()["main"] != "disconnected" {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if s.Statuses()["main"] != "disconnected" {
-		t.Fatalf("status not tracked: %v", s.Statuses())
 	}
 }

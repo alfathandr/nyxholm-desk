@@ -19,15 +19,6 @@ func (q *Queries) ClearLoginAttempt(ctx context.Context, key string) error {
 	return err
 }
 
-const completeJob = `-- name: CompleteJob :exec
-UPDATE jobs SET state = 'done' WHERE id = ?
-`
-
-func (q *Queries) CompleteJob(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, completeJob, id)
-	return err
-}
-
 const countPasskeys = `-- name: CountPasskeys :one
 SELECT COUNT(*) FROM passkeys
 `
@@ -37,61 +28,6 @@ func (q *Queries) CountPasskeys(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const createIntegration = `-- name: CreateIntegration :exec
-INSERT INTO integrations (id, provider, label, account, scopes, status, token_blob, escrow_blob, checked_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`
-
-type CreateIntegrationParams struct {
-	ID         string
-	Provider   string
-	Label      string
-	Account    string
-	Scopes     string
-	Status     string
-	TokenBlob  []byte
-	EscrowBlob []byte
-	CheckedAt  sql.NullInt64
-	CreatedAt  int64
-}
-
-func (q *Queries) CreateIntegration(ctx context.Context, arg CreateIntegrationParams) error {
-	_, err := q.db.ExecContext(ctx, createIntegration,
-		arg.ID,
-		arg.Provider,
-		arg.Label,
-		arg.Account,
-		arg.Scopes,
-		arg.Status,
-		arg.TokenBlob,
-		arg.EscrowBlob,
-		arg.CheckedAt,
-		arg.CreatedAt,
-	)
-	return err
-}
-
-const createJob = `-- name: CreateJob :exec
-INSERT INTO jobs (id, kind, run_at, payload) VALUES (?, ?, ?, ?)
-`
-
-type CreateJobParams struct {
-	ID      string
-	Kind    string
-	RunAt   int64
-	Payload []byte
-}
-
-func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) error {
-	_, err := q.db.ExecContext(ctx, createJob,
-		arg.ID,
-		arg.Kind,
-		arg.RunAt,
-		arg.Payload,
-	)
-	return err
 }
 
 const createPasskey = `-- name: CreatePasskey :exec
@@ -153,18 +89,6 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
-const deleteIntegration = `-- name: DeleteIntegration :execrows
-DELETE FROM integrations WHERE id = ?
-`
-
-func (q *Queries) DeleteIntegration(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteIntegration, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deletePasskey = `-- name: DeletePasskey :execrows
 DELETE FROM passkeys WHERE id = ?
 `
@@ -175,28 +99,6 @@ func (q *Queries) DeletePasskey(ctx context.Context, id string) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const getIntegration = `-- name: GetIntegration :one
-SELECT id, provider, label, account, scopes, status, token_blob, escrow_blob, checked_at, created_at FROM integrations WHERE id = ?
-`
-
-func (q *Queries) GetIntegration(ctx context.Context, id string) (Integration, error) {
-	row := q.db.QueryRowContext(ctx, getIntegration, id)
-	var i Integration
-	err := row.Scan(
-		&i.ID,
-		&i.Provider,
-		&i.Label,
-		&i.Account,
-		&i.Scopes,
-		&i.Status,
-		&i.TokenBlob,
-		&i.EscrowBlob,
-		&i.CheckedAt,
-		&i.CreatedAt,
-	)
-	return i, err
 }
 
 const getKV = `-- name: GetKV :one
@@ -260,30 +162,6 @@ func (q *Queries) GetPasskeyByCredentialID(ctx context.Context, credentialID []b
 		&i.Prf,
 		&i.CreatedAt,
 		&i.LastUsedAt,
-	)
-	return i, err
-}
-
-const getSSHLog = `-- name: GetSSHLog :one
-SELECT id, host_id, label, address, username, method, source, started_at, ended_at, result, error, recording_key FROM ssh_log WHERE id = ?
-`
-
-func (q *Queries) GetSSHLog(ctx context.Context, id string) (SshLog, error) {
-	row := q.db.QueryRowContext(ctx, getSSHLog, id)
-	var i SshLog
-	err := row.Scan(
-		&i.ID,
-		&i.HostID,
-		&i.Label,
-		&i.Address,
-		&i.Username,
-		&i.Method,
-		&i.Source,
-		&i.StartedAt,
-		&i.EndedAt,
-		&i.Result,
-		&i.Error,
-		&i.RecordingKey,
 	)
 	return i, err
 }
@@ -377,44 +255,6 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 	return err
 }
 
-const insertSSHLog = `-- name: InsertSSHLog :exec
-INSERT INTO ssh_log (id, host_id, label, address, username, method, source, started_at, ended_at, result, error, recording_key)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`
-
-type InsertSSHLogParams struct {
-	ID           string
-	HostID       string
-	Label        string
-	Address      string
-	Username     string
-	Method       string
-	Source       string
-	StartedAt    int64
-	EndedAt      int64
-	Result       string
-	Error        string
-	RecordingKey string
-}
-
-func (q *Queries) InsertSSHLog(ctx context.Context, arg InsertSSHLogParams) error {
-	_, err := q.db.ExecContext(ctx, insertSSHLog,
-		arg.ID,
-		arg.HostID,
-		arg.Label,
-		arg.Address,
-		arg.Username,
-		arg.Method,
-		arg.Source,
-		arg.StartedAt,
-		arg.EndedAt,
-		arg.Result,
-		arg.Error,
-		arg.RecordingKey,
-	)
-	return err
-}
-
 const insertUsedRefresh = `-- name: InsertUsedRefresh :exec
 INSERT OR IGNORE INTO used_refresh (hash, session_id, family_id, used_at) VALUES (?, ?, ?, ?)
 `
@@ -476,7 +316,7 @@ func (q *Queries) ListActiveSessions(ctx context.Context, expiresAt int64) ([]Se
 }
 
 const listAudit = `-- name: ListAudit :many
-SELECT id, at, "action", outcome, actor, ip, detail, flushed FROM audit
+SELECT id, at, "action", outcome, actor, ip, detail FROM audit
 WHERE (CAST(?1 AS INTEGER) = 0 OR at < ?1 OR (at = ?1 AND id < ?2))
   AND (CAST(?3 AS TEXT) = '' OR action = CAST(?3 AS TEXT))
 ORDER BY at DESC, id DESC
@@ -512,84 +352,6 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]Audit, 
 			&i.Actor,
 			&i.Ip,
 			&i.Detail,
-			&i.Flushed,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listDueJobs = `-- name: ListDueJobs :many
-SELECT id, kind, run_at, payload, state, attempts FROM jobs WHERE state = 'pending' AND run_at <= ? ORDER BY run_at LIMIT ?
-`
-
-type ListDueJobsParams struct {
-	RunAt int64
-	Limit int64
-}
-
-func (q *Queries) ListDueJobs(ctx context.Context, arg ListDueJobsParams) ([]Job, error) {
-	rows, err := q.db.QueryContext(ctx, listDueJobs, arg.RunAt, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Job
-	for rows.Next() {
-		var i Job
-		if err := rows.Scan(
-			&i.ID,
-			&i.Kind,
-			&i.RunAt,
-			&i.Payload,
-			&i.State,
-			&i.Attempts,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listIntegrations = `-- name: ListIntegrations :many
-SELECT id, provider, label, account, scopes, status, token_blob, escrow_blob, checked_at, created_at FROM integrations ORDER BY created_at
-`
-
-func (q *Queries) ListIntegrations(ctx context.Context) ([]Integration, error) {
-	rows, err := q.db.QueryContext(ctx, listIntegrations)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Integration
-	for rows.Next() {
-		var i Integration
-		if err := rows.Scan(
-			&i.ID,
-			&i.Provider,
-			&i.Label,
-			&i.Account,
-			&i.Scopes,
-			&i.Status,
-			&i.TokenBlob,
-			&i.EscrowBlob,
-			&i.CheckedAt,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -637,122 +399,6 @@ func (q *Queries) ListPasskeys(ctx context.Context) ([]Passkey, error) {
 		return nil, err
 	}
 	return items, nil
-}
-
-const listSSHLog = `-- name: ListSSHLog :many
-SELECT id, host_id, label, address, username, method, source, started_at, ended_at, result, error, recording_key FROM ssh_log
-WHERE (CAST(?1 AS INTEGER) = 0 OR started_at < ?1 OR (started_at = ?1 AND id < ?2))
-  AND (CAST(?3 AS TEXT) = '' OR host_id = CAST(?3 AS TEXT))
-  AND (CAST(?4 AS TEXT) = '' OR result = CAST(?4 AS TEXT))
-ORDER BY started_at DESC, id DESC
-LIMIT ?5
-`
-
-type ListSSHLogParams struct {
-	CursorAt  int64
-	CursorID  string
-	HostID    string
-	Result    string
-	PageLimit int64
-}
-
-func (q *Queries) ListSSHLog(ctx context.Context, arg ListSSHLogParams) ([]SshLog, error) {
-	rows, err := q.db.QueryContext(ctx, listSSHLog,
-		arg.CursorAt,
-		arg.CursorID,
-		arg.HostID,
-		arg.Result,
-		arg.PageLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SshLog
-	for rows.Next() {
-		var i SshLog
-		if err := rows.Scan(
-			&i.ID,
-			&i.HostID,
-			&i.Label,
-			&i.Address,
-			&i.Username,
-			&i.Method,
-			&i.Source,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.Result,
-			&i.Error,
-			&i.RecordingKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUnflushedAudit = `-- name: ListUnflushedAudit :many
-SELECT id, at, "action", outcome, actor, ip, detail, flushed FROM audit WHERE flushed = 0 ORDER BY at, id LIMIT ?
-`
-
-func (q *Queries) ListUnflushedAudit(ctx context.Context, limit int64) ([]Audit, error) {
-	rows, err := q.db.QueryContext(ctx, listUnflushedAudit, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Audit
-	for rows.Next() {
-		var i Audit
-		if err := rows.Scan(
-			&i.ID,
-			&i.At,
-			&i.Action,
-			&i.Outcome,
-			&i.Actor,
-			&i.Ip,
-			&i.Detail,
-			&i.Flushed,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const markAuditFlushed = `-- name: MarkAuditFlushed :exec
-UPDATE audit SET flushed = 1 WHERE id = ?
-`
-
-func (q *Queries) MarkAuditFlushed(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, markAuditFlushed, id)
-	return err
-}
-
-const pruneSSHLog = `-- name: PruneSSHLog :execrows
-DELETE FROM ssh_log WHERE started_at < ?
-`
-
-func (q *Queries) PruneSSHLog(ctx context.Context, startedAt int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, pruneSSHLog, startedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const pruneUsedRefresh = `-- name: PruneUsedRefresh :exec
@@ -868,44 +514,6 @@ type TouchSessionParams struct {
 
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
 	_, err := q.db.ExecContext(ctx, touchSession, arg.LastSeenAt, arg.ID)
-	return err
-}
-
-const updateIntegrationStatus = `-- name: UpdateIntegrationStatus :exec
-UPDATE integrations SET status = ?, checked_at = ? WHERE id = ?
-`
-
-type UpdateIntegrationStatusParams struct {
-	Status    string
-	CheckedAt sql.NullInt64
-	ID        string
-}
-
-func (q *Queries) UpdateIntegrationStatus(ctx context.Context, arg UpdateIntegrationStatusParams) error {
-	_, err := q.db.ExecContext(ctx, updateIntegrationStatus, arg.Status, arg.CheckedAt, arg.ID)
-	return err
-}
-
-const updateIntegrationToken = `-- name: UpdateIntegrationToken :exec
-UPDATE integrations SET token_blob = ?, escrow_blob = ?, status = ?, checked_at = ? WHERE id = ?
-`
-
-type UpdateIntegrationTokenParams struct {
-	TokenBlob  []byte
-	EscrowBlob []byte
-	Status     string
-	CheckedAt  sql.NullInt64
-	ID         string
-}
-
-func (q *Queries) UpdateIntegrationToken(ctx context.Context, arg UpdateIntegrationTokenParams) error {
-	_, err := q.db.ExecContext(ctx, updateIntegrationToken,
-		arg.TokenBlob,
-		arg.EscrowBlob,
-		arg.Status,
-		arg.CheckedAt,
-		arg.ID,
-	)
 	return err
 }
 

@@ -189,17 +189,17 @@ func TestTradingRealWriteRateLimitPerHour(t *testing.T) {
 	}
 }
 
-func TestTradingDemoModeIsNotLimitedOrAnnounced(t *testing.T) {
+func TestTradingWithoutAccountIsNotLimitedOrAnnounced(t *testing.T) {
 	h, hdr, mode, sent := guardHarness(t)
-	mode.Store("demo_sim")
+	mode.Store("none")
 	for i := 0; i < tradingWritePerMinute+5; i++ {
 		if r := h.do("POST", "/v1/trading/positions", guardOpenBody, hdr); r.status != http.StatusAccepted {
-			t.Fatalf("demo write %d: %d %s", i, r.status, r.body)
+			t.Fatalf("write %d: %d %s", i, r.status, r.body)
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := sent.snapshot(); len(got) != 0 {
-		t.Fatalf("demo actions must not alert: %v", got)
+		t.Fatalf("actions without an account must not alert: %v", got)
 	}
 }
 
@@ -231,7 +231,7 @@ func TestTradingRealManualActionsSendWhatsApp(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, joined)
 		}
 	}
-	for _, bad := range []string{"081234567890", "6281234567890", "0812-3456-7890", "—", "–", "Bearer", "nyx_mcp_"} {
+	for _, bad := range []string{"081234567890", "6281234567890", "0812-3456-7890", "—", "–", "Bearer"} {
 		if strings.Contains(joined, bad) {
 			t.Fatalf("message leaks or breaks style (%q):\n%s", bad, joined)
 		}
@@ -252,25 +252,6 @@ func TestTradingRealManualActionsSendWhatsApp(t *testing.T) {
 	}
 	if sev[tradingx.DeskSeverityActionable] != 3 || sev[tradingx.DeskSeverityCritical] != 1 {
 		t.Fatalf("severities: %v", sev)
-	}
-}
-
-func TestTradingModeSwitchToRealIsAnnounced(t *testing.T) {
-	h, hdr, mode, sent := guardHarness(t)
-	mode.Store("demo_sim")
-	if r := h.do("PUT", "/v1/trading/mode", map[string]any{"mode": "demo_sim"}, hdr); r.status != http.StatusOK {
-		t.Fatalf("to demo: %d %s", r.status, r.body)
-	}
-	time.Sleep(150 * time.Millisecond)
-	if got := sent.snapshot(); len(got) != 0 {
-		t.Fatalf("switch to demo must not alert: %v", got)
-	}
-	if r := h.do("PUT", "/v1/trading/mode", map[string]any{"mode": "real"}, hdr); r.status != http.StatusOK {
-		t.Fatalf("to real: %d %s", r.status, r.body)
-	}
-	got := waitTexts(t, sent, 1)
-	if !strings.Contains(got[0], "ganti mode ke real") || !strings.Contains(got[0], "WIB") {
-		t.Fatalf("text: %s", got[0])
 	}
 }
 

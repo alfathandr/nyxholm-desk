@@ -121,7 +121,7 @@ func SecurityHeaders() Middleware {
 // MaxBody caps request bodies (blueprint A10). Larger bodies fail with 413 when read.
 func MaxBody(n int64) Middleware { return MaxBodyFunc(func(*http.Request) int64 { return n }) }
 
-// MaxBodyFunc is MaxBody with a per-request limit (e.g. the vault bundle route allows more).
+// MaxBodyFunc is MaxBody with a per-request limit.
 func MaxBodyFunc(limit func(*http.Request) int64) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,17 +138,12 @@ func MaxBodyFunc(limit func(*http.Request) int64) Middleware {
 
 // CrossOrigin rejects cross-site state-changing requests (CSRF defence in depth on top of SameSite=Strict).
 // The Origin header must equal appOrigin or one of extraOrigins exactly ("https://host[:port]").
-// Paths matched by exempt (signature-verified webhooks) are skipped.
-func CrossOrigin(appOrigin *url.URL, extraOrigins []string, exempt func(path string) bool) Middleware {
+func CrossOrigin(appOrigin *url.URL, extraOrigins []string) Middleware {
 	want := appOrigin.Scheme + "://" + appOrigin.Host
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
-				next.ServeHTTP(w, r)
-				return
-			}
-			if exempt != nil && exempt(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}

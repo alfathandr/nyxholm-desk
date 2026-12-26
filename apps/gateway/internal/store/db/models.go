@@ -8,66 +8,6 @@ import (
 	"database/sql"
 )
 
-type AiProvider struct {
-	ID           string
-	Label        string
-	Kind         string
-	BaseUrl      string
-	Model        string
-	EncKey       []byte
-	AllowPrivate int64
-	Position     int64
-	CreatedAt    int64
-}
-
-type AiQuotaAccount struct {
-	ID                 string
-	Provider           string
-	Label              string
-	Color              string
-	EncCreds           []byte
-	AuthMode           string
-	HasRefresh         int64
-	Visibility         string
-	RenewsAt           int64
-	AlertThreshold     int64
-	AlertOnReset       int64
-	SubscriptionStatus string
-	PlanName           string
-	SnapshotJson       string
-	LastCheckedAt      int64
-	LastOkAt           int64
-	LastError          string
-	BackoffUntil       int64
-	Consecutive429     int64
-	LastAlertPct       int64
-	LastPrimaryPct     float64
-	LastRenewNotified  int64
-	Position           int64
-	CreatedAt          int64
-}
-
-type AiQuotaHistory struct {
-	ID         int64
-	AccountID  string
-	At         int64
-	PrimaryPct float64
-	WeeklyPct  float64
-}
-
-type AiUsage struct {
-	ID         int64
-	At         int64
-	Feature    string
-	ProviderID string
-	Label      string
-	Model      string
-	TokensIn   int64
-	TokensOut  int64
-	Ok         int64
-	LatencyMs  int64
-}
-
 type Audit struct {
 	ID      string
 	At      int64
@@ -76,49 +16,6 @@ type Audit struct {
 	Actor   string
 	Ip      string
 	Detail  string
-	Flushed int64
-}
-
-type BakHistory struct {
-	SourceID string
-	Ts       int64
-	Key      string
-	Size     int64
-	Status   string
-}
-
-type BakSource struct {
-	ID        string
-	Data      string
-	CreatedAt int64
-}
-
-type CalWatch struct {
-	ID         string
-	ChannelID  string
-	TokenHash  string
-	ResourceID string
-	ExpiresAt  int64
-}
-
-type CfAccount struct {
-	ID        string
-	Label     string
-	EncToken  []byte
-	Accounts  string
-	CreatedAt int64
-}
-
-type CfAlert struct {
-	K  string
-	At int64
-}
-
-type CfR2Key struct {
-	CfID        string
-	AccessKeyID string
-	EncSecret   []byte
-	CreatedAt   int64
 }
 
 type DeskEvent struct {
@@ -148,12 +45,6 @@ type DeskEventSetting struct {
 	UpdatedAt       int64
 }
 
-type DomainExpiry struct {
-	Domain    string
-	ExpiresAt int64
-	CheckedAt int64
-}
-
 type ExnessAccount struct {
 	ID                  string
 	Alias               string
@@ -178,83 +69,12 @@ type ExnessAccount struct {
 	UpdatedAt           int64
 }
 
-type Forward struct {
-	ID        string
-	Data      string
-	EncHops   []byte
-	CreatedAt int64
-}
-
 type FxRate struct {
 	Base      string
 	Quote     string
 	Rate      float64
 	Source    string
 	UpdatedAt int64
-}
-
-type GhAlert struct {
-	K  string
-	At int64
-}
-
-type GhSecret struct {
-	ID        string
-	EncSecret []byte
-}
-
-type GhToken struct {
-	ID        string
-	Label     string
-	Login     string
-	EncToken  []byte
-	CreatedAt int64
-}
-
-type GhWatch struct {
-	TokenID string
-	Repo    string
-}
-
-type HermesArtifact struct {
-	ID         string
-	SessionID  string
-	ProfileID  string
-	MessageID  string
-	Identifier string
-	Title      string
-	Kind       string
-	Language   string
-	Content    string
-	Version    int64
-	CreatedAt  int64
-	UpdatedAt  int64
-}
-
-type HermesMessage struct {
-	ID              string
-	SessionID       string
-	Role            string
-	Content         string
-	Reasoning       string
-	AttachmentsJson string
-	ToolsJson       string
-	UsageJson       string
-	RuntimeJson     string
-	FinishReason    string
-	ErrorCode       string
-	ErrorText       string
-	Seq             int64
-	CreatedAt       int64
-}
-
-type HermesPreset struct {
-	ID        string
-	ProfileID string
-	Title     string
-	Prompt    string
-	Position  int64
-	CreatedAt int64
 }
 
 type HermesProfile struct {
@@ -274,52 +94,12 @@ type HermesProfile struct {
 	IsDefault       int64
 	Position        int64
 	CreatedAt       int64
-	ModulesJson     string
-}
-
-type HermesSession struct {
-	ID              string
-	ProfileID       string
-	HermesSessionID string
-	Title           string
-	Source          string
-	Model           string
-	Provider        string
-	MessageCount    int64
-	ArtifactCount   int64
-	CreatedAt       int64
-	UpdatedAt       int64
-	Pinned          int64
-	Archived        int64
-	TagsJson        string
 }
 
 type HermesSetting struct {
 	Key       string
 	Value     string
 	UpdatedAt int64
-}
-
-type Integration struct {
-	ID         string
-	Provider   string
-	Label      string
-	Account    string
-	Scopes     string
-	Status     string
-	TokenBlob  []byte
-	EscrowBlob []byte
-	CheckedAt  sql.NullInt64
-	CreatedAt  int64
-}
-
-type Job struct {
-	ID       string
-	Kind     string
-	RunAt    int64
-	Payload  []byte
-	State    string
-	Attempts int64
 }
 
 type Kv struct {
@@ -335,104 +115,6 @@ type LoginAttempt struct {
 	UpdatedAt   int64
 }
 
-type MailKv struct {
-	K string
-	V string
-}
-
-type MailOutbox struct {
-	ID        string
-	Account   string
-	EncRaw    []byte
-	ThreadID  string
-	SendAt    int64
-	Scheduled int64
-	Status    string
-	Attempts  int64
-	Error     string
-	Subject   string
-	CreatedAt int64
-	SentAt    int64
-}
-
-type MailSnooze struct {
-	ID       string
-	Account  string
-	ThreadID string
-	LabelID  string
-	Until    int64
-	Status   string
-}
-
-type MailWatch struct {
-	Account   string
-	HistoryID string
-}
-
-type McpCallLog struct {
-	ID        int64
-	TokenID   string
-	Ts        int64
-	Method    string
-	Tool      string
-	Status    int64
-	LatencyMs int64
-}
-
-type McpToken struct {
-	ID               string
-	Name             string
-	Prefix           string
-	TokenHash        string
-	Scope            string
-	CreatedAt        int64
-	LastUsedAt       int64
-	LastUsedIpMasked string
-	RevokedAt        int64
-	CallCount        int64
-}
-
-type MonHeavy struct {
-	HostID string
-	At     int64
-	Data   string
-}
-
-type MonHost struct {
-	HostID     string
-	Label      string
-	Address    string
-	EncHops    []byte
-	Enabled    int64
-	Thresholds string
-	SslDomains string
-	CreatedAt  int64
-	UpdatedAt  int64
-}
-
-type MonKv struct {
-	Name string
-	Blob []byte
-}
-
-type MonSample struct {
-	HostID string
-	Res    int64
-	Ts     int64
-	Data   string
-}
-
-type Notification struct {
-	ID       string
-	At       int64
-	Kind     string
-	Severity string
-	Title    string
-	Body     string
-	Ref      string
-	Read     int64
-}
-
 type Passkey struct {
 	ID           string
 	CredentialID []byte
@@ -443,38 +125,9 @@ type Passkey struct {
 	LastUsedAt   sql.NullInt64
 }
 
-type PlannerNotified struct {
-	K  string
-	At int64
-}
-
-type PushSub struct {
-	Endpoint  string
-	P256dh    string
-	Auth      string
-	CreatedAt int64
-}
-
 type RememberedSession struct {
 	SessionID string
 	ExpiresAt int64
-}
-
-type RevKv struct {
-	K string
-	V []byte
-}
-
-type RevTx struct {
-	OrderID     string
-	TxID        string
-	Amount      int64
-	Status      string
-	Fraud       string
-	PaymentType string
-	CreatedAt   int64
-	SettledAt   int64
-	UpdatedAt   int64
 }
 
 type Session struct {
@@ -491,34 +144,13 @@ type Session struct {
 	RevokedAt   sql.NullInt64
 }
 
-type SshLog struct {
-	ID           string
-	HostID       string
-	Label        string
-	Address      string
-	Username     string
-	Method       string
-	Source       string
-	StartedAt    int64
-	EndedAt      int64
-	Result       string
-	Error        string
-	RecordingKey string
-}
-
 type TradingAiConfig struct {
 	ID              int64
 	Mode            string
 	HermesProfileID string
 	HermesModel     string
-	CliHostID       string
-	CliTool         string
-	CliBinary       string
-	CliModel        string
-	CliExtraArgs    string
-	CliWorkdir      string
-	UpdatedAt       int64
 	HermesProvider  string
+	UpdatedAt       int64
 }
 
 type TradingAiModelStatus struct {
@@ -531,10 +163,10 @@ type TradingAiModelStatus struct {
 	FailuresTotal    int64
 	LastUsedAt       int64
 	RoleCountersJson string
-	UpdatedAt        int64
 	LastErrorKind    string
 	LastOkAt         int64
 	LastFailAt       int64
+	UpdatedAt        int64
 }
 
 type TradingAiRouter struct {
@@ -567,43 +199,6 @@ type TradingWaRecipient struct {
 	UpdatedAt    int64
 }
 
-type UpCheck struct {
-	MonitorID string
-	Ts        int64
-	Ok        int64
-	Status    int64
-	TotalMs   int64
-	DnsMs     int64
-	TcpMs     int64
-	TlsMs     int64
-	TtfbMs    int64
-	Ip        string
-	Err       string
-}
-
-type UpIncident struct {
-	ID        string
-	MonitorID string
-	StartedAt int64
-	EndedAt   sql.NullInt64
-	Cause     string
-}
-
-type UpMonitor struct {
-	ID        string
-	Data      string
-	Enabled   int64
-	CreatedAt int64
-}
-
-type UpSsl struct {
-	MonitorID string
-	NotAfter  int64
-	Issuer    string
-	NameOk    int64
-	CheckedAt int64
-}
-
 type UsedRefresh struct {
 	Hash      []byte
 	SessionID string
@@ -615,18 +210,6 @@ type WaConnection struct {
 	ID           string
 	Url          string
 	EncKey       []byte
-	EncSecret    []byte
 	AllowPrivate int64
 	CreatedAt    int64
-}
-
-type WaSeen struct {
-	ID string
-	At int64
-}
-
-type WaWebhook struct {
-	Session   string
-	WebhookID string
-	CreatedAt int64
 }

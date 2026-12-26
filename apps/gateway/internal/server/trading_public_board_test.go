@@ -18,7 +18,7 @@ import (
 )
 
 // Every object also carries fields a guest must never see.
-const leak = `"mode":"demo_sim","balance":"private-1","accountId":"private-2","comment":"private-3"`
+const leak = `"mode":"private-mode","balance":"private-1","accountId":"private-2","comment":"private-3"`
 
 const boardBody = `{` + leak + `,
 	"updatedAt":"2026-12-25T10:00:00Z","activeInstrument":"XAUUSD","chat":false,
@@ -261,7 +261,7 @@ func TestPublicChartOfAnotherInstrument(t *testing.T) {
 		!strings.Contains(body, `"volume":"7"`) {
 		t.Fatalf("%d %s", btc.Code, body)
 	}
-	for _, s := range []string{"private-", "demo_sim", "planVisuals", "latestPlanCycle", "4482"} {
+	for _, s := range []string{"private-", "planVisuals", "latestPlanCycle", "4482"} {
 		if strings.Contains(body, s) {
 			t.Errorf("BTCUSD answer contains %q: %s", s, body)
 		}

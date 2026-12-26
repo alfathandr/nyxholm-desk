@@ -93,7 +93,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	}
 
 	// 4. Internal event bridge: position_opened, sltp_modified (BE+), and position_closed dispatch to both recipients
-	openPayload := `{"event":"position_opened","mode":"demo_sim","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","stopLoss":"2635.00","takeProfit":"2650.00","source":"manual"}`
+	openPayload := `{"event":"position_opened","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","stopLoss":"2635.00","takeProfit":"2650.00","source":"manual"}`
 	reqOpen := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(openPayload))
 	recOpen := httptest.NewRecorder()
 	h.wired.TradingEgressProxy.ServeHTTP(recOpen, reqOpen)
@@ -101,7 +101,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 		t.Fatalf("expected 200 with sentCount:2 for position_opened, got %d %s", recOpen.Code, recOpen.Body.String())
 	}
 
-	sltpPayload := `{"event":"sltp_modified","mode":"demo_sim","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","currentPrice":"2643.50","oldStopLoss":"2635.00","stopLoss":"2640.32","oldTakeProfit":"2650.00","takeProfit":"2650.00","floatingPnl":"17.50","lockedPnl":"0.05","changeKind":"break_even","source":"ai_agent"}`
+	sltpPayload := `{"event":"sltp_modified","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","currentPrice":"2643.50","oldStopLoss":"2635.00","stopLoss":"2640.32","oldTakeProfit":"2650.00","takeProfit":"2650.00","floatingPnl":"17.50","lockedPnl":"0.05","changeKind":"break_even","source":"ai_agent"}`
 	reqSltp := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(sltpPayload))
 	recSltp := httptest.NewRecorder()
 	h.wired.TradingEgressProxy.ServeHTTP(recSltp, reqSltp)
@@ -109,7 +109,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 		t.Fatalf("expected 200 with sentCount:2 for sltp_modified, got %d %s", recSltp.Code, recSltp.Body.String())
 	}
 
-	closePayload := `{"event":"position_closed","mode":"demo_sim","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","exitPrice":"2650.00","netPnl":"49.65","balance":"10049.65","source":"tp","closeTrigger":"tp"}`
+	closePayload := `{"event":"position_closed","mode":"real","instrument":"XAUUSD","side":"buy","volume":"0.05","positionId":"sim-pos-1","entryPrice":"2640.00","exitPrice":"2650.00","netPnl":"49.65","balance":"10049.65","source":"tp","closeTrigger":"tp"}`
 	reqClose := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(closePayload))
 	recClose := httptest.NewRecorder()
 	h.wired.TradingEgressProxy.ServeHTTP(recClose, reqClose)
@@ -157,7 +157,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 	}
 
 	// 6. autopilot_schedule events still deliver when enabled=true even if open/sltp flags are off
-	schedStartPayload := `{"event":"autopilot_schedule","mode":"demo_sim","instrument":"BTCUSD","source":"autopilot","changeKind":"started","scheduleWindow":"08:00-22:00 WIB"}`
+	schedStartPayload := `{"event":"autopilot_schedule","mode":"real","instrument":"BTCUSD","source":"autopilot","changeKind":"started","scheduleWindow":"08:00-22:00 WIB"}`
 	reqSchedStart := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(schedStartPayload))
 	recSchedStart := httptest.NewRecorder()
 	h.wired.TradingEgressProxy.ServeHTTP(recSchedStart, reqSchedStart)
@@ -165,7 +165,7 @@ func TestTradingWhatsAppNotificationsEndToEnd(t *testing.T) {
 		t.Fatalf("expected 200 with sentCount:1 for autopilot_schedule started, got %d %s", recSchedStart.Code, recSchedStart.Body.String())
 	}
 
-	schedStopPayload := `{"event":"autopilot_schedule","mode":"demo_sim","instrument":"BTCUSD","source":"autopilot","changeKind":"stopped","scheduleWindow":"08:00-22:00 WIB"}`
+	schedStopPayload := `{"event":"autopilot_schedule","mode":"real","instrument":"BTCUSD","source":"autopilot","changeKind":"stopped","scheduleWindow":"08:00-22:00 WIB"}`
 	reqSchedStop := httptest.NewRequest(http.MethodPost, "/internal/trading/notifications/event", bytes.NewBufferString(schedStopPayload))
 	recSchedStop := httptest.NewRecorder()
 	h.wired.TradingEgressProxy.ServeHTTP(recSchedStop, reqSchedStop)

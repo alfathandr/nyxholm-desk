@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,9 +10,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/hermesx"
 )
 
-func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
+func TestHermesSharedDefaults(t *testing.T) {
 	h := newHarness(t, true)
 	_, access := h.onboard()
 	hdr := bearer(access)
@@ -28,11 +31,6 @@ func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
 	}
 	requests := make(chan selection, 8)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/skills" && r.URL.Query().Get("profile") == "reviewer" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `[{"name":"reviewer-skill"}]`)
-			return
-		}
 		if !strings.HasSuffix(r.URL.Path, "/v1/chat/completions") {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -43,8 +41,8 @@ func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
 			return
 		}
 		requests <- got
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"Reply"}}]}`)
 	}))
 	t.Cleanup(upstream.Close)
 	create := func(name, slug string) string {
@@ -60,13 +58,6 @@ func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
 	}
 	leader, reviewer := create("Leader", ""), create("Reviewer", "reviewer")
 	delete(hdr, "X-StepUp")
-	if r := h.do("GET", "/v1/hermes/profiles/"+reviewer+"/skills", nil, hdr); r.status != http.StatusOK || !strings.Contains(string(r.body), "reviewer-skill") {
-		t.Fatalf("profile-scoped legacy skills: %d %s", r.status, r.body)
-	}
-	if r := h.do("GET", "/v1/hermes/profiles/"+leader+"/skills", nil, hdr); r.status != http.StatusNotFound {
-		t.Fatalf("unavailable skill listing should not look empty: %d %s", r.status, r.body)
-	}
-
 	const settings = "/v1/hermes/settings/defaults"
 	set := func(defaults map[string]string, want int) {
 		t.Helper()
@@ -81,20 +72,11 @@ func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
 		t.Fatalf("read persisted defaults: %d %s", r.status, r.body)
 	}
 
-	start := func(scope string, override map[string]any, group map[string]any) {
+	start := func(profile string, in hermesx.ChatStreamRequest) {
 		t.Helper()
-		path := "/v1/hermes/profiles/" + scope + "/sessions"
-		r := h.do("POST", path, map[string]string{"title": "Defaults test"}, hdr)
-		if r.status != http.StatusOK {
-			t.Fatalf("create session: %d %s", r.status, r.body)
-		}
-		chat := map[string]any{"messages": []map[string]string{{"role": "user", "content": "Work"}}}
-		for key, value := range override {
-			chat[key] = value
-		}
-		r = h.do("POST", path+"/"+r.json(t)["id"].(string)+"/run", map[string]any{"chat": chat, "group": group}, hdr)
-		if r.status != http.StatusAccepted {
-			t.Fatalf("start run: %d %s", r.status, r.body)
+		in.Messages = []json.RawMessage{json.RawMessage(`{"role":"user","content":"Work"}`)}
+		if _, err := h.wired.HermesSvc.CompleteChat(context.Background(), profile, in); err != nil {
+			t.Fatal(err)
 		}
 	}
 	expectRequest := func(want selection) {
@@ -108,14 +90,15 @@ func TestHermesSharedDefaultsAndSkillCompatibility(t *testing.T) {
 			t.Fatal("no request reached Hermes")
 		}
 	}
-	start("group_all", nil, map[string]any{"targets": []string{leader, reviewer}, "authors": []string{""}})
 	shared := selection{"shared-model", "shared-provider", map[string]any{"reasoning_effort": "low", "service_tier": "fast"}}
-	expectRequest(shared)
-	expectRequest(shared)
+	for _, id := range []string{leader, reviewer} {
+		start(id, hermesx.ChatStreamRequest{})
+		expectRequest(shared)
+	}
 	off := map[string]any{"enabled": false}
-	start(leader, map[string]any{"model": "manual-model", "modelOptions": map[string]any{"reasoning": off}}, nil)
+	start(leader, hermesx.ChatStreamRequest{Model: "manual-model", ModelOptions: map[string]any{"reasoning": off}})
 	expectRequest(selection{"manual-model", "", map[string]any{"reasoning": off, "service_tier": "fast"}})
 	set(map[string]string{}, http.StatusOK)
-	start(reviewer, nil, nil)
+	start(reviewer, hermesx.ChatStreamRequest{})
 	expectRequest(selection{"Reviewer-model", "Reviewer-provider", map[string]any{"reasoning_effort": "high", "service_tier": "normal"}})
 }

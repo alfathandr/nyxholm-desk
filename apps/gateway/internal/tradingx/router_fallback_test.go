@@ -40,7 +40,7 @@ func TestRouterQuotaOnTwoModelsReachesFallback2(t *testing.T) {
 	r.AddHook(hook)
 	ctx := context.Background()
 
-	res, err := r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	res, err := r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestRouterQuotaOnTwoModelsReachesFallback2(t *testing.T) {
 	rt.mu.Lock()
 	rt.calls = nil
 	rt.mu.Unlock()
-	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if err != nil || res.Model != ModelGemini4Carbon {
 		t.Fatalf("second call: %+v %v", res, err)
 	}
@@ -90,7 +90,7 @@ func TestRouterKnownUnavailableArgonIsReplacedByNeonUpFront(t *testing.T) {
 	if _, err := r.SaveConfig(ctx, AIRouterConfig{Roles: roles}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{Base: cliBase}); err != nil {
+	if _, err := r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{Base: hermesBase}); err != nil {
 		t.Fatal(err)
 	}
 	if r.statusOf(ModelGemini4Argon, *now).Status != ModelStatusUnavailable {
@@ -104,7 +104,7 @@ func TestRouterKnownUnavailableArgonIsReplacedByNeonUpFront(t *testing.T) {
 	rt.mu.Lock()
 	rt.calls = nil
 	rt.mu.Unlock()
-	res, err := r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{Base: cliBase})
+	res, err := r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{Base: hermesBase})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRouterAllModelsFailedNotifiesFailHookOnce(t *testing.T) {
 	hook := &failHookRecorder{}
 	r.AddHook(hook)
 
-	_, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	_, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	var all *AllModelsFailedError
 	if !errors.Is(err, ErrAllModelsFailed) || !errors.As(err, &all) {
 		t.Fatalf("expected ErrAllModelsFailed, got %v", err)
@@ -155,7 +155,7 @@ func TestRouterAllModelsFailedNotifiesFailHookOnce(t *testing.T) {
 	rt.calls = nil
 	rt.fn = nil
 	rt.mu.Unlock()
-	_, err = r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	_, err = r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if !errors.Is(err, ErrAllModelsFailed) || !errors.As(err, &all) {
 		t.Fatalf("expected ErrAllModelsFailed while every model is paused, got %v", err)
 	}
@@ -167,14 +167,14 @@ func TestRouterAllModelsFailedNotifiesFailHookOnce(t *testing.T) {
 	}
 
 	// Test Call (IgnorePause) still makes the real call so the owner can probe a limited model.
-	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase, IgnorePause: true})
+	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase, IgnorePause: true})
 	if err != nil || res.Model != ModelGemini4Hydrogen {
 		t.Fatalf("IgnorePause must probe the paused model, got %+v %v", res, err)
 	}
 
 	// After the pause window the model serves again.
 	*now = now.Add(RouterPauseDuration + time.Minute)
-	if _, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase}); err != nil {
+	if _, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase}); err != nil {
 		t.Fatalf("pause must expire: %v", err)
 	}
 }

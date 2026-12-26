@@ -87,7 +87,7 @@ jobs:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - run: test -z "$(gofmt -l .)"
-      - run: go vet ./... && go vet -tags e2e ./cmd/e2e
+      - run: go vet ./...
       - run: cd ../trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
       - run: go test -race ./...
 

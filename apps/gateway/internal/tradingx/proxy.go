@@ -244,20 +244,6 @@ func (s *Service) ForwardRaw(
 	return resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), raw, nil
 }
 
-// ActiveMode queries trading-engine for the current mode ("demo_sim" or "real").
-func (s *Service) ActiveMode(ctx context.Context) (string, error) {
-	var st struct {
-		Mode string `json:"mode"`
-	}
-	if _, err := s.ForwardJSON(ctx, http.MethodGet, "/v1/trading/status", nil, "", &st); err != nil {
-		return "", err
-	}
-	if st.Mode == "" {
-		return "demo_sim", nil
-	}
-	return st.Mode, nil
-}
-
 // IssueTicket mints a 30-second single-use ticket bound to sessionID for GET /v1/trading/ws.
 func (s *Service) IssueTicket(sessionID string) (string, time.Time, error) {
 	var b [24]byte

@@ -59,22 +59,6 @@ func (f *Features) GetTradingStatus(ctx context.Context, _ api.GetTradingStatusR
 	return api.GetTradingStatus200JSONResponse(out), nil
 }
 
-func (f *Features) SetTradingMode(ctx context.Context, req api.SetTradingModeRequestObject) (api.SetTradingModeResponseObject, error) {
-	if err := f.tradingReady(); err != nil {
-		return nil, err
-	}
-	var out api.TradingStatus
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPut, "/v1/trading/mode", req.Body, requestIdempotencyKey(ctx), &out); err != nil {
-		f.record(ctx, "trading.mode.set", "failure", map[string]string{"mode": string(req.Body.Mode)})
-		return nil, mapTradingErr(err)
-	}
-	f.record(ctx, "trading.mode.set", "success", map[string]string{"mode": string(out.Mode)})
-	if out.Mode == api.Real {
-		f.notifyManualReal(ctx, manualRealAction{Verb: "ganti mode ke real", Instrument: out.Instrument})
-	}
-	return api.SetTradingMode200JSONResponse(out), nil
-}
-
 func (f *Features) GetTradingAccount(ctx context.Context, _ api.GetTradingAccountRequestObject) (api.GetTradingAccountResponseObject, error) {
 	if err := f.tradingReady(); err != nil {
 		return nil, err
@@ -299,44 +283,6 @@ func (f *Features) ListTradingHistory(ctx context.Context, req api.ListTradingHi
 		return nil, mapTradingErr(err)
 	}
 	return api.ListTradingHistory200JSONResponse(out), nil
-}
-
-func (f *Features) GetTradingDemoProfile(ctx context.Context, _ api.GetTradingDemoProfileRequestObject) (api.GetTradingDemoProfileResponseObject, error) {
-	if err := f.tradingReady(); err != nil {
-		return nil, err
-	}
-	var out api.TradingDemoProfile
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/demo/profile", nil, "", &out); err != nil {
-		return nil, mapTradingErr(err)
-	}
-	return api.GetTradingDemoProfile200JSONResponse(out), nil
-}
-
-func (f *Features) UpdateTradingDemoProfile(ctx context.Context, req api.UpdateTradingDemoProfileRequestObject) (api.UpdateTradingDemoProfileResponseObject, error) {
-	if err := f.tradingReady(); err != nil {
-		return nil, err
-	}
-	var out api.TradingDemoProfile
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPut, "/v1/trading/demo/profile", req.Body, requestIdempotencyKey(ctx), &out); err != nil {
-		return nil, mapTradingErr(err)
-	}
-	return api.UpdateTradingDemoProfile200JSONResponse(out), nil
-}
-
-func (f *Features) ResetTradingDemo(ctx context.Context, req api.ResetTradingDemoRequestObject) (api.ResetTradingDemoResponseObject, error) {
-	if err := f.tradingReady(); err != nil {
-		return nil, err
-	}
-	path := "/v1/trading/demo/reset"
-	// Opsional: reset juga status harian bot Python demo_sim (default false di engine).
-	if r := httpctx.Request(ctx); r != nil && r.URL.Query().Get("cascadeBotDailyState") == "true" {
-		path += "?cascadeBotDailyState=true"
-	}
-	var out api.TradingDemoProfile
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, path, req.Body, requestIdempotencyKey(ctx), &out); err != nil {
-		return nil, mapTradingErr(err)
-	}
-	return api.ResetTradingDemo200JSONResponse(out), nil
 }
 
 func (f *Features) GetTradingRiskLimits(ctx context.Context, req api.GetTradingRiskLimitsRequestObject) (api.GetTradingRiskLimitsResponseObject, error) {

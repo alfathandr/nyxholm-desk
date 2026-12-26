@@ -45,9 +45,6 @@ func TestLoadValid(t *testing.T) {
 	if c.AppOrigin.String() != "https://app.alfathandr.tech" || len(c.KEK) != 32 || c.HTTPAddr != ":8080" {
 		t.Fatalf("unexpected config: %+v", c)
 	}
-	if c.R2Configured() || c.GoogleConfigured() {
-		t.Fatal("optional integrations must default to off")
-	}
 }
 
 func TestLoadFailsClosed(t *testing.T) {
@@ -69,7 +66,6 @@ func TestLoadFailsClosed(t *testing.T) {
 		"bad log level":           func(e, _ map[string]string) { e["NYX_LOG_LEVEL"] = "chatty" },
 		"relative data dir":       func(e, _ map[string]string) { e["NYX_DATA_DIR"] = "data" },
 		"access disabled in prod": func(e, _ map[string]string) { e["NYX_ACCESS_DISABLED"] = "1" },
-		"r2 incomplete":           func(e, _ map[string]string) { e["NYX_R2_BUCKET"] = "b"; e["NYX_R2_ACCOUNT_ID"] = "acc" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -156,27 +152,6 @@ func TestDevLocalhostAndAccessDisabled(t *testing.T) {
 	env["NYX_WEBAUTHN_RP_ID"] = "app-dev.alfathandr.tech"
 	if _, err := load(env, files); err == nil {
 		t.Fatal("access bypass must be rejected for a non-localhost origin")
-	}
-}
-
-func TestR2EndpointDerivedAndSecretsRead(t *testing.T) {
-	env, files := validEnv()
-	env["NYX_R2_BUCKET"] = "nyxholm-dev-backup"
-	env["NYX_R2_ACCOUNT_ID"] = "abc123"
-	env["NYX_R2_ACCESS_KEY_ID_FILE"] = "/run/secrets/r2id"
-	env["NYX_R2_SECRET_ACCESS_KEY_FILE"] = "/run/secrets/r2sec"
-	env["NYX_GOOGLE_CLIENT_ID"] = "cid"
-	env["NYX_GOOGLE_CLIENT_SECRET_FILE"] = "/run/secrets/gsec"
-	files["/run/secrets/r2id"], files["/run/secrets/r2sec"], files["/run/secrets/gsec"] = "id\n", "sec\n", "gs\n"
-	c, err := load(env, files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !c.R2Configured() || c.R2.Endpoint != "https://abc123.r2.cloudflarestorage.com" || c.R2.SecretAccessKey != "sec" {
-		t.Fatalf("r2: %+v", c.R2)
-	}
-	if !c.GoogleConfigured() || c.GoogleSecret != "gs" {
-		t.Fatal("google not configured")
 	}
 }
 

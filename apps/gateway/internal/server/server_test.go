@@ -14,17 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/oauth2"
-
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/authtest"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/googlefake"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/objstore"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/sshx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 )
@@ -41,9 +36,6 @@ type harness struct {
 	st     *store.Store
 	svc    *auth.Service
 	feat   *Features
-	fake   *googlefake.Server
-	r2     *objstore.Memory
-	hibp   *httptest.Server
 	wired  *Wired
 	cookie map[string]string // minimal cookie jar (Secure cookies are never sent over http by net/http)
 }
@@ -60,17 +52,6 @@ func (offline) RoundTrip(*http.Request) (*http.Response, error) {
 
 func newHarness(t *testing.T, accessDisabled bool) *harness {
 	t.Helper()
-	return newHarnessWith(t, accessDisabled, nil, 9)
-}
-
-// newHarnessWithFake builds a fresh gateway (own DB, KEK) against an existing fake Google (a fresh VPS).
-func newHarnessWithFake(t *testing.T, fake *googlefake.Server, kek byte) *harness {
-	t.Helper()
-	return newHarnessWith(t, true, fake, kek)
-}
-
-func newHarnessWith(t *testing.T, accessDisabled bool, fake *googlefake.Server, kek byte) *harness {
-	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir()+"/g.db")
 	if err != nil {
@@ -80,39 +61,24 @@ func newHarnessWith(t *testing.T, accessDisabled bool, fake *googlefake.Server, 
 	origin, _ := url.Parse(appOr)
 	cfg := &config.Config{
 		Env: config.EnvDev, AppOrigin: origin, RPID: rpID, AllowedEmail: email, AccessDisabled: accessDisabled,
-		AccessTeamDomain: "team.cloudflareaccess.com", AccessAUD: "aud", KEK: bytes.Repeat([]byte{kek}, 32),
-		GoogleClientID: "client-id", GoogleSecret: "client-secret", GoogleClientIDA: "client-id-a", GoogleSecretA: "client-secret-a", Version: "0.1.0-test", Build: "abc1234",
+		AccessTeamDomain: "team.cloudflareaccess.com", AccessAUD: "aud", KEK: bytes.Repeat([]byte{9}, 32),
+		Version: "0.1.0-test", Build: "abc1234",
 	}
 	log := slog.New(slog.DiscardHandler)
 	if testLogSink != nil {
 		log = slog.New(slog.NewJSONHandler(testLogSink, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	if fake == nil {
-		fake = googlefake.New(t)
-	}
-	hibpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("1E4C9B93F3F0682250B6CF8331B7EE68FD8:3\r\n"))
-	}))
-	t.Cleanup(hibpSrv.Close)
-	r2 := objstore.NewMemory()
 	wired, err := Build(ctx, cfg, st, log, Options{
-		HTTPClient:     egress.NewPolicy().AllowPrivateForTests().Client(5 * time.Second),
-		DriveEndpoint:  fake.URL,
-		GoogleEndpoint: &oauth2.Endpoint{AuthURL: fake.AuthEndpoint(), TokenURL: fake.TokenEndpoint()},
-		RevokeURL:      fake.RevokeEndpoint(),
-		Verifier:       googlefake.Verifier{Verified: true},
-		R2:             r2,
-		HIBPBase:       hibpSrv.URL,
-		SSHPolicy:      sshx.DialPolicy{AllowLoopback: true},
-		PublicHTTP:     egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second),
-		FXHTTP:         &http.Client{Transport: offline{}},
+		HTTPClient: egress.NewPolicy().AllowPrivateForTests().Client(5 * time.Second),
+		PublicHTTP: egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second),
+		FXHTTP:     &http.Client{Transport: offline{}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{Config: cfg, Log: log, V1: wired.V1, WS: wired.WS, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat, Fwd: wired.Fwd, Hooks: wired.Hooks, AI: wired.AI, CF: wired.CF, GAPI: wired.GAPI, Mail: wired.Mail, WA: wired.WA, Hermes: wired.Hermes, Events: wired.Events, GH: wired.GH, SSHStream: wired.SSHStream, MonFollow: wired.MonFollow, Extra: wired.Extra}))
+	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{Config: cfg, Log: log, V1: wired.V1, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat, WA: wired.WA, Hermes: wired.Hermes, Extra: wired.Extra}))
 	t.Cleanup(srv.Close)
-	return &harness{t: t, srv: srv, st: st, svc: wired.Auth, feat: wired.Features, fake: fake, r2: r2, hibp: hibpSrv, wired: wired, cookie: map[string]string{}}
+	return &harness{t: t, srv: srv, st: st, svc: wired.Auth, feat: wired.Features, wired: wired, cookie: map[string]string{}}
 }
 
 type resp struct {
@@ -265,7 +231,7 @@ func TestProtectedOperationsRequireSession(t *testing.T) {
 	h := newHarness(t, true)
 	for _, c := range []struct{ m, p string }{
 		{"GET", "/v1/auth/sessions"}, {"GET", "/v1/auth/passkeys"}, {"POST", "/v1/auth/logout"}, {"POST", "/v1/auth/stepup/begin"},
-		{"GET", "/v1/vault/bundle"}, {"GET", "/v1/audit"}, {"GET", "/v1/system/status"}, {"GET", "/v1/integrations"},
+		{"GET", "/v1/audit"}, {"GET", "/v1/system/status"},
 	} {
 		if r := h.do(c.m, c.p, nil, nil); r.status != 401 || r.json(t)["code"] != "unauthenticated" {
 			t.Errorf("%s %s without session: %d %s", c.m, c.p, r.status, r.body)
@@ -334,14 +300,14 @@ func TestBrowserSessionStepUpOnlyAuthorizesOperationalChanges(t *testing.T) {
 	}
 	hdr := bearer(access)
 	hdr["X-StepUp"] = grant.json(t)["token"].(string)
-	if r := h.do("POST", "/v1/runbook/runs", map[string]any{"name": "Routine operation", "steps": 1}, hdr); r.status != 200 {
+	if r := h.do("DELETE", "/v1/wa/connection", nil, hdr); r.status != 204 {
 		t.Fatalf("operational token was rejected: %d %s", r.status, r.body)
 	}
 	if r := h.do("POST", "/v1/auth/passkey/register/begin", map[string]string{"deviceLabel": "Unapproved"}, hdr); r.status != 403 {
 		t.Fatalf("operational token must not authorize passkey management: %d %s", r.status, r.body)
 	}
 	hdr["Authorization"] = "Bearer " + login.json(t)["accessToken"].(string)
-	if r := h.do("POST", "/v1/runbook/runs", map[string]any{"name": "Other session", "steps": 1}, hdr); r.status != 403 {
+	if r := h.do("DELETE", "/v1/wa/connection", nil, hdr); r.status != 403 {
 		t.Fatalf("operational token must be session-bound: %d %s", r.status, r.body)
 	}
 }

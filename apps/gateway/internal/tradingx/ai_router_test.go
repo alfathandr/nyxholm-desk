@@ -63,7 +63,7 @@ func newTestRouter(t *testing.T, rt AIRouterRuntime, preset string) (*AIRouter, 
 	return r, &now
 }
 
-var cliBase = AIConfig{Mode: AIModeCLI, CLIHostID: "vps", CLITool: CLIToolAntigravity}
+var hermesBase = AIConfig{Mode: AIModeHermes}
 
 func TestRouterPresetContents(t *testing.T) {
 	p, ok := LookupRouterPreset(PresetOptimalAntigravity)
@@ -171,11 +171,11 @@ func TestRouterFallbackOn429PausesPrimaryAndSkipsIt(t *testing.T) {
 	r.AddHook(AIRouterHookFunc(func(_ context.Context, ev AIRouterEvent) { hooked = append(hooked, ev) }))
 	ctx := context.Background()
 
-	res, err := r.Invoke(ctx, "", AIRouterRequest{Base: cliBase, UserPayload: "{}"})
+	res, err := r.Invoke(ctx, "", AIRouterRequest{Base: hermesBase, UserPayload: "{}"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Role != RoleFastScannerAndGuard || res.Model != ModelGemini4Neon || res.Effort != "low" || !res.FallbackUsed || res.Transport != AIModeCLI {
+	if res.Role != RoleFastScannerAndGuard || res.Model != ModelGemini4Neon || res.Effort != "low" || !res.FallbackUsed || res.Transport != AIModeHermes {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	if len(res.Attempts) != 2 || res.Attempts[0].Outcome != AttemptFailed || res.Attempts[0].Reason != RouterReasonQuota || res.Attempts[1].Outcome != AttemptOK {
@@ -192,7 +192,7 @@ func TestRouterFallbackOn429PausesPrimaryAndSkipsIt(t *testing.T) {
 
 	// Next call skips the paused primary entirely.
 	rt.calls = nil
-	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestRouterFallbackOn429PausesPrimaryAndSkipsIt(t *testing.T) {
 		t.Fatalf("expected one skip notice, got %+v", r.Events())
 	}
 	// Skip notice is not repeated for the same pause window.
-	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if len(r.Events()) != 2 {
 		t.Fatalf("skip notice repeated: %+v", r.Events())
 	}
@@ -215,14 +215,14 @@ func TestRouterFallbackOn429PausesPrimaryAndSkipsIt(t *testing.T) {
 	*now = now.Add(31 * time.Minute)
 	rt.calls = nil
 	rt.fn = nil
-	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if err != nil || res.Model != ModelGemini4Hydrogen || res.FallbackUsed {
 		t.Fatalf("expected hydrogen after pause, got %+v %v", res, err)
 	}
 
 	// reset-quota clears a pause immediately.
 	rt.fn = failModels(map[string]error{ModelGemini4Hydrogen: errors.New("You have reached the 5-hour limit for this model")})
-	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if r.statusOf(ModelGemini4Hydrogen, *now).Status != ModelStatusQuotaPaused {
 		t.Fatal("antigravity 5-hour text must pause")
 	}
@@ -236,7 +236,7 @@ func TestRouterDeepAuditQuotaMessage(t *testing.T) {
 		ModelClaudeSonnet55Thinking: errors.New("RESOURCE_EXHAUSTED: quota exceeded"),
 	})}
 	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	res, err := r.Invoke(context.Background(), RoleDeepAuditAndReeval, AIRouterRequest{Base: cliBase})
+	res, err := r.Invoke(context.Background(), RoleDeepAuditAndReeval, AIRouterRequest{Base: hermesBase})
 	if err != nil || res.Model != ModelGemini4Neon || res.Effort != "xhigh" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -260,7 +260,7 @@ func TestRouterArgonMigratesToNeon(t *testing.T) {
 	if _, err := r.SaveConfig(context.Background(), AIRouterConfig{Roles: roles}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.Invoke(context.Background(), RoleSessionGameplanAndFlip, AIRouterRequest{Base: cliBase})
+	res, err := r.Invoke(context.Background(), RoleSessionGameplanAndFlip, AIRouterRequest{Base: hermesBase})
 	if err != nil || res.Model != ModelGemini4Neon || res.Effort != "medium" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -284,7 +284,7 @@ func TestRouterAllModelsFailed(t *testing.T) {
 		return AIRouterRuntimeResult{}, errors.New("cli exited with status 2: boom")
 	}}
 	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	_, err := r.Invoke(context.Background(), RoleDailyResearchJournal, AIRouterRequest{Base: cliBase})
+	_, err := r.Invoke(context.Background(), RoleDailyResearchJournal, AIRouterRequest{Base: hermesBase})
 	var all *AllModelsFailedError
 	if !errors.Is(err, ErrAllModelsFailed) || !errors.As(err, &all) || len(all.Attempts) != 3 {
 		t.Fatalf("expected ErrAllModelsFailed with 3 attempts, got %v", err)
@@ -311,7 +311,7 @@ func TestRouterTimeoutTriesNext(t *testing.T) {
 	if _, err := r.SaveConfig(context.Background(), AIRouterConfig{Roles: roles}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: cliBase})
+	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
 	if err != nil || res.Model != ModelGemini4Neon || res.Attempts[0].Reason != RouterReasonTimeout {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -365,7 +365,7 @@ func TestRouterPersistenceSQLite(t *testing.T) {
 	if saved, err = r.SaveConfig(ctx, cfg); err != nil || saved.Revision != 2 {
 		t.Fatalf("revision bump: %+v %v", saved, err)
 	}
-	if _, err := r.Invoke(ctx, "", AIRouterRequest{Base: cliBase}); err != nil {
+	if _, err := r.Invoke(ctx, "", AIRouterRequest{Base: hermesBase}); err != nil {
 		t.Fatal(err)
 	}
 	r2 := NewAIRouter(st.DB, rt)
@@ -387,31 +387,6 @@ func TestRouterPersistenceSQLite(t *testing.T) {
 	}
 	if cfg, _ := r2.Config(ctx); cfg.Configured {
 		t.Fatal("clear must restore legacy")
-	}
-}
-
-func TestBuildCLICommandForModelEffort(t *testing.T) {
-	cmd, err := BuildCLICommandFor(cliBase, ModelGemini4Neon, "high")
-	if err != nil || !strings.Contains(cmd, `"$_agy" '--model' 'gemini-4-neon' '--effort' 'high'`) {
-		t.Fatalf("antigravity cmd %q %v", cmd, err)
-	}
-	tpl := cliBase
-	tpl.CLIExtraArgs = "--reasoning {{effort}} --model={{model}}"
-	cmd, err = BuildCLICommandFor(tpl, ModelGemini4Neon, "xhigh")
-	if err != nil || strings.Contains(cmd, "'--effort'") || !strings.Contains(cmd, `'--reasoning' 'xhigh' '--model=gemini-4-neon'`) {
-		t.Fatalf("template cmd %q %v", cmd, err)
-	}
-	cmd, err = BuildCLICommandFor(tpl, "", "")
-	if err != nil || strings.Contains(cmd, "reasoning") || strings.Contains(cmd, "--model") {
-		t.Fatalf("empty placeholders must drop flags: %q %v", cmd, err)
-	}
-	codex := AIConfig{Mode: AIModeCLI, CLIHostID: "vps", CLITool: CLIToolCodex}
-	cmd, err = BuildCLICommandFor(codex, "gpt-x", "low")
-	if err != nil || !strings.Contains(cmd, `'-m' 'gpt-x' '-c' 'model_reasoning_effort=low'`) {
-		t.Fatalf("codex cmd %q %v", cmd, err)
-	}
-	if _, err := BuildCLICommandFor(cliBase, "bad model;", ""); err == nil {
-		t.Fatal("expected invalid model error")
 	}
 }
 
@@ -458,7 +433,7 @@ func TestRouterQuotaNoticeAsSuccessFallsBack(t *testing.T) {
 		return AIRouterRuntimeResult{Content: `{"actions":[]}`}, nil
 	}}
 	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	res, err := r.Invoke(context.Background(), "", AIRouterRequest{Base: cliBase, UserPayload: "{}"})
+	res, err := r.Invoke(context.Background(), "", AIRouterRequest{Base: hermesBase, UserPayload: "{}"})
 	if err != nil {
 		t.Fatal(err)
 	}

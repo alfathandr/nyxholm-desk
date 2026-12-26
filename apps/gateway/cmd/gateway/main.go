@@ -1,4 +1,4 @@
-// Command gateway is the Nyxholm API gateway (REST + WebSocket).
+// Command gateway is the Nyxholm API gateway (REST + WebSocket) for Nyxholm Desk.
 package main
 
 import (
@@ -57,7 +57,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(httpapi.Deps{Config: cfg, Log: log, V1: wired.V1, WS: wired.WS, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat, Fwd: wired.Fwd, Hooks: wired.Hooks, AI: wired.AI, CF: wired.CF, GAPI: wired.GAPI, Mail: wired.Mail, WA: wired.WA, Hermes: wired.Hermes, Events: wired.Events, GH: wired.GH, SSHStream: wired.SSHStream, MonFollow: wired.MonFollow, Extra: wired.Extra}),
+		Handler:           httpapi.NewRouter(httpapi.Deps{Config: cfg, Log: log, V1: wired.V1, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat, WA: wired.WA, Hermes: wired.Hermes, Extra: wired.Extra}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

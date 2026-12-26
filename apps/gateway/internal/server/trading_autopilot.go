@@ -58,7 +58,7 @@ func (f *Features) TradingAutopilotHandler() http.Handler {
 			}
 			var out json.RawMessage
 			path := "/v1/trading/autopilot/" + rest
-			if mode := r.URL.Query().Get("mode"); rest == "history-view" && (mode == "demo_sim" || mode == "real") {
+			if mode := r.URL.Query().Get("mode"); rest == "history-view" && mode == "real" {
 				path += "?mode=" + mode
 			}
 			if _, err := f.Trading.ForwardJSON(ctx, r.Method, path, body, "", &out); err != nil {
@@ -129,7 +129,7 @@ func (f *Features) TradingAutopilotHandler() http.Handler {
 					q.Set("limit", strconv.Itoa(n))
 				}
 			}
-			if mode := strings.TrimSpace(r.URL.Query().Get("mode")); mode == "demo_sim" || mode == "real" {
+			if mode := strings.TrimSpace(r.URL.Query().Get("mode")); mode == "real" {
 				q.Set("mode", mode)
 			}
 			if origin := strings.TrimSpace(r.URL.Query().Get("origin")); origin == "all" || origin == "ai" || origin == "manual" {
@@ -229,7 +229,7 @@ func (f *Features) TradingAutopilotHandler() http.Handler {
 
 func buildAutopilotAuditQuery(in url.Values, isExport bool) url.Values {
 	q := url.Values{}
-	if mode := strings.TrimSpace(in.Get("mode")); mode == "demo_sim" || mode == "real" {
+	if mode := strings.TrimSpace(in.Get("mode")); mode == "real" {
 		q.Set("mode", mode)
 	}
 	if origin := strings.TrimSpace(in.Get("origin")); origin == "all" || origin == "ai" || origin == "manual" {

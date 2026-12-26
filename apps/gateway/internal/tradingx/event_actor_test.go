@@ -12,7 +12,7 @@ func TestEventOwnerLabelPriority(t *testing.T) {
 		want string
 	}{
 		{"botName wins", TradeNotificationEvent{Source: "python_bot", BotID: "mm_hunter", BotName: "MM Hunter Custom", PositionOrigin: "PYTHON_BOT"}, "MM Hunter Custom"},
-		{"botId mapping", TradeNotificationEvent{Source: "python_bot", BotID: "hyper_scalper"}, "Hyper Scalper"},
+		{"botId mapping", TradeNotificationEvent{Source: "python_bot", BotID: "trend_runner"}, "Trend Runner"},
 		{"bot row beats a stale origin", TradeNotificationEvent{BotID: "mm_hunter", PositionOrigin: "EXTERNAL"}, "MM Hunter"},
 		{"ai autopilot id", TradeNotificationEvent{Source: "autopilot", BotID: "ai_autopilot"}, "AI Autopilot"},
 		{"generic botName ignored", TradeNotificationEvent{BotName: "python_bot", BotID: "mm_hunter"}, "MM Hunter"},

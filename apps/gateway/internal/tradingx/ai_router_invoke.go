@@ -102,8 +102,8 @@ func (e *AIRuntimeError) Error() string {
 // AIRouterCall is one model attempt handed to the runtime.
 type AIRouterCall struct {
 	Role         string
-	Base         AIConfig // legacy single config: Hermes profile, CLI host/tool, etc.
-	Transport    string   // effective transport: "hermes" | "cli"
+	Base         AIConfig // legacy single config: Hermes profile and model
+	Transport    string   // effective transport: "hermes"
 	Model        string   // runtime model id ("" = legacy model from Base)
 	Provider     string   // Hermes provider for Model ("" = the profile's own default)
 	ProfileID    string   // Hermes profile serving this attempt ("" = Base.HermesProfileID)
@@ -124,7 +124,7 @@ type AIRouterRuntimeResult struct {
 	ProfileName   string
 }
 
-// AIRouterRuntime executes one attempt (Hermes OpenAI-compatible chat or subscription CLI over SSH).
+// AIRouterRuntime executes one attempt (Hermes OpenAI-compatible chat).
 type AIRouterRuntime interface {
 	Call(ctx context.Context, call AIRouterCall) (AIRouterRuntimeResult, error)
 }
@@ -452,13 +452,6 @@ func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest)
 	started := r.now()
 	r.ensureLoaded(ctx)
 
-	transport := rr.Transport
-	if transport == RouterTransportInherit {
-		transport = req.Base.Mode
-	}
-	if transport != AIModeCLI {
-		transport = AIModeHermes
-	}
 	timeout := time.Duration(rr.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = routerLegacyTimeoutSeconds * time.Second
@@ -540,7 +533,7 @@ func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest)
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		t0 := r.now()
 		res, callErr := r.Runtime.Call(attemptCtx, AIRouterCall{
-			Role: role, Base: req.Base, Transport: transport,
+			Role: role, Base: req.Base, Transport: AIModeHermes,
 			Model: spec.runtimeModel(), Provider: spec.provider, ProfileID: spec.profileID, Effort: spec.runtimeEffort(),
 			SystemPrompt: req.SystemPrompt, UserPayload: req.UserPayload,
 		})
@@ -569,7 +562,7 @@ func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest)
 				Model:                 spec.key(),
 				ModelLabel:            labelOf(spec.key()),
 				Effort:                spec.effort,
-				Transport:             transport,
+				Transport:             AIModeHermes,
 				FallbackUsed:          !spec.same(primary),
 				Attempts:              attempts,
 				LatencyMs:             r.now().Sub(started).Milliseconds(),

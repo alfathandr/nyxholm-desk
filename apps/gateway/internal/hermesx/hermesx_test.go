@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/crypto"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
@@ -58,48 +57,6 @@ func TestNormalizeAndEndpointURL(t *testing.T) {
 	}
 	if got := EndpointURL("http://127.0.0.1:8642/p/coder", "coder", "/api/model/options", "refresh=1"); got != "http://127.0.0.1:8642/p/coder/api/model/options?refresh=1" {
 		t.Fatalf("already-prefixed endpoint mismatch: %s", got)
-	}
-}
-
-func TestRouteAllowed(t *testing.T) {
-	allowed := [][2]string{
-		{"GET", "/health"},
-		{"GET", "/health/detailed"},
-		{"GET", "/v1/capabilities"},
-		{"GET", "/v1/models"},
-		{"GET", "/v1/skills"},
-		{"GET", "/v1/toolsets"},
-		{"GET", "/api/sessions"},
-		{"POST", "/api/sessions"},
-		{"PATCH", "/api/sessions/sess_123"},
-		{"DELETE", "/api/sessions/sess_123"},
-		{"GET", "/api/sessions/sess_123/messages"},
-		{"POST", "/api/sessions/sess_123/fork"},
-		{"GET", "/api/jobs"},
-		{"POST", "/api/jobs/job-1/run"},
-		{"POST", "/api/jobs/job-1/pause"},
-		{"POST", "/api/jobs/job-1/resume"},
-		{"GET", "/v1/runs/run_abc"},
-		{"POST", "/v1/runs/run_abc/stop"},
-		{"POST", "/v1/runs/run_abc/approval"},
-		{"POST", "/v1/runs/run_abc/clarify"},
-	}
-	for _, tc := range allowed {
-		if !RouteAllowed(tc[0], tc[1]) {
-			t.Errorf("expected allowed: %s %s", tc[0], tc[1])
-		}
-	}
-	denied := [][2]string{
-		{"GET", "/api/fs/etc/passwd"},
-		{"GET", "/api/sessions/../env"},
-		{"POST", "/api/config"},
-		{"DELETE", "/v1/models"},
-		{"GET", "/.env"},
-	}
-	for _, tc := range denied {
-		if RouteAllowed(tc[0], tc[1]) {
-			t.Errorf("expected denied: %s %s", tc[0], tc[1])
-		}
 	}
 }
 
@@ -174,7 +131,7 @@ func TestProfileCRUDAndKeyPreservation(t *testing.T) {
 	}
 }
 
-func TestProbeModelsAndStreamChat(t *testing.T) {
+func TestProbeModelsAndTextDeltas(t *testing.T) {
 	var seenAuth, seenSessionID, seenSessionKey, seenPath string
 	var seenBody map[string]any
 
@@ -252,16 +209,16 @@ func TestProbeModelsAndStreamChat(t *testing.T) {
 		t.Fatalf("models failed: %d %s %v", code, string(mbody), err)
 	}
 
-	rec := httptest.NewRecorder()
+	var text strings.Builder
 	userMsg := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"What is in this screenshot?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0K","detail":"high"}}]}`)
-	err = svc.StreamChat(ctx, p.ID, ChatStreamRequest{
+	err = svc.StreamTextDeltas(ctx, p.ID, ChatStreamRequest{
 		SessionID:    "sess-1",
 		SessionKey:   "nyxholm:coder:main",
 		Model:        "anthropic/claude-sonnet-4.6",
 		Provider:     "openrouter",
 		ModelOptions: map[string]any{"reasoning_effort": "medium"},
 		Messages:     []json.RawMessage{userMsg},
-	}, rec)
+	}, func(d string) { text.WriteString(d) })
 	if err != nil {
 		t.Fatalf("stream chat: %v", err)
 	}
@@ -271,278 +228,18 @@ func TestProbeModelsAndStreamChat(t *testing.T) {
 	if seenBody["provider"] != "openrouter" || seenBody["model"] != "anthropic/claude-sonnet-4.6" {
 		t.Fatalf("unexpected body: %+v", seenBody)
 	}
-	out := rec.Body.String()
-	for _, want := range []string{
-		"event: meta",
-		"sess-echo-99",
-		"event: tool",
-		"\"tool\":\"terminal\"",
-		"event: reasoning",
-		"Checking repo files...",
-		"event: delta",
-		"Hello ",
-		"from Hermes!",
-		"event: done",
-		"\"finishReason\":\"stop\"",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("stream output missing %q:\n%s", want, out)
-		}
+	if text.String() != "Hello from Hermes!" {
+		t.Fatalf("stream text = %q", text.String())
 	}
 }
 
-func TestLocalSessionsMessagesAndArtifacts(t *testing.T) {
-	svc := newTestSvc(t, http.DefaultClient)
-	ctx := context.Background()
-
-	p, err := svc.Save(ctx, Spec{
-		Name:         "Architect",
-		BaseURL:      "http://127.0.0.1:8642",
-		APIKey:       "key-arch-123",
-		AllowPrivate: true,
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
-	}
-
-	sess, err := svc.CreateLocalSession(ctx, p.ID, "", "remote-1", "nyxholm", "claude-sonnet-4.6", "openrouter")
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-
-	// Save user and assistant messages -> auto-title from first user message.
-	if _, err := svc.SaveLocalMessage(ctx, p.ID, sess.ID, StoredMessage{
-		ID:      "u1",
-		Role:    "user",
-		Content: "Buatkan arsitektur sistem backup",
-	}); err != nil {
-		t.Fatalf("save user msg: %v", err)
-	}
-	if _, err := svc.SaveLocalMessage(ctx, p.ID, sess.ID, StoredMessage{
-		ID:      "a1",
-		Role:    "assistant",
-		Content: "Berikut rancangannya.",
-	}); err != nil {
-		t.Fatalf("save assistant msg: %v", err)
-	}
-
-	// Save versioned artifacts per session.
-	a1, err := svc.SaveArtifact(ctx, p.ID, sess.ID, Artifact{
-		MessageID:  "a1",
-		Identifier: "backup-plan",
-		Title:      "Backup Architecture Plan",
-		Kind:       "markdown",
-		Content:    "# Backup Plan v1",
-	})
-	if err != nil || a1.Version != 1 {
-		t.Fatalf("save artifact v1: %+v, %v", a1, err)
-	}
-	// Identical content is idempotent (no duplicate version).
-	a1Dup, err := svc.SaveArtifact(ctx, p.ID, sess.ID, Artifact{
-		MessageID:  "a1",
-		Identifier: "backup-plan",
-		Title:      "Backup Architecture Plan",
-		Kind:       "markdown",
-		Content:    "# Backup Plan v1",
-	})
-	if err != nil || a1Dup.ID != a1.ID || a1Dup.Version != 1 {
-		t.Fatalf("expected idempotent v1: %+v, %v", a1Dup, err)
-	}
-	// Updated content creates version 2.
-	a2, err := svc.SaveArtifact(ctx, p.ID, sess.ID, Artifact{
-		MessageID:  "a1",
-		Identifier: "backup-plan",
-		Title:      "Backup Architecture Plan",
-		Kind:       "markdown",
-		Content:    "# Backup Plan v2 with R2",
-	})
-	if err != nil || a2.Version != 2 {
-		t.Fatalf("save artifact v2: %+v, %v", a2, err)
-	}
-
-	list, err := svc.ListLocalSessions(ctx, p.ID)
-	if err != nil || len(list) != 1 || list[0].MessageCount != 2 || list[0].ArtifactCount != 1 || list[0].Title != "Buatkan arsitektur sistem backup" {
-		t.Fatalf("unexpected local sessions: %+v, %v", list, err)
-	}
-	msgs, err := svc.ListLocalMessages(ctx, p.ID, sess.ID)
-	if err != nil || len(msgs) != 2 {
-		t.Fatalf("unexpected messages: %d, %v", len(msgs), err)
-	}
-	arts, err := svc.ListArtifacts(ctx, p.ID, sess.ID)
-	if err != nil || len(arts) != 2 || arts[0].Version != 2 {
-		t.Fatalf("unexpected artifacts: %+v, %v", arts, err)
-	}
-
-	// Manual delete of one artifact version leaves v1 intact.
-	if err := svc.DeleteArtifact(ctx, p.ID, sess.ID, a2.ID); err != nil {
-		t.Fatalf("delete artifact: %v", err)
-	}
-	arts, _ = svc.ListArtifacts(ctx, p.ID, sess.ID)
-	if len(arts) != 1 || arts[0].Version != 1 {
-		t.Fatalf("expected only v1 remaining: %+v", arts)
-	}
-
-	// Explicit manual deletion of session cascades messages and artifacts.
-	if err := svc.DeleteLocalSession(ctx, p.ID, sess.ID); err != nil {
-		t.Fatalf("delete session: %v", err)
-	}
-	list, _ = svc.ListLocalSessions(ctx, p.ID)
-	if len(list) != 0 {
-		t.Fatalf("expected 0 sessions after manual delete, got %d", len(list))
-	}
-}
-
-func TestSessionOrganizationRetentionSearchForkAndPresets(t *testing.T) {
-	svc := newTestSvc(t, http.DefaultClient)
-	ctx := context.Background()
-
-	now := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
-	svc.Now = func() time.Time { return now }
-
-	p, err := svc.Save(ctx, Spec{
-		Name:         "DevOps",
-		BaseURL:      "http://127.0.0.1:8642",
-		APIKey:       "key-devops-123",
-		AllowPrivate: true,
-	})
-	if err != nil {
-		t.Fatalf("save profile: %v", err)
-	}
-
-	// Create an old unpinned session (120 days ago) and an old pinned session (120 days ago).
-	svc.Now = func() time.Time { return now.Add(-120 * 24 * time.Hour) }
-	oldUnpinned, err := svc.CreateLocalSession(ctx, p.ID, "Old Stale Deploy", "", "nyxholm", "", "")
-	if err != nil {
-		t.Fatalf("create oldUnpinned: %v", err)
-	}
-	oldPinned, err := svc.CreateLocalSession(ctx, p.ID, "Pinned Runbook", "", "nyxholm", "", "")
-	if err != nil {
-		t.Fatalf("create oldPinned: %v", err)
-	}
-	pinnedTrue := true
-	tags := []string{"prod", "#Infra", "prod"}
-	if _, err := svc.UpdateLocalSessionPatch(ctx, p.ID, oldPinned.ID, LocalSessionPatch{
-		Pinned: &pinnedTrue,
-		Tags:   &tags,
-	}); err != nil {
-		t.Fatalf("pin session: %v", err)
-	}
-
-	// Fresh session today with messages & artifact.
-	svc.Now = func() time.Time { return now }
-	fresh, err := svc.CreateLocalSession(ctx, p.ID, "Active Incident", "", "nyxholm", "", "")
-	if err != nil {
-		t.Fatalf("create fresh: %v", err)
-	}
-	if _, err := svc.SaveLocalMessage(ctx, p.ID, fresh.ID, StoredMessage{ID: "m1", Role: "user", Content: "Cek error postgresql connection pool"}); err != nil {
-		t.Fatalf("save m1: %v", err)
-	}
-	if _, err := svc.SaveLocalMessage(ctx, p.ID, fresh.ID, StoredMessage{ID: "m2", Role: "assistant", Content: "Coba naikkan max_connections"}); err != nil {
-		t.Fatalf("save m2: %v", err)
-	}
-	if _, err := svc.SaveLocalMessage(ctx, p.ID, fresh.ID, StoredMessage{ID: "m3", Role: "user", Content: "Lanjut langkah ketiga"}); err != nil {
-		t.Fatalf("save m3: %v", err)
-	}
-	if _, err := svc.SaveArtifact(ctx, p.ID, fresh.ID, Artifact{
-		MessageID: "m2", Identifier: "pg-tuning", Title: "PostgreSQL Tuning Guide", Kind: "markdown", Content: "shared_buffers = 4GB",
-	}); err != nil {
-		t.Fatalf("save artifact: %v", err)
-	}
-
-	// Cross-session search finds tags, messages, and artifacts.
-	hits, err := svc.SearchLocalSessions(ctx, p.ID, "shared_buffers")
-	if err != nil || len(hits) != 1 || hits[0].SessionID != fresh.ID || hits[0].MatchKind != "artifact" {
-		t.Fatalf("artifact search failed: %+v, %v", hits, err)
-	}
-	hits, err = svc.SearchLocalSessions(ctx, p.ID, "infra")
-	if err != nil || len(hits) != 1 || hits[0].SessionID != oldPinned.ID {
-		t.Fatalf("tag search failed: %+v, %v", hits, err)
-	}
-	hits, err = svc.SearchLocalSessions(ctx, p.ID, "connection pool")
-	if err != nil || len(hits) != 1 || hits[0].MatchKind != "message" {
-		t.Fatalf("message search failed: %+v, %v", hits, err)
-	}
-
-	// Fork up to m2 copies 2 messages and the linked artifact.
-	branch, err := svc.ForkLocalSession(ctx, p.ID, fresh.ID, "m2", "Incident Branch")
-	if err != nil {
-		t.Fatalf("fork: %v", err)
-	}
-	bMsgs, _ := svc.ListLocalMessages(ctx, p.ID, branch.ID)
-	bArts, _ := svc.ListArtifacts(ctx, p.ID, branch.ID)
-	if len(bMsgs) != 2 || len(bArts) != 1 || branch.Title != "Incident Branch" {
-		t.Fatalf("unexpected branch: %+v msgs=%d arts=%d", branch, len(bMsgs), len(bArts))
-	}
-
-	// Truncate strictly after m1 removes m2 and m3.
-	if err := svc.TruncateLocalMessages(ctx, p.ID, fresh.ID, "m1", false); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-	afterTrunc, _ := svc.ListLocalMessages(ctx, p.ID, fresh.ID)
-	if len(afterTrunc) != 1 || afterTrunc[0].ID != "m1" {
-		t.Fatalf("expected 1 message after truncate, got %+v", afterTrunc)
-	}
-
-	// Retention policy & stale cleanup: deletes oldUnpinned, ALWAYS preserves oldPinned & fresh!
-	if days, err := svc.GetRetentionDays(ctx); err != nil || days != DefaultRetentionDays {
-		t.Fatalf("default retention: %d, %v", days, err)
-	}
-	if err := svc.SetRetentionDays(ctx, 90); err != nil {
-		t.Fatalf("set retention: %v", err)
-	}
-	staleCount, err := svc.CountStaleSessions(ctx, 90)
-	if err != nil || staleCount != 1 {
-		t.Fatalf("expected 1 stale unpinned session, got %d (%v)", staleCount, err)
-	}
-	deleted, err := svc.PruneConfiguredStaleSessions(ctx)
-	if err != nil || deleted != 1 {
-		t.Fatalf("expected 1 deleted stale session, got %d (%v)", deleted, err)
-	}
-	if _, err := svc.GetLocalSession(ctx, p.ID, oldUnpinned.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("old unpinned session should have been pruned, err=%v", err)
-	}
-	if _, err := svc.GetLocalSession(ctx, p.ID, oldPinned.ID); err != nil {
-		t.Fatalf("old pinned session MUST be protected from prune: %v", err)
-	}
-
-	// Pinned sessions appear first in ListLocalSessions.
-	listed, err := svc.ListLocalSessions(ctx, p.ID)
-	if err != nil || len(listed) < 2 || listed[0].ID != oldPinned.ID || !listed[0].Pinned {
-		t.Fatalf("expected pinned session first: %+v, %v", listed, err)
-	}
-
-	// Per-profile prompt presets CRUD.
-	pr, err := svc.SavePreset(ctx, p.ID, "Postmortem", "Buatkan laporan postmortem lengkap dalam tabel.")
-	if err != nil || pr.ID == "" {
-		t.Fatalf("save preset: %+v, %v", pr, err)
-	}
-	presets, err := svc.ListPresets(ctx, p.ID)
-	if err != nil || len(presets) != 1 || presets[0].Title != "Postmortem" {
-		t.Fatalf("list presets: %+v, %v", presets, err)
-	}
-	if err := svc.DeletePreset(ctx, p.ID, pr.ID); err != nil {
-		t.Fatalf("delete preset: %v", err)
-	}
-	presets, _ = svc.ListPresets(ctx, p.ID)
-	if len(presets) != 0 {
-		t.Fatalf("expected 0 presets after delete, got %d", len(presets))
-	}
-}
-
-func TestAllProfilesGroupAndDisplayRename(t *testing.T) {
+func TestDisplayRenameKeepsConnection(t *testing.T) {
 	ctx := context.Background()
 	svc := newTestSvc(t, http.DefaultClient)
 
 	p1, err := svc.Save(ctx, Spec{
 		Name: "Coder", Slug: "hermes-coder", BaseURL: "http://127.0.0.1:8642",
 		APIKey: "secret-1", AllowPrivate: true, Color: "sky",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p2, err := svc.Save(ctx, Spec{
-		Name: "Research", Slug: "hermes-research", BaseURL: "http://127.0.0.1:8642",
-		APIKey: "secret-2", AllowPrivate: true, Color: "teal",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -557,58 +254,6 @@ func TestAllProfilesGroupAndDisplayRename(t *testing.T) {
 		t.Fatalf("unexpected display rename result: %+v", renamed)
 	}
 
-	// Default group automatically includes ALL profiles and defaults orchestrator to the default profile (p1).
-	grp, err := svc.GetAllGroup(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if grp.ID != AllProfilesGroupID || len(grp.MemberIDs) != 2 || grp.OrchestratorProfileID != p1.ID || !grp.AutoDiscuss || grp.MaxDiscussionTurns != 6 {
-		t.Fatalf("unexpected default group: %+v", grp)
-	}
-
-	// Custom group display rename persists and still includes all profiles.
-	newName, newDesc, newColor := "Tim AI Nyxholm", "Semua agen Hermes aktif", "pink"
-	grp2, err := svc.UpdateAllGroup(ctx, GroupUpdate{Name: &newName, Description: &newDesc, Color: &newColor})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if grp2.Name != "Tim AI Nyxholm" || grp2.Description != "Semua agen Hermes aktif" || grp2.Color != "pink" || len(grp2.MemberIDs) != 2 || grp2.OrchestratorProfileID != p1.ID {
-		t.Fatalf("unexpected renamed group: %+v", grp2)
-	}
-
-	// Partial update changes orchestrator & maxDiscussionTurns while preserving custom display name.
-	maxTurns := 8
-	grp3, err := svc.UpdateAllGroup(ctx, GroupUpdate{OrchestratorProfileID: &p2.ID, MaxDiscussionTurns: &maxTurns})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if grp3.Name != "Tim AI Nyxholm" || grp3.OrchestratorProfileID != p2.ID || grp3.MaxDiscussionTurns != 8 {
-		t.Fatalf("unexpected orchestrator update: %+v", grp3)
-	}
-
-	// Group sessions, messages, artifacts, and search work under AllProfilesGroupID.
-	gs, err := svc.CreateLocalSession(ctx, AllProfilesGroupID, "Diskusi Arsitektur", "", "nyxholm", "", "")
-	if err != nil {
-		t.Fatalf("create group session: %v", err)
-	}
-	if _, err := svc.SaveLocalMessage(ctx, AllProfilesGroupID, gs.ID, StoredMessage{
-		ID:      "gm1",
-		Role:    "assistant",
-		Content: "Rekomendasi dari Dev Utama",
-		Runtime: json.RawMessage(`{"profileId":"` + p1.ID + `","profileName":"Dev Utama (Preview)","profileColor":"violet"}`),
-	}); err != nil {
-		t.Fatalf("save group message: %v", err)
-	}
-	art, err := svc.SaveArtifact(ctx, AllProfilesGroupID, gs.ID, Artifact{
-		Identifier: "arch-plan", Title: "Architecture Plan", Kind: "markdown", Content: "# Plan\n- Step 1",
-	})
-	if err != nil || art.Version != 1 {
-		t.Fatalf("save group artifact: %+v err=%v", art, err)
-	}
-	hits, err := svc.SearchLocalSessions(ctx, AllProfilesGroupID, "Arsitektur")
-	if err != nil || len(hits) != 1 || hits[0].SessionID != gs.ID {
-		t.Fatalf("search group sessions: %+v err=%v", hits, err)
-	}
 }
 
 func TestProbeRejectsDashboardAndConflictingProfile(t *testing.T) {
@@ -656,7 +301,7 @@ func TestRedactHermesKeyWithoutChangingJSONTypes(t *testing.T) {
 	}
 }
 
-func TestProvisionHermesProfileKeepsConversationAndVerifiesExpectedModel(t *testing.T) {
+func TestProvisionHermesProfileKeepsIdentityAndVerifiesExpectedModel(t *testing.T) {
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/p/social-agency/v1/models" {
 			http.NotFound(w, r)
@@ -675,10 +320,6 @@ func TestProvisionHermesProfileKeepsConversationAndVerifiesExpectedModel(t *test
 		Name: "My Social Agent", Slug: "social-agency", BaseURL: fake.URL,
 		APIKey: "old-social-key",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, err := svc.CreateLocalSession(ctx, original.ID, "Persisted chat", "", "web", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,9 +343,6 @@ func TestProvisionHermesProfileKeepsConversationAndVerifiesExpectedModel(t *test
 	profiles, err := svc.List(ctx)
 	if err != nil || len(profiles) != 1 || profiles[0].ID != original.ID || profiles[0].Name != original.Name {
 		t.Fatalf("profile identity after rotation: %+v, %v", profiles, err)
-	}
-	if _, err := svc.GetLocalSession(ctx, original.ID, session.ID); err != nil {
-		t.Fatalf("original chat was lost: %v", err)
 	}
 }
 

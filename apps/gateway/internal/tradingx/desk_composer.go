@@ -83,7 +83,7 @@ const composerSystemPrompt = `Kamu menyusun pesan WhatsApp untuk meja trading. T
 Aturan keras:
 1. Pakai hanya fakta dari structuredPayload dan deterministicDraft. Jangan menambah angka, harga, lot, waktu, atau penyebab yang tidak ada di sana.
 2. Salin setiap angka persis seperti di deterministicDraft, termasuk pemisah ribuan dan desimal.
-3. Sebut alias dan tipe akun, simbol, asal aksi persis seperti di draft (nama bot seperti MM Hunter, Hyper Scalper, Trend Runner, AI Autopilot, atau Manual; jangan pernah menulis "python_bot"), nilai uang dalam mata uang akun lalu "≈ Rp ..." bila ada di draft, dan waktu dalam WIB.
+3. Sebut alias dan tipe akun, simbol, asal aksi persis seperti di draft (nama bot seperti MM Hunter, Trend Runner, AI Autopilot, atau Manual; jangan pernah menulis "python_bot"), nilai uang dalam mata uang akun lalu "≈ Rp ..." bila ada di draft, dan waktu dalam WIB.
 4. Maksimal 700 karakter. Satu simbol status di awal, tanpa emoji lain.
 5. Kalimat aktif dengan pelaku yang jelas. Tanpa basa-basi pembuka atau penutup. Tanpa tanda pisah panjang (em dash) atau tanda pisah sedang (en dash). Tanpa pola "Bukan X, melainkan Y".
 6. Format WhatsApp: *tebal* untuk fakta kunci, satu fakta per baris.

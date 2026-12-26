@@ -3,12 +3,9 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
-	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax"
@@ -106,14 +103,6 @@ func (f *Features) WAHandler() http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"version": v})
-		case strings.HasSuffix(rest, "/webhook") && r.Method == http.MethodPost:
-			session := strings.TrimSuffix(rest, "/webhook")
-			id, tested, err := f.WA.EnsureWebhook(ctx, session, strings.TrimRight(f.webhookBase().String(), "/")+"/hooks/wa")
-			if err != nil {
-				fail(err)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"id": id, "tested": tested})
 		case strings.HasPrefix(rest, "api/"):
 			path := "/" + rest
 			if wax.StepUp(r.Method, path) && !stepUp() {
@@ -154,74 +143,4 @@ func (f *Features) WAHandler() http.Handler {
 			problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Not Found")
 		}
 	})
-}
-
-// WAHook is POST /hooks/wa: OpenWA webhooks verified with the HMAC secret registered by Nyxholm (WA-44). Replays are dropped.
-func (f *Features) WAHook() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() { _ = r.Body.Close() }()
-		b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err != nil {
-			problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Bad Request")
-			return
-		}
-		sig := r.Header.Get("X-OpenWA-Signature")
-		if sig == "" {
-			sig = r.Header.Get("X-Webhook-Signature")
-		}
-		if err := f.WA.Verify(r.Context(), b, sig); err != nil {
-			problem.Write(w, r, http.StatusUnauthorized, problem.CodeUnauthenticated, "Unauthorized")
-			return
-		}
-		if _, err := f.WA.Ingest(r.Context(), b); err != nil {
-			problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Bad Request")
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-}
-
-// EventsStream is GET /v1/events/stream (Server-Sent Events): realtime events for the open app (WhatsApp, GitHub). Session auth is
-// applied by the caller. Events are hints; clients re-read from the source of truth after a reconnect.
-func (f *Features) EventsStream() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rc := http.NewResponseController(w)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-store, no-transform") // no-transform: proxies (Next dev/prod rewrites) must not gzip-buffer the stream
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, "retry: 3000\n: connected\n\n")
-		_ = rc.Flush()
-		ch, cancel := f.Hub.Subscribe()
-		defer cancel()
-		tick := time.NewTicker(20 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-tick.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-			case e, ok := <-ch:
-				if !ok {
-					return
-				}
-				data := strings.ReplaceAll(string(e.Data), "\n", " ")
-				if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data); err != nil {
-					return
-				}
-			}
-			_ = rc.Flush()
-		}
-	})
-}
-
-// webhookBase is the public origin that third parties deliver webhooks to.
-func (f *Features) webhookBase() *url.URL {
-	if f.APIOrigin != nil {
-		return f.APIOrigin
-	}
-	return f.AppOrigin
 }

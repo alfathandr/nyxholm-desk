@@ -76,25 +76,6 @@ ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excl
 -- name: ClearLoginAttempt :exec
 DELETE FROM login_attempts WHERE key = ?;
 
--- name: CreateIntegration :exec
-INSERT INTO integrations (id, provider, label, account, scopes, status, token_blob, escrow_blob, checked_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-
--- name: ListIntegrations :many
-SELECT * FROM integrations ORDER BY created_at;
-
--- name: GetIntegration :one
-SELECT * FROM integrations WHERE id = ?;
-
--- name: UpdateIntegrationToken :exec
-UPDATE integrations SET token_blob = ?, escrow_blob = ?, status = ?, checked_at = ? WHERE id = ?;
-
--- name: UpdateIntegrationStatus :exec
-UPDATE integrations SET status = ?, checked_at = ? WHERE id = ?;
-
--- name: DeleteIntegration :execrows
-DELETE FROM integrations WHERE id = ?;
-
 -- name: InsertAudit :exec
 INSERT INTO audit (id, at, action, outcome, actor, ip, detail) VALUES (?, ?, ?, ?, ?, ?, ?);
 
@@ -104,36 +85,3 @@ WHERE (CAST(sqlc.arg(cursor_at) AS INTEGER) = 0 OR at < sqlc.arg(cursor_at) OR (
   AND (CAST(sqlc.arg(action) AS TEXT) = '' OR action = CAST(sqlc.arg(action) AS TEXT))
 ORDER BY at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
-
--- name: ListUnflushedAudit :many
-SELECT * FROM audit WHERE flushed = 0 ORDER BY at, id LIMIT ?;
-
--- name: MarkAuditFlushed :exec
-UPDATE audit SET flushed = 1 WHERE id = ?;
-
--- name: CreateJob :exec
-INSERT INTO jobs (id, kind, run_at, payload) VALUES (?, ?, ?, ?);
-
--- name: ListDueJobs :many
-SELECT * FROM jobs WHERE state = 'pending' AND run_at <= ? ORDER BY run_at LIMIT ?;
-
--- name: CompleteJob :exec
-UPDATE jobs SET state = 'done' WHERE id = ?;
-
--- name: InsertSSHLog :exec
-INSERT INTO ssh_log (id, host_id, label, address, username, method, source, started_at, ended_at, result, error, recording_key)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-
--- name: ListSSHLog :many
-SELECT * FROM ssh_log
-WHERE (CAST(sqlc.arg(cursor_at) AS INTEGER) = 0 OR started_at < sqlc.arg(cursor_at) OR (started_at = sqlc.arg(cursor_at) AND id < sqlc.arg(cursor_id)))
-  AND (CAST(sqlc.arg(host_id) AS TEXT) = '' OR host_id = CAST(sqlc.arg(host_id) AS TEXT))
-  AND (CAST(sqlc.arg(result) AS TEXT) = '' OR result = CAST(sqlc.arg(result) AS TEXT))
-ORDER BY started_at DESC, id DESC
-LIMIT sqlc.arg(page_limit);
-
--- name: GetSSHLog :one
-SELECT * FROM ssh_log WHERE id = ?;
-
--- name: PruneSSHLog :execrows
-DELETE FROM ssh_log WHERE started_at < ?;

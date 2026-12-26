@@ -104,7 +104,7 @@ func TestMaxBody(t *testing.T) {
 }
 
 func TestCrossOrigin(t *testing.T) {
-	h := CrossOrigin(appOrigin, nil, func(p string) bool { return strings.HasPrefix(p, "/hooks/") })(ok())
+	h := CrossOrigin(appOrigin, nil)(ok())
 	cases := []struct {
 		name   string
 		method string
@@ -120,7 +120,6 @@ func TestCrossOrigin(t *testing.T) {
 		{"POST same-site sibling", "POST", "/v1/x", map[string]string{"Sec-Fetch-Site": "same-site"}, 403},
 		{"POST origin ok but fetch-site cross", "POST", "/v1/x", map[string]string{"Origin": "https://app.alfathandr.tech", "Sec-Fetch-Site": "cross-site"}, 403},
 		{"POST with no signals", "DELETE", "/v1/x", nil, 403},
-		{"webhook exempt", "POST", "/hooks/wa", nil, 204},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -132,7 +131,7 @@ func TestCrossOrigin(t *testing.T) {
 }
 
 func TestCrossOriginExtraOrigins(t *testing.T) {
-	h := CrossOrigin(appOrigin, []string{"https://alt.example.com", "https://alt.example.com:8443"}, nil)(ok())
+	h := CrossOrigin(appOrigin, []string{"https://alt.example.com", "https://alt.example.com:8443"})(ok())
 	cases := []struct {
 		name string
 		hdr  map[string]string
@@ -199,9 +198,9 @@ func TestRateLimitMiddlewareHeaders(t *testing.T) {
 func TestAccessLogOmitsQueryAndSecrets(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
-	do(Chain(ok(), RequestID(), AccessLog(log)), "GET", "/v1/integrations/google/callback?code=SECRETCODE&state=s", nil)
+	do(Chain(ok(), RequestID(), AccessLog(log)), "GET", "/v1/trading/ws?code=SECRETCODE&state=s", nil)
 	out := logs.String()
-	if strings.Contains(out, "SECRETCODE") || !strings.Contains(out, "/v1/integrations/google/callback") || !strings.Contains(out, `"status":204`) {
+	if strings.Contains(out, "SECRETCODE") || !strings.Contains(out, "/v1/trading/ws") || !strings.Contains(out, `"status":204`) {
 		t.Fatalf("log: %s", out)
 	}
 }

@@ -30,11 +30,10 @@ import (
 
 // Errors returned by Service.
 var (
-	ErrNotFound   = errors.New("hermesx: profile not found")
-	ErrBadConfig  = errors.New("hermesx: invalid profile settings")
-	ErrRejected   = errors.New("hermesx: hermes rejected the API key")
-	ErrUpstream   = errors.New("hermesx: hermes agent unavailable")
-	ErrNotAllowed = errors.New("hermesx: route is not allowed")
+	ErrNotFound  = errors.New("hermesx: profile not found")
+	ErrBadConfig = errors.New("hermesx: invalid profile settings")
+	ErrRejected  = errors.New("hermesx: hermes rejected the API key")
+	ErrUpstream  = errors.New("hermesx: hermes agent unavailable")
 )
 
 const (
@@ -52,41 +51,39 @@ var (
 
 // Profile is a stored Hermes Agent profile without its API key.
 type Profile struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Slug            string   `json:"slug"`
-	Description     string   `json:"description"`
-	Color           string   `json:"color"`
-	BaseURL         string   `json:"baseUrl"`
-	AllowPrivate    bool     `json:"allowPrivate"`
-	DefaultProvider string   `json:"defaultProvider"`
-	DefaultModel    string   `json:"defaultModel"`
-	ReasoningEffort string   `json:"reasoningEffort"`
-	ServiceTier     string   `json:"serviceTier"`
-	SystemPrompt    string   `json:"systemPrompt"`
-	Modules         []string `json:"modules"`
-	IsDefault       bool     `json:"isDefault"`
-	Position        int      `json:"position"`
-	CreatedAt       int64    `json:"createdAt"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Slug            string `json:"slug"`
+	Description     string `json:"description"`
+	Color           string `json:"color"`
+	BaseURL         string `json:"baseUrl"`
+	AllowPrivate    bool   `json:"allowPrivate"`
+	DefaultProvider string `json:"defaultProvider"`
+	DefaultModel    string `json:"defaultModel"`
+	ReasoningEffort string `json:"reasoningEffort"`
+	ServiceTier     string `json:"serviceTier"`
+	SystemPrompt    string `json:"systemPrompt"`
+	IsDefault       bool   `json:"isDefault"`
+	Position        int    `json:"position"`
+	CreatedAt       int64  `json:"createdAt"`
 }
 
 // Spec is a profile submitted by the user for create or update.
 type Spec struct {
-	ID              string   `json:"id,omitempty"`
-	Name            string   `json:"name"`
-	Slug            string   `json:"slug"`
-	Description     string   `json:"description"`
-	Color           string   `json:"color"`
-	BaseURL         string   `json:"baseUrl"`
-	APIKey          string   `json:"apiKey"` // empty on update = keep existing key
-	AllowPrivate    bool     `json:"allowPrivate"`
-	DefaultProvider string   `json:"defaultProvider"`
-	DefaultModel    string   `json:"defaultModel"`
-	ReasoningEffort string   `json:"reasoningEffort"`
-	ServiceTier     string   `json:"serviceTier"`
-	SystemPrompt    string   `json:"systemPrompt"`
-	Modules         []string `json:"modules,omitempty"`
-	IsDefault       bool     `json:"isDefault"`
+	ID              string `json:"id,omitempty"`
+	Name            string `json:"name"`
+	Slug            string `json:"slug"`
+	Description     string `json:"description"`
+	Color           string `json:"color"`
+	BaseURL         string `json:"baseUrl"`
+	APIKey          string `json:"apiKey"` // empty on update = keep existing key
+	AllowPrivate    bool   `json:"allowPrivate"`
+	DefaultProvider string `json:"defaultProvider"`
+	DefaultModel    string `json:"defaultModel"`
+	ReasoningEffort string `json:"reasoningEffort"`
+	ServiceTier     string `json:"serviceTier"`
+	SystemPrompt    string `json:"systemPrompt"`
+	IsDefault       bool   `json:"isDefault"`
 }
 
 // TestResult describes a Hermes API server connectivity and capability probe.
@@ -107,23 +104,13 @@ type record struct {
 
 // Service manages Hermes Agent profiles and proxies authenticated requests.
 type Service struct {
-	DB             *sql.DB
-	Env            *crypto.Envelope
-	Public         *http.Client // public https instances (timeout: 0 for streaming, request ctx bounds metadata calls)
-	Priv           *http.Client // self-hosted private/loopback/http instances (owner step-up gated)
-	Now            func() time.Time
-	Modules        ModuleBridge // optional Nyxholm module bridge for scoped full access & actions
-	OnModuleAction func(ctx context.Context, profileID string, req ModuleActionRequest, res ModuleActionResult, err error)
+	DB     *sql.DB
+	Env    *crypto.Envelope
+	Public *http.Client // public https instances (timeout: 0 for streaming, request ctx bounds metadata calls)
+	Priv   *http.Client // self-hosted private/loopback/http instances (owner step-up gated)
+	Now    func() time.Time
 
 	mu sync.Mutex
-
-	// WorkerContext is the gateway lifetime, independent of browser requests.
-	WorkerContext context.Context
-	runMu         sync.Mutex
-	sessionRuns   map[string]*sessionRun
-
-	actionMu      sync.Mutex
-	recentActions map[string][]recentModuleAction
 }
 
 // New constructs a Hermes Agent service.
@@ -136,7 +123,7 @@ func New(db *sql.DB, env *crypto.Envelope, pub, priv *http.Client) *Service {
 		copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		return &copy
 	}
-	return &Service{DB: db, Env: env, Public: noRedirects(pub), Priv: noRedirects(priv), Now: time.Now, WorkerContext: context.Background(), sessionRuns: make(map[string]*sessionRun), recentActions: make(map[string][]recentModuleAction)}
+	return &Service{DB: db, Env: env, Public: noRedirects(pub), Priv: noRedirects(priv), Now: time.Now}
 }
 
 func aad(id string) []byte { return []byte("hermes:" + id) }
@@ -294,7 +281,7 @@ func (s *Service) loadOne(ctx context.Context, id string) (record, error) {
 }
 
 func (s *Service) load(ctx context.Context, id string, withKey bool) ([]record, error) {
-	q := `SELECT id,name,slug,description,color,base_url,enc_key,allow_private,default_provider,default_model,reasoning_effort,service_tier,system_prompt,modules_json,is_default,position,created_at FROM hermes_profiles`
+	q := `SELECT id,name,slug,description,color,base_url,enc_key,allow_private,default_provider,default_model,reasoning_effort,service_tier,system_prompt,is_default,position,created_at FROM hermes_profiles`
 	var args []any
 	if id != "" {
 		q += ` WHERE id=?`
@@ -310,18 +297,16 @@ func (s *Service) load(ctx context.Context, id string, withKey bool) ([]record, 
 	for rows.Next() {
 		var r record
 		var enc []byte
-		var modJSON string
 		var ap, def int
 		if err := rows.Scan(
 			&r.ID, &r.Name, &r.Slug, &r.Description, &r.Color, &r.BaseURL, &enc, &ap,
 			&r.DefaultProvider, &r.DefaultModel, &r.ReasoningEffort, &r.ServiceTier, &r.SystemPrompt,
-			&modJSON, &def, &r.Position, &r.CreatedAt,
+			&def, &r.Position, &r.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
 		r.AllowPrivate = ap == 1
 		r.IsDefault = def == 1
-		r.Modules = decodeModulesJSON(modJSON)
 		if withKey {
 			k, err := s.Env.Open(enc, aad(r.ID))
 			if err != nil {
@@ -339,14 +324,6 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 	creating := sp.ID == ""
 	if err := validateSpec(&sp, creating); err != nil {
 		return Profile{}, err
-	}
-	var normMods []string
-	if sp.Modules != nil {
-		var err error
-		normMods, err = NormalizeModules(sp.Modules)
-		if err != nil {
-			return Profile{}, err
-		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,11 +358,11 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 		now := s.Now().Unix()
 		_, err = tx.ExecContext(ctx, `INSERT INTO hermes_profiles(
 			id,name,slug,description,color,base_url,enc_key,allow_private,
-			default_provider,default_model,reasoning_effort,service_tier,system_prompt,modules_json,
+			default_provider,default_model,reasoning_effort,service_tier,system_prompt,
 			is_default,position,created_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			sp.ID, sp.Name, sp.Slug, sp.Description, sp.Color, sp.BaseURL, enc, b2i(sp.AllowPrivate),
-			sp.DefaultProvider, sp.DefaultModel, sp.ReasoningEffort, sp.ServiceTier, sp.SystemPrompt, encodeModulesJSON(normMods),
+			sp.DefaultProvider, sp.DefaultModel, sp.ReasoningEffort, sp.ServiceTier, sp.SystemPrompt,
 			b2i(sp.IsDefault), n, now,
 		)
 		if err != nil {
@@ -414,11 +391,6 @@ func (s *Service) Save(ctx context.Context, sp Spec) (Profile, error) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Profile{}, ErrNotFound
-	}
-	if sp.Modules != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE hermes_profiles SET modules_json=? WHERE id=?`, encodeModulesJSON(normMods), sp.ID); err != nil {
-			return Profile{}, err
-		}
 	}
 	if sp.APIKey != "" {
 		enc, err := s.Env.Seal([]byte(sp.APIKey), aad(sp.ID))
@@ -474,51 +446,6 @@ func (s *Service) UpdateDefaults(ctx context.Context, id, provider, model, reaso
 	return s.Get(ctx, id)
 }
 
-// AllProfilesGroupID is the reserved scope ID for the built-in All-Profiles Hermes Group.
-// All Hermes profiles created by the user are automatically members of this group.
-const (
-	AllProfilesGroupID = "group_all"
-	allGroupMetaKey    = "all_group_meta"
-)
-
-// GroupMeta holds the Nyxholm-only display & orchestration settings for the All-Profiles Hermes Group.
-// Editing this never modifies any real Hermes Agent server configuration.
-type GroupMeta struct {
-	ID                    string   `json:"id"`
-	Name                  string   `json:"name"`
-	Description           string   `json:"description"`
-	Color                 string   `json:"color"`
-	OrchestratorProfileID string   `json:"orchestratorProfileId"`
-	AutoDiscuss           bool     `json:"autoDiscuss"`
-	MaxDiscussionTurns    int      `json:"maxDiscussionTurns"`
-	MemberIDs             []string `json:"memberIds"`
-	UpdatedAt             int64    `json:"updatedAt"`
-}
-
-// GroupUpdate describes partial updates to the All-Profiles Group settings.
-type GroupUpdate struct {
-	Name                  *string `json:"name,omitempty"`
-	Description           *string `json:"description,omitempty"`
-	Color                 *string `json:"color,omitempty"`
-	OrchestratorProfileID *string `json:"orchestratorProfileId,omitempty"`
-	AutoDiscuss           *bool   `json:"autoDiscuss,omitempty"`
-	MaxDiscussionTurns    *int    `json:"maxDiscussionTurns,omitempty"`
-}
-
-const (
-	defaultGroupMaxTurns = 6
-	minGroupMaxTurns     = 1
-	maxGroupMaxTurns     = 12
-)
-
-func (s *Service) ensureScopeExists(ctx context.Context, scopeID string) error {
-	if scopeID == AllProfilesGroupID {
-		return nil
-	}
-	_, err := s.Get(ctx, scopeID)
-	return err
-}
-
 // UpdateProfileDisplay updates ONLY a profile's local display metadata in Nyxholm (name, description, color).
 // It never touches the Hermes server URL, slug, API key, or remote Hermes configuration.
 func (s *Service) UpdateProfileDisplay(ctx context.Context, id, name, description, color string) (Profile, error) {
@@ -547,156 +474,6 @@ func (s *Service) UpdateProfileDisplay(ctx context.Context, id, name, descriptio
 		return Profile{}, ErrNotFound
 	}
 	return s.Get(ctx, id)
-}
-
-type storedGroupMeta struct {
-	Name                  string `json:"name"`
-	Description           string `json:"description"`
-	Color                 string `json:"color"`
-	OrchestratorProfileID string `json:"orchestratorProfileId"`
-	AutoDiscuss           *bool  `json:"autoDiscuss,omitempty"`
-	MaxDiscussionTurns    int    `json:"maxDiscussionTurns,omitempty"`
-}
-
-// GetAllGroup returns the All-Profiles Group metadata along with all currently configured Hermes profile IDs.
-// If no orchestrator is explicitly selected (or the selected one was deleted), it automatically resolves
-// to the user's default Hermes profile (or the first available profile).
-func (s *Service) GetAllGroup(ctx context.Context) (GroupMeta, error) {
-	meta := GroupMeta{
-		ID:                 AllProfilesGroupID,
-		Name:               "Grup Hermes",
-		Description:        "",
-		Color:              "violet",
-		AutoDiscuss:        true,
-		MaxDiscussionTurns: defaultGroupMaxTurns,
-		MemberIDs:          []string{},
-	}
-	var raw string
-	var updatedAt int64
-	err := s.DB.QueryRowContext(ctx, `SELECT value, updated_at FROM hermes_settings WHERE key=?`, allGroupMetaKey).Scan(&raw, &updatedAt)
-	if err == nil && raw != "" {
-		var stored storedGroupMeta
-		if json.Unmarshal([]byte(raw), &stored) == nil {
-			if strings.TrimSpace(stored.Name) != "" {
-				meta.Name = strings.TrimSpace(stored.Name)
-			}
-			meta.Description = strings.TrimSpace(stored.Description)
-			if colorOK[stored.Color] {
-				meta.Color = stored.Color
-			}
-			meta.OrchestratorProfileID = strings.TrimSpace(stored.OrchestratorProfileID)
-			if stored.AutoDiscuss != nil {
-				meta.AutoDiscuss = *stored.AutoDiscuss
-			}
-			if stored.MaxDiscussionTurns >= minGroupMaxTurns && stored.MaxDiscussionTurns <= maxGroupMaxTurns {
-				meta.MaxDiscussionTurns = stored.MaxDiscussionTurns
-			}
-		}
-		meta.UpdatedAt = updatedAt
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return GroupMeta{}, err
-	}
-
-	profiles, err := s.List(ctx)
-	if err != nil {
-		return GroupMeta{}, err
-	}
-	memberIDs := make([]string, 0, len(profiles))
-	orchExists := false
-	defaultID := ""
-	for _, p := range profiles {
-		memberIDs = append(memberIDs, p.ID)
-		if p.ID == meta.OrchestratorProfileID {
-			orchExists = true
-		}
-		if p.IsDefault && defaultID == "" {
-			defaultID = p.ID
-		}
-	}
-	meta.MemberIDs = memberIDs
-	if !orchExists {
-		if defaultID != "" {
-			meta.OrchestratorProfileID = defaultID
-		} else if len(profiles) > 0 {
-			meta.OrchestratorProfileID = profiles[0].ID
-		} else {
-			meta.OrchestratorProfileID = ""
-		}
-	}
-	return meta, nil
-}
-
-// UpdateAllGroup updates the Nyxholm-only custom display & orchestration settings of the All-Profiles Group.
-func (s *Service) UpdateAllGroup(ctx context.Context, upd GroupUpdate) (GroupMeta, error) {
-	cur, err := s.GetAllGroup(ctx)
-	if err != nil {
-		return GroupMeta{}, err
-	}
-	name := cur.Name
-	if upd.Name != nil {
-		name = strings.TrimSpace(*upd.Name)
-		if name == "" || len(name) > 80 {
-			return GroupMeta{}, ErrBadConfig
-		}
-	}
-	desc := cur.Description
-	if upd.Description != nil {
-		desc = strings.TrimSpace(*upd.Description)
-		if len(desc) > 240 {
-			return GroupMeta{}, ErrBadConfig
-		}
-	}
-	color := cur.Color
-	if upd.Color != nil {
-		c := strings.TrimSpace(strings.ToLower(*upd.Color))
-		if c == "" {
-			c = "violet"
-		}
-		if !colorOK[c] {
-			return GroupMeta{}, ErrBadConfig
-		}
-		color = c
-	}
-	orchID := cur.OrchestratorProfileID
-	if upd.OrchestratorProfileID != nil {
-		cand := strings.TrimSpace(*upd.OrchestratorProfileID)
-		if cand != "" {
-			if _, err := s.Get(ctx, cand); err != nil {
-				return GroupMeta{}, err
-			}
-		}
-		orchID = cand
-	}
-	autoDiscuss := cur.AutoDiscuss
-	if upd.AutoDiscuss != nil {
-		autoDiscuss = *upd.AutoDiscuss
-	}
-	maxTurns := cur.MaxDiscussionTurns
-	if upd.MaxDiscussionTurns != nil {
-		if *upd.MaxDiscussionTurns < minGroupMaxTurns || *upd.MaxDiscussionTurns > maxGroupMaxTurns {
-			return GroupMeta{}, ErrBadConfig
-		}
-		maxTurns = *upd.MaxDiscussionTurns
-	}
-
-	payload, err := json.Marshal(storedGroupMeta{
-		Name:                  name,
-		Description:           desc,
-		Color:                 color,
-		OrchestratorProfileID: orchID,
-		AutoDiscuss:           &autoDiscuss,
-		MaxDiscussionTurns:    maxTurns,
-	})
-	if err != nil {
-		return GroupMeta{}, err
-	}
-	now := s.Now().UnixMilli()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO hermes_settings(key,value,updated_at) VALUES(?,?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
-		allGroupMetaKey, string(payload), now); err != nil {
-		return GroupMeta{}, err
-	}
-	return s.GetAllGroup(ctx)
 }
 
 // doJSON sends a bounded JSON request to Hermes.
@@ -890,47 +667,6 @@ func (s *Service) Models(ctx context.Context, id string, refresh bool) (int, []b
 	return code2, body2, nil
 }
 
-// Allowlisted proxy paths for Hermes Agent API Server.
-var (
-	reSessionID       = regexp.MustCompile(`^/api/sessions/[A-Za-z0-9._:-]+$`)
-	reSessionMessages = regexp.MustCompile(`^/api/sessions/[A-Za-z0-9._:-]+/messages$`)
-	reSessionFork     = regexp.MustCompile(`^/api/sessions/[A-Za-z0-9._:-]+/fork$`)
-	reJobID           = regexp.MustCompile(`^/api/jobs/[A-Za-z0-9._:-]+$`)
-	reJobAction       = regexp.MustCompile(`^/api/jobs/[A-Za-z0-9._:-]+/(pause|resume|run)$`)
-	reRunID           = regexp.MustCompile(`^/v1/runs/[A-Za-z0-9._:-]+$`)
-	reRunAction       = regexp.MustCompile(`^/v1/runs/[A-Za-z0-9._:-]+/(stop|approval|clarify|resolve-unknown)$`)
-	reMemoryID        = regexp.MustCompile(`^/(?:api|v1)/memory/[A-Za-z0-9._:-]+$`)
-)
-
-// RouteAllowed reports whether (method, path) is in the Hermes API Server allowlist.
-func RouteAllowed(method, path string) bool {
-	if strings.Contains(path, "..") || strings.Contains(path, "\\") || strings.ContainsAny(path, "\r\n\x00") {
-		return false
-	}
-	switch method {
-	case http.MethodGet:
-		return path == "/health" || path == "/health/detailed" || path == "/v1/capabilities" ||
-			path == "/v1/models" || path == "/v1/skills" || path == "/v1/toolsets" ||
-			path == "/api/sessions" || reSessionID.MatchString(path) || reSessionMessages.MatchString(path) ||
-			path == "/api/jobs" || reJobID.MatchString(path) ||
-			path == "/v1/runs" || reRunID.MatchString(path) ||
-			path == "/api/memory" || path == "/v1/memory" || reMemoryID.MatchString(path)
-	case http.MethodPost:
-		return path == "/api/sessions" || reSessionFork.MatchString(path) ||
-			path == "/api/jobs" || reJobAction.MatchString(path) ||
-			reRunAction.MatchString(path) ||
-			path == "/api/memory" || path == "/v1/memory"
-	case http.MethodPut:
-		return path == "/api/memory" || path == "/v1/memory" || reMemoryID.MatchString(path)
-	case http.MethodPatch:
-		return reSessionID.MatchString(path) || reJobID.MatchString(path) || reMemoryID.MatchString(path)
-	case http.MethodDelete:
-		return reSessionID.MatchString(path) || reJobID.MatchString(path) ||
-			path == "/api/memory" || path == "/v1/memory" || reMemoryID.MatchString(path)
-	}
-	return false
-}
-
 // HealthSummary probes configured Hermes profiles with a short timeout and returns (total, healthy).
 func (s *Service) HealthSummary(ctx context.Context) (total int, healthy int, err error) {
 	profiles, err := s.List(ctx)
@@ -952,46 +688,16 @@ func (s *Service) HealthSummary(ctx context.Context) (total int, healthy int, er
 	return total, healthy, nil
 }
 
-// Proxy forwards an allowlisted REST request to the given Hermes profile.
-func (s *Service) Proxy(ctx context.Context, id, method, apiPath, rawQuery string, body []byte) (int, []byte, string, error) {
-	if !RouteAllowed(method, apiPath) {
-		return 0, nil, "", ErrNotAllowed
-	}
-	rec, err := s.loadOne(ctx, id)
-	if err != nil {
-		return 0, nil, "", err
-	}
-	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	code, out, ctype, err := s.doJSON(pctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, method, apiPath, rawQuery, body)
-	if err != nil {
-		return 0, nil, "", err
-	}
-	if code == http.StatusUnauthorized || code == http.StatusForbidden {
-		return code, out, ctype, ErrRejected
-	}
-	if code >= 300 {
-		return 0, nil, "", upstreamHTTPError(code, out, rec.key)
-	}
-	if len(out) != 0 && !json.Valid(out) {
-		return 0, nil, "", ErrUpstream
-	}
-	return code, out, ctype, nil
-}
-
 // ChatStreamRequest is the Nyxholm browser request to stream a Hermes Agent chat turn.
 type ChatStreamRequest struct {
-	SessionID         string            `json:"sessionId,omitempty"`
-	SessionKey        string            `json:"sessionKey,omitempty"`
-	IdempotencyKey    string            `json:"idempotencyKey,omitempty"`
-	Model             string            `json:"model,omitempty"`
-	Provider          string            `json:"provider,omitempty"`
-	ModelOptions      map[string]any    `json:"modelOptions,omitempty"`
-	System            string            `json:"system,omitempty"`
-	EnableArtifacts   *bool             `json:"enableArtifacts,omitempty"`
-	SkipModuleContext bool              `json:"skipModuleContext,omitempty"`
-	Messages          []json.RawMessage `json:"messages"`
-	sharedDefaults    *RuntimeDefaults
+	SessionID      string            `json:"sessionId,omitempty"`
+	SessionKey     string            `json:"sessionKey,omitempty"`
+	IdempotencyKey string            `json:"idempotencyKey,omitempty"`
+	Model          string            `json:"model,omitempty"`
+	Provider       string            `json:"provider,omitempty"`
+	ModelOptions   map[string]any    `json:"modelOptions,omitempty"`
+	System         string            `json:"system,omitempty"`
+	Messages       []json.RawMessage `json:"messages"`
 }
 
 func cleanHeaderVal(s string, maxLen int) string {
@@ -1080,13 +786,9 @@ func (s *Service) openChat(ctx context.Context, id string, in ChatStreamRequest,
 		return nil, ErrBadConfig
 	}
 
-	defaults := in.sharedDefaults
-	if defaults == nil {
-		current, err := s.GetRuntimeDefaults(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defaults = &current
+	defaults, err := s.GetRuntimeDefaults(ctx)
+	if err != nil {
+		return nil, err
 	}
 	model, provider, opts := defaults.resolve(rec.Profile, slug, in)
 
@@ -1097,24 +799,12 @@ func (s *Service) openChat(ctx context.Context, id string, in ChatStreamRequest,
 	} else if s := strings.TrimSpace(rec.SystemPrompt); s != "" {
 		sysParts = append(sysParts, s)
 	}
-	var modEnvelope string
-	if !in.SkipModuleContext {
-		sysParts = append(sysParts, MarkdownSystemInstructions)
-		if in.EnableArtifacts == nil || *in.EnableArtifacts {
-			sysParts = append(sysParts, ArtifactSystemInstructions)
-		}
-		var modSys string
-		modSys, modEnvelope = s.buildModuleContext(ctx, rec.Profile)
-		if modSys != "" {
-			sysParts = append(sysParts, modSys)
-		}
-	}
 	sys := strings.Join(sysParts, "\n\n")
 	if sys != "" {
 		sb, _ := json.Marshal(map[string]string{"role": "system", "content": sys})
 		msgs = append(msgs, sb)
 	}
-	msgs = append(msgs, injectUserModuleContext(in.Messages, modEnvelope)...)
+	msgs = append(msgs, in.Messages...)
 
 	payload := map[string]any{
 		"model":    model,
@@ -1166,38 +856,6 @@ func (s *Service) openChat(ctx context.Context, id string, in ChatStreamRequest,
 		return nil, upstreamHTTPError(resp.StatusCode, errBody, rec.key)
 	}
 	return &chatUpstream{response: resp, model: model, provider: provider, apiKey: rec.key}, nil
-}
-
-// StreamChat proxies a streaming chat turn to Hermes POST /v1/chat/completions (SSE)
-// and emits normalized SSE events to w:
-//   - meta: {sessionId, sessionKey, profileId, model, provider}
-//   - delta: {text}
-//   - reasoning: {text}
-//   - runtime: {model, provider, route_source} when reported by Hermes
-//   - tool: {tool, emoji, label, toolCallId, status, detail}
-//   - approval: {raw Hermes approval.request payload}
-//   - clarify: {raw Hermes clarify.request payload}
-//   - done: {finishReason, usage, runtime, errorCode, sessionId}
-//   - error: {message, code, status}
-func (s *Service) StreamChat(ctx context.Context, id string, in ChatStreamRequest, w http.ResponseWriter) error {
-	rc := http.NewResponseController(w)
-	return s.consumeChat(ctx, id, in, func(sid string) {
-		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Minute))
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-store, no-transform")
-		w.Header().Set("X-Accel-Buffering", "no")
-		if sid != "" {
-			w.Header().Set("X-Hermes-Session-Id", sid)
-		}
-		w.WriteHeader(http.StatusOK)
-	}, func(event string, v map[string]any) {
-		b, _ := json.Marshal(v)
-		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-		_ = rc.Flush()
-	}, func() {
-		_, _ = fmt.Fprint(w, ": keepalive\n\n")
-		_ = rc.Flush()
-	})
 }
 
 // StreamTextDeltas streams assistant text deltas from a Hermes profile to onDelta.

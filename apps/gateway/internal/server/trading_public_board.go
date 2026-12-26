@@ -34,7 +34,7 @@ const (
 
 var (
 	publicInstruments = []string{"XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"}
-	publicBoardBots   = []string{"ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"}
+	publicBoardBots   = []string{"ai_autopilot", "mm_hunter", "trend_runner", "manual"}
 	publicExitReasons = []string{
 		"SL_HIT", "SL_PLUS_HIT", "BE_HIT", "TP_PARTIAL", "TP_HIT", "AI_CLOSE", "MANUAL_CLOSE",
 		"BOT_CLOSE", "STOP_OUT", "KILL_SWITCH", "UNKNOWN",

@@ -5,39 +5,6 @@ import (
 	"testing"
 )
 
-func TestRedactJSON(t *testing.T) {
-	in := `{"a":{"apiKey":"k","api_secret":"s","apiSecret":""},"phone":"+62 812-3456-7890","recipient":"081234567890","number":"123","n":5,
-"text":"{\"apiKey\":\"INNER\",\"phone\":\"6281234567890\"} nyx_mcp_ABCDEFGH12345678"}`
-	out := string(RedactJSON([]byte(in)))
-	for _, bad := range []string{`"k"`, `"s"`, "812-3456", "081234567890", "INNER", "6281234567890", "ABCDEFGH"} {
-		if strings.Contains(out, bad) {
-			t.Fatalf("leaked %q in %s", bad, out)
-		}
-	}
-	for _, keep := range []string{`"apiSecret":""`, `"number":"123"`, `"n":5`} {
-		if !strings.Contains(out, keep) {
-			t.Fatalf("lost %q in %s", keep, out)
-		}
-	}
-	clean := `{"price":2650.5,"x":"<ok>"}`
-	if string(RedactJSON([]byte(clean))) != clean {
-		t.Fatal("clean document must be unchanged")
-	}
-}
-
-func TestRedactSSELine(t *testing.T) {
-	if string(redactSSELine([]byte("event: message\n"))) != "event: message\n" {
-		t.Fatal("non-data line changed")
-	}
-	got := string(redactSSELine([]byte("data: {\"apiKey\":\"zzz\"}\r\n")))
-	if strings.Contains(got, "zzz") || !strings.HasPrefix(got, "data: ") || !strings.HasSuffix(got, "\r\n") {
-		t.Fatalf("got %q", got)
-	}
-	if string(redactSSELine([]byte("data: [DONE]\n"))) != "data: [DONE]\n" {
-		t.Fatal("non-json data changed")
-	}
-}
-
 func TestMaskPhonesInText(t *testing.T) {
 	cases := map[string]string{
 		"Hubungi 081234567890.":                           "Hubungi +62 812-••••-7890.",
@@ -82,5 +49,25 @@ func TestMaskPhonesSeparatedAndIDKeys(t *testing.T) {
 	}
 	if strings.Contains(out, "hubungi 081234567890") || strings.Contains(out, "3456-7890") {
 		t.Fatalf("free text not masked: %s", out)
+	}
+}
+
+func TestRedactJSON(t *testing.T) {
+	in := `{"a":{"apiKey":"k","api_secret":"s","apiSecret":""},"phone":"+62 812-3456-7890","recipient":"081234567890","number":"123","n":5,
+"text":"{\"apiKey\":\"INNER\",\"phone\":\"6281234567890\"}"}`
+	out := string(RedactJSON([]byte(in)))
+	for _, bad := range []string{`"k"`, `"s"`, "812-3456", "081234567890", "INNER", "6281234567890"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("leaked %q in %s", bad, out)
+		}
+	}
+	for _, keep := range []string{`"apiSecret":""`, `"number":"123"`, `"n":5`} {
+		if !strings.Contains(out, keep) {
+			t.Fatalf("lost %q in %s", keep, out)
+		}
+	}
+	clean := `{"price":2650.5,"x":"<ok>"}`
+	if string(RedactJSON([]byte(clean))) != clean {
+		t.Fatal("clean document must be unchanged")
 	}
 }

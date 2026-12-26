@@ -30,7 +30,7 @@ func TestPythonBotRoute(t *testing.T) {
 		{"chart-activity", "GET", "/v1/trading/python-bots/chart-activity", "", true},
 		{"mm_hunter", "GET", "/v1/trading/python-bots/mm_hunter", "", true},
 		{"trend_runner/config", "PUT", "/v1/trading/python-bots/trend_runner/config", "trading.pybots.config.update", true},
-		{"hyper_scalper/config/history", "GET", "/v1/trading/python-bots/hyper_scalper/config/history", "", true},
+		{"trend_runner/config/history", "GET", "/v1/trading/python-bots/trend_runner/config/history", "", true},
 		{"mm_hunter/config/rollback", "POST", "/v1/trading/python-bots/mm_hunter/config/rollback", "trading.pybots.config.rollback", true},
 		{"mm_hunter/start", "POST", "/v1/trading/python-bots/mm_hunter/start", "trading.pybots.start", true},
 		{"mm_hunter/reset-cooldown", "POST", "/v1/trading/python-bots/mm_hunter/reset-cooldown", "trading.pybots.reset_cooldown", true},
@@ -108,13 +108,13 @@ func TestTradingPythonBotsHandler(t *testing.T) {
 			"botId=mm_hunter&eventType=SIGNAL_SKIPPED&instrument=XAUUSD&limit=50&since=2026-12-18T00%3A00%3A00Z"},
 		{"audit bad bot", "GET", "/v1/trading/python-bots/audit?botId=ai_autopilot", nil, 400, ""},
 		{"audit bad limit", "GET", "/v1/trading/python-bots/audit?limit=99999", nil, 400, ""},
-		{"telemetry", "GET", "/v1/trading/python-bots/telemetry?botId=mm_hunter&mode=shadow&window=7d", nil, 200, "botId=mm_hunter&mode=shadow&window=7d"},
+		{"telemetry", "GET", "/v1/trading/python-bots/telemetry?botId=mm_hunter&mode=live&window=7d", nil, 200, "botId=mm_hunter&mode=live&window=7d"},
 		{"telemetry bad mode", "GET", "/v1/trading/python-bots/telemetry?mode=real", nil, 400, ""},
 		{"telemetry bad window", "GET", "/v1/trading/python-bots/telemetry?window=1y", nil, 400, ""},
 		{"chart", "GET", "/v1/trading/python-bots/chart-activity?instrument=XAUUSD&limit=200", nil, 200, "instrument=XAUUSD&limit=200"},
 		{"chart bad instrument", "GET", "/v1/trading/python-bots/chart-activity?instrument=XAU%3BDROP", nil, 400, ""},
 		{"history", "GET", "/v1/trading/python-bots/mm_hunter/config/history?limit=10", nil, 200, "limit=10"},
-		{"start", "POST", "/v1/trading/python-bots/mm_hunter/start", map[string]any{"executionMode": "shadow"}, 200, ""},
+		{"start", "POST", "/v1/trading/python-bots/mm_hunter/start", map[string]any{"executionMode": "live"}, 200, ""},
 		{"stop empty body", "POST", "/v1/trading/python-bots/mm_hunter/stop", nil, 200, ""},
 		{"rollback", "POST", "/v1/trading/python-bots/mm_hunter/config/rollback", map[string]any{"revision": 1}, 200, ""},
 		{"rollback no body", "POST", "/v1/trading/python-bots/mm_hunter/config/rollback", nil, 400, ""},
@@ -240,22 +240,6 @@ func TestTradingPythonBotsHandler(t *testing.T) {
 	}
 }
 
-func TestFormatPythonBotsLine(t *testing.T) {
-	raw := json.RawMessage(`{"items":[
-	 {"botId":"mm_hunter","status":"OFF","executionMode":"shadow","openPositionsCount":0,"todayRealizedPnlUsd":0,"todayFloatingPnlUsd":0,"configRevision":1},
-	 {"botId":"hyper_scalper","status":"SCANNING","executionMode":"demo_sim","openPositionsCount":1,"todayRealizedPnlUsd":1.0,"todayFloatingPnlUsd":0.42,"configRevision":2},
-	 {"botId":"trend_runner","status":"PAUSED","executionMode":"demo_sim","openPositionsCount":0,"todayRealizedPnlUsd":-2.5,"todayFloatingPnlUsd":0,"configRevision":1}]}`)
-	want := "Python Bots: mm_hunter[OFF/shadow pos=0 pnl=$0.00 rev=1], hyper_scalper[SCANNING/demo_sim pos=1 pnl=+$1.42 rev=2], trend_runner[PAUSED/demo_sim pos=0 pnl=-$2.50 rev=1]\n"
-	if got := formatPythonBotsLine(raw); got != want {
-		t.Fatalf("got %q\nwant %q", got, want)
-	}
-	for _, bad := range []string{``, `null`, `{}`, `{"items":[]}`, `not json`} {
-		if got := formatPythonBotsLine(json.RawMessage(bad)); got != "" {
-			t.Errorf("%q: expected empty, got %q", bad, got)
-		}
-	}
-}
-
 func TestPythonBotAgentMarking(t *testing.T) {
 	got := pythonBotMarkAgent(json.RawMessage(`{"a":1,"viaAgent":false}`), true)
 	if !strings.Contains(string(got), `"viaAgent":true`) {
@@ -291,9 +275,9 @@ func TestPythonBotAgentMarking(t *testing.T) {
 
 func TestPythonBotInstrumentRoutes(t *testing.T) {
 	for rest, want := range map[string]string{
-		"mm_hunter/instrument":                     "/v1/trading/python-bots/mm_hunter/instrument",
-		"trend_runner/instrument-settings":         "/v1/trading/python-bots/trend_runner/instrument-settings",
-		"hyper_scalper/instrument-settings/BTCUSD": "/v1/trading/python-bots/hyper_scalper/instrument-settings/BTCUSD",
+		"mm_hunter/instrument":                    "/v1/trading/python-bots/mm_hunter/instrument",
+		"trend_runner/instrument-settings":        "/v1/trading/python-bots/trend_runner/instrument-settings",
+		"trend_runner/instrument-settings/BTCUSD": "/v1/trading/python-bots/trend_runner/instrument-settings/BTCUSD",
 	} {
 		x, ok := pythonBotRouteX(rest)
 		if !ok || x.enginePath != want || x.ownerOnly {
@@ -440,8 +424,6 @@ func TestTradingSparseSettingBodies(t *testing.T) {
 	for _, c := range []struct{ path, body, want string }{
 		{"/v1/trading/risk-limits", `{}`, "PUT /v1/trading/risk-limits {}"},
 		{"/v1/trading/risk-limits", `{"maxOpenPositions":3}`, `PUT /v1/trading/risk-limits {"maxOpenPositions":3}`},
-		{"/v1/trading/demo/profile", `{}`, "PUT /v1/trading/demo/profile {}"},
-		{"/v1/trading/demo/profile", `{"leverage":500}`, `PUT /v1/trading/demo/profile {"leverage":500}`},
 	} {
 		mu.Lock()
 		seen = nil

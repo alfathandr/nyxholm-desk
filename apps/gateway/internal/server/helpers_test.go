@@ -15,7 +15,7 @@ func apiSwagger() (*openapi3.T, error) { return api.GetSpec() }
 // deliberate security decision and must be reviewed.
 var publicOpsForTest = []string{
 	"getAuthStatus", "beginPasskeyRegistration", "finishPasskeyRegistration", "beginPasskeyLogin",
-	"finishPasskeyLogin", "refreshSession", "googleOAuthCallback",
+	"finishPasskeyLogin", "refreshSession",
 }
 
 var (

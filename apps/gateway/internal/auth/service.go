@@ -20,21 +20,6 @@ const (
 	cookiePath     = "/v1/auth"
 )
 
-// VaultInfo lets auth report onboarding state without depending on the vault package.
-type VaultInfo interface {
-	Initialized(ctx context.Context) bool
-}
-
-// GoogleInfo reports whether the owner's Google account is linked.
-type GoogleInfo interface {
-	Linked(ctx context.Context) bool
-}
-
-// EscrowInfo reports whether this gateway already holds the vault's escrow public key.
-type EscrowInfo interface {
-	Registered(ctx context.Context) bool
-}
-
 // Service bundles everything the auth HTTP layer needs.
 type Service struct {
 	Cfg      *config.Config
@@ -45,9 +30,6 @@ type Service struct {
 	Lockout  *Lockout
 	Audit    *audit.Recorder
 	Log      *slog.Logger
-	Vault    VaultInfo  // optional
-	Google   GoogleInfo // optional
-	Escrow   EscrowInfo // optional
 
 	regMu      sync.Mutex // serialises "is this the first passkey?" decisions
 	deviceMu   sync.Mutex

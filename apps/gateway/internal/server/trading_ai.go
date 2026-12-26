@@ -17,22 +17,13 @@ import (
 )
 
 type tradingAIHermesProfileSummary struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Slug             string   `json:"slug"`
-	Description      string   `json:"description"`
-	Color            string   `json:"color"`
-	DefaultModel     string   `json:"defaultModel"`
-	IsDefault        bool     `json:"isDefault"`
-	Modules          []string `json:"modules"`
-	HasTradingAccess bool     `json:"hasTradingAccess"`
-}
-
-type tradingAISSHHostSummary struct {
-	HostID  string `json:"hostId"`
-	Label   string `json:"label"`
-	Address string `json:"address"`
-	State   string `json:"state"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Slug         string `json:"slug"`
+	Description  string `json:"description"`
+	Color        string `json:"color"`
+	DefaultModel string `json:"defaultModel"`
+	IsDefault    bool   `json:"isDefault"`
 }
 
 type tradingAIConfigResponse struct {
@@ -40,17 +31,14 @@ type tradingAIConfigResponse struct {
 	ActiveSummary  string                          `json:"activeSummary"`
 	Ready          bool                            `json:"ready"`
 	HermesProfiles []tradingAIHermesProfileSummary `json:"hermesProfiles"`
-	SSHHosts       []tradingAISSHHostSummary       `json:"sshHosts"`
-	CLIPresets     []tradingx.CLIPreset            `json:"cliPresets"`
 }
 
 type tradingAITestResponse struct {
-	OK           bool                   `json:"ok"`
-	Mode         string                 `json:"mode"`
-	LatencyMs    int64                  `json:"latencyMs"`
-	Model        string                 `json:"model,omitempty"`
-	Detail       string                 `json:"detail"`
-	DetectedCLIs []tradingx.DetectedCLI `json:"detectedClis,omitempty"`
+	OK        bool   `json:"ok"`
+	Mode      string `json:"mode"`
+	LatencyMs int64  `json:"latencyMs"`
+	Model     string `json:"model,omitempty"`
+	Detail    string `json:"detail"`
 }
 
 type internalAIChatRequest struct {
@@ -105,17 +93,6 @@ func (f *Features) resolveTradingHermesProfile(ctx context.Context, profileID st
 	if err != nil || len(profiles) == 0 {
 		return hermesx.Profile{}, false
 	}
-	// Prefer default profile if it has Trading access, then any profile with Trading access, then default.
-	for _, p := range profiles {
-		if p.IsDefault && hermesx.HasModule(p.Modules, hermesx.ModuleTrading) {
-			return p, true
-		}
-	}
-	for _, p := range profiles {
-		if hermesx.HasModule(p.Modules, hermesx.ModuleTrading) {
-			return p, true
-		}
-	}
 	for _, p := range profiles {
 		if p.IsDefault {
 			return p, true
@@ -129,102 +106,41 @@ func (f *Features) buildTradingAIConfigResponse(ctx context.Context, cfg trading
 	if f.Hermes != nil {
 		if list, err := f.Hermes.List(ctx); err == nil {
 			for _, p := range list {
-				mods := p.Modules
-				if mods == nil {
-					mods = []string{}
-				}
 				profiles = append(profiles, tradingAIHermesProfileSummary{
-					ID:               p.ID,
-					Name:             p.Name,
-					Slug:             p.Slug,
-					Description:      p.Description,
-					Color:            p.Color,
-					DefaultModel:     p.DefaultModel,
-					IsDefault:        p.IsDefault,
-					Modules:          mods,
-					HasTradingAccess: hermesx.HasModule(p.Modules, hermesx.ModuleTrading),
-				})
-			}
-		}
-	}
-
-	hosts := make([]tradingAISSHHostSummary, 0)
-	if f.Mon != nil {
-		if list, err := f.Mon.List(ctx); err == nil {
-			for _, h := range list {
-				label := h.Label
-				if label == "" {
-					label = h.Address
-				}
-				hosts = append(hosts, tradingAISSHHostSummary{
-					HostID:  h.HostID,
-					Label:   label,
-					Address: h.Address,
-					State:   h.State,
+					ID:           p.ID,
+					Name:         p.Name,
+					Slug:         p.Slug,
+					Description:  p.Description,
+					Color:        p.Color,
+					DefaultModel: p.DefaultModel,
+					IsDefault:    p.IsDefault,
 				})
 			}
 		}
 	}
 
 	ready := false
-	summary := "Not configured"
-	switch cfg.Mode {
-	case tradingx.AIModeCLI:
-		hostLabel := cfg.CLIHostID
-		for _, h := range hosts {
-			if h.HostID == cfg.CLIHostID {
-				hostLabel = h.Label
-				ready = true
-				break
+	summary := "Hermes (no profile selected)"
+	if prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID); ok {
+		ready = true
+		model := cfg.HermesModel
+		if model == "" {
+			model = prof.DefaultModel
+		}
+		if rc, err := f.tradingAIRouter().Config(ctx); err == nil && rc.Configured {
+			// An active router preset decides the model per role. The legacy
+			// hermesProvider/hermesModel block is not the active model, so it is not shown.
+			label := rc.Preset
+			if p, ok := tradingx.LookupRouterPreset(rc.Preset); ok {
+				label = p.Label
+			} else if rc.Preset == tradingx.PresetCustom {
+				label = "Custom"
 			}
-		}
-		toolLabel := cfg.CLITool
-		for _, p := range tradingx.CLIPresets() {
-			if p.ID == cfg.CLITool {
-				toolLabel = p.Label
-				break
-			}
-		}
-		if cfg.CLITool == tradingx.CLIToolCustom && cfg.CLIBinary != "" {
-			toolLabel = cfg.CLIBinary
-		}
-		if cfg.CLIModel != "" {
-			toolLabel = fmt.Sprintf("%s (%s)", toolLabel, cfg.CLIModel)
-		}
-		if ready {
-			summary = fmt.Sprintf("CLI: %s @ %s", toolLabel, hostLabel)
+			summary = fmt.Sprintf("Router AI: %s (%s)", label, prof.Name)
+		} else if model != "" {
+			summary = fmt.Sprintf("Hermes: %s (%s)", prof.Name, model)
 		} else {
-			summary = fmt.Sprintf("CLI: %s (select SSH host)", toolLabel)
-		}
-	default:
-		if prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID); ok {
-			if !hermesx.HasModule(prof.Modules, hermesx.ModuleTrading) {
-				ready = false
-				summary = fmt.Sprintf("Hermes: %s (Trading module off)", prof.Name)
-			} else {
-				ready = true
-				model := cfg.HermesModel
-				if model == "" {
-					model = prof.DefaultModel
-				}
-				if rc, err := f.tradingAIRouter().Config(ctx); err == nil && rc.Configured {
-					// An active router preset decides the model per role. The legacy
-					// hermesProvider/hermesModel block is not the active model, so it is not shown.
-					label := rc.Preset
-					if p, ok := tradingx.LookupRouterPreset(rc.Preset); ok {
-						label = p.Label
-					} else if rc.Preset == tradingx.PresetCustom {
-						label = "Custom"
-					}
-					summary = fmt.Sprintf("Router AI: %s (%s)", label, prof.Name)
-				} else if model != "" {
-					summary = fmt.Sprintf("Hermes: %s (%s)", prof.Name, model)
-				} else {
-					summary = fmt.Sprintf("Hermes: %s", prof.Name)
-				}
-			}
-		} else {
-			summary = "Hermes (no profile selected)"
+			summary = fmt.Sprintf("Hermes: %s", prof.Name)
 		}
 	}
 
@@ -233,13 +149,11 @@ func (f *Features) buildTradingAIConfigResponse(ctx context.Context, cfg trading
 		ActiveSummary:  summary,
 		Ready:          ready,
 		HermesProfiles: profiles,
-		SSHHosts:       hosts,
-		CLIPresets:     tradingx.CLIPresets(),
 	}
 }
 
 // TradingAIHandler serves /v1/trading/ai/* (authenticated browser endpoints for configuring
-// and testing Hermes Profile vs SSH Subscription CLI modes).
+// and testing the Hermes profile).
 func (f *Features) TradingAIHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/trading/ai/")
@@ -273,16 +187,6 @@ func (f *Features) TradingAIHandler() http.Handler {
 					return
 				}
 			}
-			if validated.Mode == tradingx.AIModeCLI {
-				if f.Mon == nil {
-					problem.Write(w, r, http.StatusServiceUnavailable, "ssh_monitor_unavailable", "SSH host registry is not available")
-					return
-				}
-				if _, ok := f.Mon.Hops(validated.CLIHostID); !ok {
-					problem.Write(w, r, http.StatusBadRequest, problem.CodeNotFound, "Selected SSH server is not registered in Monitoring")
-					return
-				}
-			}
 			saved, err := tradingx.SaveAIConfig(ctx, f.St.DB, validated)
 			if err != nil {
 				problem.Write(w, r, http.StatusInternalServerError, "internal", "Failed to save Trading AI configuration")
@@ -291,8 +195,6 @@ func (f *Features) TradingAIHandler() http.Handler {
 			f.record(ctx, "trading.ai.config.update", "success", map[string]string{
 				"mode":            saved.Mode,
 				"hermesProfileId": saved.HermesProfileID,
-				"cliHostId":       saved.CLIHostID,
-				"cliTool":         saved.CLITool,
 			})
 			writeJSON(w, http.StatusOK, f.buildTradingAIConfigResponse(ctx, saved))
 
@@ -332,90 +234,6 @@ func (f *Features) TradingAIHandler() http.Handler {
 
 func (f *Features) testTradingAIConfig(ctx context.Context, cfg tradingx.AIConfig) tradingAITestResponse {
 	start := time.Now()
-	if cfg.Mode == tradingx.AIModeCLI {
-		if f.Mon == nil || f.SSH == nil {
-			return tradingAITestResponse{
-				OK:     false,
-				Mode:   tradingx.AIModeCLI,
-				Detail: "SSH manager or server registry is not configured on gateway",
-			}
-		}
-		hops, ok := f.Mon.Hops(cfg.CLIHostID)
-		if !ok {
-			return tradingAITestResponse{
-				OK:     false,
-				Mode:   tradingx.AIModeCLI,
-				Detail: "Selected SSH server is not registered in Monitoring",
-			}
-		}
-		probeCmd := tradingx.BuildCLIProbeCommand(cfg.CLIBinary)
-		execRes := f.SSH.Exec(ctx, hops, probeCmd, "", 20*time.Second)
-		lat := time.Since(start).Milliseconds()
-		if execRes.Error != "" {
-			return tradingAITestResponse{
-				OK:        false,
-				Mode:      tradingx.AIModeCLI,
-				LatencyMs: lat,
-				Detail:    fmt.Sprintf("SSH connection failed (%s)", execRes.Error),
-			}
-		}
-		detected := tradingx.ParseCLIProbeOutput(execRes.Output)
-		targetFound := false
-		targetBin := cfg.CLIBinary
-		if targetBin == "" {
-			switch cfg.CLITool {
-			case tradingx.CLIToolAntigravity:
-				targetBin = "agy"
-			case tradingx.CLIToolClaude:
-				targetBin = "claude"
-			case tradingx.CLIToolCodex:
-				targetBin = "codex"
-			}
-		}
-		var foundBin, targetVer string
-		for _, d := range detected {
-			if !d.Found {
-				continue
-			}
-			matched := false
-			if cfg.CLIBinary != "" {
-				matched = d.Binary == targetBin || d.Path == targetBin
-			} else {
-				matched = d.Tool == cfg.CLITool || (targetBin != "" && d.Binary == targetBin)
-			}
-			if matched {
-				targetFound = true
-				foundBin = d.Binary
-				targetVer = d.Version
-				break
-			}
-		}
-		if !targetFound {
-			return tradingAITestResponse{
-				OK:           false,
-				Mode:         tradingx.AIModeCLI,
-				LatencyMs:    lat,
-				Detail:       fmt.Sprintf("SSH OK, but CLI binary %q was not found in PATH on server", targetBin),
-				DetectedCLIs: detected,
-			}
-		}
-		if foundBin == "" {
-			foundBin = targetBin
-		}
-		detail := fmt.Sprintf("SSH connected and %q is ready", foundBin)
-		if targetVer != "" {
-			detail = fmt.Sprintf("SSH connected: %s (%s)", foundBin, targetVer)
-		}
-		return tradingAITestResponse{
-			OK:           true,
-			Mode:         tradingx.AIModeCLI,
-			LatencyMs:    lat,
-			Model:        cfg.CLIModel,
-			Detail:       detail,
-			DetectedCLIs: detected,
-		}
-	}
-
 	// Hermes profile probe
 	prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID)
 	if !ok {
@@ -423,13 +241,6 @@ func (f *Features) testTradingAIConfig(ctx context.Context, cfg tradingx.AIConfi
 			OK:     false,
 			Mode:   tradingx.AIModeHermes,
 			Detail: "No Hermes profile found. Create one in Hermes settings first.",
-		}
-	}
-	if !hermesx.HasModule(prof.Modules, hermesx.ModuleTrading) {
-		return tradingAITestResponse{
-			OK:     false,
-			Mode:   tradingx.AIModeHermes,
-			Detail: fmt.Sprintf("Profile %q does not have the Trading module enabled. Enable the Trading module on this Hermes profile first.", prof.Name),
 		}
 	}
 	res, testErr := f.Hermes.Test(ctx, prof.ID)
@@ -495,23 +306,13 @@ func (f *Features) TradingInternalAIHandler() http.Handler {
 	})
 }
 
-// internalRouterPutScope is the only MCP scope allowed to change the Trading AI router configuration.
-const internalRouterPutScope = "read_backtest_proposals"
-
-// handleInternalTradingAIRouterConfig serves GET and PUT /internal/trading/ai-router/config to the engine.
-// PUT requires the X-Nyx-Mcp-Scope header set by the gateway MCP path and is audited as actor "mcp".
+// handleInternalTradingAIRouterConfig serves GET /internal/trading/ai-router/config to the engine.
 func (f *Features) handleInternalTradingAIRouterConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		f.serveTradingAIRouterConfigGet(w, r)
-	case http.MethodPut:
-		if r.Header.Get("X-Nyx-Mcp-Scope") != internalRouterPutScope {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		f.serveTradingAIRouterConfigPut(w, r, "mcp")
 	default:
-		w.Header().Set("Allow", "GET, PUT")
+		w.Header().Set("Allow", "GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
@@ -547,47 +348,6 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 		_ = rc.Flush()
 	}
 
-	if cfg.Mode == tradingx.AIModeCLI {
-		if f.Mon == nil || f.SSH == nil {
-			http.Error(w, "ssh backend unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		hops, ok := f.Mon.Hops(cfg.CLIHostID)
-		if !ok {
-			http.Error(w, "selected ssh host not found", http.StatusBadRequest)
-			return
-		}
-		cmd, err := tradingx.BuildCLICommand(cfg)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		stdinPrompt := tradingx.BuildCLIPrompt(req.SystemPrompt, req.Messages)
-
-		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{})
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
-		_ = rc.Flush()
-
-		res := f.SSH.ExecStream(ctx, hops, cmd, stdinPrompt, 3*time.Minute, func(chunk string) {
-			clean := tradingx.StripANSI(chunk)
-			if clean != "" {
-				writeSSE(rc, clean)
-			}
-		})
-		if res.Error != "" {
-			writeSSE(rc, fmt.Sprintf("\n\n[SSH CLI error: %s]", res.Error))
-		} else if res.ExitCode != 0 {
-			writeSSE(rc, fmt.Sprintf("\n\n[CLI exited with code %d]", res.ExitCode))
-		}
-		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-		_ = rc.Flush()
-		return
-	}
-
 	// Hermes profile mode
 	prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID)
 	if !ok {
@@ -595,11 +355,6 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if !hermesx.HasModule(prof.Modules, hermesx.ModuleTrading) {
-		http.Error(w, fmt.Sprintf("Profil Hermes %q belum memiliki izin modul Trading. Aktifkan modul Trading pada profil Hermes tersebut terlebih dahulu.", prof.Name), http.StatusForbidden)
-		return
-	}
-
 	rawMsgs := make([]json.RawMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		role := m.Role
@@ -618,14 +373,11 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 	if ps := strings.TrimSpace(prof.SystemPrompt); ps != "" {
 		sysPrompt = ps + "\n\n--- NYXHOLM TRADING ENGINE AUTHORITATIVE MANDATE & RUNTIME PROTOCOL (TAKES PRECEDENCE) ---\n" + req.SystemPrompt
 	}
-	disableArtifacts := false
 	chatReq := hermesx.ChatStreamRequest{
-		Model:             cfg.HermesModel,
-		Provider:          cfg.HermesProvider,
-		System:            sysPrompt,
-		EnableArtifacts:   &disableArtifacts,
-		SkipModuleContext: true,
-		Messages:          rawMsgs,
+		Model:    cfg.HermesModel,
+		Provider: cfg.HermesProvider,
+		System:   sysPrompt,
+		Messages: rawMsgs,
 	}
 
 	rc := http.NewResponseController(w)

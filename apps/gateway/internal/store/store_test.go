@@ -93,7 +93,7 @@ func TestTxRollsBackOnError(t *testing.T) {
 	}
 }
 
-func TestAuditPagingAndUnflushed(t *testing.T) {
+func TestAuditPaging(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	base := time.Now().Unix()
@@ -114,13 +114,5 @@ func TestAuditPagingAndUnflushed(t *testing.T) {
 	filtered, _ := s.ListAudit(ctx, db.ListAuditParams{Action: "nope", PageLimit: 10})
 	if len(filtered) != 0 {
 		t.Fatal("action filter")
-	}
-	un, _ := s.ListUnflushedAudit(ctx, 100)
-	if len(un) != 5 {
-		t.Fatal("all unflushed")
-	}
-	_ = s.MarkAuditFlushed(ctx, "a")
-	if un, _ = s.ListUnflushedAudit(ctx, 100); len(un) != 4 {
-		t.Fatal("flushed entries must disappear from the queue")
 	}
 }

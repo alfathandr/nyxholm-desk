@@ -25,15 +25,6 @@ const (
 	EnvProd Env = "prod"
 )
 
-// R2 holds Cloudflare R2 (S3 API) settings for backups.
-type R2 struct {
-	AccountID       string
-	Bucket          string
-	AccessKeyID     string
-	SecretAccessKey string
-	Endpoint        string // derived: https://<account>.r2.cloudflarestorage.com unless overridden (tests)
-}
-
 type HermesProfile struct {
 	Name, Slug, BaseURL, APIKey, Model string
 }
@@ -47,36 +38,22 @@ type Config struct {
 	// check and the trading WebSocket. They never affect redirects, webhooks or WebAuthn; empty = AppOrigin only.
 	ExtraOrigins []string
 	// APIOrigin is the public origin of the gateway for signed webhooks (api.<domain>); defaults to AppOrigin.
-	APIOrigin        *url.URL
-	RPID             string
-	AllowedEmail     string
-	AccessTeamDomain string
-	AccessAUD        string
-	AccessDisabled   bool // local/e2e only; rejected unless Env=dev and AppOrigin is localhost
-	DataDir          string
-	LogLevel         slog.Level
-	KEK              []byte
-	GoogleClientID   string
-	GoogleSecret     string
-	// Project A (Workspace, Internal) OAuth client for Mail accounts; optional.
-	GoogleClientIDA string
-	GoogleSecretA   string
-	// Microsoft OAuth client for Outlook / Microsoft 365 Mail accounts; optional (can also be configured in-app).
-	MicrosoftClientID string
-	MicrosoftSecret   string
-	MicrosoftTenant   string
-	// GmailPubSubTopic (projects/<p>/topics/<t>) and PubSubSAEmail (the push subscription's service account) enable Gmail push; empty = polling only.
-	GmailPubSubTopic, PubSubSAEmail string
-	R2                              R2
-	HermesProfiles                  []HermesProfile
-	TradingEngineURL                string   // e.g. http://trading-engine:8090 (on Docker internal backend network)
-	TradingEgressProxyAddr          string   // e.g. :8091 (allowlisted HTTP CONNECT proxy on backend network, ADR-0018 Option A)
-	TradingProxyToken               string   // optional shared secret for Proxy-Authorization on :8091
-	TradingEgressHosts              []string // extra allowlisted hostnames for trading egress CONNECT proxy
-	AntigravityOAuthClientID        string   // optional override for Antigravity OAuth client ID in AI Quotas
-	AntigravityOAuthClientSecret    string   // optional Google Desktop OAuth client_secret for Antigravity in AI Quotas
-	Version                         string
-	Build                           string
+	APIOrigin              *url.URL
+	RPID                   string
+	AllowedEmail           string
+	AccessTeamDomain       string
+	AccessAUD              string
+	AccessDisabled         bool // local/e2e only; rejected unless Env=dev and AppOrigin is localhost
+	DataDir                string
+	LogLevel               slog.Level
+	KEK                    []byte
+	HermesProfiles         []HermesProfile
+	TradingEngineURL       string   // e.g. http://trading-engine:8090 (on Docker internal backend network)
+	TradingEgressProxyAddr string   // e.g. :8091 (allowlisted HTTP CONNECT proxy on backend network, ADR-0018 Option A)
+	TradingProxyToken      string   // optional shared secret for Proxy-Authorization on :8091
+	TradingEgressHosts     []string // extra allowlisted hostnames for trading egress CONNECT proxy
+	Version                string
+	Build                  string
 }
 
 // Source abstracts the environment so Load can be tested.
@@ -220,21 +197,6 @@ func Load(src Source) (*Config, error) {
 		}
 	}
 
-	c.GoogleClientID = get("NYX_GOOGLE_CLIENT_ID", "")
-	c.GoogleSecret = secret("NYX_GOOGLE_CLIENT_SECRET_FILE", false)
-	c.GoogleClientIDA = get("NYX_GOOGLE_CLIENT_ID_A", "")
-	c.GmailPubSubTopic = get("NYX_GMAIL_PUBSUB_TOPIC", "")
-	c.PubSubSAEmail = get("NYX_PUBSUB_SA_EMAIL", "")
-	c.GoogleSecretA = secret("NYX_GOOGLE_CLIENT_SECRET_A_FILE", false)
-	c.MicrosoftClientID = get("NYX_MICROSOFT_CLIENT_ID", "")
-	c.MicrosoftSecret = secret("NYX_MICROSOFT_CLIENT_SECRET_FILE", false)
-	c.MicrosoftTenant = get("NYX_MICROSOFT_TENANT", "common")
-	c.AntigravityOAuthClientID = get("NYX_ANTIGRAVITY_OAUTH_CLIENT_ID", "")
-	c.AntigravityOAuthClientSecret = secret("NYX_ANTIGRAVITY_OAUTH_CLIENT_SECRET_FILE", false)
-	if c.AntigravityOAuthClientSecret == "" {
-		c.AntigravityOAuthClientSecret = get("NYX_ANTIGRAVITY_OAUTH_CLIENT_SECRET", "")
-	}
-
 	for _, profile := range []struct{ prefix, name, slug, model string }{
 		{"HERMES_DEFAULT_", "Default", "default", "hermes-agent"},
 		{"HERMES_SOCIAL_", "Social Agency", "social-agency", "social-agency"},
@@ -268,20 +230,6 @@ func Load(src Source) (*Config, error) {
 		fail("Hermes profiles must use separate API keys")
 	}
 
-	c.R2 = R2{
-		AccountID:       get("NYX_R2_ACCOUNT_ID", ""),
-		Bucket:          get("NYX_R2_BUCKET", ""),
-		AccessKeyID:     secret("NYX_R2_ACCESS_KEY_ID_FILE", false),
-		SecretAccessKey: secret("NYX_R2_SECRET_ACCESS_KEY_FILE", false),
-		Endpoint:        get("NYX_R2_ENDPOINT", ""),
-	}
-	if c.R2.Endpoint == "" && c.R2.AccountID != "" {
-		c.R2.Endpoint = "https://" + c.R2.AccountID + ".r2.cloudflarestorage.com"
-	}
-	if c.R2.Bucket != "" && (c.R2.AccessKeyID == "" || c.R2.SecretAccessKey == "" || c.R2.Endpoint == "") {
-		fail("R2 bucket set but account id / access key / secret are incomplete")
-	}
-
 	c.TradingEngineURL = get("NYX_TRADING_ENGINE_URL", "")
 	c.TradingEgressProxyAddr = get("NYX_TRADING_EGRESS_PROXY_ADDR", "")
 	c.TradingProxyToken = get("NYX_TRADING_PROXY_TOKEN", "")
@@ -298,15 +246,6 @@ func Load(src Source) (*Config, error) {
 	}
 	return c, nil
 }
-
-// R2Configured reports whether R2 backups can be used.
-func (c *Config) R2Configured() bool { return c.R2.Bucket != "" }
-
-// GoogleAConfigured reports whether the Workspace (project A) client is configured.
-func (c *Config) GoogleAConfigured() bool { return c.GoogleClientIDA != "" && c.GoogleSecretA != "" }
-
-// GoogleConfigured reports whether Google OAuth can be used.
-func (c *Config) GoogleConfigured() bool { return c.GoogleClientID != "" && c.GoogleSecret != "" }
 
 // isExactHTTPSOrigin reports whether s is spelled exactly as a browser sends it in the Origin header:
 // https, a lowercase ASCII host and an optional non-default port. The character set also excludes every

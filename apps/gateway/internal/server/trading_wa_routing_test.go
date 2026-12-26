@@ -258,10 +258,9 @@ func TestDeskEventFreeTextSecretsAreMasked(t *testing.T) {
 		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
 	}
 	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJlLXBhbHN1"
-	mcp := "nyx_mcp_" + strings.Repeat("Q", 40)
 	payload, _ := json.Marshal(map[string]any{
 		"event": "order_rejected", "severity": "warning", "instrument": "XAUUSD",
-		"reason":    "Broker menolak. Hubungi 081234567890 atau 6289911112222@c.us. Sesi " + jwt + ". Token " + mcp + ". Authorization: Bearer abcdefgh12345678",
+		"reason":    "Broker menolak. Hubungi 081234567890 atau 6289911112222@c.us. Sesi " + jwt + ". Authorization: Bearer abcdefgh12345678",
 		"apiKey":    "EXN-RAW-KEY-123",
 		"apiSecret": "EXN-RAW-SECRET-456",
 	})
@@ -272,7 +271,7 @@ func TestDeskEventFreeTextSecretsAreMasked(t *testing.T) {
 	waitDelivery(t, h, id, tradingx.DeliverySent)
 	evs := h.do("GET", "/v1/trading/events?limit=10", nil, hdr)
 	all := strings.Join(got, "\n") + "\n" + string(evs.body) + "\n" + sink.String()
-	for _, bad := range []string{"081234567890", "6281234567890", "6289911112222", jwt, mcp, "abcdefgh12345678", "EXN-RAW-KEY-123", "EXN-RAW-SECRET-456"} {
+	for _, bad := range []string{"081234567890", "6281234567890", "6289911112222", jwt, "abcdefgh12345678", "EXN-RAW-KEY-123", "EXN-RAW-SECRET-456"} {
 		if strings.Contains(all, bad) {
 			t.Fatalf("bocor %q:\nWA=%v\nAPI=%s", bad, got, evs.body)
 		}

@@ -1,121 +1,20 @@
 package tradingx
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/logx"
 )
 
-// MCPPath is the engine path of the Trading MCP endpoint.
-const MCPPath = "/mcp/trading"
-
-// Redacted replaces secret values in MCP responses.
+// Redacted replaces secret values in free text.
 const Redacted = "[disamarkan]"
 
-var mcpForwardHeaders = []string{"Mcp-Session-Id", "MCP-Protocol-Version", "Accept", "Content-Type", "Last-Event-ID"}
-var mcpReturnHeaders = []string{"Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version", "Cache-Control", "Allow", "Retry-After"}
-
-// ProxyMCP forwards one MCP request to the engine and streams the redacted response back. Client-provided
-// X-Nyx-* headers are never forwarded; the scope and token id are set by the gateway. It returns the status
-// written to the client (0 when nothing was written because the caller cancelled).
-func (s *Service) ProxyMCP(w http.ResponseWriter, r *http.Request, scope, tokenID string, body []byte) int {
-	var rd io.Reader
-	if len(body) > 0 {
-		rd = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, s.baseURL.String()+MCPPath, rd)
-	if err != nil {
-		writeMCPError(w, http.StatusBadGateway)
-		return http.StatusBadGateway
-	}
-	for _, h := range mcpForwardHeaders {
-		if v := r.Header.Values(h); len(v) > 0 {
-			req.Header[http.CanonicalHeaderKey(h)] = append([]string(nil), v...)
-		}
-	}
-	req.Header.Set("X-Nyx-Mcp-Scope", scope)
-	req.Header.Set("X-Nyx-Mcp-Token-Id", tokenID)
-
-	resp, err := s.sseClient.Do(req) // #nosec G704 -- configured internal trading-engine URL
-	if err != nil {
-		if r.Context().Err() != nil {
-			return 0
-		}
-		writeMCPError(w, http.StatusBadGateway)
-		return http.StatusBadGateway
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	// Streams may outlive the server-wide write timeout.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-
-	ct := resp.Header.Get("Content-Type")
-	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
-	isSSE := mediaType == "text/event-stream"
-	isJSON := mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
-
-	hdr := w.Header()
-	for _, h := range mcpReturnHeaders {
-		if v := resp.Header.Values(h); len(v) > 0 {
-			hdr[http.CanonicalHeaderKey(h)] = append([]string(nil), v...)
-		}
-	}
-	hdr.Set("X-Content-Type-Options", "nosniff")
-
-	switch {
-	case isSSE:
-		hdr.Set("Cache-Control", "no-cache")
-		hdr.Set("X-Accel-Buffering", "no")
-		w.WriteHeader(resp.StatusCode)
-		rc := http.NewResponseController(w)
-		_ = rc.Flush() // works through wrappers that implement Unwrap
-		br := bufio.NewReaderSize(resp.Body, 64<<10)
-		for {
-			line, rerr := br.ReadBytes('\n')
-			if len(line) > 0 {
-				if _, werr := w.Write(redactSSELine(line)); werr != nil {
-					return resp.StatusCode
-				}
-				_ = rc.Flush()
-			}
-			if rerr != nil {
-				return resp.StatusCode
-			}
-		}
-	case isJSON:
-		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-		if rerr != nil {
-			writeMCPError(w, http.StatusBadGateway)
-			return http.StatusBadGateway
-		}
-		out := RedactJSON(raw)
-		hdr.Del("Content-Length")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(out)
-		return resp.StatusCode
-	default:
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
-		return resp.StatusCode
-	}
-}
-
-func writeMCPError(w http.ResponseWriter, status int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Trading engine tidak dapat dihubungi"}}`))
-}
-
 var (
-	reMCPToken = regexp.MustCompile(`nyx_mcp_[A-Za-z0-9]{8,}`)
 	reSecretKV = regexp.MustCompile(`(?i)(\\*"(?:api[_-]?key|api[_-]?secret)\\*"\s*:\s*\\*")([^"\\]+)`)
 	rePhoneKV  = regexp.MustCompile(`(?i)(\\*"(?:phone|recipient|number)\\*"\s*:\s*\\*")(\+?[\d][\d \-]{8,22})`)
 	secretKeys = map[string]bool{"apikey": true, "api_key": true, "apisecret": true, "api_secret": true, "api-key": true, "api-secret": true,
@@ -241,7 +140,6 @@ func SanitizeFreeText(s string) string {
 // redactText applies the pattern based redactions to free text (also JSON embedded in strings).
 func redactText(s string) string {
 	s = MaskPhonesInText(s)
-	s = reMCPToken.ReplaceAllString(s, Redacted)
 	s = reSecretKV.ReplaceAllString(s, "${1}"+Redacted)
 	s = rePhoneKV.ReplaceAllStringFunc(s, func(m string) string {
 		sub := rePhoneKV.FindStringSubmatch(m)
@@ -273,7 +171,7 @@ func redactValue(v any, key string) any {
 			return Redacted
 		}
 		if idKeys[key] {
-			return logx.Redact(reMCPToken.ReplaceAllString(reSecretKV.ReplaceAllString(t, "${1}"+Redacted), Redacted))
+			return logx.Redact(reSecretKV.ReplaceAllString(t, "${1}"+Redacted))
 		}
 		return logx.Redact(redactText(t))
 	case json.Number:
@@ -312,28 +210,4 @@ func RedactJSON(raw []byte) []byte {
 		return raw
 	}
 	return append([]byte(nil), after...)
-}
-
-// redactSSELine redacts the payload of an SSE "data:" line; other lines pass unchanged.
-func redactSSELine(line []byte) []byte {
-	if !bytes.HasPrefix(line, []byte("data:")) {
-		return line
-	}
-	nl := ""
-	body := line[5:]
-	if bytes.HasSuffix(body, []byte("\r\n")) {
-		nl, body = "\r\n", body[:len(body)-2]
-	} else if bytes.HasSuffix(body, []byte("\n")) {
-		nl, body = "\n", body[:len(body)-1]
-	}
-	lead := ""
-	if len(body) > 0 && body[0] == ' ' {
-		lead, body = " ", body[1:]
-	}
-	red := RedactJSON(body)
-	if bytes.Equal(red, body) {
-		return line
-	}
-	red = bytes.ReplaceAll(red, []byte("\n"), nil)
-	return []byte("data:" + lead + string(red) + nl)
 }

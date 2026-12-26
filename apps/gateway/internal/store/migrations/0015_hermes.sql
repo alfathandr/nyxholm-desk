@@ -17,3 +17,9 @@ CREATE TABLE hermes_profiles (
   position         INTEGER NOT NULL DEFAULT 0,
   created_at       INTEGER NOT NULL
 );
+
+CREATE TABLE hermes_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

@@ -32,8 +32,8 @@ func (f *Features) tradingAIRouter() *tradingx.AIRouter {
 // TradingAIRouter exposes the router so other components (e.g. desk events) can register hooks.
 func (f *Features) TradingAIRouter() *tradingx.AIRouter { return f.tradingAIRouter() }
 
-// tradingRouterRuntime executes router attempts via the official paths: Hermes profile
-// OpenAI-compatible chat, or the subscription CLI over SSH on a monitored host.
+// tradingRouterRuntime executes router attempts via the Hermes profile
+// OpenAI-compatible chat.
 type tradingRouterRuntime struct{ f *Features }
 
 // hermesReasoningEffort maps router efforts onto OpenAI-compatible reasoning_effort values.
@@ -45,99 +45,14 @@ func hermesReasoningEffort(effort string) string {
 }
 
 func (rt *tradingRouterRuntime) Call(ctx context.Context, call tradingx.AIRouterCall) (tradingx.AIRouterRuntimeResult, error) {
-	if call.Transport == tradingx.AIModeCLI {
-		return rt.callCLI(ctx, call)
-	}
 	return rt.callHermes(ctx, call)
-}
-
-func (rt *tradingRouterRuntime) callCLI(ctx context.Context, call tradingx.AIRouterCall) (tradingx.AIRouterRuntimeResult, error) {
-	f := rt.f
-	cfg := call.Base
-	if f.Mon == nil || f.SSH == nil {
-		return tradingx.AIRouterRuntimeResult{}, errors.New("ssh backend unavailable")
-	}
-	hops, ok := f.Mon.Hops(cfg.CLIHostID)
-	if !ok {
-		return tradingx.AIRouterRuntimeResult{}, errors.New("selected ssh host not found")
-	}
-	cmd, err := tradingx.BuildCLICommandFor(cfg, call.Model, call.Effort)
-	if err != nil {
-		return tradingx.AIRouterRuntimeResult{}, err
-	}
-	timeout := 90 * time.Second
-	if dl, ok := ctx.Deadline(); ok {
-		timeout = time.Until(dl)
-	}
-	prompt := tradingx.BuildCLIPrompt(call.SystemPrompt, []tradingx.AIMessage{{Role: "user", Content: call.UserPayload}})
-	res := f.SSH.Exec(ctx, hops, cmd, prompt, timeout)
-	if res.Error != "" {
-		return tradingx.AIRouterRuntimeResult{}, &tradingx.AIRuntimeError{Message: "ssh cli failed: " + res.Error}
-	}
-	clean := strings.TrimSpace(tradingx.StripANSI(res.Output))
-	if res.ExitCode != 0 {
-		detail := fmt.Sprintf("cli exited with status %d", res.ExitCode)
-		if clean != "" {
-			snippet := clean
-			if len(snippet) > 300 {
-				snippet = snippet[:300]
-			}
-			detail = fmt.Sprintf("%s: %s", detail, snippet)
-		}
-		return tradingx.AIRouterRuntimeResult{}, &tradingx.AIRuntimeError{Message: detail}
-	}
-	model := strings.TrimSpace(call.Model)
-	if model == "" {
-		model = strings.TrimSpace(cfg.CLIModel)
-	}
-	if model == "" {
-		model = cfg.CLITool
-	}
-	return tradingx.AIRouterRuntimeResult{
-		Content:       clean,
-		EngineType:    tradingx.AIModeCLI,
-		ModelName:     model,
-		ProviderLabel: f.tradingCLIProviderLabel(ctx, cfg, call.Model),
-	}, nil
-}
-
-func (f *Features) tradingCLIProviderLabel(ctx context.Context, cfg tradingx.AIConfig, modelOverride string) string {
-	toolLabel := cfg.CLITool
-	for _, p := range tradingx.CLIPresets() {
-		if p.ID == cfg.CLITool {
-			toolLabel = p.Label
-			break
-		}
-	}
-	if cfg.CLITool == tradingx.CLIToolCustom && cfg.CLIBinary != "" {
-		toolLabel = cfg.CLIBinary
-	}
-	model := strings.TrimSpace(modelOverride)
-	if model == "" {
-		model = cfg.CLIModel
-	}
-	if model != "" {
-		toolLabel = fmt.Sprintf("%s (%s)", toolLabel, model)
-	}
-	hostLabel := cfg.CLIHostID
-	if f.Mon != nil {
-		if list, err := f.Mon.List(ctx); err == nil {
-			for _, h := range list {
-				if h.HostID == cfg.CLIHostID && h.Label != "" {
-					hostLabel = h.Label
-					break
-				}
-			}
-		}
-	}
-	return fmt.Sprintf("CLI: %s @ %s", toolLabel, hostLabel)
 }
 
 func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AIRouterCall) (tradingx.AIRouterRuntimeResult, error) {
 	f := rt.f
 	cfg := call.Base
 	// A slot may name its own Hermes profile (for example one where Anthropic is logged in); the
-	// Trading profile stays the default. The Trading module is only required on the default profile.
+	// Trading profile stays the default.
 	profileID := cfg.HermesProfileID
 	explicitProfile := strings.TrimSpace(call.ProfileID) != ""
 	if explicitProfile {
@@ -149,9 +64,6 @@ func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AI
 			return tradingx.AIRouterRuntimeResult{}, fmt.Errorf("hermes profile %q not found (profile not found)", profileID)
 		}
 		return tradingx.AIRouterRuntimeResult{}, errors.New("no hermes profile configured")
-	}
-	if !explicitProfile && !hermesx.HasModule(prof.Modules, hermesx.ModuleTrading) {
-		return tradingx.AIRouterRuntimeResult{}, fmt.Errorf("Hermes profile %q does not have the Trading module enabled", prof.Name)
 	}
 	userMsg, _ := json.Marshal(map[string]string{"role": "user", "content": call.UserPayload})
 	sysPrompt := call.SystemPrompt
@@ -176,15 +88,12 @@ func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AI
 	if model == "" {
 		model, provider = cfg.HermesModel, cfg.HermesProvider
 	}
-	disableArtifacts := false
 	comp, err := f.Hermes.CompleteChat(ctx, prof.ID, hermesx.ChatStreamRequest{
-		Model:             model,
-		Provider:          provider,
-		ModelOptions:      opts,
-		System:            sysPrompt,
-		EnableArtifacts:   &disableArtifacts,
-		SkipModuleContext: true,
-		Messages:          []json.RawMessage{userMsg},
+		Model:        model,
+		Provider:     provider,
+		ModelOptions: opts,
+		System:       sysPrompt,
+		Messages:     []json.RawMessage{userMsg},
 	})
 	if err != nil {
 		var up *hermesx.UpstreamError
@@ -227,20 +136,14 @@ type tradingAIRoutePrecheck struct {
 }
 
 // precheckTradingAIRoute validates the transport of role before any model attempt, keeping the
-// legacy status codes (204 no Hermes profile, 403 Trading module off, 503/400 SSH host issues).
+// legacy status codes (204 no Hermes profile).
 func (f *Features) precheckTradingAIRoute(ctx context.Context, router *tradingx.AIRouter, role string, cfg tradingx.AIConfig) tradingAIRoutePrecheck {
 	rcfg, err := router.Config(ctx)
 	if err != nil {
 		rcfg = tradingx.LegacyRouterConfig()
 	}
 	rr := rcfg.Roles[role]
-	out := tradingAIRoutePrecheck{transport: rr.Transport}
-	if out.transport == tradingx.RouterTransportInherit {
-		out.transport = cfg.Mode
-	}
-	if out.transport != tradingx.AIModeCLI {
-		out.transport = tradingx.AIModeHermes
-	}
+	out := tradingAIRoutePrecheck{transport: tradingx.AIModeHermes}
 	legacyPrimary := rr.PrimaryModel == tradingx.ModelCustom && rr.CustomModelID == ""
 	slotID, slotCustom := tradingx.SplitCustomSlot(rr.PrimaryModel)
 	switch {
@@ -250,22 +153,6 @@ func (f *Features) precheckTradingAIRoute(ctx context.Context, router *tradingx.
 		out.primaryModel = rr.CustomModelID
 	case !legacyPrimary:
 		out.primaryModel = rr.PrimaryModel
-	}
-	if out.transport == tradingx.AIModeCLI {
-		if legacyPrimary {
-			out.primaryModel = strings.TrimSpace(cfg.CLIModel)
-			if out.primaryModel == "" {
-				out.primaryModel = cfg.CLITool
-			}
-		}
-		if f.Mon == nil || f.SSH == nil {
-			out.status, out.detail = http.StatusServiceUnavailable, "ssh backend unavailable"
-			return out
-		}
-		if _, ok := f.Mon.Hops(cfg.CLIHostID); !ok {
-			out.status, out.detail = http.StatusBadRequest, "selected ssh host not found"
-		}
-		return out
 	}
 	prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID)
 	if !ok {
@@ -277,10 +164,6 @@ func (f *Features) precheckTradingAIRoute(ctx context.Context, router *tradingx.
 		if out.primaryModel == "" {
 			out.primaryModel = strings.TrimSpace(prof.DefaultModel)
 		}
-	}
-	if !hermesx.HasModule(prof.Modules, hermesx.ModuleTrading) {
-		out.status = http.StatusForbidden
-		out.detail = fmt.Sprintf("Hermes profile %q does not have the Trading module enabled", prof.Name)
 	}
 	return out
 }
@@ -410,12 +293,6 @@ func (f *Features) serveTradingAIRouterConfigPut(w http.ResponseWriter, r *http.
 		if err != nil {
 			problem.Write(w, r, http.StatusInternalServerError, "internal", "Failed to load Trading AI configuration")
 			return
-		}
-		for id, rr := range next.Roles {
-			if rr.Transport == tradingx.RouterTransportCLI && legacy.CLIHostID == "" {
-				problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, fmt.Sprintf("%s: CLI transport needs an SSH host in the Trading AI configuration", id))
-				return
-			}
 		}
 		// Send custom models to Hermes with their provider (and profile): the catalog fills what the
 		// user picked or typed as "provider/model".

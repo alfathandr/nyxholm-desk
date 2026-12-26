@@ -116,7 +116,7 @@ func TestPublicTradingChartOnlyReturnsProjectedActivity(t *testing.T) {
 				],
 				"decisions":[
 					{"time":1796030000,"cycle":1,"bid":3650.25,"outcome":"watching",
-						"mode":"demo_sim","analysis":"private-owner@example.org","providerLabel":"private-model",
+						"mode":"private-mode","analysis":"private-owner@example.org","providerLabel":"private-model",
 						"commentary":{"market":"Spread $0.20 dan kuotasi segar.",
 							"positions":"Tidak ada posisi terbuka.","decision":"Tunggu konfirmasi.",
 							"analysis":"private-commentary-field"},
@@ -144,7 +144,7 @@ func TestPublicTradingChartOnlyReturnsProjectedActivity(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rr.Code, rr.Body)
 	}
-	if strings.Contains(rr.Body.String(), "private-") || strings.Contains(rr.Body.String(), "demo_sim") {
+	if strings.Contains(rr.Body.String(), "private-") {
 		t.Fatalf("unexpected private data: %s", rr.Body)
 	}
 	var got publicChartResponse

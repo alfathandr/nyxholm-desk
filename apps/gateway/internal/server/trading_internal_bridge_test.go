@@ -50,8 +50,8 @@ func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
 	if rr := internalBridgeCall(t, h, http.MethodGet, path, "wrong", nil, ""); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong token GET: %d", rr.Code)
 	}
-	if rr := internalBridgeCall(t, h, http.MethodPut, path, "", nil, `{"preset":"optimal_antigravity"}`); rr.Code != http.StatusUnauthorized {
-		t.Fatalf("no token PUT: %d", rr.Code)
+	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", nil, `{"preset":"optimal_antigravity"}`); rr.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("the engine only reads the router: %d", rr.Code)
 	}
 
 	rr := internalBridgeCall(t, h, http.MethodGet, path, "tok-123", nil, "")
@@ -61,33 +61,6 @@ func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
 	}
 	if len(cfg.Catalog) != 6 || len(cfg.Presets) != 4 || len(cfg.Roles) != 6 {
 		t.Fatalf("GET config shape: catalog=%d presets=%d roles=%d", len(cfg.Catalog), len(cfg.Presets), len(cfg.Roles))
-	}
-}
-
-func TestInternalAIRouterConfigPutScopeAndAudit(t *testing.T) {
-	h := newHarness(t, true)
-	const path = "/internal/trading/ai-router/config"
-	body := `{"preset":"optimal_antigravity"}`
-
-	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", nil, body); rr.Code != http.StatusForbidden {
-		t.Fatalf("PUT without scope: %d", rr.Code)
-	}
-	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", map[string]string{"X-Nyx-Mcp-Scope": "read_trades"}, body); rr.Code != http.StatusForbidden {
-		t.Fatalf("PUT wrong scope: %d", rr.Code)
-	}
-	rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", map[string]string{"X-Nyx-Mcp-Scope": "read_backtest_proposals"}, body)
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"preset":"optimal_antigravity"`) {
-		t.Fatalf("PUT scoped: %d %s", rr.Code, rr.Body.String())
-	}
-	var actor string
-	if err := h.wired.St.DB.QueryRow(`SELECT actor FROM audit WHERE action = 'trading.ai.router.update' ORDER BY rowid DESC LIMIT 1`).Scan(&actor); err != nil || actor != "mcp" {
-		t.Fatalf("audit actor %q err=%v", actor, err)
-	}
-	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", map[string]string{"X-Nyx-Mcp-Scope": "read_backtest_proposals"}, `{"preset":"nope"}`); rr.Code != http.StatusBadRequest {
-		t.Fatalf("PUT invalid preset: %d", rr.Code)
-	}
-	if rr := internalBridgeCall(t, h, http.MethodDelete, path, "tok-123", nil, ""); rr.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("DELETE: %d", rr.Code)
 	}
 }
 

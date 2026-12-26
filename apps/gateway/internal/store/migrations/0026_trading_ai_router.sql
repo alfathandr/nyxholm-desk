@@ -18,5 +18,9 @@ CREATE TABLE IF NOT EXISTS trading_ai_model_status (
     failures_total     INTEGER NOT NULL DEFAULT 0,
     last_used_at       INTEGER NOT NULL DEFAULT 0,
     role_counters_json TEXT    NOT NULL DEFAULT '{}',
+    -- What kind of error the last failure was (quota, config, network, ...) and when the model last succeeded or failed.
+    last_error_kind    TEXT    NOT NULL DEFAULT '',
+    last_ok_at         INTEGER NOT NULL DEFAULT 0,
+    last_fail_at       INTEGER NOT NULL DEFAULT 0,
     updated_at         INTEGER NOT NULL DEFAULT 0
 );

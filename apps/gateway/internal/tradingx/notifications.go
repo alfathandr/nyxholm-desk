@@ -41,7 +41,7 @@ type TradeNotificationEvent struct {
 	// Category optionally overrides the event-name mapping (one of AllWACategories).
 	Category      string `json:"category,omitempty"`
 	Event         string `json:"event"` // "position_opened" | "position_closed" | "sltp_modified" | "autopilot_schedule"
-	Mode          string `json:"mode"`  // "demo_sim" | "real"
+	Mode          string `json:"mode"`  // "real"
 	Instrument    string `json:"instrument"`
 	Side          string `json:"side"` // "buy" | "sell"
 	Volume        string `json:"volume"`
@@ -87,7 +87,7 @@ type TradeNotificationEvent struct {
 	RouterTimeoutSeconds FlexString `json:"routerTimeoutSeconds,omitempty"`
 	BrokerCode           FlexString `json:"brokerCode,omitempty"` // order_rejected / requote
 	// BotID / BotName name the owner of the position or the bot behind the event
-	// ("mm_hunter" | "hyper_scalper" | "trend_runner" | "ai_autopilot"). They win over Source
+	// ("mm_hunter" | "trend_runner" | "ai_autopilot"). They win over Source
 	// and PositionOrigin for the "Sumber" / "Pemicu" label of WhatsApp messages.
 	BotID   string `json:"botId,omitempty"`
 	BotName string `json:"botName,omitempty"`

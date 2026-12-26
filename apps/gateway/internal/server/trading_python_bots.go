@@ -21,14 +21,14 @@ const maxPythonBotBodyBytes = 128 << 10
 const pythonBotsBase = "/v1/trading/python-bots"
 
 var (
-	pythonBotIDRe       = regexp.MustCompile(`^(mm_hunter|hyper_scalper|trend_runner)$`)
+	pythonBotIDRe       = regexp.MustCompile(`^(mm_hunter|trend_runner)$`)
 	pythonBotInstRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,20}$`)
 	pythonBotEventRe    = regexp.MustCompile(`^[A-Za-z_]{1,40}$`)
 	pythonBotSinceRe    = regexp.MustCompile(`^[0-9A-Za-z:.+\-]{1,40}$`)
-	pythonBotDetailRe   = regexp.MustCompile(`^` + pythonBotsBase + `/(mm_hunter|hyper_scalper|trend_runner)$`)
+	pythonBotDetailRe   = regexp.MustCompile(`^` + pythonBotsBase + `/(mm_hunter|trend_runner)$`)
 	pythonBotFieldsRe   = regexp.MustCompile(`^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,15}$`)
 	pythonBotTimeframes = map[string]bool{"M1": true, "M5": true, "M15": true, "H1": true, "H4": true}
-	pythonBotModes      = map[string]bool{"shadow": true, "demo_sim": true, "live": true}
+	pythonBotModes      = map[string]bool{"live": true}
 	pythonBotWindows    = map[string]bool{"24h": true, "7d": true, "30d": true}
 	pythonBotLifecyle   = map[string]bool{
 		"start": true, "stop": true, "pause": true, "resume": true,

@@ -19,7 +19,7 @@ func Allowed(method, path string) bool {
 	if strings.Contains(path, "..") || strings.Contains(path, "//") || !allowRe.MatchString(path) {
 		return false
 	}
-	// Webhook management is done by the gateway itself, never through the proxy (it would let the browser point webhooks elsewhere).
+	// Webhooks are never managed through the proxy (it would let the browser point them elsewhere).
 	if strings.Contains(path, "/webhooks") && path != "/api/webhooks/delivery-failures" {
 		return false
 	}

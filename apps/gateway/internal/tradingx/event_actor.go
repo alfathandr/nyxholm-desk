@@ -4,11 +4,10 @@ import "strings"
 
 // botDisplayNames maps engine bot ids onto the names shown in WhatsApp messages.
 var botDisplayNames = map[string]string{
-	"mm_hunter":     "MM Hunter",
-	"hyper_scalper": "Hyper Scalper",
-	"trend_runner":  "Trend Runner",
-	"ai_autopilot":  "AI Autopilot",
-	"manual":        "Manual",
+	"mm_hunter":    "MM Hunter",
+	"trend_runner": "Trend Runner",
+	"ai_autopilot": "AI Autopilot",
+	"manual":       "Manual",
 }
 
 // BotDisplayName returns the display name of a bot id ("" when unknown).

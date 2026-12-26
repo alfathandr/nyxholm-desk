@@ -111,7 +111,7 @@ func TestSaveAndLoadWANotificationConfig(t *testing.T) {
 func TestFormatTradeNotificationMessage(t *testing.T) {
 	openMsg := FormatTradeNotificationMessage(TradeNotificationEvent{
 		Event:      "position_opened",
-		Mode:       "demo_sim",
+		Mode:       "real",
 		Instrument: "XAUUSD",
 		Side:       "buy",
 		Volume:     "0.05",
@@ -294,7 +294,7 @@ func TestFormatInstrumentLabelAndMultiInstrumentNotifications(t *testing.T) {
 func TestFormatAutopilotScheduleNotificationMessage(t *testing.T) {
 	started := FormatTradeNotificationMessage(TradeNotificationEvent{
 		Event:          "autopilot_schedule",
-		Mode:           "demo_sim",
+		Mode:           "real",
 		Instrument:     "BTCUSD",
 		Source:         "autopilot",
 		ChangeKind:     "started",
@@ -346,7 +346,7 @@ func TestFormatAutopilotScheduleNotificationMessage(t *testing.T) {
 func TestFormatTradeNotificationMessageCloseBTCUSDExactAndEdgeFormats(t *testing.T) {
 	msg := FormatTradeNotificationMessage(TradeNotificationEvent{
 		Event:        "position_closed",
-		Mode:         "demo_sim",
+		Mode:         "real",
 		Instrument:   "BTCUSD",
 		Side:         "buy",
 		Volume:       "0.02",

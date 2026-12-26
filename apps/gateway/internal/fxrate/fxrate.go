@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"io"
 	"log/slog"
 	"math"
@@ -18,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 )
 
 // AllowedEgressHosts are the outbound hosts this package contacts (feed to egress.NewPolicy).

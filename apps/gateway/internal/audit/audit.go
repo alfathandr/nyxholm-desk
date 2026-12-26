@@ -1,5 +1,5 @@
-// Package audit records security-relevant events (blueprint §10.2 A09). Entries are appended to
-// SQLite and flushed to Drive appData + R2 by the flusher (Fase 0 step 10). Secrets never enter an entry.
+// Package audit records security-relevant events. Entries are appended to the database.
+// Secrets never enter an entry.
 package audit
 
 import (
@@ -22,25 +22,18 @@ const (
 	Denied  = "denied"
 )
 
-// Actions recorded in Fase 0. These are event names, not credentials.
+// Actions recorded by auth. These are event names, not credentials.
 // #nosec G101 -- false positive: identifiers contain the word "passkey"
 const (
-	ActionPasskeyRegistered  = "auth.passkey.registered"
-	ActionPasskeyDeleted     = "auth.passkey.deleted"
-	ActionLogin              = "auth.login"
-	ActionStepUp             = "auth.stepup"
-	ActionLogout             = "auth.logout"
-	ActionSessionRevoked     = "auth.session.revoked"
-	ActionReuseDetected      = "auth.refresh.reuse_detected"
-	ActionCloneWarning       = "auth.passkey.clone_warning"
-	ActionLockout            = "auth.lockout"
-	ActionVaultWrite         = "vault.write"
-	ActionVaultBackup        = "vault.backup"
-	ActionVaultRestore       = "vault.restore"
-	ActionIntegrationLinked  = "integration.linked"
-	ActionIntegrationDrop    = "integration.disconnected"
-	ActionEscrowKey          = "integration.escrow_key"
-	ActionIntegrationRestore = "integration.restored"
+	ActionPasskeyRegistered = "auth.passkey.registered"
+	ActionPasskeyDeleted    = "auth.passkey.deleted"
+	ActionLogin             = "auth.login"
+	ActionStepUp            = "auth.stepup"
+	ActionLogout            = "auth.logout"
+	ActionSessionRevoked    = "auth.session.revoked"
+	ActionReuseDetected     = "auth.refresh.reuse_detected"
+	ActionCloneWarning      = "auth.passkey.clone_warning"
+	ActionLockout           = "auth.lockout"
 )
 
 // Entry is one audit event.

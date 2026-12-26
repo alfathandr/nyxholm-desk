@@ -33,7 +33,7 @@ func TestTradingAccountsListShowsEnvAccount(t *testing.T) {
 		}
 	}
 
-	// Engine on demo_sim (no env account): envAccount is null, list still 200.
+	// Engine without an env account: envAccount is null, list still 200.
 	fe.mu.Lock()
 	fe.envView = ""
 	fe.mu.Unlock()

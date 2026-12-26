@@ -63,7 +63,6 @@ const (
 const (
 	RouterTransportInherit = ""
 	RouterTransportHermes  = AIModeHermes
-	RouterTransportCLI     = AIModeCLI
 )
 
 const (
@@ -105,7 +104,7 @@ type AIRoleRoute struct {
 	Fallback2Model  string `json:"fallback2Model"`
 	Fallback2Effort string `json:"fallback2Effort"`
 	TimeoutSeconds  int    `json:"timeoutSeconds"`
-	Transport       string `json:"transport,omitempty"`     // "" (inherit AIConfig.Mode) | "hermes" | "cli"
+	Transport       string `json:"transport,omitempty"`     // "" (inherit AIConfig.Mode) | "hermes"
 	CustomModelID   string `json:"customModelId,omitempty"` // free-text model ID for "custom" slots ("" = legacy single model)
 
 	// Optional per-slot Hermes routing. Provider is sent to Hermes with the model, so a model such
@@ -141,7 +140,7 @@ var routerCatalog = []AIRouterModel{
 	{ID: ModelGemini4Carbon, Label: "Gemini 4 Carbon", ShortLabel: "Gemini 4 Carbon", Efforts: []string{EffortLow, EffortMedium, EffortHigh}, DefaultEffort: EffortMedium, QuotaFamily: QuotaFamilyGemini},
 	{ID: ModelGemini4Hydrogen, Label: "Gemini 4 Hydrogen", ShortLabel: "Gemini 4 Hydrogen", Efforts: []string{EffortLow, EffortMedium, EffortHigh, EffortXHigh}, DefaultEffort: EffortLow, QuotaFamily: QuotaFamilyGemini},
 	{ID: ModelGemini4Argon, Label: "Gemini 4 Argon", ShortLabel: "Gemini 4 Argon", Efforts: []string{EffortLow, EffortMedium, EffortHigh}, DefaultEffort: EffortMedium, QuotaFamily: QuotaFamilyGemini, Deprecated: true, Badge: "Leaving Soon", MigrateTo: ModelGemini4Neon},
-	{ID: ModelCustom, Label: "Custom Model / Hermes Profile / CLI", ShortLabel: "Model Kustom", Efforts: []string{EffortDefault, EffortThinking, EffortLow, EffortMedium, EffortHigh}, DefaultEffort: EffortDefault, QuotaFamily: QuotaFamilyCustom, FreeText: true},
+	{ID: ModelCustom, Label: "Custom Model / Hermes Profile", ShortLabel: "Model Kustom", Efforts: []string{EffortDefault, EffortThinking, EffortLow, EffortMedium, EffortHigh}, DefaultEffort: EffortDefault, QuotaFamily: QuotaFamilyCustom, FreeText: true},
 }
 
 var routerRoles = []AIRouterRole{
@@ -401,9 +400,9 @@ func ValidateRoleRoute(in AIRoleRoute) (AIRoleRoute, error) {
 	}
 	out.Transport = strings.ToLower(strings.TrimSpace(in.Transport))
 	switch out.Transport {
-	case RouterTransportInherit, RouterTransportHermes, RouterTransportCLI:
+	case RouterTransportInherit, RouterTransportHermes:
 	default:
-		return AIRoleRoute{}, fmt.Errorf("%w: transport must be '', 'hermes' or 'cli'", ErrInvalidRouterConfig)
+		return AIRoleRoute{}, fmt.Errorf("%w: transport must be '' or 'hermes'", ErrInvalidRouterConfig)
 	}
 	out.CustomModelID = strings.TrimSpace(in.CustomModelID)
 	if out.CustomModelID != "" && !safeModelRe.MatchString(out.CustomModelID) {

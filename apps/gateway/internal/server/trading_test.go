@@ -14,14 +14,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"golang.org/x/oauth2"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/googlefake"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpapi"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/objstore"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/sshx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 )
 
@@ -40,20 +36,14 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 		Version: "0.1.0-test", Build: "abc1234", TradingEngineURL: tradingURL,
 		ExtraOrigins: extraOrigins,
 	}
-	fake := googlefake.New(t)
 	log := slog.New(slog.DiscardHandler)
 	if testLogSink != nil {
 		log = slog.New(slog.NewJSONHandler(testLogSink, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	wired, err := Build(ctx, cfg, st, log, Options{
 		HTTPClient:       egress.NewPolicy().AllowPrivateForTests().Client(5 * time.Second),
-		DriveEndpoint:    fake.URL,
-		GoogleEndpoint:   &oauth2.Endpoint{AuthURL: fake.AuthEndpoint(), TokenURL: fake.TokenEndpoint()},
-		RevokeURL:        fake.RevokeEndpoint(),
-		Verifier:         googlefake.Verifier{Verified: true},
-		R2:               objstore.NewMemory(),
-		SSHPolicy:        sshx.DialPolicy{AllowLoopback: true},
 		PublicHTTP:       egress.NewPolicy("*").AllowPrivateForTests().Client(5 * time.Second),
+		FXHTTP:           &http.Client{Transport: offline{}},
 		TradingEngineURL: tradingURL,
 	})
 	if err != nil {
@@ -61,10 +51,8 @@ func newTradingHarness(t *testing.T, tradingURL string, extraOrigins ...string) 
 	}
 	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{
 		Config: cfg, Log: log,
-		V1: wired.V1, WS: wired.WS, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat,
-		Fwd: wired.Fwd, Hooks: wired.Hooks, AI: wired.AI, CF: wired.CF, GAPI: wired.GAPI,
-		Mail: wired.Mail, WA: wired.WA, Hermes: wired.Hermes, Events: wired.Events, GH: wired.GH,
-		SSHStream: wired.SSHStream, MonFollow: wired.MonFollow, Extra: wired.Extra,
+		V1: wired.V1, TradingWS: wired.TradingWS, TradingChat: wired.TradingChat,
+		WA: wired.WA, Hermes: wired.Hermes, Extra: wired.Extra,
 	}))
 	t.Cleanup(srv.Close)
 	return &harness{t: t, srv: srv, st: st, svc: wired.Auth, feat: wired.Features, wired: wired, cookie: map[string]string{}}
@@ -91,7 +79,7 @@ func TestTradingAuthNoStepUpGates(t *testing.T) {
 		path   string
 		body   any
 	}{
-		{"PUT", "/v1/trading/mode", map[string]any{"mode": "real"}},
+		{"POST", "/v1/trading/positions", map[string]any{"side": "buy", "volume": "0.01", "stopLoss": "2645.00"}},
 		{"PUT", "/v1/trading/risk-limits", map[string]any{
 			"requireStopLoss": true, "maxLotPerTrade": "0.01", "maxOpenPositions": 2,
 			"maxDailyLossUsd": "2.00", "maxQuoteAgeMs": 5000,
@@ -110,7 +98,7 @@ func TestTradingAuthNoStepUpGates(t *testing.T) {
 
 func TestTradingProxyRealModeWSAndSSE(t *testing.T) {
 	var mode atomic.Value
-	mode.Store("demo_sim")
+	mode.Store("none")
 
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -151,15 +139,15 @@ func TestTradingProxyRealModeWSAndSSE(t *testing.T) {
 
 	// 1. REST status proxied cleanly
 	st := h.do("GET", "/v1/trading/status", nil, bearer(access))
-	if st.status != 200 || st.json(t)["mode"] != "demo_sim" {
+	if st.status != 200 || st.json(t)["mode"] != "none" {
 		t.Fatalf("status proxy failed: %d %s", st.status, st.body)
 	}
 
-	// 2. Manual order in demo_sim succeeds without X-StepUp
+	// 2. Manual orders pass the gateway without X-StepUp
 	orderBody := map[string]any{"side": "buy", "volume": "0.05", "stopLoss": "2645.00"}
-	demoOpen := h.do("POST", "/v1/trading/positions", orderBody, bearer(access))
-	if demoOpen.status != 202 || demoOpen.json(t)["operationId"] != "op-123" {
-		t.Fatalf("demo open failed: %d %s", demoOpen.status, demoOpen.body)
+	firstOpen := h.do("POST", "/v1/trading/positions", orderBody, bearer(access))
+	if firstOpen.status != 202 || firstOpen.json(t)["operationId"] != "op-123" {
+		t.Fatalf("order failed: %d %s", firstOpen.status, firstOpen.body)
 	}
 
 	// 3. Real mode: manual order also succeeds with a plain session (no step-up)
@@ -204,7 +192,7 @@ func TestTradingProxyRealModeWSAndSSE(t *testing.T) {
 	}
 }
 
-func TestExtraOriginsReachTradingWSButNotSSH(t *testing.T) {
+func TestExtraOriginsReachTradingWS(t *testing.T) {
 	const extra = "https://alt.example.com"
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/trading/ws" {
@@ -220,35 +208,30 @@ func TestExtraOriginsReachTradingWSButNotSSH(t *testing.T) {
 	}))
 	defer engine.Close()
 
-	const tradingWS, sshWS = "/v1/trading/ws", "/v1/ws/ssh"
-	tickets := map[string]string{tradingWS: "/v1/trading/ws-ticket", sshWS: "/v1/ssh/tickets"}
 	cases := []struct {
 		name   string
 		extras []string
-		path   string
 		origin string
 		want   int
 	}{
-		{"trading app origin", []string{extra}, tradingWS, appOr, http.StatusSwitchingProtocols},
-		{"trading listed origin", []string{extra}, tradingWS, extra, http.StatusSwitchingProtocols},
-		{"trading unlisted origin", []string{extra}, tradingWS, "https://evil.example", http.StatusForbidden},
-		{"trading http variant", []string{extra}, tradingWS, "http://alt.example.com", http.StatusForbidden},
-		{"trading subdomain", []string{extra}, tradingWS, "https://x.alt.example.com", http.StatusForbidden},
-		{"trading default config", nil, tradingWS, extra, http.StatusForbidden},
-		{"ssh app origin", []string{extra}, sshWS, appOr, http.StatusSwitchingProtocols},
-		{"ssh listed origin", []string{extra}, sshWS, extra, http.StatusForbidden},
+		{"trading app origin", []string{extra}, appOr, http.StatusSwitchingProtocols},
+		{"trading listed origin", []string{extra}, extra, http.StatusSwitchingProtocols},
+		{"trading unlisted origin", []string{extra}, "https://evil.example", http.StatusForbidden},
+		{"trading http variant", []string{extra}, "http://alt.example.com", http.StatusForbidden},
+		{"trading subdomain", []string{extra}, "https://x.alt.example.com", http.StatusForbidden},
+		{"trading default config", nil, extra, http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTradingHarness(t, engine.URL, tc.extras...)
 			_, access := h.onboard()
-			tk := h.do("POST", tickets[tc.path], nil, bearer(access))
+			tk := h.do("POST", "/v1/trading/ws-ticket", nil, bearer(access))
 			if tk.status != 200 {
 				t.Fatalf("ticket: %d %s", tk.status, tk.body)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			wsURL := "ws" + strings.TrimPrefix(h.srv.URL, "http") + tc.path + "?ticket=" + tk.json(t)["ticket"].(string)
+			wsURL := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/v1/trading/ws?ticket=" + tk.json(t)["ticket"].(string)
 			conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {tc.origin}}})
 			if conn != nil {
 				defer func() { _ = conn.CloseNow() }()
@@ -260,26 +243,7 @@ func TestExtraOriginsReachTradingWSButNotSSH(t *testing.T) {
 	}
 }
 
-func TestTradingHermesBlockAndNoStepUpHeader(t *testing.T) {
-	// Non-trading Hermes modules MUST NEVER access /v1/trading/*
-	for _, mod := range []string{"infra", "platforms", "mail", "whatsapp", "workspace", "business"} {
-		if _, ok := allowedModulePath(mod, "/v1/trading/positions"); ok {
-			t.Fatalf("expected /v1/trading/positions to be blocked in allowedModulePath(%q)", mod)
-		}
-		if _, ok := allowedModulePath(mod, "/v1/trading/mode"); ok {
-			t.Fatalf("expected /v1/trading/mode to be blocked in allowedModulePath(%q)", mod)
-		}
-	}
-	// Authorized `trading` module allows trading desk endpoints while keeping AI/WS routes blocked
-	if _, ok := allowedModulePath("trading", "/v1/trading/positions"); !ok {
-		t.Fatalf("expected /v1/trading/positions to be allowed for trading module")
-	}
-	for _, sensitive := range []string{"/v1/trading/ai/config", "/v1/trading/ws", "/v1/trading/ws-ticket", "/v1/trading/chat/stream"} {
-		if _, ok := allowedModulePath("trading", sensitive); ok {
-			t.Fatalf("expected %s to remain blocked even for trading module", sensitive)
-		}
-	}
-
+func TestTradingForwardsNoStepUpHeader(t *testing.T) {
 	// The gateway never forwards any X-Nyx-StepUp-Verified header (client-supplied or otherwise).
 	var gotHeader atomic.Value
 	gotHeader.Store("")
@@ -317,7 +281,7 @@ func TestTradingHermesBlockAndNoStepUpHeader(t *testing.T) {
 
 func TestTradingAutopilotProxy(t *testing.T) {
 	var mode atomic.Value
-	mode.Store("demo_sim")
+	mode.Store("none")
 
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -379,10 +343,10 @@ func TestTradingAutopilotProxy(t *testing.T) {
 
 	// 1b. GET journal & audit work read-only with normal session
 	jr := h.do("GET", "/v1/trading/autopilot/journal?limit=30", nil, bearer(access))
-	if jr.status != 200 || jr.json(t)["mode"] != "demo_sim" {
+	if jr.status != 200 || jr.json(t)["mode"] != "none" {
 		t.Fatalf("GET autopilot journal failed: %d %s", jr.status, jr.body)
 	}
-	auReq, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/trading/autopilot/audit?engineType=cli&modelName=codex-cli&limit=50", nil)
+	auReq, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/trading/autopilot/audit?engineType=hermes&modelName=codex-cli&limit=50", nil)
 	auReq.Header.Set("Authorization", "Bearer "+access)
 	auRes, err := http.DefaultClient.Do(auReq)
 	if err != nil {
@@ -396,11 +360,11 @@ func TestTradingAutopilotProxy(t *testing.T) {
 	if err := json.NewDecoder(auRes.Body).Decode(&auBody); err != nil {
 		t.Fatalf("decode audit body: %v", err)
 	}
-	if auBody["engineType"] != "cli" || auBody["modelName"] != "codex-cli" || auBody["limit"] != "50" {
+	if auBody["engineType"] != "hermes" || auBody["modelName"] != "codex-cli" || auBody["limit"] != "50" {
 		t.Fatalf("expected forwarded query params in audit response, got %+v", auBody)
 	}
 
-	// 2. Demo mode start succeeds without step-up header
+	// 2. Start succeeds without step-up header
 	started := h.do("POST", "/v1/trading/autopilot/start", map[string]any{"intervalSeconds": 25}, bearer(access))
 	if started.status != 200 {
 		t.Fatalf("demo autopilot start failed: %d %s", started.status, started.body)

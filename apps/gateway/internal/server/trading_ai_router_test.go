@@ -53,7 +53,6 @@ func TestTradingAIRouterAdviseWithTaskRole(t *testing.T) {
 	prof, err := h.wired.HermesSvc.Save(context.Background(), hermesx.Spec{
 		Name: "Router Desk", Slug: "router-desk", BaseURL: hermesUp.URL, APIKey: "hermes-secret",
 		AllowPrivate: true, DefaultModel: "hermes-default", IsDefault: true,
-		Modules: []string{hermesx.ModuleTrading},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +209,7 @@ func TestTradingHermesModelsListsAllAdvertised(t *testing.T) {
 	defer hermesUp.Close()
 	prof, err := h.wired.HermesSvc.Save(context.Background(), hermesx.Spec{
 		Name: "Many Models", Slug: "many-models", BaseURL: hermesUp.URL, APIKey: "hermes-secret",
-		AllowPrivate: true, IsDefault: true, Modules: []string{hermesx.ModuleTrading},
+		AllowPrivate: true, IsDefault: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +261,7 @@ func TestTradingHermesModelsMergesAllProfiles(t *testing.T) {
 	b := serve(`{"providers":[{"slug":"anthropic","label":"Anthropic","models":["claude-x"]},{"slug":"antigravity","label":"Antigravity (agy CLI)","models":["gemini-4-neon","gemini-4-carbon"]}]}`)
 	defer b.Close()
 	pa, err := h.wired.HermesSvc.Save(context.Background(), hermesx.Spec{
-		Name: "Desk", Slug: "desk", BaseURL: a.URL, APIKey: "k1", AllowPrivate: true, IsDefault: true, Modules: []string{hermesx.ModuleTrading},
+		Name: "Desk", Slug: "desk", BaseURL: a.URL, APIKey: "k1", AllowPrivate: true, IsDefault: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +342,7 @@ func TestTradingAIRouterClaudeViaAnthropicProviderAndHonestTestCall(t *testing.T
 	defer hermesUp.Close()
 	prof, err := h.wired.HermesSvc.Save(context.Background(), hermesx.Spec{
 		Name: "Desk", Slug: "desk", BaseURL: hermesUp.URL, APIKey: "hermes-secret",
-		AllowPrivate: true, DefaultModel: "hermes-default", IsDefault: true, Modules: []string{hermesx.ModuleTrading},
+		AllowPrivate: true, DefaultModel: "hermes-default", IsDefault: true,
 	})
 	if err != nil {
 		t.Fatal(err)

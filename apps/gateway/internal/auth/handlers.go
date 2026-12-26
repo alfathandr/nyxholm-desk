@@ -69,10 +69,6 @@ func (h *Handlers) GetAuthStatus(ctx context.Context, _ api.GetAuthStatusRequest
 	if err != nil {
 		return nil, err
 	}
-	vault := h.Vault != nil && h.Vault.Initialized(ctx)
-	google := h.Google != nil && h.Google.Linked(ctx)
-	escrowOK := h.Escrow != nil && h.Escrow.Registered(ctx)
-	recovery := n == 0 && vault
 	locale := api.AuthStatusLocale("en")
 	if r := httpctx.Request(ctx); r != nil {
 		if c, err := r.Cookie("NYX_LOCALE"); err == nil && c.Value == "id" {
@@ -81,7 +77,7 @@ func (h *Handlers) GetAuthStatus(ctx context.Context, _ api.GetAuthStatusRequest
 	}
 	return api.GetAuthStatus200JSONResponse{
 		AccessEmail: openapi_types.Email(p.Email), HasPasskey: n > 0, Authenticated: p.Session != nil,
-		VaultInitialized: vault, GoogleLinked: &google, EscrowRegistered: escrowOK, RecoveryMode: &recovery, Locale: locale,
+		Locale: locale,
 	}, nil
 }
 

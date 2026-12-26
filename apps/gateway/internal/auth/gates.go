@@ -19,33 +19,16 @@ var publicOps = map[string]bool{
 	"BeginPasskeyLogin":         true,
 	"FinishPasskeyLogin":        true,
 	"RefreshSession":            true,
-	"GoogleOAuthCallback":       true, // browser redirect; bound to a server-side state value
 }
 
 // stepUpOps additionally require a valid X-StepUp token bound to the session.
 var stepUpOps = map[string]bool{
-	"DeletePasskey":         true,
-	"DisconnectIntegration": true,
-	"RegisterEscrowKey":     true,
-	"RestoreIntegrations":   true,
-	"PutMonitorHost":        true, // stores SSH credentials on the server
-	"CreateForward":         true, // stores SSH credentials on the server
-	"RunServiceAction":      true, // MON-05
-	"RunContainerAction":    true,
-	"InstallSshKey":         true, // writes to a remote authorized_keys
-	"CreateAiProvider":      true, // stores an API key on the server
-	"UpdateAiProvider":      true,
-	"StartRunbook":          true, // RUN-03
-	"PutRevenueConnection":  true, // stores a Midtrans key on the server
-	"GetSshRecording":       true, // recordings can contain secrets typed or printed in the terminal
+	"DeletePasskey": true,
 }
 
 // These operations require a fresh passkey proof in every browser session.
 var passkeyStepUpOps = map[string]bool{
-	"DeletePasskey":       true,
-	"RegisterEscrowKey":   true,
-	"RestoreIntegrations": true,
-	"GetSshRecording":     true,
+	"DeletePasskey": true,
 }
 
 // IsPublic reports whether an operation is open to non-session callers. It accepts the spec operationId
