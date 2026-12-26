@@ -2,13 +2,11 @@
  * Satu origin untuk test, dengan pembagian path seperti Traefik di produksi:
  *   /v1        gateway
  *   sisanya    aplikasi ini (hasil `pnpm build`)
- * Bila aplikasi di-build dengan NYXTRADE_BASE_PATH, hanya path itu yang ke aplikasi ini dan sisanya ke Nyxholm lama,
- * atau 404 bila tidak dijalankan. Path-nya dibaca dari hasil build.
- * Header diteruskan apa adanya, termasuk Origin dan Host.
+ * Bila aplikasi di-build dengan NYXTRADE_BASE_PATH, hanya path itu yang ke aplikasi ini dan sisanya 404.
+ * Path-nya dibaca dari hasil build. Header diteruskan apa adanya, termasuk Origin dan Host.
  *
- * Tanpa variabel, /v1 dijawab mock API. Untuk gateway asli, isi:
- *   NYX_GATEWAY_BIN  program gateway e2e (`go build -tags e2e ./cmd/e2e`, keluaran di luar clone)
- *   NYX_LAMA_DIR     apps/web dari salinan repo lama yang sudah di-build, di luar clone
+ * Tanpa variabel, /v1 dijawab mock API. Bila NYX_GATEWAY_BIN diisi, program itulah yang menjawab. Database dan
+ * kuncinya disiapkan scripts/uji-gateway.sh.
  */
 import { spawn } from "node:child_process";
 import { cp, readFile, rm } from "node:fs/promises";
@@ -19,12 +17,10 @@ import { fileURLToPath } from "node:url";
 const port = Number(process.env.PORT ?? 3100);
 const origin = `http://localhost:${port}`;
 const root = fileURLToPath(new URL("..", import.meta.url));
-const { NYX_GATEWAY_BIN: gatewayBin, NYX_LAMA_DIR: lamaDir } = process.env;
+const { NYX_GATEWAY_BIN: gatewayBin } = process.env;
 const { basePath } = JSON.parse(await readFile(`${root}/.next/routes-manifest.json`, "utf8"));
-if (lamaDir && !basePath) throw new Error("Nyxholm lama butuh build dengan NYXTRADE_BASE_PATH=/nyxtrade.");
 const APP = 4501;
 const GATEWAY = 4480;
-const LAMA = 4482;
 
 const children = [];
 const run = (cmd, args, opt) => {
@@ -42,19 +38,13 @@ await cp(`${root}/.next/static`, `${standalone}/.next/static`, { recursive: true
 await cp(`${root}/public`, `${standalone}/public`, { recursive: true });
 run(process.execPath, [`${standalone}/server.js`], { env: { PORT: String(APP), HOSTNAME: "127.0.0.1" } });
 
-if (gatewayBin) run(gatewayBin, [], { env: { NYX_E2E: "1", NYX_HTTP_ADDR: `127.0.0.1:${GATEWAY}`, NYX_APP_ORIGIN: origin } });
+if (gatewayBin) run(gatewayBin, [], { env: { NYX_HTTP_ADDR: `127.0.0.1:${GATEWAY}`, NYX_APP_ORIGIN: origin } });
 else await (await import("../tests/mock/server.ts")).startMock(GATEWAY);
-if (lamaDir)
-  run(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(LAMA)], {
-    cwd: lamaDir,
-    env: { NYX_ENV: "dev" },
-  });
 
 const under = (url, prefix) => url === prefix || url.startsWith(`${prefix}/`) || url.startsWith(`${prefix}?`);
 const target = (url) => {
-  if (under(url, "/v1") || under(url, "/__e2e") || under(url, "/__mock")) return GATEWAY;
-  if (!basePath || under(url, basePath)) return APP;
-  return lamaDir ? LAMA : null;
+  if (under(url, "/v1") || under(url, "/__mock")) return GATEWAY;
+  return !basePath || under(url, basePath) ? APP : null;
 };
 
 /* POST /__tunda?ms=1500 menahan jawaban refresh berikutnya: server sudah memutar cookie, browser belum menerimanya. */
@@ -123,6 +113,5 @@ const ready = async (url) => {
 await Promise.all([
   ready(`http://127.0.0.1:${APP}${basePath}/login`),
   ready(`http://127.0.0.1:${GATEWAY}/`),
-  lamaDir && ready(`http://127.0.0.1:${LAMA}/login`),
 ]);
 server.listen(port, "localhost", () => console.log(`Satu origin: ${origin}`));

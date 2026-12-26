@@ -62,6 +62,32 @@ jobs:
       - run: pnpm build
       - run: pnpm e2e --trace off --shard=${{ matrix.bagian }}/3
 
+  # Aplikasi di depan gateway asli: login, cookie, pembatas percobaan, dan pencabutan sesi.
+  e2e-gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env: { POSTGRES_USER: uji, POSTGRES_PASSWORD: uji, POSTGRES_DB: uji, POSTGRES_INITDB_ARGS: --locale=C.UTF-8 }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U uji" --health-interval 2s --health-timeout 5s --health-retries 30
+    env: { GOTOOLCHAIN: go1.27.4 }
+    defaults: { run: { working-directory: apps/web } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm build
+      - run: scripts/uji-gateway.sh
+
   # Test engine dan gateway memakai PostgreSQL sungguhan (docs/postgres.md).
   engine:
     runs-on: ubuntu-24.04

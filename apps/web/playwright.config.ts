@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
-import { at, BASE } from "./e2e/base";
+import { at } from "./e2e/base";
 
 const local = "/opt/pw-browsers/chromium";
-/** Diisi berarti menguji ke gateway asli dari repo lama. Lihat scripts/satu-origin.mjs. */
+/** Diisi berarti menguji ke gateway asli. Lihat scripts/uji-gateway.sh. */
 const gateway = !!process.env["NYX_GATEWAY_BIN"];
 const app = { command: "node scripts/satu-origin.mjs", url: `http://localhost:3100${at("/login")}`, reuseExistingServer: false };
 
 export default defineConfig({
   testDir: gateway ? "e2e/gateway" : "e2e",
-  testIgnore: gateway ? (BASE ? ["root.spec.ts"] : ["sesi.spec.ts"]) : ["gateway/**"],
+  testIgnore: gateway ? [] : ["gateway/**"],
   fullyParallel: !gateway,
   ...(gateway ? { workers: 1 } : {}),
   reporter: "list",

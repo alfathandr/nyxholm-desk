@@ -1,52 +1,64 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { addPasskeyDevice, storageDump } from "../passkey";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { at, url } from "../base";
+import { storageDump } from "../storage";
 
 /**
- * Aplikasi ini dan Nyxholm lama di satu origin, di depan gateway asli (mode e2e).
- * Dijalankan hanya bila NYX_GATEWAY_BIN dan NYX_LAMA_DIR diisi, lihat scripts/satu-origin.mjs.
+ * Aplikasi di depan gateway asli dan PostgreSQL, tanpa engine. Dijalankan lewat scripts/uji-gateway.sh, yang membuat
+ * admin dengan perintah server. Cookie, origin, pembatas percobaan, dan pencabutan sesi di sini semuanya asli.
  */
 const DAY = 86_400;
-const home = (page: Page) => page.getByRole("heading", { name: "Beranda" });
-const enter = (page: Page) => page.getByRole("button", { name: "Masuk dengan passkey" });
+const ADMIN = "pemilik@example.com";
+const PASSWORD = process.env["NYX_UJI_PASSWORD"]!;
+const home = (page: Page) => page.getByRole("heading", { level: 1, name: "Beranda" });
+const waiting = (page: Page) => page.getByRole("heading", { name: "Akun trading Anda belum disiapkan" });
+const enter = (page: Page) => page.getByRole("button", { name: "Masuk", exact: true });
+const alert = (page: Page) => page.locator("main").getByRole("alert");
 const cookie = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === "nx_rt");
 
-/** Daftarkan passkey pertama lewat onboarding Nyxholm lama. Setelah ini browser sudah punya sesi. */
-async function register(page: Page): Promise<void> {
-  await addPasskeyDevice(page.context(), page);
-  await page.goto("/onboarding");
-  await page.getByLabel("Device name").fill("Uji");
-  await page.getByRole("button", { name: "Register passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
+/** Setiap browser datang dari alamat sendiri, supaya pembatas per IP satu test tidak mengenai test lain. */
+let address = 0;
+const open = (browser: Browser) =>
+  browser.newContext({
+    baseURL: "http://localhost:3100",
+    locale: "id-ID",
+    extraHTTPHeaders: { "CF-Connecting-IP": `192.0.2.${++address}` },
+  });
+async function login(page: Page, email = ADMIN, password = PASSWORD, keep = true): Promise<void> {
+  await page.goto(at("/login"));
+  await expect(enter(page)).toBeEnabled();
+  await page.getByRole("checkbox", { name: "Ingat perangkat ini" }).setChecked(keep);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await enter(page).click();
+}
+/** Admin membuat pengguna lewat halaman Pengguna, seperti yang dilakukan pemilik. */
+async function invite(admin: Page, name: string): Promise<{ email: string; password: string }> {
+  await admin.goto(at("/pengguna"));
+  const form = admin.getByRole("form", { name: "Tambah pengguna" });
+  const email = `${name.toLowerCase()}@example.com`;
+  await form.getByLabel("Nama").fill(name);
+  await form.getByLabel("Email").fill(email);
+  await form.getByRole("button", { name: "Buat password acak" }).click();
+  const password = await form.getByLabel("Password", { exact: true }).inputValue();
+  await form.getByRole("button", { name: "Buat akun" }).click();
+  await expect(form.getByRole("status")).toContainText(`Akun untuk ${email} dibuat.`);
+  return { email, password };
 }
 
-test.beforeEach(async ({ request }) => {
-  expect((await request.post("/__e2e/reset")).status()).toBe(204);
-});
-
-test("belum ada passkey: arahkan ke Nyxholm, lalu sesi dari sana langsung berlaku", async ({ page }) => {
-  await page.goto(at());
-  await expect(page.getByRole("link", { name: "Buka Nyxholm" })).toBeVisible();
-  await register(page);
-  await page.goto(at("/login"));
-  await expect(home(page)).toBeVisible();
-});
-
-test("login passkey, umur sesi, muat ulang, dan token hanya di memori", async ({ page, context }) => {
-  await register(page);
+test("login, umur sesi, muat ulang, dan token hanya di memori", async ({ browser }) => {
   for (const [keep, days] of [
     [true, 30],
     [false, 7],
   ] as const) {
-    await context.clearCookies();
+    const context = await open(browser);
+    const page = await context.newPage();
     await page.goto(at());
     await expect(page).toHaveURL(url("/login"));
-    await expect(enter(page)).toBeEnabled();
-    await page.getByRole("checkbox", { name: "Ingat perangkat ini" }).setChecked(keep);
-    const answer = page.waitForResponse("**/v1/auth/passkey/login/finish");
-    await enter(page).click();
+    const answer = page.waitForResponse("**/v1/auth/login");
+    await login(page, ADMIN, PASSWORD, keep);
     const { accessToken } = (await (await answer).json()) as { accessToken: string };
     await expect(home(page)).toBeVisible();
+    await expect(page).toHaveURL(url());
 
     const c = (await cookie(context))!;
     expect(c).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/v1/auth" });
@@ -55,138 +67,157 @@ test("login passkey, umur sesi, muat ulang, dan token hanya di memori", async ({
     expect(left).toBeLessThanOrEqual(days * DAY);
     expect(accessToken.length).toBeGreaterThan(20);
     const dump = await storageDump(page);
-    expect(dump).not.toContain(accessToken);
-    expect(dump).not.toContain(c.value);
+    for (const secret of [accessToken, c.value, PASSWORD]) expect(dump).not.toContain(secret);
 
     await page.reload();
     await expect(home(page)).toBeVisible();
+    await page.goto(at("/login"));
+    await expect(home(page)).toBeVisible();
+    await context.close();
   }
 });
 
-test("passkey yang tidak dikenal ditolak, lalu dikunci setelah lima kali", async ({ page, context }) => {
-  await register(page);
-  await context.clearCookies();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await page.goto(at("/login"));
-  /* Tanda tangan dirusak di perjalanan, jadi gateway sendiri yang menolak. */
-  await page.route("**/v1/auth/passkey/login/finish", async (r) => {
-    const body = r.request().postDataJSON() as { credential: { response: { signature: string } } };
-    const s = body.credential.response.signature;
-    body.credential.response.signature = s.slice(0, -6) + (s.endsWith("AAAAAA") ? "BBBBBB" : "AAAAAA");
-    await r.continue({ postData: JSON.stringify(body) });
-  });
-  const alert = page.locator("main").getByRole("alert");
-  for (let i = 0; i < 5; i++) {
-    const answer = page.waitForResponse("**/v1/auth/passkey/login/finish");
-    await enter(page).click();
-    expect((await answer).status()).toBe(401);
-    await expect(alert).toHaveText("Passkey tidak dikenali.");
-    await expect(enter(page)).toBeEnabled();
-  }
-  await enter(page).click();
-  await expect(alert).toHaveText(/^Terlalu banyak percobaan\. Coba lagi dalam (\d+ detik|1 menit)\.$/);
-});
-
-test("dua aplikasi dan dua tab dimuat ulang bersamaan tanpa kehilangan sesi", async ({ page, context }) => {
+test("dua tab dimuat ulang bersamaan tanpa kehilangan sesi, juga saat refresh bertabrakan", async ({ browser, request }) => {
   test.setTimeout(120_000);
-  await register(page);
+  const context = await open(browser);
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await Promise.all([a.goto(at()), b.goto(at())]);
-  await Promise.all([home(a), home(b)].map((h) => expect(h).toBeVisible()));
-
+  await login(a);
+  await expect(home(a)).toBeVisible();
+  await b.goto(at());
+  await expect(home(b)).toBeVisible();
   const visited: string[] = [];
   for (const p of [a, b]) p.on("framenavigated", (f) => visited.push(new URL(f.url()).pathname));
   for (let i = 0; i < 12; i++) {
-    await Promise.all([page.reload(), a.reload(), b.reload()]);
-    await Promise.all([home(a), home(b)].map((h) => expect(h).toBeVisible()));
+    await Promise.all([a.reload(), b.reload()]);
+    await Promise.all([a, b].map((p) => expect(home(p)).toBeVisible()));
   }
   expect(visited.filter((p) => p.endsWith("/login"))).toEqual([]);
-  /* Sesi tidak dicabut di server: aplikasi lama juga masih masuk. */
-  await page.goto("/onboarding");
-  await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
-});
 
-test("refresh bertabrakan dengan aplikasi lama: dicoba lagi, sesi tidak dicabut", async ({ page, context, request }) => {
-  await register(page);
-  const a = await context.newPage();
-  const statuses: number[] = [];
-  a.on("response", (r) => {
-    if (r.url().endsWith("/v1/auth/refresh")) statuses.push(r.status());
-  });
+  /* Server sudah memutar cookie, tetapi jawabannya hilang karena tab ditutup. Tab lain mencoba lagi. */
   await request.post("/__tunda?ms=1800");
-  /* Aplikasi lama memutar cookie lebih dulu, tetapi jawabannya tertahan. */
-  const first = page.waitForRequest("**/v1/auth/refresh");
-  const reloaded = page.reload();
+  const first = a.waitForRequest("**/v1/auth/refresh");
+  void a.reload().catch(() => undefined);
   await first;
-  await a.waitForTimeout(200);
-  await a.goto(at());
+  await b.waitForTimeout(200);
+  await b.reload();
+  await expect(home(b)).toBeVisible();
   await expect(home(a)).toBeVisible();
-  await reloaded;
-  expect(statuses[0]).toBe(409);
-  expect(statuses.at(-1)).toBe(200);
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
+  await context.close();
 });
 
-test("keluar berlaku untuk kedua aplikasi dan semua tab", async ({ page, context }) => {
-  await register(page);
+test("keluar berlaku di semua tab, dan masuk di satu tab memulihkan yang lain", async ({ browser }) => {
+  const context = await open(browser);
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await Promise.all([a.goto(at()), b.goto(at())]);
+  await login(a);
+  await expect(home(a)).toBeVisible();
+  await b.goto(at());
   await expect(home(b)).toBeVisible();
   await a.locator(".nx-profile-btn").click();
-  await a.getByRole("button", { name: "Keluar" }).click();
-  await expect(enter(a)).toBeEnabled();
-  await expect(enter(b)).toBeEnabled();
+  await a.getByRole("button", { name: "Keluar", exact: true }).click();
+  for (const p of [a, b]) await expect(p).toHaveURL(url("/login"));
   expect(await cookie(context)).toBeUndefined();
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/login$/);
-
-  /* Masuk di satu tab memulihkan tab lain dan aplikasi lama. */
-  await addPasskeyDevice(context, a);
-  await page.getByRole("button", { name: "Continue with passkey" }).click();
-  await expect(page).not.toHaveURL(/\/login$/);
-  await b.reload();
+  await login(a);
+  await expect(home(a)).toBeVisible();
   await expect(home(b)).toBeVisible();
-
-  /* Keluar dari aplikasi lama: permintaan berikutnya dari sini ditolak dan kembali ke layar masuk. */
-  const token = page.waitForRequest((r) => r.url().includes("/v1/") && !!r.headers()["authorization"]);
-  await page.reload();
-  const bearer = (await token).headers()["authorization"]!;
-  await page.evaluate((h) => fetch("/v1/auth/logout", { method: "POST", headers: { Authorization: h } }), bearer);
-  await b.reload();
-  await expect(enter(b)).toBeEnabled();
+  await context.close();
 });
 
-test("masuk dari perangkat lain: disetujui, ditolak, dan dibatalkan", async ({ page, browser }) => {
-  await register(page);
-  const other = await browser.newContext({ baseURL: "http://localhost:3100", locale: "id-ID" });
-  const pc = await other.newPage();
-  await pc.goto(at("/login"));
-  const start = async () => {
-    const answer = pc.waitForResponse("**/v1/auth/device/start");
-    await pc.getByRole("button", { name: /Masuk dari perangkat lain|Buat kode baru/ }).click();
-    const d = (await (await answer).json()) as { userCode: string; approveKey: string };
-    await expect(pc.getByText(d.userCode)).toBeVisible();
-    return d;
-  };
+test("admin membuat pengguna, pengguna itu masuk, lalu dinonaktifkan dan langsung keluar", async ({ browser }) => {
+  const [mine, his] = [await open(browser), await open(browser)];
+  const [admin, friend] = [await mine.newPage(), await his.newPage()];
+  await login(admin);
+  await expect(home(admin)).toBeVisible();
+  const made = await invite(admin, "Budi");
 
-  const refused = await start();
-  await page.goto(`/login/approve?t=${refused.approveKey}`);
-  await page.getByRole("button", { name: "Deny" }).click();
-  await expect(pc.getByRole("alert").filter({ hasText: "Permintaan ditolak dari perangkat lain." })).toBeVisible();
+  await login(friend, made.email, made.password);
+  await expect(waiting(friend)).toBeVisible();
+  /* Yang menolak adalah gateway, bukan hanya layar yang disembunyikan. */
+  const status = await friend.evaluate(async () => {
+    const r = await fetch("/v1/auth/refresh", { method: "POST" });
+    const { accessToken } = (await r.json()) as { accessToken: string };
+    const at = async (path: string) => (await fetch(path, { headers: { Authorization: `Bearer ${accessToken}` } })).status;
+    return { users: await at("/v1/users"), ai: await at("/v1/trading/autopilot/state"), positions: await at("/v1/trading/positions") };
+  });
+  expect(status).toEqual({ users: 403, ai: 403, positions: 409 });
 
-  const dropped = await start();
-  await pc.getByRole("button", { name: "Kembali" }).click();
-  await expect(enter(pc)).toBeVisible();
-  await expect.poll(async () => (await page.request.get(`/v1/auth/device/info?t=${dropped.approveKey}`)).status()).toBe(404);
+  await admin.reload();
+  const card = admin.getByRole("region", { name: "Budi", exact: true });
+  await card.getByRole("button", { name: "Nonaktifkan" }).click();
+  await card.getByRole("button", { name: "Nonaktifkan Budi" }).click();
+  await expect(card.locator(".nx-pill")).toHaveText("Nonaktif");
+  await friend.reload();
+  await expect(friend).toHaveURL(url("/login"));
+  await login(friend, made.email, made.password);
+  await expect(alert(friend)).toHaveText("Email atau password salah.");
 
-  const ok = await start();
-  await page.goto(`/login/approve?t=${ok.approveKey}`);
-  await expect(page.getByTestId("approve-confirm-code")).toHaveText(ok.userCode);
-  await page.getByRole("button", { name: "Approve with passkey" }).click();
-  await expect(home(pc)).toBeVisible();
-  const c = (await other.cookies()).find((x) => x.name === "nx_rt")!;
-  expect(c.expires - Date.now() / 1000).toBeGreaterThan(29 * DAY);
-  await other.close();
+  await card.getByRole("button", { name: "Aktifkan" }).click();
+  await expect(card.locator(".nx-pill")).toHaveText("Aktif");
+  await login(friend, made.email, made.password);
+  await expect(waiting(friend)).toBeVisible();
+  await mine.close();
+  await his.close();
+});
+
+test("ganti password dan reset oleh admin memutus sesi yang lama", async ({ browser }) => {
+  const [mine, laptop, phone] = [await open(browser), await open(browser), await open(browser)];
+  const [admin, one, two] = [await mine.newPage(), await laptop.newPage(), await phone.newPage()];
+  await login(admin);
+  await expect(home(admin)).toBeVisible();
+  const made = await invite(admin, "Citra");
+  for (const p of [one, two]) {
+    await login(p, made.email, made.password);
+    await expect(waiting(p)).toBeVisible();
+  }
+  await one.goto(at("/akun"));
+  await expect(one.getByRole("region", { name: "Perangkat yang masuk" }).getByRole("button", { name: /^Keluarkan .+, masuk/ })).toHaveCount(1);
+  const form = one.getByRole("form", { name: "Ganti password" });
+  await form.getByLabel("Password sekarang").fill(made.password);
+  await form.getByLabel("Password baru").fill("password-pilihan-citra");
+  await form.getByRole("button", { name: "Simpan password baru" }).click();
+  await expect(form.getByRole("status")).toContainText("Password diganti.");
+  await two.reload();
+  await expect(two).toHaveURL(url("/login"));
+  await one.reload();
+  await expect(form).toBeVisible();
+
+  await admin.reload();
+  const card = admin.getByRole("region", { name: "Citra", exact: true });
+  await card.getByRole("button", { name: "Reset password" }).click();
+  await card.getByLabel("Password", { exact: true }).fill("password-dari-admin");
+  await card.getByRole("button", { name: "Simpan password baru" }).click();
+  await expect(card.getByRole("status")).toContainText("Password diganti.");
+  await one.reload();
+  await expect(one).toHaveURL(url("/login"));
+  await login(one, made.email, "password-pilihan-citra");
+  await expect(alert(one)).toHaveText("Email atau password salah.");
+  await login(one, made.email, "password-dari-admin");
+  await expect(waiting(one)).toBeVisible();
+  for (const c of [mine, laptop, phone]) await c.close();
+});
+
+test("salah lima kali dikunci dengan jeda, dan jawabannya sama untuk email yang tidak terdaftar", async ({ browser }) => {
+  for (const email of [ADMIN, "tidak-ada@example.com"]) {
+    const context = await open(browser);
+    const page = await context.newPage();
+    await login(page, email, "password-yang-salah");
+    for (let i = 0; i < 4; i++) {
+      await expect(alert(page)).toHaveText("Email atau password salah.");
+      await expect(enter(page)).toBeEnabled();
+      const answer = page.waitForResponse("**/v1/auth/login");
+      await enter(page).click();
+      expect((await answer).status()).toBe(401);
+    }
+    await expect(enter(page)).toBeEnabled();
+    await enter(page).click();
+    await expect(alert(page)).toHaveText(/^Terlalu banyak percobaan\. Coba lagi dalam (\d+ detik|1 menit)\.$/);
+    await context.close();
+  }
+});
+
+test("host yang tidak diterima gateway: tetap ke /login, dan alasannya disebut", async ({ page }) => {
+  const refresh = page.waitForResponse("**/v1/auth/refresh");
+  await page.goto(`http://127.0.0.1:3100${at()}`);
+  expect((await refresh).status()).toBe(403);
+  await expect(page).toHaveURL(`http://127.0.0.1:3100${at("/login")}`);
+  await expect(alert(page)).toHaveText("Server Nyxholm belum menerima login dari alamat ini.");
 });
