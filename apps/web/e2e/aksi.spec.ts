@@ -130,7 +130,7 @@ test.describe("akun Exness", () => {
     await input.fill("/status");
     await input.press("Enter");
     await expect(page.locator(".nx-msg.is-assistant").last()).toContainText(
-      "Akun: Exness (Live)",
+      "Akun: Exness (Real)",
     );
     await input.fill("Lanjut");
     await input.press("Enter");

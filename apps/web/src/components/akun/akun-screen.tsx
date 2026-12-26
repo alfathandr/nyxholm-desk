@@ -7,6 +7,7 @@ import { TextField } from "@/components/ui/field";
 import { Load } from "@/components/layar/parts";
 import { authApi, type DeviceSession } from "@/lib/api/auth";
 import { logout, logoutEverywhere, useSession } from "@/lib/session";
+import { ExnessAccounts } from "./exness";
 import { Screen, useTask, when } from "./frame";
 
 const KEY = ["akun", "perangkat"];
@@ -24,6 +25,7 @@ export function AccountScreen() {
           {user.email} · {user.role === "admin" ? "Admin" : "Pengguna"}
         </p>
       </section>
+      <ExnessAccounts />
       <Devices />
       <Password email={user.email} />
     </Screen>

@@ -5,7 +5,7 @@ import type { TradingHistoryItem, TradingPosition } from "@/lib/api/types/tradin
 import { calendar } from "@/lib/desk/calendar";
 import { aiBot, heroView, notices, performance, profiles, pythonBot, riskItems } from "@/lib/desk/account";
 import { analysisLines, auditDecisions, liveState, logDecision, newest, planView } from "@/lib/desk/ai";
-import { ownerOf, plain, symbolOf, type Desk } from "@/lib/desk/base";
+import { isDemo, ownerOf, plain, symbolOf, type Desk } from "@/lib/desk/base";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
 import { analysisOf, candlesOf, dayStats, nearLevels, withPrice } from "@/lib/desk/market";
 import { byDay, chartMarkers, chartOrders, indexAt, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
@@ -298,17 +298,25 @@ describe("akun, performa, dan bot", () => {
     ).toBe("Lot minimum BTCUSD butuh risiko $13,00 per trade. Batas Anda $10,00. Ubah batasnya di Nyxholm.");
   });
   it("batas risiko hanya yang dikirim backend", () => {
-    expect(riskItems(mock.autopilot(), mock.riskLimits(), 2, mock.exposure())).toEqual([
-      { label: "Rugi harian", used: "$12,80", limit: "$50,00", pct: 26 },
+    expect(riskItems(desk, mock.riskLimits(), 2, mock.exposure())).toEqual([
+      { label: "Rugi harian", used: "$0,00", limit: "$50,00", pct: 0 },
       { label: "Slot posisi", used: "2", limit: "3", pct: 67 },
       { label: "Risiko gabungan XAUUSD", used: "$15,50", limit: "$20,00", pct: 78 },
     ]);
     expect(
-      riskItems(undefined, undefined, undefined, {
+      riskItems({ account: undefined }, undefined, undefined, {
         items: [],
         limits: { maxCombinedInstrumentRiskUsd: null, maxTotalOpenPositionsAllBots: null },
       }),
     ).toEqual([]);
+    const loss = (over: object) => riskItems({ account: { ...mock.account(), ...over } }, mock.riskLimits(), undefined, undefined)[0];
+    /* Untung menutup rugi, akun sen dihitung ke dolar, dan nilai yang belum ada tidak ditulis nol. */
+    expect(loss({ realizedPnlToday: "30.00", floatingPnl: "-10.00" })).toMatchObject({ used: "$0,00", pct: 0 });
+    expect(loss({ realizedPnlToday: "-900.00", floatingPnl: "-100.00", currency: "USC", accountUnitsPerUsd: "100" })).toMatchObject({
+      used: "$10,00",
+      pct: 20,
+    });
+    expect(loss({ realizedPnlToday: null })).toMatchObject({ used: "-", pct: 0 });
   });
   it("profile aktif mengikuti mode akun", () => {
     const at = (mode: "real" | "none", list = mock.accounts()) => profiles(mode, list, null, mock.account());
@@ -320,7 +328,12 @@ describe("akun, performa, dan bot", () => {
       ["Exness Raw", "live", "ok"],
       ["Exness Standard", "live", "failed"],
     ]);
-    /* Akun real tanpa daftar tetap tampil sebagai Live. */
+    const demo = mock.accounts().map((a) => ({ ...a, mode: "demo" as const }));
+    expect(at("real", demo).list.map((p) => p.mode)).toEqual(["demo", "demo"]);
+    expect(isDemo({ accounts: demo, envAccount: null })).toBe(true);
+    expect(isDemo({ accounts: mock.accounts(), envAccount: null })).toBe(false);
+    expect(isDemo(undefined)).toBe(false);
+    /* Akun tanpa daftar dianggap real. */
     expect(at("real", []).list[0]).toMatchObject({ mode: "live", id: at("real", []).value });
   });
   it("kalender dan notifikasi", () => {

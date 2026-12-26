@@ -8,9 +8,10 @@ import { Button, Icon, Wordmark } from "@/components/ui";
 import { BASE_PATH } from "@/lib/config";
 import { makeClient } from "@/lib/desk/data";
 import { logout } from "@/lib/session";
+import { ExnessAccounts } from "./exness";
 import { useTask } from "./frame";
 
-/** Untuk pengguna yang belum punya engine. Tidak ada endpoint trading yang dipanggil dari sini. */
+/** Untuk pengguna yang belum punya akun Exness, jadi juga belum punya engine. Dari trading hanya daftar akun yang dipanggil. */
 export function NotReady({ children }: { children: ReactNode }) {
   const [client] = useState(makeClient);
   const at = usePathname();
@@ -30,12 +31,12 @@ function Waiting() {
       <div style={{ padding: "8px 4px" }}>
         <Wordmark width={120} />
       </div>
-      <section className="nx-card">
-        <h1 className="title">Akun trading Anda belum disiapkan</h1>
+      <section className="nx-card" aria-label="Belum ada akun Exness">
+        <h1 className="title">Belum ada akun Exness</h1>
         <p className="body nx-muted">
-          Order, posisi, dan bot baru tampil setelah admin menyiapkannya. Chart dan Rekomendasi Entry sudah bisa dilihat sekarang.
+          Order, posisi, dan bot tampil setelah akun Anda terhubung. Chart dan Rekomendasi Entry sudah bisa dilihat sekarang.
         </p>
-        <a className="nx-btn nx-btn-primary nx-btn-l nx-block" href={`${BASE_PATH}/tamu`}>
+        <a className="nx-btn nx-btn-neutral nx-btn-l nx-block" href={`${BASE_PATH}/tamu`}>
           <Icon name="terminal" size={20} />
           <span>Lihat chart</span>
         </a>
@@ -48,6 +49,7 @@ function Waiting() {
         </Button>
         {note}
       </section>
+      <ExnessAccounts />
     </main>
   );
 }

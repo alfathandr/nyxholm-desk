@@ -62,7 +62,7 @@ jobs:
       - run: pnpm build
       - run: pnpm e2e --trace off --shard=${{ matrix.bagian }}/3
 
-  # Aplikasi di depan gateway asli: login, cookie, pembatas percobaan, dan pencabutan sesi.
+  # Aplikasi di depan gateway asli: login, cookie, pencabutan sesi, dan dua pengguna dengan engine dan akun masing-masing.
   e2e-gateway:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -86,6 +86,7 @@ jobs:
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
+      - run: cd ../trading-engine && python3.12 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
       - run: scripts/uji-gateway.sh
 
   # Test engine dan gateway memakai PostgreSQL sungguhan (docs/postgres.md).

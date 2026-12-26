@@ -10,7 +10,7 @@ import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
 import type { BotsOverview } from "@/lib/api/types/bots";
 import type { TradingStatus } from "@/lib/api/types/trading";
 import { aiEnabled } from "@/lib/desk/ai";
-import { plain } from "@/lib/desk/base";
+import { isDemo, plain } from "@/lib/desk/base";
 import { keys } from "@/lib/desk/keys";
 import { explain } from "@/lib/desk/reasons";
 import { clock } from "@/lib/format";
@@ -73,7 +73,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         .catch(() => undefined);
       if (!status) return "Status server belum dimuat.";
       return [
-        `Akun: ${status.mode === "real" ? "Exness (Live)" : "belum ada akun Exness"}`,
+        `Akun: ${status.mode === "real" ? `Exness (${isDemo(qc.getQueryData(keys.accounts)) ? "Demo" : "Real"})` : "belum ada akun Exness"}`,
         `Instrumen aktif: ${status.instrument}`,
         `Kill switch: ${status.haltActive ? "aktif, trading terkunci" : "tidak aktif"}`,
         `AI Autopilot: ${ai ? (aiEnabled(ai) ? "menyala" : "mati") : "belum dimuat"}`,

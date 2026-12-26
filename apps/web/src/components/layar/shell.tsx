@@ -169,6 +169,7 @@ function NewVersion() {
 const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/akun": "Akun", "/pengguna": "Pengguna" };
 function Topbar() {
   const at = usePathname();
+  const title = at.startsWith("/pengguna/") ? "Akun pengguna" : TITLES[at];
   const router = useRouter();
   const items = useInstruments();
   const { sym, setSym, screen } = useUi();
@@ -184,9 +185,9 @@ function Topbar() {
   };
   return (
     <header className="nx-topbar">
-      {TITLES[at] ? (
+      {title ? (
         <h1 className="title" style={{ paddingLeft: 8 }}>
-          {TITLES[at]}
+          {title}
         </h1>
       ) : (
         <>
@@ -269,9 +270,10 @@ function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-/** Di mobile pemilih akun hanya ada di Beranda, jadi akun real diberi label di setiap layar lain. */
+/** Di mobile pemilih akun hanya ada di Beranda, jadi jenis akun diberi label di setiap layar lain. */
 export function LiveTag() {
-  return useMode() === "live" ? <ModeTag mode="live" /> : null;
+  const mode = useMode();
+  return mode ? <ModeTag mode={mode} /> : null;
 }
 export function MobileTitle({ title, side }: { title: string; side?: ReactNode }) {
   return (

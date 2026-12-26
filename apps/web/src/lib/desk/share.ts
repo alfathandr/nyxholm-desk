@@ -32,6 +32,7 @@ import {
   BOT_ORDER,
   cash,
   digitsOf,
+  modeOf,
   ownerOf,
   symbolOf,
   type Desk,
@@ -253,7 +254,7 @@ export function shareTrade(
     symbol: o.symbol,
     side: o.side,
     bot: o.bot,
-    mode: "live",
+    mode: modeOf(d),
     status: STATUS[o.view.exit],
     date: moment(o.closedAt),
     duration:

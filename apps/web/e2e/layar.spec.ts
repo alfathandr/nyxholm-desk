@@ -259,7 +259,7 @@ test("melihat instrumen lain tidak mengubah instrumen aktif", async ({ page }) =
   expect(sent).toEqual([]);
 });
 
-test("label Live terlihat di setiap layar saat akun real", async ({ page }) => {
+test("label Real terlihat di setiap layar saat akun real", async ({ page }) => {
   await patch(page, "**/v1/trading/status", (b) => (b["mode"] = "real"));
   await page.routeWebSocket(/\/v1\/trading\/ws/, () => undefined);
   for (const size of [SIZES[0], SIZES[2], SIZES[5]])
@@ -267,13 +267,13 @@ test("label Live terlihat di setiap layar saat akun real", async ({ page }) => {
       await open(page, path, size);
       await expect(title(page, name)).toBeVisible();
       await expect(
-        page.getByText("Live", { exact: true }).filter({ visible: true }).and(page.locator(".nx-mode, .nx-mode *")).first(),
+        page.getByText("Real", { exact: true }).filter({ visible: true }).and(page.locator(".nx-mode, .nx-mode *")).first(),
       ).toBeVisible();
     }
   for (const size of [SIZES[0], SIZES[2], SIZES[5]]) {
     await open(page, "/terminal", size);
     await page.getByRole("button", { name: "Layar penuh" }).click();
-    await expect(page.locator(".nx-mode").filter({ hasText: "Live" }).first()).toBeVisible();
+    await expect(page.locator(".nx-mode").filter({ hasText: "Real" }).first()).toBeVisible();
   }
 });
 

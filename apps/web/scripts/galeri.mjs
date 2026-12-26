@@ -49,8 +49,8 @@ const current = (html) =>
     .replaceAll("hyper_scalper", "mm_hunter")
     .replaceAll('"demo_sim"', '"live"')
     .replace("</head>", '<style>.nx-field:has([aria-label="Jenis aktif"]){display:none}</style></head>');
-/** Bundel desain: tanpa bot itu di saringan chart dan tanpa ikonnya di daftar ikon. */
-const currentBundle = (js) => js.replace('"hyper_scalper",', "").replace(/,scalper:\w+/, "");
+/** Bundel desain: tanpa bot itu di saringan chart dan tanpa ikonnya di daftar ikon. Label akun real sekarang "Real". */
+const currentBundle = (js) => js.replace('"hyper_scalper",', "").replace(/,scalper:\w+/, "").replaceAll('live:"Live"', 'live:"Real"');
 const page = (html) =>
   html
     .replace(/<script src="[^"]*vendor\/[^"]*"><\/script>/g, "")

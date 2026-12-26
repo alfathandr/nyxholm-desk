@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
-import type { DeviceSession, ManagedUser, Me } from "../../src/lib/api/auth.ts";
+import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
 import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
@@ -81,6 +81,36 @@ const users = (): ManagedUser[] => [
   { id: "u-2", email: "teman@example.com", name: "Teman Satu", role: "user", active: true, bots: ["mm_hunter"], createdAt: ago(40_000), lastSeenAt: ago(600) },
   { id: "u-3", email: "teman.kedua.dengan.alamat.panjang@example.com", name: "Teman Dua", role: "user", active: false, bots: [], createdAt: ago(30_000) },
 ];
+const trading = (): UserTrading[] => [
+  {
+    userId: "u-2",
+    engineState: "running",
+    engineMemoryBytes: 100_491_264,
+    engineRestarts: 1,
+    accountAlias: "Exness Teman",
+    accountMode: "demo",
+    currency: "USC",
+    balance: "70000.00",
+    equity: "69940.00",
+    floatingPnl: "-60.00",
+    realizedPnlToday: "260.00",
+    openPositionsCount: 1,
+  },
+  {
+    userId: "u-3",
+    engineState: "no_memory",
+    engineMemoryBytes: 0,
+    engineRestarts: 0,
+    accountAlias: "Exness Teman Dua",
+    accountMode: "real",
+    currency: null,
+    balance: null,
+    equity: null,
+    floatingPnl: null,
+    realizedPnlToday: null,
+    openPositionsCount: null,
+  },
+];
 /** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
 const ADMIN_ONLY = /^\/(users|trading\/(autopilot|chat|events)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const fresh = () => ({
@@ -96,11 +126,15 @@ const fresh = () => ({
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
+  /** Kunci terakhir yang dikirim ditolak Exness. */
+  badKey: false,
   /** Pengguna yang sedang masuk. */
   user: { ...ADMIN } as Me,
   password: PASSWORD,
   sessions: sessions(),
   users: users(),
+  /** Ringkasan akun Exness milik pengguna lain. */
+  trading: trading(),
   tickets: new Set<string>(),
   answers: new Map<string, { status: number; body: unknown }>(),
   calls: [] as Call[],
@@ -174,7 +208,7 @@ export async function startMock(port = 0): Promise<MockServer> {
   const access = (path: string) => {
     if (path.startsWith("/auth/") || path.startsWith("/public/")) return;
     if (s.user.role !== "admin" && ADMIN_ONLY.test(path)) throw new Problem(403, "forbidden", "Fitur ini hanya untuk admin.");
-    if (path.startsWith("/trading/") && !s.user.tradingReady)
+    if (path.startsWith("/trading/") && !path.startsWith("/trading/accounts") && !s.user.tradingReady)
       throw new Problem(409, "no_exness_account", "Akun trading belum disiapkan.");
     const id = /^\/trading\/python-bots\/(mm_hunter|trend_runner)(\/|$)/.exec(path)?.[1];
     /* Backtest menjadi sumber Rekomendasi Entry, yang terbuka untuk semua pengguna. */
@@ -236,8 +270,24 @@ export async function startMock(port = 0): Promise<MockServer> {
         s.users = [...s.users, made];
         return made;
       }
+      if (is("GET", "trading")) return { items: s.trading, serverMemoryAvailableBytes: 3_328_599_654 };
       const u = s.users.find((x) => x.id === p[0]);
       if (!u) throw new Problem(404, "not_found", "Pengguna tidak ditemukan");
+      if (method === "GET" && p[1] === "trading") {
+        const t = s.trading.find((x) => x.userId === u.id);
+        if (!t) throw new Problem(409, "no_exness_account", "Pengguna ini belum punya akun Exness.");
+        const what = p.slice(2).join("/");
+        const btc = s.positions.filter((x) => x.instrument === "BTCUSD").map((x) => asGateway(x));
+        if (what === "account") return { ...sample.account(), ...t, accountUnitsPerUsd: "100" };
+        if (what === "positions") return { mode: "real", items: btc };
+        if (what === "orders") return { mode: "real", items: [] };
+        if (what === "history") return { mode: "real", items: s.history.map((h) => asGateway(h, "positionOrigin")), nextCursor: null };
+        if (what === "python-bots")
+          return { engineMode: "real", activeInstrument: "BTCUSD", killSwitchActive: false, items: s.bots.filter((b) => (u.bots as string[]).includes(b.botId)) };
+        if (what === "python-bots/trades") return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
+        if (what === "python-bots/chart-activity") return sample.chartActivity("BTCUSD", s.positions);
+        throw new Problem(404, "not_found", "Not Found");
+      }
       if (u.role === "admin") throw new Problem(403, "admin_managed_on_server", "Admin dikelola lewat perintah di server.");
       if (is("PATCH", "*")) {
         Object.assign(u, body);
@@ -427,7 +477,35 @@ export async function startMock(port = 0): Promise<MockServer> {
         push({ type: "autopilot_state", autopilot: s.autopilot });
         return s.autopilot;
       }
+      if (is("POST", "accounts")) {
+        if (body["accountId"] === "10010001") throw new Problem(409, "account_taken", "Nomor akun Exness ini sudah terdaftar.");
+        const made = sample.exness(randomUUID(), String(body["alias"]), {
+          mode: body["mode"] as "real" | "demo",
+          accountIdMasked: `••••${String(body["accountId"]).slice(-4)}`,
+          currency: "",
+          leverage: 0,
+          lastTestStatus: "",
+        });
+        s.accounts = [...s.accounts, made];
+        s.badKey = body["apiKey"] === "salah";
+        return made;
+      }
+      if (is("POST", "accounts/*/test") || is("PUT", "accounts/*")) {
+        const ok = !(is("PUT", "accounts/*") ? (s.badKey = body["apiKey"] === "salah") : s.badKey);
+        const message = ok ? "Koneksi berhasil" : "Autentikasi Exness gagal: API key/secret ditolak.";
+        s.accounts = s.accounts.map((a) =>
+          a.id === p[1] ? { ...a, currency: "USD", leverage: 500, lastTestStatus: ok ? "ok" : "failed", lastTestMessage: message } : a,
+        );
+        return { ok, message };
+      }
+      if (is("DELETE", "accounts/*")) {
+        if (s.accounts.some((a) => a.id === p[1] && a.isActive)) s.mode = "none";
+        s.accounts = s.accounts.filter((a) => a.id !== p[1]);
+        s.user.tradingReady = s.user.role === "admin" || s.accounts.length > 0;
+        return;
+      }
       if (is("POST", "accounts/*/activate")) {
+        s.user.tradingReady = true;
         s.accounts = s.accounts.map((a) => ({ ...a, isActive: a.id === p[1] }));
         s.mode = "real";
         return s.accounts.find((a) => a.id === p[1]);

@@ -7,7 +7,7 @@ import { ApiError } from "@/lib/api/http";
 import { clock } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { aiBot, profiles, pythonBot, riskItems, type BotView } from "./account";
-import { accountMode, symbolOf } from "./base";
+import { modeOf, symbolOf } from "./base";
 import {
   useAccount,
   useAccounts,
@@ -141,7 +141,7 @@ export function useBotViews(): BotView[] {
     () =>
       [
         ...(ai ? [{ ...aiBot(desk, ai, history ?? [], positions ?? [], active), ...(mode ? { mode } : {}) }] : []),
-        ...(bots ?? []).map((b) => (admin ? pythonBot(b) : withoutAi(pythonBot(b)))),
+        ...(bots ?? []).map((b) => (admin ? pythonBot(b, modeOf(desk)) : withoutAi(pythonBot(b, modeOf(desk))))),
       ].sort((a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot)),
     [desk, bots, ai, history, positions, active, mode, admin],
   );
@@ -150,7 +150,7 @@ export const activeText = (bots: BotView[], killed: boolean) =>
   killed ? "Kill switch aktif" : bots.length ? `${bots.filter((b) => b.enabled).length} dari ${bots.length} bot aktif` : "";
 
 export function useRisk() {
-  return riskItems(useAutopilot().data ?? undefined, useLimits().data, usePositions().data?.items.length, useExposure().data);
+  return riskItems(useDesk(), useLimits().data, usePositions().data?.items.length, useExposure().data);
 }
 
 export function useProfiles() {
@@ -164,5 +164,7 @@ export function useProfiles() {
 }
 export function useMode() {
   const m = useStatus().data?.mode;
-  return m ? accountMode(m) : null;
+  const list = useAccounts();
+  const desk = useDesk();
+  return m === "real" && (list.data || list.isError) ? modeOf(desk) : null;
 }

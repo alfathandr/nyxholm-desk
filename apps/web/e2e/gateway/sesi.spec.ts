@@ -1,49 +1,15 @@
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { at, url } from "../base";
 import { storageDump } from "../storage";
+import { ADMIN, enter, home, invite, login, open, PASSWORD, waiting } from "./bantu";
 
 /**
- * Aplikasi di depan gateway asli dan PostgreSQL, tanpa engine. Dijalankan lewat scripts/uji-gateway.sh, yang membuat
+ * Aplikasi di depan gateway asli dan PostgreSQL, tanpa akun Exness. Dijalankan lewat scripts/uji-gateway.sh, yang membuat
  * admin dengan perintah server. Cookie, origin, pembatas percobaan, dan pencabutan sesi di sini semuanya asli.
  */
 const DAY = 86_400;
-const ADMIN = "pemilik@example.com";
-const PASSWORD = process.env["NYX_UJI_PASSWORD"]!;
-const home = (page: Page) => page.getByRole("heading", { level: 1, name: "Beranda" });
-const waiting = (page: Page) => page.getByRole("heading", { name: "Akun trading Anda belum disiapkan" });
-const enter = (page: Page) => page.getByRole("button", { name: "Masuk", exact: true });
 const alert = (page: Page) => page.locator("main").getByRole("alert");
 const cookie = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === "nx_rt");
-
-/** Setiap browser datang dari alamat sendiri, supaya pembatas per IP satu test tidak mengenai test lain. */
-let address = 0;
-const open = (browser: Browser) =>
-  browser.newContext({
-    baseURL: "http://localhost:3100",
-    locale: "id-ID",
-    extraHTTPHeaders: { "CF-Connecting-IP": `192.0.2.${++address}` },
-  });
-async function login(page: Page, email = ADMIN, password = PASSWORD, keep = true): Promise<void> {
-  await page.goto(at("/login"));
-  await expect(enter(page)).toBeEnabled();
-  await page.getByRole("checkbox", { name: "Ingat perangkat ini" }).setChecked(keep);
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await enter(page).click();
-}
-/** Admin membuat pengguna lewat halaman Pengguna, seperti yang dilakukan pemilik. */
-async function invite(admin: Page, name: string): Promise<{ email: string; password: string }> {
-  await admin.goto(at("/pengguna"));
-  const form = admin.getByRole("form", { name: "Tambah pengguna" });
-  const email = `${name.toLowerCase()}@example.com`;
-  await form.getByLabel("Nama").fill(name);
-  await form.getByLabel("Email").fill(email);
-  await form.getByRole("button", { name: "Buat password acak" }).click();
-  const password = await form.getByLabel("Password", { exact: true }).inputValue();
-  await form.getByRole("button", { name: "Buat akun" }).click();
-  await expect(form.getByRole("status")).toContainText(`Akun untuk ${email} dibuat.`);
-  return { email, password };
-}
 
 test("login, umur sesi, muat ulang, dan token hanya di memori", async ({ browser }) => {
   for (const [keep, days] of [

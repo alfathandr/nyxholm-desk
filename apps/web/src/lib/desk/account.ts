@@ -3,6 +3,7 @@ import type {
   BotCardProps,
   BotId,
   BotStatus,
+  Mode,
   PerformanceCardProps,
   ProfileSwitcherProps,
   RiskGuardProps,
@@ -191,7 +192,7 @@ function botWarning(b: BotSummary): string | undefined {
   const need = size.lastRequiredRiskUsd;
   return `Lot minimum ${size.instrument} butuh risiko ${need === null ? "lebih besar" : usd(need, false)} per trade. Batas Anda ${usd(size.riskPerTradeUsd, false)}. Ubah batasnya di Nyxholm.`;
 }
-export function pythonBot(b: BotSummary): BotView {
+export function pythonBot(b: BotSummary, mode: Mode = "live"): BotView {
   const pnl = b.todayRealizedPnlUsd + b.todayFloatingPnlUsd;
   const instruments = b.activeInstruments.flatMap((s) => symbolOf(s) ?? []);
   const since = b.monthStartAtWib ? new Date(`${b.monthStartAtWib.slice(0, 10)}T00:00:00Z`) : null;
@@ -219,7 +220,7 @@ export function pythonBot(b: BotSummary): BotView {
       { label: "Trade", value: String(b.todayTrades) },
       { label: "Win rate", value: win },
     ],
-    ...(b.enabled && b.executionMode === "live" ? { mode: "live" as const } : {}),
+    ...(b.enabled && b.executionMode === "live" ? { mode } : {}),
     ...(b.status === "COOLDOWN" && b.cooldownUntil ? { statusDetail: `sampai ${clock(b.cooldownUntil)}` } : {}),
     ...(warning ? { warning } : {}),
     ...(b.monthRealizedPnlUsd === undefined
@@ -234,8 +235,15 @@ export function pythonBot(b: BotSummary): BotView {
   };
 }
 
+/** Rugi hari ini dalam USD, dihitung sama seperti risk guard di engine: hasil yang sudah ditutup ditambah floating. */
+function dailyLoss(a: TradingAccount | undefined): number | null {
+  const [real, open] = [toNumber(a?.realizedPnlToday), toNumber(a?.floatingPnl)];
+  const rate = toNumber(a?.accountUnitsPerUsd) ?? (a?.currency === "USD" ? 1 : null);
+  return real === null || open === null || !rate ? null : Math.max(0, -(real + open) / rate);
+}
+
 export function riskItems(
-  a: TradingAutopilotState | undefined,
+  d: Pick<Desk, "account">,
   limits: TradingRiskLimits | undefined,
   open: number | undefined,
   exposure: BotExposure | undefined,
@@ -247,7 +255,7 @@ export function riskItems(
     pct: whole > 0 ? Math.round((part / whole) * 100) : 0,
   });
   const out: RiskGuardProps["items"] = [];
-  const [loss, maxLoss] = [toNumber(a?.dailyLossUsd), toNumber(limits?.maxDailyLossUsd)];
+  const [loss, maxLoss] = [dailyLoss(d.account), toNumber(limits?.maxDailyLossUsd)];
   if (maxLoss !== null) out.push(row("Rugi harian", usd(loss, false), usd(maxLoss, false), loss ?? 0, maxLoss));
   const slots = limits?.maxTotalPositions ?? limits?.maxOpenPositions;
   if (slots && open !== undefined) out.push(row("Slot posisi", String(open), String(slots), open, slots));
@@ -288,9 +296,8 @@ export function profiles(
     .map((a) => ({
       id: a.id,
       name: a.alias,
-      detail: `${a.currency} · 1:${a.leverage}`,
-      /* Akun Exness jenis demo bukan uang sungguhan, tetapi order tetap masuk ke broker. */
-      mode: "live",
+      detail: a.currency ? `${a.currency} · 1:${a.leverage}` : a.accountIdMasked,
+      mode: a.mode === "demo" ? "demo" : "live",
       connection: a.lastTestStatus === "ok" ? "ok" : a.lastTestStatus ? "failed" : "unknown",
     }));
   if (env)
@@ -298,7 +305,7 @@ export function profiles(
       id: ENV_ID,
       name: env.alias || "Akun server",
       detail: [env.currency, env.leverage ? `1:${env.leverage}` : ""].filter(Boolean).join(" · ") || env.accountIdMasked,
-      mode: "live",
+      mode: env.mode === "demo" ? "demo" : "live",
       connection: env.connectionStatus === "ok" || env.connectionStatus === "connected" ? "ok" : "unknown",
     });
   const active = accounts.find((a) => a.isActive && a.enabled);

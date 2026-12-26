@@ -105,7 +105,7 @@ for (const screen of Object.keys(SCREENS) as Screen[])
     await expect.poll(() => texts(page)).toContain("PnL bulan ini");
     const plain = await texts(page);
     expect(plain).not.toMatch(PRIVATE);
-    expect(plain).toContain("Live");
+    expect(plain).toContain("Real");
     expect(await png(page, "Simpan", `portfolio-${screen}`)).toEqual({
       name: "nyxholm-bulan-ini-post.png",
       size: [1080, 1350],
@@ -231,7 +231,7 @@ test("trade selesai: bot Python membawa R, AI memakai perubahan harga", async ({
   let t = await texts(page);
   expect(t).toContain("-1,00R");
   expect(t).toContain("Ditutup di SL");
-  expect(t).toContain("Live");
+  expect(t).toContain("Real");
   await png(page, "Simpan", "trade-rugi");
   await page.getByRole("button", { name: "Tutup panel" }).click();
 

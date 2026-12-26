@@ -1,7 +1,8 @@
 /** Potongan kecil yang dipakai semua adaptor: instrumen, pembuat, teks AI, dan uang. */
 import type { BotId, Mode, Symbol4 } from "@/components/ui/types";
 import type { InstrumentSpec } from "@/lib/api/types/market";
-import type { TradingAccount, TradingMode, TradingQuote } from "@/lib/api/types/trading";
+import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
+import type { TradingAccount, TradingQuote } from "@/lib/api/types/trading";
 import { EMPTY, money, price, toNumber, type Numeric } from "@/lib/format";
 import { contractSize, moneyAt } from "@/lib/pnl";
 
@@ -32,12 +33,21 @@ export function ownerOf(p: Owned): BotId {
   return from === "AI_AUTOPILOT" ? "ai_autopilot" : from === "PYTHON_BOT" ? "python_bot" : from ? "manual" : "unknown";
 }
 
-export const accountMode = (m: TradingMode): Mode | null => (m === "real" ? "live" : null);
+interface AccountList {
+  accounts: ExnessAccount[];
+  envAccount: ExnessEnvAccount | null;
+}
+/** Akun Exness jenis demo tidak memakai uang sungguhan. Jenis yang belum diketahui dianggap real. */
+export const isDemo = (a: AccountList | undefined): boolean =>
+  (a?.accounts.find((x) => x.isActive) ?? a?.envAccount)?.mode === "demo";
 
 export interface Desk {
   specs: InstrumentSpec[];
   account: TradingAccount | undefined;
+  /** Akun yang sedang dipakai berjenis demo. */
+  demo?: boolean;
 }
+export const modeOf = (d: Pick<Desk, "demo">): Mode => (d.demo ? "demo" : "live");
 export const specOf = (d: Pick<Desk, "specs">, s: string): InstrumentSpec | undefined =>
   d.specs.find((x) => symbolOf(x.instrument) === symbolOf(s));
 /** Digit harga dari spesifikasi. Sebelum spesifikasi datang, dari jumlah desimal harga itu sendiri. */

@@ -437,7 +437,7 @@ export function StatusPill({ status, detail }: StatusPillProps) {
     </span>
   );
 }
-const MODE = { live: "Live" };
+const MODE = { live: "Real", demo: "Demo" };
 export function ModeTag({ mode }: ModeTagProps) {
   return <span className={cx("nx-mode", `nx-mode-${mode}`)}>{MODE[mode]}</span>;
 }

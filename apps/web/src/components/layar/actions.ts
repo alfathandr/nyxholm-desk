@@ -12,7 +12,7 @@ import type { PythonBotId } from "@/lib/api/types/bots";
 import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
-import { ownerOf, symbolOf } from "@/lib/desk/base";
+import { isDemo, ownerOf, symbolOf } from "@/lib/desk/base";
 import { keys } from "@/lib/desk/keys";
 import type { PositionView } from "@/lib/desk/orders";
 import { explain, explainText } from "@/lib/desk/reasons";
@@ -252,11 +252,7 @@ export function useActions() {
       const a = accountsNow();
       return a?.accounts.find((x) => x.isActive)?.alias ?? a?.envAccount?.alias ?? "Akun Exness";
     };
-    /** Akun Exness jenis demo tidak memakai uang sungguhan. Jenis yang belum diketahui dianggap real. */
-    const onDemo = () => {
-      const a = accountsNow();
-      return (a?.accounts.find((x) => x.isActive) ?? a?.envAccount)?.mode === "demo";
-    };
+    const onDemo = () => isDemo(accountsNow());
     const start = (b: BotView, back: Panel | null) => {
       const bot = b.bot as PythonBotId;
       if (status()?.haltActive) return say(KILLED, true);
@@ -328,7 +324,7 @@ export function useActions() {
             open({
               kind: "confirm",
               title: `Aktifkan ${sym} di ${nameOf(bot)}?`,
-              body: "Bot berjalan di mode Live dan akan mengirim order instrumen ini ke akun Exness tanpa bertanya lagi.",
+              body: "Bot sedang berjalan dan akan mengirim order instrumen ini ke akun Exness tanpa bertanya lagi.",
               facts: [{ label: "Instrumen", value: sym }],
               acknowledge: "Saya paham order ini memakai uang sungguhan.",
               confirmLabel: "Aktifkan",

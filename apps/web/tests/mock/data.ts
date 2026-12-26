@@ -499,7 +499,7 @@ export const riskLimits = (): TradingRiskLimits => ({
   activeInstrument: "XAUUSD",
 });
 
-const exness = (id: string, alias: string, over: Partial<ExnessAccount>): ExnessAccount => ({
+export const exness = (id: string, alias: string, over: Partial<ExnessAccount>): ExnessAccount => ({
   id,
   alias,
   platform: "exness_api",

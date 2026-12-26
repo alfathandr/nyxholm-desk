@@ -6,11 +6,13 @@ import { cx, IconButton } from "./base";
 export interface TextFieldProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> {
   label: string;
   hint?: string;
+  /** Nama isinya di tombol lihat, bila bukan password. */
+  what?: string;
   value: string;
   onChange: (value: string) => void;
 }
 /** Kolom teks. Password punya tombol untuk melihat isinya. */
-export function TextField({ label, hint, value, onChange, type = "text", className, disabled, ...rest }: TextFieldProps) {
+export function TextField({ label, hint, what = "password", value, onChange, type = "text", className, disabled, ...rest }: TextFieldProps) {
   const id = useId();
   const [shown, setShown] = useState(false);
   const secret = type === "password";
@@ -33,7 +35,7 @@ export function TextField({ label, hint, value, onChange, type = "text", classNa
           <IconButton
             variant="ghost"
             icon={shown ? "eye-off" : "eye"}
-            label={shown ? "Sembunyikan password" : "Lihat password"}
+            label={shown ? `Sembunyikan ${what}` : `Lihat ${what}`}
             disabled={disabled}
             onClick={() => setShown(!shown)}
           />

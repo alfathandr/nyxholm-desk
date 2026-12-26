@@ -13,7 +13,7 @@ import type {
 import type { BotChartActivity, BotChartPosition, BotTrade, ExitLevel } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingOrder, TradingPosition } from "@/lib/api/types/trading";
 import { clock, dayName, duration, EMPTY, lot, price, rMultiple, tone, toNumber } from "@/lib/format";
-import { cash, digitsOf, ownerOf, symbolOf, valueAt, type Desk } from "./base";
+import { cash, digitsOf, modeOf, ownerOf, symbolOf, valueAt, type Desk } from "./base";
 
 type SlKind = NonNullable<ChartOrder["slKind"]>;
 const SL_LABEL: Record<SlKind, string> = { sl: "SL", sl_be: "BE", sl_plus: "SL+" };
@@ -52,7 +52,7 @@ export function positionView(
     raw: p,
     symbol: symbolOf(p.instrument) ?? (p.instrument as Symbol4),
     bot,
-    mode: "live",
+    mode: modeOf(d),
     side: p.side,
     lot: lot(p.volume),
     entry: price(entry, digits),
@@ -122,7 +122,7 @@ export function chartOrders(
       bot: ownerOf(p),
       side: p.side,
       lot: lot(p.volume),
-      mode: "live",
+      mode: modeOf(d),
       entry: Number(p.openPrice),
       at: at(p.openedAt),
       pnl: cash(d, p.floatingPnl),

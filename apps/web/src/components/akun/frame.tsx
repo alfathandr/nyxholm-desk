@@ -8,16 +8,28 @@ import { useScreen } from "@/lib/desk/layout";
 import { useSession } from "@/lib/session";
 
 /** Halaman di dalam kerangka aplikasi. Tanpa engine tidak ada bilah navigasi, jadi judulnya dibawa sendiri. */
-export function Screen({ title, children }: { title: string; children: ReactNode }) {
+export function Screen({ title, back = "/", children }: { title: string; back?: string; children: ReactNode }) {
   const { user } = useSession();
   const { layout } = useScreen();
   const bar = layout !== "mobile" && user?.tradingReady;
   const router = useRouter();
-  if (bar) return <div className="nx-scroll ly-col ly-narrow">{children}</div>;
+  const leave = <IconButton variant="ghost" icon="left" label="Kembali" onClick={() => router.push(back)} />;
+  if (bar)
+    return (
+      <div className="nx-scroll ly-col ly-narrow">
+        {back === "/" ? null : (
+          <div className="nx-row">
+            {leave}
+            <h2 className="heading ly-break">{title}</h2>
+          </div>
+        )}
+        {children}
+      </div>
+    );
   return (
     <main className="ly-page ly-narrow">
       <div className="nx-row">
-        <IconButton variant="ghost" icon="left" label="Kembali" onClick={() => router.push("/")} />
+        {leave}
         <h1 className="title">{title}</h1>
       </div>
       {children}

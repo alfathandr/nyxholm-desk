@@ -110,6 +110,134 @@ test.describe("admin", () => {
   });
 });
 
+test("admin melihat saldo, PnL, engine, dan akun pengguna, tanpa satu pun tombol order", async ({ page, mock }) => {
+  mock.edit((s) => (s.trading[1]!.openPositionsCount = 2));
+  await page.goto(at("/pengguna"));
+  const one = card(page, "Teman Satu");
+  await expect(one).toContainText("Exness Teman");
+  await expect(one.locator(".nx-mode")).toHaveText("Demo");
+  await expect(one.locator("dl")).toContainText(/Saldo.*70\.000,00.*Ekuitas.*69\.940,00.*PnL hari ini.*\+.*200,00.*Posisi terbuka1/);
+  await expect(one).toContainText("Engine: Berjalan, 96 MB, menyala ulang 1 kali");
+  await expect(page.getByText("Memori server yang masih tersedia: 3,1 GB.")).toBeVisible();
+  /* Yang tidak dikirim engine tampil sebagai "-", dan pengguna nonaktif dengan posisi terbuka ditandai. */
+  const two = card(page, "Teman Dua");
+  await expect(two).toContainText("Engine: Tidak menyala, memori server tidak cukup");
+  await expect(two.locator("dd").first()).toHaveText("-");
+  await expect(two.getByRole("status")).toHaveText("Pengguna ini nonaktif, tetapi masih punya 2 posisi terbuka.");
+  await expect(card(page, "Pemilik").getByRole("link")).toHaveCount(0);
+
+  await one.getByRole("link", { name: "Lihat akun Teman Satu" }).click();
+  await expect(page).toHaveURL(url("/pengguna/u-2"));
+  await expect(page.locator(".nx-hero")).toContainText("69.940");
+  await expect(page.locator(".nx-pos")).toHaveCount(1);
+  await expect(page.locator(".nx-pos")).toContainText("BTCUSD");
+  await expect(card(page, "Bot")).toContainText("MM Hunter");
+  await expect(card(page, "Bot")).not.toContainText("Trend Runner");
+  await expect(page.locator(".nx-pos-act")).toHaveCount(0);
+  await expect(page.locator(".ly-narrow").getByRole("button", { name: /Tutup|Atur|Buy|Sell|SL|Batalkan/ })).toHaveCount(0);
+  const asked = mock.calls().filter((c) => c.path.startsWith("/users/u-2/"));
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter((c) => c.method !== "GET")).toEqual([]);
+  await page.getByRole("button", { name: "Kembali" }).click();
+  await expect(page).toHaveURL(url("/pengguna"));
+});
+
+test.describe("akun Exness", () => {
+  const fill = async (page: Page, number: string, key: string) => {
+    const form = page.getByRole("form", { name: "Tambah akun Exness" });
+    await form.getByLabel("Nomor akun").fill(number);
+    await form.getByLabel("API key", { exact: true }).fill(key);
+    await form.getByLabel("API secret", { exact: true }).fill("rahasia-contoh");
+    return form;
+  };
+
+  test("pengguna baru menghubungkan akun pertamanya, yang salah tidak ditinggalkan di server", async ({ page, mock }) => {
+    friend(mock, { tradingReady: false });
+    mock.edit((s) => Object.assign(s, { accounts: [], mode: "none" }));
+    await page.goto(at());
+    const form = await fill(page, "10010001", "kunci");
+    await expect(form).toContainText("Admin bisa melihat saldo, posisi, dan riwayat akun ini");
+    await expect(form.getByLabel("API secret", { exact: true })).toHaveAttribute("type", "password");
+    const go = form.getByRole("button", { name: "Hubungkan" });
+    await go.click();
+    await expect(form.getByRole("alert")).toHaveText("Nomor akun Exness ini sudah terdaftar.");
+    await fill(page, "1001 0002", "salah");
+    await go.click();
+    await expect(form.getByRole("alert")).toHaveText("Autentikasi Exness gagal: API key/secret ditolak.");
+    mock.edit((s) => expect(s.accounts).toEqual([]));
+    /* Isian tetap ada, jadi cukup kuncinya yang diperbaiki. */
+    await expect(form.getByLabel("Nomor akun")).toHaveValue("1001 0002");
+    await form.getByLabel("API key", { exact: true }).fill("kunci");
+    await go.click();
+    await expect(title(page, "Beranda")).toBeAttached();
+    await expect(page.locator(".nx-mode").filter({ hasText: "Demo" }).first()).toBeVisible();
+    const sent = mock.calls().filter((c) => c.method === "POST" && c.path === "/trading/accounts");
+    expect(sent[sent.length - 1]!.body).toEqual({
+      platform: "exness_api",
+      accountType: "auto",
+      alias: "Exness 0002",
+      accountId: "10010002",
+      mode: "demo",
+      apiKey: "kunci",
+      apiSecret: "rahasia-contoh",
+    });
+    expect(forbidden(mock)).toEqual([]);
+  });
+
+  test("ganti akun, tes, ganti API key, dan hapus", async ({ page, mock }) => {
+    await page.goto(at("/akun"));
+    const list = card(page, "Akun Exness");
+    const [raw, std] = ["Exness Raw", "Exness Standard"].map((name) => list.getByRole("group", { name, exact: true })) as [
+      ReturnType<Page["getByRole"]>,
+      ReturnType<Page["getByRole"]>,
+    ];
+    await expect(raw).toContainText("Dipakai");
+    await expect(raw.getByRole("button", { name: "Pakai akun ini" })).toHaveCount(0);
+    await expect(std).toContainText("Koneksi ditolak");
+    /* Admin tidak diberi tahu bahwa admin bisa melihat akunnya sendiri. */
+    await expect(list).not.toContainText("Admin bisa melihat");
+
+    await std.getByRole("button", { name: "Tes koneksi" }).click();
+    await expect(std.getByRole("status")).toHaveText("Koneksi berhasil.");
+    await std.getByRole("button", { name: "Ganti API key" }).click();
+    const form = std.getByRole("form");
+    await form.getByLabel("API key", { exact: true }).fill("salah");
+    await form.getByLabel("API secret", { exact: true }).fill("rahasia-contoh");
+    await form.getByRole("button", { name: "Simpan API key" }).click();
+    await expect(std.getByRole("alert")).toHaveText("Autentikasi Exness gagal: API key/secret ditolak.");
+    await form.getByLabel("API key", { exact: true }).fill("kunci-baru");
+    await form.getByRole("button", { name: "Simpan API key" }).click();
+    await expect(std.getByRole("status")).toHaveText("API key diganti, koneksi berhasil.");
+    expect(mock.calls().filter((c) => c.method === "PUT")[1]!.body).toMatchObject({ alias: "Exness Standard", mode: "real", apiKey: "kunci-baru" });
+
+    await std.getByRole("button", { name: "Pakai akun ini" }).click();
+    await expect(std).toContainText("Posisi di akun sebelumnya tetap terbuka di Exness.");
+    await std.getByRole("button", { name: "Pakai Exness Standard" }).click();
+    await expect(std).toContainText("Dipakai");
+    await expect(raw).not.toContainText("Dipakai");
+
+    await raw.getByRole("button", { name: "Hapus" }).click();
+    await expect(raw).toContainText("Riwayatnya muncul lagi bila nomor akun ini ditambahkan kembali.");
+    await raw.getByRole("button", { name: "Hapus Exness Raw" }).click();
+    await expect(raw).toHaveCount(0);
+    await page.getByRole("button", { name: "Tambah akun Exness" }).click();
+    await expect(page.getByRole("form", { name: "Tambah akun Exness" })).toBeVisible();
+    const out = process.env["GALERI_OUT"];
+    if (out) await page.screenshot({ path: `${out}/akun-exness.png`, fullPage: true });
+  });
+
+  test("label mengikuti jenis akun di setiap layar", async ({ page, mock }) => {
+    mock.edit((s) => s.accounts.forEach((a) => (a.mode = "demo")));
+    for (const [w, h] of [SIZES[0], SIZES[3]])
+      for (const path of ["", "/pasar", "/terminal", "/ai", "/bot"]) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.goto(at(path));
+        await expect(page.locator(".nx-mode").filter({ hasText: "Demo" }).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.locator(".nx-mode").filter({ hasText: "Real" })).toHaveCount(0);
+      }
+  });
+});
+
 test.describe("akun sendiri", () => {
   test("perangkat yang masuk: cabut satu, cabut lainnya, lalu keluar dari semua", async ({ page, mock }) => {
     await page.goto(at("/akun"));
@@ -198,7 +326,7 @@ test.describe("pengguna biasa", () => {
 
   test("halaman admin dialihkan ke Beranda", async ({ page, mock }) => {
     friend(mock);
-    for (const path of ["/pengguna", "/ai"]) {
+    for (const path of ["/pengguna", "/pengguna/u-3", "/ai"]) {
       await page.goto(at(path));
       await expect(page).toHaveURL(url());
       await expect(title(page, "Beranda")).toBeVisible();
@@ -211,22 +339,25 @@ test.describe("pengguna biasa", () => {
 });
 
 for (const size of SIZES)
-  test(`akun trading belum disiapkan: dijelaskan, tanpa memanggil trading, ${size[0]} px`, async ({ page, mock }) => {
+  test(`belum ada akun Exness: dijelaskan, dari trading hanya daftar akun yang diminta, ${size[0]} px`, async ({ page, mock }) => {
     friend(mock, { tradingReady: false });
+    mock.edit((s) => (s.accounts = []));
     await page.setViewportSize({ width: size[0], height: size[1] });
     for (const path of ["", "/terminal", "/ai"]) {
       await page.goto(at(path));
-      await expect(title(page, "Akun trading Anda belum disiapkan")).toBeVisible();
+      await expect(title(page, "Belum ada akun Exness")).toBeVisible();
     }
+    await expect(page.getByRole("form", { name: "Tambah akun Exness" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await axe(page);
     const out = process.env["GALERI_OUT"];
-    if (out) await page.screenshot({ path: `${out}/belum-${size[0]}.png` });
+    if (out) await page.screenshot({ path: `${out}/belum-${size[0]}.png`, fullPage: true });
     await page.getByRole("link", { name: "Akun dan perangkat" }).click();
     await expect(title(page, "Akun")).toBeVisible();
     await axe(page);
     await page.getByRole("button", { name: "Kembali" }).click();
-    await expect(title(page, "Akun trading Anda belum disiapkan")).toBeVisible();
-    expect(mock.calls().filter((c) => c.path.startsWith("/trading"))).toEqual([]);
+    await expect(title(page, "Belum ada akun Exness")).toBeVisible();
+    expect(new Set(mock.calls().filter((c) => c.path.startsWith("/trading")).map((c) => `${c.method} ${c.path}`))).toEqual(new Set(["GET /trading/accounts"]));
     await page.getByRole("button", { name: "Keluar", exact: true }).click();
     await expect(page).toHaveURL(url("/login"));
   });
@@ -238,6 +369,7 @@ for (const theme of ["dark", "light", "exness"])
       for (const [path, name] of [
         ["/akun", "Akun"],
         ["/pengguna", "Pengguna"],
+        ["/pengguna/u-2", w < 768 ? "Teman Satu" : "Akun pengguna"],
       ] as const) {
         await page.setViewportSize({ width: w, height: h });
         await page.goto(at(path));
@@ -253,6 +385,6 @@ for (const theme of ["dark", "light", "exness"])
         expect(w < 768 ? small : []).toEqual([]);
         await axe(page);
         const out = process.env["GALERI_OUT"];
-        if (out && theme === "dark") await page.screenshot({ path: `${out}${path}-${w}.png` });
+        if (out && theme === "dark") await page.screenshot({ path: `${out}${path.replace("/u-2", "-detail")}-${w}.png`, fullPage: true });
       }
   });

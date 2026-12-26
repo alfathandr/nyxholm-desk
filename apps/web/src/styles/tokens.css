@@ -35,7 +35,8 @@
   --chart-vwap: #ff93cb; /* Garis VWAP di chart. */
   --bot-runner: #b3a6ff; /* Identitas Trend Runner. Selalu dengan nama atau ikon bot. */
   --bot-manual: #b4bdb8; /* Posisi manual atau dari luar aplikasi. */
-  --mode-live: #ff7a83; /* Penanda mode live: uang sungguhan. Selalu dengan kata Live. */
+  --mode-live: #ff7a83; /* Penanda akun real: uang sungguhan. Selalu dengan kata Real. */
+  --mode-demo: var(--info);
   --chart-grid: #1a1f1c; /* Garis grid chart. Hiasan. */
   --chart-axis: #a0aca6; /* Label sumbu harga dan waktu di atas surface-1. */
   --chart-candle-up: #5aa2ff; /* Badan dan sumbu candle naik, volume, dan volume per harga. Biru, keputusan pemilik. */
@@ -86,6 +87,7 @@
   --bot-runner: #5642b8;
   --bot-manual: #4c5852;
   --mode-live: #b4232f;
+  --mode-demo: var(--info);
   --chart-grid: #e6ebe8;
   --chart-axis: #4c5852;
   --chart-candle-up: #1f66cc;

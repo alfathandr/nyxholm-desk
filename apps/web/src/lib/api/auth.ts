@@ -1,5 +1,15 @@
-import { request } from "./http";
-import type { TradingCandle, TradingQuote } from "./types/trading";
+import { request, type SendOptions } from "./http";
+import type { BotChartActivity, BotsOverview, BotTrade } from "./types/bots";
+import type { ExnessMode } from "./types/accounts";
+import type {
+  TradingAccount,
+  TradingCandle,
+  TradingHistoryResponse,
+  TradingOrdersResponse,
+  TradingPositionsResponse,
+  TradingQuote,
+  TradingStatus,
+} from "./types/trading";
 
 export type Role = "admin" | "user";
 /** Bot yang izinnya diatur admin. AI Autopilot tidak pernah dibagikan. */
@@ -40,6 +50,23 @@ export interface ManagedUser {
   lastSeenAt?: string;
 }
 
+/** Nilai yang tidak dikirim engine bernilai null, misalnya selama engine itu mati. */
+export interface UserTrading {
+  userId: string;
+  engineState: "running" | "starting" | "no_memory" | "unknown";
+  engineMemoryBytes: number;
+  engineRestarts: number;
+  /** Kosong bila tidak ada akun Exness yang terhubung. */
+  accountAlias: string;
+  accountMode: ExnessMode | "";
+  currency: string | null;
+  balance: string | null;
+  equity: string | null;
+  floatingPnl: string | null;
+  realizedPnlToday: string | null;
+  openPositionsCount: number | null;
+}
+
 const post = <T>(path: string, body?: unknown) =>
   request<T>(`/auth/${path}`, { method: "POST", noRefresh: true, ...(body === undefined ? {} : { body }) });
 
@@ -66,7 +93,27 @@ export const usersApi = {
     request<ManagedUser>(`/users/${id}`, { method: "PATCH", body }),
   resetPassword: (id: string, password: string) =>
     request<undefined>(`/users/${id}/password`, { method: "PUT", body: { password } }),
+  trading: (signal?: AbortSignal) =>
+    request<{ items: UserTrading[]; serverMemoryAvailableBytes: number }>("/users/trading", signal ? { signal } : {}),
 };
+
+/** Akun milik pengguna lain. Server hanya menyediakan pembacaan, jadi tidak ada aksi di sini. */
+export function userDesk(user: string) {
+  const get = <R>(path: string, s?: AbortSignal, query?: SendOptions["query"]) =>
+    request<R>(`/users/${encodeURIComponent(user)}/trading/${path}`, { ...(query ? { query } : {}), ...(s ? { signal: s } : {}) });
+  return {
+    status: (s?: AbortSignal) => get<TradingStatus>("status", s),
+    account: (s?: AbortSignal) => get<TradingAccount>("account", s),
+    positions: (s?: AbortSignal) => get<TradingPositionsResponse>("positions", s),
+    orders: (s?: AbortSignal) => get<TradingOrdersResponse>("orders", s),
+    history: (q: { limit?: number; cursor?: string }, s?: AbortSignal) => get<TradingHistoryResponse>("history", s, q),
+    overview: (s?: AbortSignal) => get<BotsOverview>("python-bots", s),
+    chartActivity: (instrument: string, s?: AbortSignal) =>
+      get<BotChartActivity>("python-bots/chart-activity", s, { instrument, limit: 200 }),
+    trades: (q: { since?: string; limit?: number; cursor?: string }, s?: AbortSignal) =>
+      get<{ items: BotTrade[]; nextCursor: string | null }>("python-bots/trades", s, q),
+  };
+}
 
 /** Bagian chart publik yang dipakai panel masuk. Hanya instrumen aktif, dan 404 bila dimatikan pemilik. */
 export interface PublicChart {

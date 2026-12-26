@@ -6,6 +6,9 @@ import { botsApi } from "@/lib/api/bots";
 import type { TradingHistoryItem, TradingPosition } from "@/lib/api/types/trading";
 import { ownerOf, SYMBOLS, symbolOf } from "./base";
 
+/** Admin membaca catatan bot milik pengguna lain lewat rute lihat saja. */
+export type OwnerSource = Pick<typeof botsApi, "chartActivity" | "trades">;
+
 const known = new Map<string, string>();
 const PAGES = 4;
 /** Daftar posisi tidak boleh tertahan oleh catatan bot. Bila lambat, namanya menyusul pada pemuatan berikutnya. */
@@ -26,11 +29,11 @@ export const named = <T extends TradingPosition | TradingHistoryItem>(items: T[]
   });
 
 /** Bila catatan bot gagal dimuat, posisi tetap tampil sebagai "Bot Python" dan dicoba lagi pada pemuatan berikutnya. */
-export async function nameOpen(items: TradingPosition[], signal?: AbortSignal): Promise<TradingPosition[]> {
+export async function nameOpen(items: TradingPosition[], signal?: AbortSignal, bots: OwnerSource = botsApi): Promise<TradingPosition[]> {
   const lost = items.filter(unnamed).map((p) => symbolOf(p.instrument));
   const work = Promise.allSettled(
     SYMBOLS.filter((s) => lost.includes(s)).map(async (s) => {
-      const r = await botsApi.chartActivity(s, signal);
+      const r = await bots.chartActivity(s, signal);
       learn([...r.markers, ...r.positions]);
     }),
   );
@@ -38,14 +41,18 @@ export async function nameOpen(items: TradingPosition[], signal?: AbortSignal): 
   return named(items);
 }
 
-export async function nameClosed(items: TradingHistoryItem[], signal?: AbortSignal): Promise<TradingHistoryItem[]> {
+export async function nameClosed(
+  items: TradingHistoryItem[],
+  signal?: AbortSignal,
+  bots: OwnerSource = botsApi,
+): Promise<TradingHistoryItem[]> {
   const lost = items.filter(unnamed);
   const work = async () => {
     const since = new Date(Math.min(...lost.map((h) => Date.parse(h.timestamp))) - 60_000).toISOString();
     try {
       let cursor: string | null = null;
       for (let i = 0; i < PAGES; i++) {
-        const r = await botsApi.trades({ since, limit: 500, ...(cursor ? { cursor } : {}) }, signal);
+        const r = await bots.trades({ since, limit: 500, ...(cursor ? { cursor } : {}) }, signal);
         learn(r.items);
         if (!r.nextCursor || r.nextCursor === cursor) break;
         cursor = r.nextCursor;

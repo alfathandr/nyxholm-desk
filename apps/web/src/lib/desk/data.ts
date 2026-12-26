@@ -13,9 +13,9 @@ import type { TradingHistoryItem, TradingTimeframe } from "@/lib/api/types/tradi
 import { price, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { historyFrom } from "./account";
-import { digitsOf, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
+import { digitsOf, isDemo, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
-import { nameClosed, nameOpen } from "./owners";
+import { nameClosed, nameOpen, type OwnerSource } from "./owners";
 import { useLink } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
 import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
@@ -78,24 +78,25 @@ export interface History {
   /** Riwayat lebih panjang daripada yang dimuat, jadi angka periode terpanjang tidak lengkap. */
   truncated: boolean;
 }
+export async function loadHistory(page: typeof tradingApi.history, bots: OwnerSource, signal: AbortSignal): Promise<History> {
+  const from = historyFrom();
+  const items: TradingHistoryItem[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < PAGES; i++) {
+    const r = await page({ limit: PAGE, ...(cursor ? { cursor } : {}) }, signal);
+    items.push(...r.items);
+    const oldest = r.items[r.items.length - 1];
+    if (!r.nextCursor || r.nextCursor === cursor || !oldest || Date.parse(oldest.timestamp) < from)
+      return { items: await nameClosed(items, signal, bots), truncated: false };
+    cursor = r.nextCursor;
+  }
+  return { items: await nameClosed(items, signal, bots), truncated: true };
+}
 export const useHistory = () =>
   useQuery({
     queryKey: keys.history,
     refetchInterval: 30_000,
-    queryFn: async ({ signal }): Promise<History> => {
-      const from = historyFrom();
-      const items: TradingHistoryItem[] = [];
-      let cursor: string | undefined;
-      for (let i = 0; i < PAGES; i++) {
-        const r = await tradingApi.history({ limit: PAGE, ...(cursor ? { cursor } : {}) }, signal);
-        items.push(...r.items);
-        const oldest = r.items[r.items.length - 1];
-        if (!r.nextCursor || r.nextCursor === cursor || !oldest || Date.parse(oldest.timestamp) < from)
-          return { items: await nameClosed(items, signal), truncated: false };
-        cursor = r.nextCursor;
-      }
-      return { items: await nameClosed(items, signal), truncated: true };
-    },
+    queryFn: ({ signal }) => loadHistory(tradingApi.history, botsApi, signal),
   });
 
 export const useLimits = () =>
@@ -130,7 +131,8 @@ export const useActiveSymbol = (): Symbol4 | null => symbolOf(useStatus().data?.
 export function useDesk(): Desk {
   const specs = useSpecs().data?.items;
   const account = useAccount().data;
-  return useMemo(() => ({ specs: specs ?? [], account }), [specs, account]);
+  const demo = isDemo(useAccounts().data);
+  return useMemo(() => ({ specs: specs ?? [], account, demo }), [specs, account, demo]);
 }
 
 const activityQuery = (s: Symbol4) => ({

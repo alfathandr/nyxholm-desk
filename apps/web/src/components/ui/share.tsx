@@ -25,7 +25,7 @@ export function Wordmark({ width = 60 }: WordmarkProps) {
   );
 }
 const SIZES: Record<"post" | "story", [number, number]> = { post: [1080, 1350], story: [1080, 1920] };
-const MODE = { live: "Live" };
+const MODE = { live: "Real", demo: "Demo" };
 
 type Data = ShareOrderData & SharePortfolioData;
 type Image = { url: string; blob: Blob | null };

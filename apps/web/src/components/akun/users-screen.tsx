@@ -2,17 +2,19 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { Button, Switch } from "@/components/ui";
-import { BOTS } from "@/components/ui/base";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { Button, ModeTag, Switch } from "@/components/ui";
+import { BOTS, cx } from "@/components/ui/base";
 import { TextField } from "@/components/ui/field";
 import { Load } from "@/components/layar/parts";
-import { usersApi, type GrantedBot, type ManagedUser } from "@/lib/api/auth";
+import { usersApi, type GrantedBot, type ManagedUser, type UserTrading } from "@/lib/api/auth";
+import { EMPTY as EMPTY_VALUE, money, price, tone, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { goodLength, RULE } from "./akun-screen";
 import { Screen, useTask, when } from "./frame";
 
-const KEY = ["akun", "pengguna"];
+export const KEY = ["akun", "pengguna"];
 const GRANTED: GrantedBot[] = ["mm_hunter", "trend_runner"];
 
 /** Password acak 16 karakter, tanpa huruf yang mudah tertukar saat diketik ulang. */
@@ -25,23 +27,41 @@ export function randomPassword(): string {
   return out.slice(0, 16).join("");
 }
 
-export function UsersScreen() {
+/** Pengguna biasa dialihkan ke Beranda sebelum ada yang diminta ke server. */
+export function AdminOnly({ children }: { children: ReactNode }) {
   const admin = useAdmin();
   const router = useRouter();
   useEffect(() => {
     if (!admin) router.replace("/");
   }, [admin, router]);
-  return admin ? <Users /> : null;
+  return admin ? children : null;
 }
+export const UsersScreen = () => (
+  <AdminOnly>
+    <Users />
+  </AdminOnly>
+);
 
 function Users() {
   const list = useQuery({ queryKey: KEY, queryFn: ({ signal }) => usersApi.list(signal) });
+  const trading = useQuery({
+    queryKey: [...KEY, "trading"],
+    queryFn: ({ signal }) => usersApi.trading(signal),
+    refetchInterval: 15_000,
+  });
+  const free = trading.data?.serverMemoryAvailableBytes;
   return (
     <Screen title="Pengguna">
       <Load name="Pengguna" as="cards" of={list}>
         {(list.data ?? []).map((u) => (
-          <User key={u.id} user={u} />
+          <User key={u.id} user={u} trading={trading.data?.items.find((t) => t.userId === u.id)} />
         ))}
+        {trading.isError ? (
+          <p role="status" className="caption nx-down">
+            Saldo dan status engine belum bisa dimuat.
+          </p>
+        ) : null}
+        {free ? <p className="caption nx-muted nx-num">Memori server yang masih tersedia: {memory(free)}.</p> : null}
       </Load>
       <Create />
     </Screen>
@@ -84,7 +104,61 @@ function NewPassword({ value, onChange, disabled }: { value: string; onChange: (
   );
 }
 
-function User({ user: u }: { user: ManagedUser }) {
+const megabytes = (bytes: number) => `${price(bytes / 1024 ** 2, 0)} MB`;
+const memory = (bytes: number) => (bytes < 1024 ** 3 ? megabytes(bytes) : `${price(bytes / 1024 ** 3, 1)} GB`);
+const ENGINE: Record<UserTrading["engineState"], string> = {
+  running: "Berjalan",
+  starting: "Sedang dinyalakan",
+  no_memory: "Tidak menyala, memori server tidak cukup",
+  unknown: "Belum diketahui",
+};
+
+/** Ringkasan akun Exness satu pengguna. Hanya untuk dilihat. */
+function Summary({ user: u, trading: t }: { user: ManagedUser; trading: UserTrading | undefined }) {
+  if (!t) return u.role === "admin" ? null : <p className="caption nx-muted">Belum ada akun Exness.</p>;
+  const cash = (v: string | null, signed: boolean) => (t.currency ? money(v, t.currency, signed) : EMPTY_VALUE);
+  const [real, open] = [toNumber(t.realizedPnlToday), toNumber(t.floatingPnl)];
+  const today = real === null || open === null ? null : real + open;
+  const rows: [string, string, string?][] = [
+    ["Saldo", cash(t.balance, false)],
+    ["Ekuitas", cash(t.equity, false)],
+    ["PnL hari ini", t.currency ? money(today, t.currency, true) : EMPTY_VALUE, `nx-${tone(today)}`],
+    ["Posisi terbuka", t.openPositionsCount === null ? EMPTY_VALUE : String(t.openPositionsCount)],
+  ];
+  return (
+    <>
+      <div className="nx-row">
+        <span className="label nx-grow ly-break">{t.accountAlias || "Tidak ada akun yang dipakai"}</span>
+        {t.accountMode ? <ModeTag mode={t.accountMode === "demo" ? "demo" : "live"} /> : null}
+      </div>
+      <dl className="nx-stats">
+        {rows.map(([label, value, color]) => (
+          <div key={label}>
+            <dt className="caption nx-muted">{label}</dt>
+            <dd className={cx("num-md nx-num", color)}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={cx("caption nx-num", t.engineState === "no_memory" ? "nx-down" : "nx-muted")}>
+        Engine: {ENGINE[t.engineState]}
+        {t.engineState === "running" && t.engineMemoryBytes ? `, ${megabytes(t.engineMemoryBytes)}` : ""}
+        {t.engineRestarts ? `, menyala ulang ${t.engineRestarts} kali` : ""}
+      </p>
+      {!u.active && t.openPositionsCount ? (
+        <p role="status" className="label nx-down">
+          Pengguna ini nonaktif, tetapi masih punya {t.openPositionsCount} posisi terbuka.
+        </p>
+      ) : null}
+      {u.role === "admin" ? null : (
+        <Link className="nx-btn nx-btn-neutral nx-block" href={`/pengguna/${encodeURIComponent(u.id)}`}>
+          <span>Lihat akun {u.name}</span>
+        </Link>
+      )}
+    </>
+  );
+}
+
+function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | undefined }) {
   const client = useQueryClient();
   const { run, busy, off, note } = useTask();
   const [open, setOpen] = useState<"password" | "nonaktif" | null>(null);
@@ -110,6 +184,7 @@ function User({ user: u }: { user: ManagedUser }) {
           {u.role === "admin" ? "Admin" : u.active ? "Aktif" : "Nonaktif"}
         </span>
       </header>
+      <Summary user={u} trading={trading} />
       {u.role === "admin" ? (
         <p className="caption nx-muted">Semua bot dan fitur AI. Password admin direset lewat perintah di server.</p>
       ) : (
@@ -137,7 +212,7 @@ function User({ user: u }: { user: ManagedUser }) {
           ) : open === "nonaktif" ? (
             <div style={{ display: "grid", gap: 12 }}>
               <p className="body">
-                {u.name} langsung keluar dari semua perangkat dan tidak bisa masuk lagi. Posisi yang terbuka tidak ditutup.
+                {u.name} langsung keluar dari semua perangkat dan tidak bisa masuk lagi. Bot berhenti membuka posisi baru. Posisi yang terbuka tidak ditutup.
               </p>
               <Button
                 variant="danger"
