@@ -18,17 +18,8 @@ import (
 // ErrBlocked is returned when a request violates the egress policy.
 var ErrBlocked = errors.New("egress: destination not allowed")
 
-// DefaultHosts is the API allow-list from blueprint §10.2 A01 plus the services Fase 0 needs.
-// Entries starting with "*." match any subdomain (not the apex).
-var DefaultHosts = []string{
-	"*.googleapis.com", "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com",
-	"*.r2.cloudflarestorage.com", "api.cloudflare.com",
-	"api.pwnedpasswords.com", // HIBP k-anonymity (ADR-0008)
-	"api.github.com", "api.midtrans.com", "rdap.pandi.id", "rdap.org",
-	"*.cloudflareaccess.com", // Access JWKS (JWT validation at the gateway)
-}
-
-// Policy decides which destinations are allowed.
+// Policy decides which destinations are allowed. A pattern starting with "*." matches any subdomain
+// (not the apex).
 type Policy struct {
 	exact  map[string]struct{}
 	suffix []string // ".example.com"

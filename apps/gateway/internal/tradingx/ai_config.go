@@ -135,5 +135,3 @@ const (
 	CLIPlaceholderModel  = "{{model}}"
 	CLIPlaceholderEffort = "{{effort}}"
 )
-
-var safeEffortRe = regexp.MustCompile(`^[a-z]{1,16}$`)

@@ -10,7 +10,7 @@ import (
 )
 
 func TestHostAllowed(t *testing.T) {
-	p := NewPolicy(DefaultHosts...)
+	p := NewPolicy("*.googleapis.com", "*.r2.cloudflarestorage.com", "api.pwnedpasswords.com", "api.github.com")
 	for host, want := range map[string]bool{
 		"api.pwnedpasswords.com":       true,
 		"gmail.googleapis.com":         true,

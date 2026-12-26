@@ -196,6 +196,16 @@ func TestTradingAccountEnableRoute(t *testing.T) {
 		t.Fatalf("string enabled: expected 400 got %d", r.status)
 	}
 
+	// Saving the active account with enabled=false would leave the engine attached to it: refused.
+	if r := h.do("PUT", "/v1/trading/accounts/"+id, map[string]any{
+		"alias": "Real", "platform": "mt5", "accountId": "123456784821", "mode": "demo", "enabled": false,
+	}, hdr); r.status != 409 || r.json(t)["code"] != "account_active" {
+		t.Fatalf("PUT enabled=false on the active account: %d %s", r.status, r.body)
+	}
+	if acc, err := h.feat.ExnessAcct.Active(h.own()); err != nil || acc.ID != id {
+		t.Fatalf("the account must stay active: %v %v", acc.ID, err)
+	}
+
 	// Disabling the active account deactivates it.
 	r = h.do("POST", "/v1/trading/accounts/"+id+"/enable", map[string]any{"enabled": false}, hdr)
 	if r.status != 200 {

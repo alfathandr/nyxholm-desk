@@ -199,6 +199,11 @@ func (f *Features) exnessSave(ctx context.Context, w http.ResponseWriter, r *htt
 		a, err = f.ExnessAcct.Create(ctx, in)
 	} else {
 		if prev, gerr := f.ExnessAcct.Get(ctx, id); gerr == nil && prev.IsActive {
+			if in.Enabled != nil && !*in.Enabled {
+				// Only /enable also detaches the account from the engine.
+				problem.Write(w, r, http.StatusConflict, "account_active", "The active account cannot be disabled here; use /enable")
+				return
+			}
 			reactivate = in.APIKey != "" || in.APISecret != "" ||
 				in.DiscoveryBaseURL != prev.DiscoveryBaseURL
 			if reactivate && f.Trading == nil {

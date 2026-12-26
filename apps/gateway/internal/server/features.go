@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
@@ -39,14 +38,6 @@ type Features struct {
 	ExnessAcct *exnessacct.Service
 	// AppOrigin is the public origin of the web app.
 	AppOrigin *url.URL
-	now       func() time.Time
-}
-
-func (f *Features) clock() time.Time {
-	if f.now != nil {
-		return f.now()
-	}
-	return time.Now()
 }
 
 func (f *Features) record(ctx context.Context, action, outcome string, detail map[string]string) {
@@ -67,33 +58,9 @@ func (f *Features) recordActor(ctx context.Context, actor, action, outcome strin
 	f.Audit.Record(ctx, audit.Entry{Action: action, Outcome: outcome, Actor: actor, IP: ip, Detail: detail})
 }
 
-func itoa(n int) string { return string(appendInt(nil, n)) }
-
-func appendInt(b []byte, n int) []byte {
-	if n == 0 {
-		return append(b, '0')
-	}
-	var tmp [20]byte
-	i := len(tmp)
-	for n > 0 {
-		i--
-		tmp[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return append(b, tmp[i:]...)
-}
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func deref[T any](p *T) T {
-	if p == nil {
-		var zero T
-		return zero
-	}
-	return *p
 }
