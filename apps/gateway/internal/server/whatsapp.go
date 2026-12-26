@@ -11,13 +11,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax"
 )
 
-const waMaxBody = 32 << 20
-
-// waMedia are the content types passed through from OpenWA media; everything else is forced to a download.
-var waMedia = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "audio/ogg": true, "audio/mpeg": true, "audio/mp4": true, "audio/webm": true, "video/mp4": true, "video/webm": true, "application/pdf": true}
-
-// WAHandler serves /v1/wa/*: the connection to OpenWA and the allowlisted OpenWA proxy (WA-01…WA-46). routeRules limits
-// it to the admin.
+// WAHandler serves /v1/wa/*: the connection to OpenWA and the session that sends. routeRules limits it to the admin.
 func (f *Features) WAHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/wa/")
@@ -31,10 +25,8 @@ func (f *Features) WAHandler() http.Handler {
 				bad()
 			case errors.Is(err, wax.ErrRejected):
 				problem.Write(w, r, http.StatusBadRequest, "whatsapp_key_rejected", "OpenWA did not accept this API key")
-			case errors.Is(err, wax.ErrNotAllowed):
-				problem.Write(w, r, http.StatusForbidden, problem.CodeForbidden, "Forbidden")
-			case errors.Is(err, wax.ErrRate):
-				problem.Write(w, r, http.StatusTooManyRequests, "whatsapp_rate_limited", "Too many messages per minute")
+			case errors.Is(err, wax.ErrNoSession):
+				problem.Write(w, r, http.StatusBadRequest, "whatsapp_session_unknown", "OpenWA has no such session")
 			case errors.Is(err, wax.ErrUpstream):
 				problem.Write(w, r, http.StatusBadGateway, "upstream_failed", "OpenWA is unavailable")
 			default:
@@ -87,39 +79,28 @@ func (f *Features) WAHandler() http.Handler {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"version": v})
-		case strings.HasPrefix(rest, "api/"):
-			path := "/" + rest
-			body, err := io.ReadAll(io.LimitReader(r.Body, waMaxBody+1))
-			if err != nil || len(body) > waMaxBody {
-				problem.Write(w, r, http.StatusRequestEntityTooLarge, problem.CodeTooLarge, "Payload too large")
-				return
-			}
-			code, out, ctype, err := f.WA.Proxy(ctx, r.Method, path, r.URL.RawQuery, body, r.Header.Get("Content-Type"))
+		case rest == "sessions" && r.Method == http.MethodGet:
+			list, err := f.WA.Sessions(ctx)
 			if err != nil {
 				fail(err)
 				return
 			}
-			if r.Method != http.MethodGet && wax.ChangesSession(r.Method, path) {
-				outcome := "success"
-				if code >= 400 {
-					outcome = "failure"
-				}
-				f.record(ctx, "whatsapp.session", outcome, map[string]string{"method": r.Method, "path": path})
+			writeJSON(w, http.StatusOK, map[string]any{"items": list})
+		case rest == "session" && r.Method == http.MethodPut:
+			var in struct {
+				Session string `json:"session"`
 			}
-			ct := strings.ToLower(strings.TrimSpace(strings.Split(ctype, ";")[0]))
-			switch {
-			case ct == "application/json" || ct == "text/plain":
-				w.Header().Set("Content-Type", ctype)
-			case waMedia[ct]:
-				w.Header().Set("Content-Type", ct)
-				w.Header().Set("Content-Security-Policy", "sandbox")
-			default:
-				w.Header().Set("Content-Type", "application/octet-stream")
-				w.Header().Set("Content-Disposition", "attachment")
+			if json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in) != nil {
+				bad()
+				return
 			}
-			w.Header().Set("Cache-Control", "private, no-store")
-			w.WriteHeader(code)
-			_, _ = w.Write(out) // #nosec G705 -- content type is pinned to data types or sandboxed media; nosniff is set globally
+			info, err := f.WA.UseSession(ctx, in.Session)
+			if err != nil {
+				fail(err)
+				return
+			}
+			f.record(ctx, "whatsapp.session", "success", map[string]string{"session": info.Session})
+			writeJSON(w, http.StatusOK, info)
 		default:
 			problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Not Found")
 		}

@@ -35,18 +35,31 @@ func deskSetup(t *testing.T) (*harness, map[string]string, *deskPipe) {
 	h := newHarness(t)
 	access := h.onboard()
 	hdr := bearer(access)
-	waFake := wafake.New()
-	t.Cleanup(waFake.Close)
-	if _, err := h.wired.WASvc.Connect(context.Background(), waFake.URL, wafake.Key, true); err != nil {
-		t.Fatal(err)
-	}
-	if res := h.do("POST", "/v1/trading/notifications/recipients", map[string]any{"label": "Owner", "number": "0812-3456-7890", "categories": []string{"execution", "system_health", "daily_report"}}, hdr); res.status != http.StatusCreated {
-		t.Fatalf("recipient: %d %s", res.status, res.body)
-	}
-	if res := h.do("PUT", "/v1/trading/notifications/config", map[string]any{"enabled": true, "waSession": "main", "recipients": []string{}, "notifyOpen": true, "notifyClose": true, "notifySltp": true}, hdr); res.status != http.StatusOK {
-		t.Fatalf("config: %d %s", res.status, res.body)
-	}
+	h.whatsApp()
+	h.notify(hdr, "0812-3456-7890", "execution", "system_health", "daily_report")
 	return h, hdr, h.feat.deskPipeline()
+}
+
+// whatsApp connects a fake OpenWA that sends from the session "main".
+func (h *harness) whatsApp() *wafake.Server {
+	h.t.Helper()
+	fake := wafake.New()
+	h.t.Cleanup(fake.Close)
+	if _, err := h.wired.WASvc.Connect(context.Background(), fake.URL, wafake.Key, true); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.wired.WASvc.UseSession(context.Background(), "main"); err != nil {
+		h.t.Fatal(err)
+	}
+	return fake
+}
+
+// notify turns on the notifications of the caller.
+func (h *harness) notify(hdr map[string]string, number string, categories ...string) {
+	h.t.Helper()
+	if res := h.do("PUT", "/v1/trading/notifications/config", map[string]any{"enabled": true, "number": number, "categories": categories}, hdr); res.status != http.StatusOK {
+		h.t.Fatalf("config: %d %s", res.status, res.body)
+	}
 }
 
 func fireDesk(h *harness, payload string) (int, string, string) {
@@ -75,20 +88,20 @@ const closePayload = `{"event":"position_closed","mode":"real","instrument":"XAU
 
 func TestDeskEventLogFirstWhenSendFails(t *testing.T) {
 	h, _, p := deskSetup(t)
-	p.send = func(ctx context.Context, session string, rec []string, text string) tradingNotificationTestResponse {
+	p.send = func(ctx context.Context, _, _ string) string {
 		var n int
 		_ = h.st.DB.QueryRow(`SELECT COUNT(*) FROM desk_events`).Scan(&n)
 		if n != 1 {
 			t.Errorf("row must exist before WA send, count=%d", n)
 		}
-		return tradingNotificationTestResponse{FailedCount: 1, Results: []tradingNotificationDeliveryResult{{Recipient: "+62 812-••••-7890", Error: "boom"}}}
+		return waRefused
 	}
 	code, _, id := fireDesk(h, closePayload)
 	if code != http.StatusOK || id == "" {
 		t.Fatalf("code=%d id=%q", code, id)
 	}
 	ev := waitDelivery(t, h, id, tradingx.DeliveryFailed)
-	if ev.Category != tradingx.CategoryExecution || ev.Severity != tradingx.DeskSeverityActionable || !strings.Contains(string(ev.WADeliveryDetail), "boom") || strings.Contains(string(ev.WADeliveryDetail), "6281234567890") {
+	if ev.Category != tradingx.CategoryExecution || ev.Severity != tradingx.DeskSeverityActionable || !strings.Contains(string(ev.WADeliveryDetail), waRefused) || !strings.Contains(string(ev.WADeliveryDetail), "+62 812-••••-7890") || strings.Contains(string(ev.WADeliveryDetail), "6281234567890") {
 		t.Fatalf("event: %+v detail=%s", ev, ev.WADeliveryDetail)
 	}
 }
@@ -96,9 +109,9 @@ func TestDeskEventLogFirstWhenSendFails(t *testing.T) {
 func TestDeskEventInfoNotSent(t *testing.T) {
 	h, hdr, p := deskSetup(t)
 	sent := 0
-	p.send = func(context.Context, string, []string, string) tradingNotificationTestResponse {
+	p.send = func(context.Context, string, string) string {
 		sent++
-		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
+		return ""
 	}
 	code, _, id := fireDesk(h, `{"event":"feed_stale","severity":"info","instrument":"XAUUSD"}`)
 	if code != http.StatusNoContent || id == "" || sent != 0 {
@@ -121,8 +134,8 @@ func TestDeskComposerTimeoutAndCriticalBypass(t *testing.T) {
 	fake := &deskLLMFake{delay: 3 * time.Second, content: "x"}
 	p.composer.LLM = fake
 	p.composer.Timeout = 150 * time.Millisecond
-	p.send = func(_ context.Context, _ string, _ []string, text string) tradingNotificationTestResponse {
-		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
+	p.send = func(_ context.Context, _, _ string) string {
+		return ""
 	}
 	if res := h.do("PUT", "/v1/trading/events/settings", map[string]any{"composerEnabled": true}, hdr); res.status != http.StatusOK {
 		t.Fatalf("settings: %d", res.status)
@@ -143,8 +156,8 @@ func TestDeskComposerTimeoutAndCriticalBypass(t *testing.T) {
 
 func TestDeskRouterFallbackWritesEvent(t *testing.T) {
 	h, _, p := deskSetup(t)
-	p.send = func(context.Context, string, []string, string) tradingNotificationTestResponse {
-		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
+	p.send = func(context.Context, string, string) string {
+		return ""
 	}
 	hook := &deskRouterHook{p: p}
 	hook.OnFallback(context.Background(), tradingx.AIRouterEvent{Role: tradingx.RoleFastScannerAndGuard, ToModel: "gemini-4-neon", Message: "Router AI mengalihkan Fast Scanner ke Neon karena kuota."})
@@ -168,8 +181,8 @@ func TestDeskRouterFallbackWritesEvent(t *testing.T) {
 
 func TestDeskEventsReadEndpoints(t *testing.T) {
 	h, hdr, p := deskSetup(t)
-	p.send = func(context.Context, string, []string, string) tradingNotificationTestResponse {
-		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
+	p.send = func(context.Context, string, string) string {
+		return ""
 	}
 	var ids []string
 	for i := 0; i < 3; i++ {

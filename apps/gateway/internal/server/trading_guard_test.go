@@ -12,20 +12,17 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
-	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax/wafake"
 )
 
 type guardSent struct {
 	mu    sync.Mutex
 	texts []string
-	to    [][]string
 }
 
-func (g *guardSent) add(rec []string, text string) {
+func (g *guardSent) add(text string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.texts = append(g.texts, text)
-	g.to = append(g.to, rec)
 }
 
 func (g *guardSent) snapshot() []string {
@@ -85,22 +82,13 @@ func guardHarness(t *testing.T) (*harness, map[string]string, *atomic.Value, *gu
 	h := newTradingHarness(t, engine.URL)
 	access := h.onboard()
 	hdr := bearer(access)
-	waFake := wafake.New()
-	t.Cleanup(waFake.Close)
-	if _, err := h.wired.WASvc.Connect(context.Background(), waFake.URL, wafake.Key, true); err != nil {
-		t.Fatal(err)
-	}
-	if res := h.do("POST", "/v1/trading/notifications/recipients", map[string]any{"label": "Owner", "number": "0812-3456-7890", "categories": []string{"execution"}}, hdr); res.status != http.StatusCreated {
-		t.Fatalf("recipient: %d %s", res.status, res.body)
-	}
-	if res := h.do("PUT", "/v1/trading/notifications/config", map[string]any{"enabled": true, "waSession": "main", "recipients": []string{}, "notifyOpen": false, "notifyClose": false, "notifySltp": false}, hdr); res.status != http.StatusOK {
-		t.Fatalf("config: %d %s", res.status, res.body)
-	}
+	h.whatsApp()
+	h.notify(hdr, "0812-3456-7890", "execution")
 	sent := &guardSent{}
 	p := h.feat.deskPipeline()
-	p.send = func(_ context.Context, _ string, rec []string, text string) tradingNotificationTestResponse {
-		sent.add(rec, text)
-		return tradingNotificationTestResponse{SentCount: len(rec), Results: []tradingNotificationDeliveryResult{{OK: true}}}
+	p.send = func(_ context.Context, _, text string) string {
+		sent.add(text)
+		return ""
 	}
 	return h, hdr, &mode, sent
 }

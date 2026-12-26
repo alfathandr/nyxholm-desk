@@ -191,20 +191,3 @@ func formatGenericNotification(ev TradeNotificationEvent, fx IDRConverter) strin
 	}
 	return strings.Join(lines, "\n")
 }
-
-// SampleNotificationEvent returns a deterministic sample event for the preview of a category.
-func SampleNotificationEvent(category string) (TradeNotificationEvent, bool) {
-	switch category {
-	case CategoryExecution:
-		return TradeNotificationEvent{Event: "position_closed", Mode: "real", Instrument: "XAUUSD", Side: "sell", Direction: "buy", Volume: "0.05", EntryPrice: "2640.08", ExitPrice: "2652.28", NetPnL: "12.40", Currency: "USD", Balance: "1012.40", ExitReason: "TP_HIT", BotID: "mm_hunter", PositionID: "contoh-001"}, true
-	case CategoryRatchet:
-		return TradeNotificationEvent{Event: "sltp_modified", Mode: "real", Instrument: "XAUUSD", Side: "buy", Volume: "0.05", EntryPrice: "2640.08", CurrentPrice: "2646.50", OldStopLoss: "2636.78", StopLoss: "2640.32", TakeProfit: "2652.28", FloatingPnL: "9.80", LockedPnL: "0.60", Currency: "USD", ChangeKind: "break_even", BotID: "mm_hunter", Source: "autopilot", PositionID: "contoh-001"}, true
-	case CategoryAuditCooldown:
-		return TradeNotificationEvent{Event: "cooldown_started", Instrument: "XAUUSD", NetPnL: "-8.20", Currency: "USD", Reason: "3 loss beruntun. Entry baru ditahan 30 menit."}, true
-	case CategorySystemHealth:
-		return TradeNotificationEvent{Event: "feed_stale", Instrument: "XAUUSD", Reason: "Harga terakhir diterima 45 detik lalu."}, true
-	case CategoryDailyReport:
-		return TradeNotificationEvent{Event: "daily_journal", NetPnL: "34.60", Currency: "USD", Balance: "1034.60", OpenPositions: 1, Reason: "5 trade, 3 profit, 2 loss."}, true
-	}
-	return TradeNotificationEvent{}, false
-}

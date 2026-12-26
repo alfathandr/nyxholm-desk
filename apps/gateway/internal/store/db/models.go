@@ -41,6 +41,7 @@ type DeskEvent struct {
 	WaDeliveryStatus  string
 	WaDeliveryDetail  string
 	CreatedAt         int64
+	UserID            string
 }
 
 type DeskEventSetting struct {
@@ -48,6 +49,12 @@ type DeskEventSetting struct {
 	ComposerEnabled int64
 	SendInfoToWa    int64
 	UpdatedAt       int64
+}
+
+type Engine struct {
+	UserID    string
+	Port      int64
+	CreatedAt int64
 }
 
 type ExnessAccount struct {
@@ -72,6 +79,7 @@ type ExnessAccount struct {
 	SpecSyncedAt        int64
 	CreatedAt           int64
 	UpdatedAt           int64
+	UserID              string
 }
 
 type FxRate struct {
@@ -118,6 +126,14 @@ type LoginAttempt struct {
 	Failures    int64
 	LockedUntil int64
 	UpdatedAt   int64
+}
+
+type NotificationSetting struct {
+	UserID     string
+	Enabled    int64
+	Number     string
+	Categories string
+	UpdatedAt  int64
 }
 
 type RememberedSession struct {
@@ -171,30 +187,6 @@ type TradingAiRouter struct {
 	UpdatedAt  int64
 }
 
-type TradingWaNotification struct {
-	ID          int64
-	Enabled     int64
-	WaSession   string
-	Recipients  string
-	NotifyOpen  int64
-	NotifyClose int64
-	UpdatedAt   int64
-	NotifySltp  int64
-}
-
-type TradingWaRecipient struct {
-	ID           string
-	Label        string
-	Number       string
-	Enabled      int64
-	AccountScope string
-	AccountIds   string
-	Categories   string
-	CreatedAt    int64
-	UpdatedAt    int64
-	Seq          sql.NullInt64
-}
-
 type UsedRefresh struct {
 	Hash      []byte
 	SessionID string
@@ -218,4 +210,5 @@ type WaConnection struct {
 	EncKey       []byte
 	AllowPrivate int64
 	CreatedAt    int64
+	Session      string
 }

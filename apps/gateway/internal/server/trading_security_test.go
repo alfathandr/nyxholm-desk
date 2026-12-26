@@ -214,11 +214,11 @@ func TestSecurityDeskEventsNeverExposeSecrets(t *testing.T) {
 	h, hdr, p := deskSetup(t)
 	var sent []string
 	var mu sync.Mutex
-	p.send = func(_ context.Context, _ string, _ []string, text string) tradingNotificationTestResponse {
+	p.send = func(_ context.Context, _, text string) string {
 		mu.Lock()
 		sent = append(sent, text)
 		mu.Unlock()
-		return tradingNotificationTestResponse{SentCount: 1, Results: []tradingNotificationDeliveryResult{{OK: true}}}
+		return ""
 	}
 	payload := fmt.Sprintf(`{"event":"position_closed","mode":"real","instrument":"XAUUSD","side":"sell","volume":"0.05","netPnl":"5.00","currency":"USD",`+
 		`"apiKey":%q,"apiSecret":%q,"password":"PW-SECRET-77","token":"TOK-SECRET-88","nested":{"api_key":%q,"authorization":"Bearer ey.AUTH-SECRET-99"}}`,

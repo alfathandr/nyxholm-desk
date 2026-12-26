@@ -28,34 +28,6 @@ func setup(t *testing.T) (*Service, *wafake.Server) {
 	return New(st.DB, env, c, c), f
 }
 
-func TestAllowlist(t *testing.T) {
-	ok := [][2]string{
-		{"GET", "/api/health"}, {"POST", "/api/auth/validate"}, {"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/main/chats"},
-		{"POST", "/api/sessions/main/messages"}, {"POST", "/api/sessions/main/chats/6281@c.us/read"}, {"GET", "/api/search"}, {"GET", "/api/media/abc123"},
-		{"POST", "/api/sessions/main/groups/120@g.us/participants"}, {"GET", "/api/webhooks/delivery-failures"}, {"POST", "/api/sessions/main/pairing-code"},
-	}
-	for _, c := range ok {
-		if !Allowed(c[0], c[1]) {
-			t.Errorf("must allow %v", c)
-		}
-	}
-	bad := [][2]string{
-		{"GET", "/"}, {"GET", "/api"}, {"GET", "/api/admin/keys"}, {"GET", "/api/sessions/../admin"}, {"GET", "/api/sessions//x"}, {"POST", "/api/sessions/main/webhooks"},
-		{"DELETE", "/api/sessions/main/webhooks/1"}, {"TRACE", "/api/health"}, {"GET", "/api/sessions/main/chats?x"}, {"GET", "/internal/metrics"}, {"GET", "/api/webhooks"},
-	}
-	for _, c := range bad {
-		if Allowed(c[0], c[1]) {
-			t.Errorf("must refuse %v", c)
-		}
-	}
-	if !ChangesSession("POST", "/api/sessions") || !ChangesSession("DELETE", "/api/sessions/main") || !ChangesSession("POST", "/api/sessions/main/force-kill") || ChangesSession("POST", "/api/sessions/main/messages") {
-		t.Error("session change rules wrong")
-	}
-	if !IsSend("POST", "/api/sessions/main/messages") || IsSend("GET", "/api/sessions/main/messages") || IsSend("POST", "/api/sessions/main/chats/x/read") {
-		t.Error("send detection wrong")
-	}
-}
-
 func TestConnectValidatesAndSealsKey(t *testing.T) {
 	s, f := setup(t)
 	ctx := context.Background()
@@ -76,18 +48,60 @@ func TestConnectValidatesAndSealsKey(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT enc_key FROM wa_connection`).Scan(&raw); err != nil || strings.Contains(string(raw), wafake.Key) {
 		t.Fatalf("api key must be sealed: %v", err)
 	}
-	code, body, _, err := s.Proxy(ctx, "GET", "/api/sessions", "", nil, "")
-	if err != nil || code != 200 || !strings.Contains(string(body), "Studio line") {
-		t.Fatalf("proxy: %v %d %s", err, code, body)
+	if v, err := s.Test(ctx, "", "", false); err != nil || v != "0.10.6" {
+		t.Fatalf("an empty key tests the stored connection: %v %q", err, v)
 	}
-	if _, _, _, err := s.Proxy(ctx, "GET", "/api/sessions/main/webhooks", "", nil, ""); !errors.Is(err, ErrNotAllowed) {
-		t.Fatalf("webhooks are not proxied: %v", err)
+	if _, err := s.Connect(ctx, f.URL, "", true); !errors.Is(err, ErrBadConfig) {
+		t.Fatalf("a connection needs a key: %v", err)
 	}
 	if err := s.Disconnect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.Proxy(ctx, "GET", "/api/sessions", "", nil, ""); !errors.Is(err, ErrNotConnected) {
+	if _, err := s.Sessions(ctx); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("after disconnect: %v", err)
+	}
+	if _, err := s.Test(ctx, "", "", false); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("nothing stored to test: %v", err)
+	}
+}
+
+func TestSessionThatSends(t *testing.T) {
+	s, f := setup(t)
+	ctx := context.Background()
+	if err := s.SendText(ctx, "6281111111111", "x"); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("not connected: %v", err)
+	}
+	info, err := s.Connect(ctx, f.URL, wafake.Key, true)
+	if err != nil || info.Ready() {
+		t.Fatalf("no session is chosen yet: %v %+v", err, info)
+	}
+	if err := s.SendText(ctx, "6281111111111", "x"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("no session: %v", err)
+	}
+	list, err := s.Sessions(ctx)
+	if err != nil || len(list) != 1 || list[0] != (Session{ID: "main", Name: "Studio line", Phone: "6281234567890", Status: "connected"}) {
+		t.Fatalf("sessions: %v %+v", err, list)
+	}
+	if _, err := s.UseSession(ctx, "lain"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("unknown session: %v", err)
+	}
+	if info, err = s.UseSession(ctx, "main"); err != nil || !info.Ready() {
+		t.Fatalf("choose: %v %+v", err, info)
+	}
+	if err := s.SendText(ctx, "6281111111111", "Siap"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Sent("main", "6281111111111@c.us"); len(got) != 1 || got[0] != "Siap" {
+		t.Fatalf("sent: %v", got)
+	}
+	// The same address keeps the session, another OpenWA has other sessions.
+	if info, err = s.Connect(ctx, f.URL, wafake.Key, true); err != nil || info.Session != "main" {
+		t.Fatalf("new key: %v %+v", err, info)
+	}
+	other := wafake.New()
+	t.Cleanup(other.Close)
+	if info, err = s.Connect(ctx, other.URL, wafake.Key, true); err != nil || info.Session != "" {
+		t.Fatalf("new address: %v %+v", err, info)
 	}
 }
 
@@ -97,18 +111,21 @@ func TestSendRateLimit(t *testing.T) {
 	if _, err := s.Connect(ctx, f.URL, wafake.Key, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.UseSession(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	s.Now = func() time.Time { return now }
 	for i := 0; i < sendLimit; i++ {
-		if _, _, _, err := s.Proxy(ctx, "POST", "/api/sessions/main/messages", "", []byte(`{"chatId":"6281111111111@c.us","text":"x"}`), "application/json"); err != nil {
+		if err := s.SendText(ctx, "6281111111111", "x"); err != nil {
 			t.Fatalf("send %d: %v", i, err)
 		}
 	}
-	if _, _, _, err := s.Proxy(ctx, "POST", "/api/sessions/main/messages", "", []byte(`{}`), "application/json"); !errors.Is(err, ErrRate) {
+	if err := s.SendText(ctx, "6281111111111", "x"); !errors.Is(err, ErrRate) {
 		t.Fatalf("the 31st message in a minute must be refused: %v", err)
 	}
 	now = now.Add(61 * time.Second)
-	if _, _, _, err := s.Proxy(ctx, "POST", "/api/sessions/main/messages", "", []byte(`{"chatId":"6281111111111@c.us","text":"y"}`), "application/json"); err != nil {
+	if err := s.SendText(ctx, "6281111111111", "y"); err != nil {
 		t.Fatalf("window must reopen: %v", err)
 	}
 }

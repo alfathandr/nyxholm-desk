@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,22 +106,15 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		if !info.Connected {
 			return status.Unconfigured, "not connected"
 		}
-		code, body, _, err := waSvc.Proxy(ctx, http.MethodGet, "/api/sessions", "", nil, "")
-		if err != nil || code != http.StatusOK {
+		if info.Session == "" {
+			return status.Degraded, "no session chosen"
+		}
+		list, err := waSvc.Sessions(ctx)
+		if err != nil {
 			return status.Down, "OpenWA unreachable"
 		}
-		var list []struct{ Status string }
-		if json.Unmarshal(body, &list) != nil {
-			var wrapped struct{ Data []struct{ Status string } }
-			_ = json.Unmarshal(body, &wrapped)
-			list = wrapped.Data
-		}
-		for _, x := range list {
-			switch strings.ToLower(x.Status) {
-			case "ready", "connected", "authenticated", "working", "open", "online", "stopped":
-			default:
-				return status.Degraded, "a session needs attention"
-			}
+		if !slices.ContainsFunc(list, func(x wax.Session) bool { return x.ID == info.Session && x.Status == "connected" }) {
+			return status.Degraded, "the session needs attention"
 		}
 		return status.OK, "connected"
 	}})
@@ -242,6 +235,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"/v1/trading/notifications/":                         feat.TradingNotificationsHandler(),
 		"/v1/trading/events":                                 events,
 		"/v1/trading/events/":                                events,
+		"/v1/trading/events/settings":                        feat.TradingEventSettingsHandler(),
 		"/v1/trading/accounts":                               accounts,
 		"/v1/trading/accounts/":                              accounts,
 		"GET /v1/users/trading":                              feat.UsersTradingHandler(),

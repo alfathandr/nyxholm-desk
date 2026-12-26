@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/middleware"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
@@ -36,7 +37,8 @@ type deskPipe struct {
 	now        func() time.Time
 	// connected and send are replaceable in tests.
 	connected func(ctx context.Context) bool
-	send      func(ctx context.Context, session string, recipients []string, text string) tradingNotificationTestResponse
+	send      func(ctx context.Context, number, text string) (reason string)
+	tests     *middleware.WindowLimiter // test messages, by user
 
 	mu       sync.Mutex
 	throttle map[string]time.Time
@@ -46,24 +48,22 @@ type deskJob struct {
 	row      tradingx.DeskEvent
 	acct     tradingx.DeskAccount
 	det      string
-	session  string
-	numbers  []string
+	number   string
+	chart    string // public chart link, only for the admin whose chart it is
 	useLLM   bool
 	done     chan deskOutcome
 	enqueued time.Time
 }
 
 type deskOutcome struct {
-	resp   tradingNotificationTestResponse
+	reason string // "" when the message was sent
 	status string
 }
 
 type deskDeliveryDetail struct {
-	Sent          int                                 `json:"sent"`
-	Failed        int                                 `json:"failed"`
-	Results       []tradingNotificationDeliveryResult `json:"results,omitempty"`
-	Reason        string                              `json:"reason,omitempty"`
-	ComposerError string                              `json:"composerError,omitempty"`
+	To            string `json:"to,omitempty"` // masked
+	Reason        string `json:"reason,omitempty"`
+	ComposerError string `json:"composerError,omitempty"`
 }
 
 var deskPipes sync.Map // *Features -> *deskPipe
@@ -80,20 +80,15 @@ func (f *Features) deskPipeline() *deskPipe {
 		inlineWait: deskInlineWait,
 		now:        time.Now,
 		throttle:   map[string]time.Time{},
+		connected:  f.waReady,
+		send:       f.sendWhatsApp,
+		tests:      middleware.NewWindowLimiter(middleware.WindowRule{Max: 1, Window: notifTestEvery}),
 	}
 	p.composer = &tradingx.MessageComposer{
 		LLM:     &deskLLM{f: f, router: router},
 		Base:    func(ctx context.Context) (tradingx.AIConfig, error) { return tradingx.LoadAIConfig(ctx, f.St.DB) },
 		Timeout: tradingx.DefaultComposerTimeout,
 	}
-	p.connected = func(ctx context.Context) bool {
-		if f.WA == nil {
-			return false
-		}
-		info, err := f.WA.Info(ctx)
-		return err == nil && info.Connected
-	}
-	p.send = f.dispatchTradingWATo
 	actual, loaded := deskPipes.LoadOrStore(f, p)
 	if loaded {
 		return actual.(*deskPipe)
@@ -219,46 +214,25 @@ func (p *deskPipe) ingest(ctx context.Context, ev tradingx.TradeNotificationEven
 
 	detail := deskDeliveryDetail{}
 	status := tradingx.DeliveryQueued
-	var (
-		cfg     tradingx.WANotificationConfig
-		numbers []string
-	)
+	admin := f.ownerIsAdmin(ctx)
 	settings, _ := tradingx.LoadDeskSettings(ctx, f.St.DB)
+	// The number and the categories are those of the owner of the event, never of anybody else.
+	cfg, err := tradingx.LoadNotificationSettings(ctx, f.St.DB)
 	switch {
-	case !f.ownerIsAdmin(ctx):
-		// The recipients and the composer below belong to the admin. Users get their own in phase 6.
-		status, detail.Reason = tradingx.DeliveryNotApplicable, "no_recipients"
 	case row.Severity == tradingx.DeskSeverityInfo && category != tradingx.CategoryDailyReport && !settings.SendInfoToWA:
 		status = tradingx.DeliverySkippedInfo
 	case o.composerRole:
 		status, detail.Reason = tradingx.DeliveryNotApplicable, "composer_role"
 	case p.throttled(o.throttleKey):
 		status, detail.Reason = tradingx.DeliveryNotApplicable, "throttled"
+	case err != nil:
+		status, detail.Reason = tradingx.DeliveryFailed, "config_unavailable"
+	case !cfg.Enabled:
+		status = tradingx.DeliveryDisabled
+	case !cfg.Wants(category):
+		status, detail.Reason = tradingx.DeliveryNotApplicable, "category_off"
 	default:
-		var err error
-		cfg, err = tradingx.LoadWANotificationConfig(ctx, f.St.DB)
-		switch {
-		case err != nil:
-			status, detail.Reason = tradingx.DeliveryFailed, "config_unavailable"
-		case !cfg.Enabled || cfg.WASession == "":
-			status = tradingx.DeliveryDisabled
-		case (row.Event == "position_opened" && !cfg.NotifyOpen) ||
-			(row.Event == "position_closed" && !cfg.NotifyClose) ||
-			(row.Event == "sltp_modified" && !cfg.NotifySLTP):
-			status, detail.Reason = tradingx.DeliveryNotApplicable, "event_type_off"
-		default:
-			all, lerr := tradingx.ListWARecipients(ctx, f.St.DB)
-			if lerr != nil {
-				status, detail.Reason = tradingx.DeliveryFailed, "recipients_unavailable"
-				break
-			}
-			for _, t := range tradingx.SelectRecipients(all, category, accountID) {
-				numbers = append(numbers, t.Number)
-			}
-			if len(numbers) == 0 || f.WA == nil {
-				status, detail.Reason = tradingx.DeliveryNotApplicable, "no_recipients"
-			}
-		}
+		detail.To = tradingx.MaskWARecipient(cfg.Number)
 	}
 	row.WADeliveryStatus = status
 	row.WADeliveryDetail = mustJSON(detail)
@@ -272,15 +246,18 @@ func (p *deskPipe) ingest(ctx context.Context, ev tradingx.TradeNotificationEven
 		return res
 	}
 	job := deskJob{
-		row: row, acct: acct, det: det, session: cfg.WASession, numbers: numbers,
-		useLLM: settings.ComposerEnabled && !o.noLLM && row.Severity != tradingx.DeskSeverityCritical,
+		row: row, acct: acct, det: det, number: cfg.Number,
+		useLLM: admin && settings.ComposerEnabled && !o.noLLM && row.Severity != tradingx.DeskSeverityCritical,
 		done:   make(chan deskOutcome, 1), enqueued: now,
+	}
+	if admin {
+		job.chart = f.PublicTradingChartURL()
 	}
 	select {
 	case p.jobs <- job:
 		res.done = job.done
 	default:
-		d := deskDeliveryDetail{Reason: "queue_full"}
+		d := deskDeliveryDetail{To: detail.To, Reason: "queue_full"}
 		_ = tradingx.UpdateDeskEventDelivery(ctx, f.St.DB, row.ID, tradingx.DeliveryFailed, d)
 		res.status = tradingx.DeliveryFailed
 		if f.Log != nil {
@@ -316,36 +293,19 @@ func (p *deskPipe) process(j deskJob) {
 	if text != j.row.RenderedMessage || composer != j.row.Composer {
 		_ = tradingx.UpdateDeskEventMessage(ctx, f.St.DB, j.row.ID, text, composer)
 	}
-	out := deskOutcome{}
-	detail := deskDeliveryDetail{ComposerError: compErr}
+	out := deskOutcome{status: tradingx.DeliverySent}
 	if !p.connected(ctx) {
-		if f.Log != nil {
-			f.Log.Warn("skipping trading WhatsApp notification: OpenWA not connected", "event", j.row.Event)
-		}
-		out.status, detail.Reason = tradingx.DeliveryFailed, "whatsapp_not_connected"
+		out.reason = waNotConnected
 	} else {
-		out.resp = p.send(ctx, j.session, j.numbers, text)
-		detail.Sent, detail.Failed, detail.Results = out.resp.SentCount, out.resp.FailedCount, out.resp.Results
-		switch {
-		case out.resp.SentCount > 0 && out.resp.FailedCount == 0:
-			out.status = tradingx.DeliverySent
-		case out.resp.SentCount > 0:
-			out.status = tradingx.DeliveryPartial
-		default:
-			out.status = tradingx.DeliveryFailed
-		}
-		if out.resp.FailedCount > 0 && f.Log != nil {
-			firstErr := ""
-			for _, r := range out.resp.Results {
-				if !r.OK && r.Error != "" {
-					firstErr = r.Error
-					break
-				}
-			}
-			f.Log.Warn("trading WhatsApp notification partial/full failure", "event", j.row.Event, "session", j.session,
-				"category", j.row.Category, "sent", out.resp.SentCount, "failed", out.resp.FailedCount, "firstError", firstErr)
+		out.reason = p.send(ctx, j.number, appendPublicChartLink(text, j.chart))
+	}
+	if out.reason != "" {
+		out.status = tradingx.DeliveryFailed
+		if f.Log != nil {
+			f.Log.Warn("trading WhatsApp notification failed", "event", j.row.Event, "category", j.row.Category, "reason", out.reason)
 		}
 	}
+	detail := deskDeliveryDetail{To: tradingx.MaskWARecipient(j.number), Reason: out.reason, ComposerError: compErr}
 	_ = tradingx.UpdateDeskEventDelivery(ctx, f.St.DB, j.row.ID, out.status, detail)
 	j.done <- out
 }
@@ -379,11 +339,15 @@ func (f *Features) handleInternalTradingNotificationEvent(ctx context.Context, w
 	defer timer.Stop()
 	select {
 	case out := <-res.done:
-		if len(out.resp.Results) == 0 {
+		// The engine sends the event again when nothing went out, unless WhatsApp is not set up at all.
+		switch out.reason {
+		case "":
+			writeJSON(w, http.StatusOK, map[string]any{"sentCount": 1, "failedCount": 0})
+		case waNotConnected:
 			w.WriteHeader(http.StatusNoContent)
-			return
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"sentCount": 0, "failedCount": 1, "detail": out.reason})
 		}
-		writeJSON(w, http.StatusOK, out.resp)
 	case <-timer.C:
 		writeJSON(w, http.StatusAccepted, map[string]string{"id": res.id, "status": tradingx.DeliveryQueued})
 	case <-ctx.Done():
@@ -442,20 +406,19 @@ func (f *Features) serveDeskEventsRead(w http.ResponseWriter, r *http.Request, i
 	problem.Write(w, r, http.StatusInternalServerError, "internal", "Gagal membaca event desk")
 }
 
-// TradingEventsHandler serves /v1/trading/events and /v1/trading/events/* (session gated).
-func (f *Features) TradingEventsHandler() http.Handler {
+// TradingEventSettingsHandler serves /v1/trading/events/settings: the switches of the pipeline, for the admin.
+func (f *Features) TradingEventSettingsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/trading/events"), "/")
 		ctx := r.Context()
-		switch {
-		case rest == "settings" && r.Method == http.MethodGet:
+		switch r.Method {
+		case http.MethodGet:
 			s, err := tradingx.LoadDeskSettings(ctx, f.St.DB)
 			if err != nil {
 				problem.Write(w, r, http.StatusInternalServerError, "internal", "Gagal membaca pengaturan event desk")
 				return
 			}
 			writeJSON(w, http.StatusOK, s)
-		case rest == "settings" && r.Method == http.MethodPut:
+		case http.MethodPut:
 			var in struct {
 				ComposerEnabled *bool `json:"composerEnabled"`
 				SendInfoToWA    *bool `json:"sendInfoToWa"`
@@ -487,6 +450,17 @@ func (f *Features) TradingEventsHandler() http.Handler {
 				"sendInfoToWa":    strconv.FormatBool(saved.SendInfoToWA),
 			})
 			writeJSON(w, http.StatusOK, saved)
+		default:
+			problem.Write(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		}
+	})
+}
+
+// TradingEventsHandler serves /v1/trading/events and /v1/trading/events/{id}: the events of the caller's own engine.
+func (f *Features) TradingEventsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/trading/events"), "/")
+		switch {
 		case r.Method != http.MethodGet:
 			problem.Write(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
 		case rest == "":

@@ -70,7 +70,7 @@ var operationAccess = map[string]struct {
 var routeAccess = map[string]map[string]who{
 	"/v1/wa/": {
 		"GET /v1/wa/connection": adminOnly, "PUT /v1/wa/connection": adminOnly, "DELETE /v1/wa/connection": adminOnly,
-		"POST /v1/wa/connection/test": adminOnly, "GET /v1/wa/api/sessions": adminOnly, "POST /v1/wa/api/sessions/main/messages": adminOnly,
+		"POST /v1/wa/connection/test": adminOnly, "GET /v1/wa/sessions": adminOnly, "PUT /v1/wa/session": adminOnly,
 	},
 	"/v1/hermes/": {
 		"POST /v1/hermes/test": adminOnly, "GET /v1/hermes/profiles": adminOnly, "POST /v1/hermes/profiles": adminOnly,
@@ -90,9 +90,10 @@ var routeAccess = map[string]map[string]who{
 	},
 	"/v1/trading/strategies":         {"GET /v1/trading/strategies": adminEngine},
 	"/v1/trading/strategies/":        {"PUT /v1/trading/strategies/general": adminEngine, "GET /v1/trading/strategies/preview": adminEngine},
-	"/v1/trading/notifications/":     {"GET /v1/trading/notifications/config": adminOnly, "PUT /v1/trading/notifications/config": adminOnly, "GET /v1/trading/notifications/recipients": adminOnly},
-	"/v1/trading/events":             {"GET /v1/trading/events": adminOnly},
-	"/v1/trading/events/":            {"GET /v1/trading/events/settings": adminOnly, "GET /v1/trading/events/x": adminOnly},
+	"/v1/trading/notifications/":     {"GET /v1/trading/notifications/config": signedIn, "PUT /v1/trading/notifications/config": signedIn, "POST /v1/trading/notifications/test": signedIn},
+	"/v1/trading/events":             {"GET /v1/trading/events": signedIn},
+	"/v1/trading/events/":            {"GET /v1/trading/events/x": signedIn},
+	"/v1/trading/events/settings":    {"GET /v1/trading/events/settings": adminOnly, "PUT /v1/trading/events/settings": adminOnly},
 	"/v1/trading/instrument":         {"PUT /v1/trading/instrument": onEngine},
 	"/v1/trading/kill-switch/reset":  {"POST /v1/trading/kill-switch/reset": onEngine},
 	"/v1/trading/indicator-settings": {"GET /v1/trading/indicator-settings": onEngine, "PUT /v1/trading/indicator-settings": onEngine},

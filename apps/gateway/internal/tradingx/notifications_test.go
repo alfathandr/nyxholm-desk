@@ -1,90 +1,9 @@
 package tradingx
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
-
-func TestNormalizeWARecipientAndValidation(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{"0812-3456-7890", "6281234567890", true},
-		{"+62 812 3456 7890", "6281234567890", true},
-		{"6281111111111", "6281111111111", true},
-		{"120363000@g.us", "120363000@g.us", true},
-		{"6281234567890@c.us", "6281234567890@c.us", true},
-		{"abc123", "", false},
-		{"12345", "", false},
-		{"", "", false},
-	}
-	for _, tc := range cases {
-		got, err := NormalizeWARecipient(tc.in)
-		if tc.ok && err != nil {
-			t.Fatalf("NormalizeWARecipient(%q) unexpected err: %v", tc.in, err)
-		}
-		if !tc.ok && err == nil {
-			t.Fatalf("NormalizeWARecipient(%q) expected error, got %q", tc.in, got)
-		}
-		if tc.ok && got != tc.want {
-			t.Fatalf("NormalizeWARecipient(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-
-	// Enabled without session or recipients must fail
-	if _, err := ValidateWANotificationConfig(WANotificationConfig{Enabled: true, Recipients: []string{"081234567890"}}); err == nil {
-		t.Fatal("expected error when enabled without waSession")
-	}
-	if _, err := ValidateWANotificationConfig(WANotificationConfig{Enabled: true, WASession: "main"}); err == nil {
-		t.Fatal("expected error when enabled without recipients")
-	}
-
-	// Deduplication & normalization
-	cfg, err := ValidateWANotificationConfig(WANotificationConfig{
-		Enabled:     true,
-		WASession:   "main",
-		Recipients:  []string{"0812-3456-7890", "+62 812 3456 7890", "6289999999999"},
-		NotifyOpen:  true,
-		NotifyClose: true,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(cfg.Recipients) != 2 || cfg.Recipients[0] != "6281234567890" || cfg.Recipients[1] != "6289999999999" {
-		t.Fatalf("unexpected normalized recipients: %#v", cfg.Recipients)
-	}
-}
-
-func TestSaveAndLoadWANotificationConfig(t *testing.T) {
-	db := newRecipientDB(t)
-	ctx := context.Background()
-	def, err := LoadWANotificationConfig(ctx, db)
-	if err != nil || def.Enabled || !def.NotifyOpen || !def.NotifyClose || !def.NotifySLTP || len(def.Recipients) != 0 {
-		t.Fatalf("unexpected default config: %+v err=%v", def, err)
-	}
-
-	saved, err := SaveWANotificationConfig(ctx, db, WANotificationConfig{
-		Enabled:     true,
-		WASession:   "trading-wa",
-		Recipients:  []string{"081111111111", "6282222222222"},
-		NotifyOpen:  true,
-		NotifyClose: false,
-		NotifySLTP:  true,
-	})
-	if err != nil {
-		t.Fatalf("save failed: %v", err)
-	}
-	loaded, err := LoadWANotificationConfig(ctx, db)
-	if err != nil {
-		t.Fatalf("load failed: %v", err)
-	}
-	if !loaded.Enabled || loaded.WASession != "trading-wa" || !loaded.NotifyOpen || loaded.NotifyClose || !loaded.NotifySLTP || len(loaded.Recipients) != 2 {
-		t.Fatalf("loaded mismatch: got %+v saved %+v", loaded, saved)
-	}
-}
 
 func TestFormatTradeNotificationMessage(t *testing.T) {
 	openMsg := FormatTradeNotificationMessage(TradeNotificationEvent{

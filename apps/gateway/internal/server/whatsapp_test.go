@@ -7,7 +7,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/wax/wafake"
 )
 
-func TestWhatsAppConnectionAndProxy(t *testing.T) {
+func TestWhatsAppConnectionAndSession(t *testing.T) {
 	h := newHarness(t)
 	access := h.onboard()
 	fake := wafake.New()
@@ -17,7 +17,7 @@ func TestWhatsAppConnectionAndProxy(t *testing.T) {
 	if r := h.do("GET", "/v1/wa/connection", nil, nil); r.status != 401 {
 		t.Fatalf("needs a session: %d", r.status)
 	}
-	if r := h.do("GET", "/v1/wa/api/sessions", nil, hdr); r.status != 409 {
+	if r := h.do("GET", "/v1/wa/sessions", nil, hdr); r.status != 409 {
 		t.Fatalf("not connected yet: %d", r.status)
 	}
 	in := map[string]any{"url": fake.URL, "apiKey": wafake.Key, "allowPrivate": true}
@@ -29,19 +29,23 @@ func TestWhatsAppConnectionAndProxy(t *testing.T) {
 		t.Fatalf("connect: %d %s", c.status, c.body)
 	}
 
-	// Proxy: allowed reads/sends work, webhook management and unknown paths do not.
-	if r := h.do("GET", "/v1/wa/api/sessions/main/chats", nil, hdr); r.status != 200 || !strings.Contains(string(r.body), "Dewi") {
-		t.Fatalf("chats: %d %s", r.status, r.body)
+	if r := h.do("POST", "/v1/wa/connection/test", map[string]any{}, hdr); r.status != 200 || !strings.Contains(string(r.body), "0.10.6") {
+		t.Fatalf("test the stored connection: %d %s", r.status, r.body)
 	}
-	if r := h.do("POST", "/v1/wa/api/sessions/main/messages", map[string]any{"chatId": "6281111111111@c.us", "text": "Siap!"}, hdr); r.status != 201 {
-		t.Fatalf("send: %d %s", r.status, r.body)
+
+	if r := h.do("GET", "/v1/wa/sessions", nil, hdr); r.status != 200 || !strings.Contains(string(r.body), "Studio line") {
+		t.Fatalf("sessions: %d %s", r.status, r.body)
 	}
-	if got := fake.Sent("main", "6281111111111@c.us"); len(got) != 1 || got[0] != "Siap!" {
-		t.Fatalf("sent: %v", got)
+	if r := h.do("PUT", "/v1/wa/session", map[string]any{"session": "lain"}, hdr); r.status != 400 || code(r) != "whatsapp_session_unknown" {
+		t.Fatalf("unknown session: %d %s", r.status, r.body)
 	}
-	for _, p := range []string{"/v1/wa/api/sessions/main/webhooks", "/v1/wa/api/admin", "/v1/wa/api/sessions/../x"} {
-		if r := h.do("GET", p, nil, hdr); r.status != 403 && r.status != 404 && r.status != 400 {
-			t.Fatalf("%s must be refused: %d", p, r.status)
+	if r := h.do("PUT", "/v1/wa/session", map[string]any{"session": "main"}, hdr); r.status != 200 || r.json(t)["session"] != "main" {
+		t.Fatalf("choose: %d %s", r.status, r.body)
+	}
+	// The browser has no way through to OpenWA itself.
+	for _, p := range []string{"/v1/wa/api/sessions", "/v1/wa/api/sessions/main/chats", "/v1/wa/api/sessions/main/messages"} {
+		if r := h.do("GET", p, nil, hdr); r.status != 404 {
+			t.Fatalf("%s must not exist: %d", p, r.status)
 		}
 	}
 
