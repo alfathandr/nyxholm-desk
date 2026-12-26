@@ -275,6 +275,7 @@ export function BotSettings({
   busy,
   onPause,
   onAudit,
+  onRisk,
   onClose,
 }: BotSettingsProps) {
   const b = BOTS[bot],
@@ -389,6 +390,11 @@ export function BotSettings({
           )}
         </>
       )}
+      {onRisk ? (
+        <Button variant="neutral" block icon="shield" onClick={onRisk}>
+          Lot dan risiko
+        </Button>
+      ) : null}
       {today || month ? (
         <div className="nx-periods">
           {today ? <Period title="Hari ini" items={today} /> : null}
@@ -466,7 +472,7 @@ export function ConfirmSheet({
   );
 }
 
-export function RiskGuard({ items, killActive, onKill, locked, note }: RiskGuardProps) {
+export function RiskGuard({ items, killActive, onKill, onEdit, locked, note }: RiskGuardProps) {
   return (
     <section className="nx-card">
       <header className="nx-cardhead">
@@ -514,6 +520,11 @@ export function RiskGuard({ items, killActive, onKill, locked, note }: RiskGuard
           </div>
         );
       })}
+      {onEdit ? (
+        <Button variant="neutral" block onClick={onEdit}>
+          Ubah batas akun
+        </Button>
+      ) : null}
       <Button
         variant={killActive ? "neutral" : "danger"}
         icon={killActive ? "play" : "halt"}

@@ -8,8 +8,8 @@ import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import type { PythonBotId } from "@/lib/api/types/bots";
-import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
+import type { BotRiskPatch, PythonBotId } from "@/lib/api/types/bots";
+import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
 import { isDemo, ownerOf, symbolOf } from "@/lib/desk/base";
@@ -46,6 +46,7 @@ export const slots = {
   pending: (id: string) => `order:${id}`,
   account: "akun",
   bot: (b: BotKey) => `bot:${b}`,
+  limits: "batas",
   scan: "scan",
   halt: "halt",
 };
@@ -354,6 +355,38 @@ export function useActions() {
         done: "Interval AI Autopilot tersimpan.",
         unsure: "Periksa interval AI Autopilot.",
       });
+    const saveLimits = (body: TradingRiskLimitsUpdate, done: string) =>
+      act({
+        slot: slots.limits,
+        sig: JSON.stringify(body),
+        send: (key) => tradingApi.saveLimits(body, key),
+        done,
+        unsure: "Periksa angka yang tersimpan.",
+      });
+    const saveBotRisk = (bot: PythonBotId, risk: BotRiskPatch, back: Panel | null) => {
+      const send = (confirmLive: boolean): Promise<boolean> =>
+        act({
+          slot: slots.bot(bot),
+          sig: `risiko:${bot}:${JSON.stringify(risk)}:${confirmLive}`,
+          send: (key) => botsApi.saveRisk(bot, risk, confirmLive, key),
+          done: `Lot dan risiko ${nameOf(bot)} tersimpan.`,
+          unsure: "Periksa angka yang tersimpan.",
+          failed: (e) => {
+            if (confirmLive || !(e instanceof ApiError) || e.code !== "live_confirmation_required") return false;
+            open({
+              kind: "confirm",
+              title: `Longgarkan risiko ${nameOf(bot)}?`,
+              body: "Bot sedang berjalan. Order berikutnya bisa memakai lot atau risiko yang lebih besar.",
+              ...(onDemo() ? {} : { acknowledge: "Saya paham order ini memakai uang sungguhan." }),
+              confirmLabel: "Simpan",
+              back,
+              run: () => send(true),
+            });
+            return true;
+          },
+        });
+      return send(false);
+    };
     const scan = () => {
       if (status()?.haltActive) return say(KILLED, true);
       say("Analisa diminta. Hasilnya muncul di daftar keputusan.");
@@ -426,6 +459,8 @@ export function useActions() {
       setBotInstrument,
       setAiGuard,
       saveIntervals,
+      saveLimits,
+      saveBotRisk,
       scan,
       stopBots,
       killAll,

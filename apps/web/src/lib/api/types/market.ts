@@ -123,5 +123,7 @@ export interface DeskEvent {
   event: string;
   severity: string;
   renderedMessage: string;
+  /** "sent", "failed", atau alasan tidak dikirim. */
+  waDeliveryStatus?: string;
   createdAt: number;
 }

@@ -17,9 +17,9 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
-import type { BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
+import type { BotRisk, BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
-import type { TradingMode, TradingPosition, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
+import type { TradingMode, TradingPosition, TradingRiskLimitsUpdate, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
 export const SCENARIOS = [
   "normal",
@@ -126,6 +126,8 @@ const fresh = () => ({
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
+  limits: sample.riskLimits(),
+  botRisk: { mm_hunter: sample.botRisk(), trend_runner: sample.botRisk() } as Record<string, BotRisk>,
   /** Kunci terakhir yang dikirim ditolak Exness. */
   badKey: false,
   /** Pengguna yang sedang masuk. */
@@ -334,7 +336,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         };
       if (is("GET", "candles"))
         return sample.candles(s.instrument, (q.get("timeframe") ?? "M5") as TradingTimeframe, Number(q.get("count") ?? 200));
-      if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };
+      if (is("GET", "risk-limits")) return { ...s.limits, activeInstrument: s.instrument };
       if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
       if (is("GET", "events")) return { events: sample.events(), nextCursor: "" };
       if (is("GET", "orderbook")) return sample.orderBook(s.instrument);
@@ -347,6 +349,15 @@ export async function startMock(port = 0): Promise<MockServer> {
         return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
       if (is("POST", "python-bots/*/backtest") && sample.isSym(String(body["instrument"])))
         return sample.backtest(p[1]!, String(body["instrument"]) as sample.Sym);
+      if (is("GET", "python-bots/*") && s.botRisk[p[1]!]) return { botId: p[1], activeConfig: { risk: s.botRisk[p[1]!] } };
+      if (is("PUT", "risk-limits")) {
+        const { activeInstrument, maxLotPerTrade, maxTotalLots, ...rest } = body as TradingRiskLimitsUpdate;
+        s.limits = { ...s.limits, ...rest, ...(rest.maxRiskPerTradeUsd === "" ? { maxRiskPerTradeUsd: null } : {}) };
+        const sym = activeInstrument ?? s.instrument;
+        if (maxLotPerTrade && maxTotalLots)
+          s.limits.instruments = { ...s.limits.instruments, [sym]: { ...s.limits.instruments![sym]!, maxLotPerTrade, maxTotalLots } };
+        return s.limits;
+      }
       if (is("GET", "python-bots/audit")) {
         const id = q.get("botId");
         return { items: sample.audit().filter((a) => !id || a.botId === id) };
@@ -530,6 +541,17 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (is("POST", "python-bots/*/resume")) return set({ paused: false, status: "SCANNING" });
         if (is("PUT", "python-bots/*/ai-autopilot"))
           return set({ aiAutopilot: { enabled: body["enabled"] === true, blockedBy: null, lastError: null } });
+        if (is("PUT", "python-bots/*/config")) {
+          const now = s.botRisk[b.botId]!;
+          const next = { ...now, ...(body["config"] as { risk: Partial<BotRisk> }).risk };
+          const cap = Number(s.limits.maxDailyLossUsd);
+          if (cap && next.maxDailyLossUsd > cap)
+            throw new Problem(422, "invalid_config", `risk.maxDailyLossUsd ${next.maxDailyLossUsd} melebihi global maxDailyLossUsd ${cap}`);
+          if (b.executionMode === "live" && next.riskPerTradeUsd > now.riskPerTradeUsd && body["confirmLive"] !== true)
+            throw new Problem(409, "live_confirmation_required", "melonggarkan risiko pada mode live butuh confirmLive: true");
+          s.botRisk[b.botId] = next;
+          return { botId: b.botId, activeConfig: { risk: next } };
+        }
         if (is("PUT", "python-bots/*/instruments/*")) {
           const instruments = sample.SYMBOLS.filter((x) => (x === p[3] ? body["enabled"] : b.activeInstruments.includes(x)));
           set({ activeInstruments: instruments });

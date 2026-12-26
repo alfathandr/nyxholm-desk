@@ -6,6 +6,8 @@ import type {
   BotChartActivity,
   BotExposure,
   BotInstrumentToggleResult,
+  BotRisk,
+  BotRiskPatch,
   BotRunMode,
   BotSummary,
   BotsOverview,
@@ -44,6 +46,19 @@ export const botsApi = {
   /** Hitungan ulang atas candle lama. Tidak membuka posisi, tidak mengubah setelan, dan tidak terpengaruh status bot. */
   backtest: (bot: PythonBotId, body: BacktestBody, s?: Signal) =>
     request<BacktestResult>(`${B}/${bot}/backtest`, { method: "POST", body, ...(s ? { signal: s } : {}) }),
+
+  risk: (bot: PythonBotId, s?: Signal) =>
+    get<{ activeConfig: { risk: BotRisk } }>(`/${bot}`, s, { fields: "activeConfig", includeSchema: "false" }).then(
+      (r) => r.activeConfig.risk,
+    ),
+  /** Hanya field yang dikirim yang berubah. */
+  saveRisk: (bot: PythonBotId, risk: BotRiskPatch, confirmLive: boolean, key: string) =>
+    write<unknown>(
+      "PUT",
+      `/${bot}/config`,
+      { updatedBy: "user", config: { risk }, ...(confirmLive ? { confirmLive: true } : {}) },
+      key,
+    ),
 
   start: (bot: PythonBotId, executionMode: BotRunMode, confirmLive: boolean, key: string) =>
     write<BotSummary>("POST", `/${bot}/start`, { executionMode, confirmLive }, key),

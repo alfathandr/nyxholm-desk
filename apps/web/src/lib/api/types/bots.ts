@@ -89,6 +89,18 @@ export interface BotOrderHold {
   suspectedPositions: { positionId: string; volume: number; openPrice: number }[];
 }
 
+/** Bagian risiko dari setelan bot. */
+export interface BotRisk {
+  /** Kosong: lot dihitung dari risiko per trade. */
+  fixedLot: number | null;
+  adaptiveLot: boolean;
+  riskPerTradeUsd: number;
+  maxDailyLossUsd: number;
+  maxPositionsPerInstrument: number;
+  maxOpenPositions: number;
+}
+export type BotRiskPatch = Partial<BotRisk>;
+
 /** `POST /python-bots/{botId}/backtest`. Server memakai setelan bot yang tersimpan, dan `config` hanya berlaku di permintaan ini. */
 export interface BacktestBody {
   instrument: string;

@@ -18,6 +18,8 @@ export interface Confirm extends Pick<
 export type Panel =
   | { kind: "bot"; bot: BotKey }
   | { kind: "audit"; bot: BotKey }
+  | { kind: "risk"; bot: BotKey }
+  | { kind: "limits" }
   | { kind: "notif" }
   | { kind: "close"; id: string }
   | { kind: "levels"; id: string }

@@ -916,6 +916,7 @@ components:
         maxChasePrice: { type: string, nullable: true }
         minRoomToTargetPrice: { type: string, nullable: true }
         allowPendingOrders: { type: boolean }
+        maxTotalLots: { type: string, nullable: true }
         minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
         minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
         minSlAtrTimeframe: { type: string, enum: [M5, M15], nullable: true, description: "Override per-instrumen; null = ikut nilai global. Timeframe ATR untuk lantai SL: M5 atau M15." }
@@ -933,6 +934,8 @@ components:
         requireStopLoss: { type: boolean, description: "Selalu true di safety belt" }
         maxLotPerTrade: { type: string }
         maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
+        maxTotalPositions: { type: integer, minimum: 1, maximum: 20, description: "Batas posisi terbuka semua bot dan manual" }
+        maxTotalLots: { type: string, nullable: true, description: "Total lot terbuka maksimal di instrumen ini, termasuk pending order" }
         maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
         maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }
         maxSpreadUsd: { type: string, nullable: true, description: "Batas spread price legacy alias" }
@@ -974,6 +977,8 @@ components:
         requireStopLoss: { type: boolean, description: "Selalu true di safety belt" }
         maxLotPerTrade: { type: string }
         maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
+        maxTotalPositions: { type: integer, minimum: 1, maximum: 20, description: "Batas posisi terbuka semua bot dan manual" }
+        maxTotalLots: { type: string, nullable: true, description: "Total lot terbuka maksimal di instrumen ini, termasuk pending order" }
         maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
         maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }
         maxSpreadUsd: { type: string, nullable: true, description: "Batas spread price legacy alias" }
@@ -1019,6 +1024,7 @@ components:
         maxChasePrice: { type: string, nullable: true }
         minRoomToTargetPrice: { type: string, nullable: true }
         allowPendingOrders: { type: boolean }
+        maxTotalLots: { type: string, nullable: true }
         minSlSpreadMultiplier: { type: number, format: double, minimum: 0, maximum: 100, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif." }
         minSlAtrMultiplier: { type: number, format: double, minimum: 0, maximum: 20, nullable: true, description: "Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlAtrMultiplier x ATR (timeframe minSlAtrTimeframe). 0 = nonaktif." }
         minSlAtrTimeframe: { type: string, enum: [M5, M15], nullable: true, description: "Override per-instrumen; null = ikut nilai global. Timeframe ATR untuk lantai SL: M5 atau M15." }

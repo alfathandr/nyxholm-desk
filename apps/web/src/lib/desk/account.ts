@@ -190,7 +190,7 @@ function botWarning(b: BotSummary): string | undefined {
   const size = b.sizingWarnings?.find((w) => w.level === "blocked");
   if (!size) return undefined;
   const need = size.lastRequiredRiskUsd;
-  return `Lot minimum ${size.instrument} butuh risiko ${need === null ? "lebih besar" : usd(need, false)} per trade. Batas Anda ${usd(size.riskPerTradeUsd, false)}. Ubah batasnya di Nyxholm.`;
+  return `Lot minimum ${size.instrument} butuh risiko ${need === null ? "lebih besar" : usd(need, false)} per trade. Batas Anda ${usd(size.riskPerTradeUsd, false)}. Naikkan di Lot dan risiko bila sesuai rencana Anda.`;
 }
 export function pythonBot(b: BotSummary, mode: Mode = "live"): BotView {
   const pnl = b.todayRealizedPnlUsd + b.todayFloatingPnlUsd;
@@ -242,6 +242,10 @@ function dailyLoss(a: TradingAccount | undefined): number | null {
   return real === null || open === null || !rate ? null : Math.max(0, -(real + open) / rate);
 }
 
+/** Order manual dan bot tunduk pada kedua batas, jadi yang berlaku adalah yang lebih kecil. */
+export const slotCap = (l: Pick<TradingRiskLimits, "maxOpenPositions" | "maxTotalPositions">): number =>
+  Math.min(l.maxOpenPositions, l.maxTotalPositions ?? l.maxOpenPositions);
+
 export function riskItems(
   d: Pick<Desk, "account">,
   limits: TradingRiskLimits | undefined,
@@ -257,7 +261,7 @@ export function riskItems(
   const out: RiskGuardProps["items"] = [];
   const [loss, maxLoss] = [dailyLoss(d.account), toNumber(limits?.maxDailyLossUsd)];
   if (maxLoss !== null) out.push(row("Rugi harian", usd(loss, false), usd(maxLoss, false), loss ?? 0, maxLoss));
-  const slots = limits?.maxTotalPositions ?? limits?.maxOpenPositions;
+  const slots = limits && slotCap(limits);
   if (slots && open !== undefined) out.push(row("Slot posisi", String(open), String(slots), open, slots));
   const most = [...(exposure?.items ?? [])].sort((x, y) => y.riskToSlUsd - x.riskToSlUsd)[0];
   const cap = exposure?.limits.maxCombinedInstrumentRiskUsd;
@@ -330,6 +334,8 @@ export interface NoticeView {
   time: string;
   text: string;
   symbol: Symbol4 | null;
+  /** Pesan WhatsApp untuk event ini gagal dikirim. */
+  unsent: boolean;
 }
 export const notices = (events: DeskEvent[]): NoticeView[] =>
   events.map((e) => ({
@@ -337,4 +343,5 @@ export const notices = (events: DeskEvent[]): NoticeView[] =>
     time: `${/\d{2}:\d{2}/.exec(e.tsWib.slice(10))?.[0] ?? clock(e.ts)} WIB`,
     text: plain(e.renderedMessage),
     symbol: symbolOf(e.instrument),
+    unsent: e.waDeliveryStatus === "failed",
   }));

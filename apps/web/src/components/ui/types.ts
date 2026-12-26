@@ -227,6 +227,7 @@ export interface BotSettingsProps {
   busy?: boolean;
   onPause?: () => void;
   onAudit?: () => void;
+  onRisk?: () => void;
   onClose?: () => void;
 }
 export interface ConfirmSheetProps {
@@ -249,6 +250,7 @@ export interface RiskGuardProps {
   locked?: boolean;
   note?: string;
   onKill?: () => void;
+  onEdit?: () => void;
 }
 export interface Candle {
   /** Awal candle, detik Unix. */

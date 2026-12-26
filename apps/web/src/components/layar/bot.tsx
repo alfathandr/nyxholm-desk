@@ -52,11 +52,12 @@ function Guard() {
   const items = useRisk();
   const lock = useOffline();
   const act = useActions();
+  const { open } = useUi();
   const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
   return (
     <Load name="Batas risiko" space={256} of={[useLimits(), useAutopilot()]}>
-      <RiskGuard items={items} killActive={killed} locked={!!lock || busy} {...(lock ? { note: lock } : {})} onKill={act.halt} />
+      <RiskGuard items={items} killActive={killed} locked={!!lock || busy} {...(lock ? { note: lock } : {})} onKill={act.halt} onEdit={() => open({ kind: "limits" })} />
     </Load>
   );
 }

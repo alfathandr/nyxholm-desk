@@ -7,6 +7,7 @@ import type {
   BotAuditItem,
   BotChartActivity,
   BotExposure,
+  BotRisk,
   BotSummary,
   BotTrade,
   PythonBotId,
@@ -497,6 +498,20 @@ export const riskLimits = (): TradingRiskLimits => ({
   maxQuoteAgeMs: 5000,
   allowPendingOrders: true,
   activeInstrument: "XAUUSD",
+  maxRiskPerTradeUsd: null,
+  riskMode: "FIXED_BUCKET",
+  riskValue: "1.50",
+  instruments: Object.fromEntries(
+    SYMBOLS.map((s) => [s, { instrument: s, maxLotPerTrade: "0.10", maxTotalLots: "0.10", allowPendingOrders: true }]),
+  ),
+});
+export const botRisk = (): BotRisk => ({
+  fixedLot: null,
+  adaptiveLot: false,
+  riskPerTradeUsd: 0.5,
+  maxDailyLossUsd: 1.5,
+  maxPositionsPerInstrument: 1,
+  maxOpenPositions: 2,
 });
 
 export const exness = (id: string, alias: string, over: Partial<ExnessAccount>): ExnessAccount => ({

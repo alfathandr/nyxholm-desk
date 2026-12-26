@@ -287,6 +287,8 @@ export interface TradingInstrumentRiskLimits {
   maxChasePrice?: string | null;
   minRoomToTargetPrice?: string | null;
   allowPendingOrders: boolean;
+  /** Total lot terbuka maksimal, termasuk pending order. */
+  maxTotalLots?: string | null;
   /**
    * Override per-instrumen; null = ikut nilai global. Lantai SL anti-noise: ruang SL efektif >= minSlSpreadMultiplier x spread live. 0 = nonaktif.
    */
@@ -312,7 +314,7 @@ export interface TradingRiskLimits {
   requireStopLoss: boolean;
   maxLotPerTrade: string;
   maxOpenPositions: number;
-  /** Batas posisi terbuka semua bot dan manual. Belum ada di skema OpenAPI. */
+  /** Batas posisi terbuka semua bot dan manual. */
   maxTotalPositions?: number;
   /** Batas rugi harian dalam USD ($) */
   maxDailyLossUsd: string;
@@ -382,6 +384,14 @@ export interface TradingRiskLimits {
     [key: string]: TradingInstrumentRiskLimits;
   };
 }
+
+/** Field yang tidak dikirim tidak berubah. Lot berlaku untuk `activeInstrument` di isi ini, tanpa mengganti instrumen aktif. */
+export type TradingRiskLimitsUpdate = Partial<
+  Pick<
+    TradingRiskLimits,
+    "maxDailyLossUsd" | "maxRiskPerTradeUsd" | "maxOpenPositions" | "maxTotalPositions" | "maxLotPerTrade" | "riskMode" | "riskValue"
+  >
+> & { activeInstrument?: string; maxTotalLots?: string };
 
 export interface TradingKillSwitchResult {
   autopilotState: "OFF";

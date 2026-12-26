@@ -424,6 +424,9 @@ func TestTradingSparseSettingBodies(t *testing.T) {
 	for _, c := range []struct{ path, body, want string }{
 		{"/v1/trading/risk-limits", `{}`, "PUT /v1/trading/risk-limits {}"},
 		{"/v1/trading/risk-limits", `{"maxOpenPositions":3}`, `PUT /v1/trading/risk-limits {"maxOpenPositions":3}`},
+		{"/v1/trading/risk-limits", `{"maxTotalPositions":4,"maxRiskPerTradeUsd":""}`, `PUT /v1/trading/risk-limits {"maxRiskPerTradeUsd":"","maxTotalPositions":4}`},
+		{"/v1/trading/risk-limits", `{"activeInstrument":"BTCUSD","maxLotPerTrade":"0.20","maxTotalLots":"0.40"}`,
+			`PUT /v1/trading/risk-limits {"activeInstrument":"BTCUSD","maxLotPerTrade":"0.20","maxTotalLots":"0.40"}`},
 	} {
 		mu.Lock()
 		seen = nil

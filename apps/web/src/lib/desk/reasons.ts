@@ -61,7 +61,19 @@ const RULES: Record<string, string | ((rest: string) => string | null)> = {
 };
 const CODE = /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|REQUOTE)(?::\s*(.*))?$/s;
 
+/** Setelan yang ditolak engine, misalnya "risk.riskPerTradeUsd 5.0 melebihi global maxRiskPerTradeUsd 2.0". */
+const FIELDS: Record<string, string> = {
+  riskPerTradeUsd: "Risiko per trade bot",
+  maxDailyLossUsd: "Batas rugi harian bot",
+  maxOpenPositions: "Posisi maksimal bot",
+  maxLot: "Lot maksimal bot",
+};
+const OVER = /(?:^|\s)risk\.(\w+) ([\d.]+) melebihi global \w+ ([\d.]+)/;
+
 function one(text: string): string {
+  const over = OVER.exec(text);
+  const field = over && FIELDS[over[1]!];
+  if (field) return `${field} ${say(over[2]!)} melebihi batas akun ${say(over[3]!)}.`;
   const [, code = "", rest = ""] = CODE.exec(text) ?? [];
   const rule = RULES[code];
   return (typeof rule === "function" ? rule(rest) : rule) ?? text;

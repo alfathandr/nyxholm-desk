@@ -24,6 +24,7 @@ import type {
   TradingPlaceOrderRequest,
   TradingPositionsResponse,
   TradingRiskLimits,
+  TradingRiskLimitsUpdate,
   TradingStatus,
   TradingTimeframe,
   TradingWsTicket,
@@ -54,6 +55,8 @@ export const tradingApi = {
   /* Aksi. `key` adalah Idempotency-Key milik satu niat pengguna. */
   setInstrument: (instrument: string, key: string) =>
     request<TradingStatus>(`${T}/instrument`, { method: "PUT", body: { instrument }, idempotencyKey: key }),
+  saveLimits: (body: TradingRiskLimitsUpdate, key: string) =>
+    request<TradingRiskLimits>(`${T}/risk-limits`, { method: "PUT", body, idempotencyKey: key }),
   openPosition: (body: TradingOpenPositionRequest, key: string) =>
     request<TradingOperationAck>(`${T}/positions`, { method: "POST", body, idempotencyKey: key }),
   closePosition: (position: string, key: string, volume?: string) =>

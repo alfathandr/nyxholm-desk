@@ -15,6 +15,7 @@ import { useBotViews, useCondition, useLock, useOffline, usePending, usePosition
 import { clock } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
+import { AccountLimits, BotLimits } from "./limits";
 import { CardHead, Dialog, Load } from "./parts";
 import { SharePortfolio, SharePosition, ShareTrade } from "./share";
 import { useUi, type Confirm } from "./ui-state";
@@ -63,6 +64,7 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
           onChange={change}
           onSave={() => void save()}
           {...(bot === "ai_autopilot" ? {} : { onPause: () => act.pauseBot(v) })}
+          onRisk={() => open({ kind: "risk", bot })}
           {...(onClose ? { onClose, onAudit: () => open({ kind: "audit", bot }) } : {})}
         />
       ) : null}
@@ -122,6 +124,7 @@ function Notices() {
               <span className="caption nx-muted nx-num">{n.time}</span>
             </div>
             <span className="body">{n.text}</span>
+            {n.unsent ? <span className="caption nx-down">Tidak terkirim ke WhatsApp</span> : null}
           </div>
         ))}
         {list.length ? null : <p className="caption nx-muted">Belum ada notifikasi.</p>}
@@ -358,6 +361,18 @@ export function Panels() {
       return (
         <Dialog label={`Pengaturan ${BOTS[panel.bot].name}`} onClose={close}>
           <Settings bot={panel.bot} onClose={close} />
+        </Dialog>
+      );
+    case "risk":
+      return (
+        <Dialog label={`Lot dan risiko ${BOTS[panel.bot].name}`} onClose={close}>
+          <BotLimits bot={panel.bot} />
+        </Dialog>
+      );
+    case "limits":
+      return (
+        <Dialog label="Batas risiko akun" onClose={close}>
+          <AccountLimits />
         </Dialog>
       );
     case "audit":

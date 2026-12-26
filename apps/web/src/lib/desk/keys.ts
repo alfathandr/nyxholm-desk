@@ -19,6 +19,7 @@ export const keys = {
   line: (s: Symbol4, tf: TradingTimeframe) => ["line", s, tf] as const,
   trade: (position: string) => ["trade", position] as const,
   book: (s: Symbol4) => ["book", s] as const,
+  botRisk: (bot: string) => [...live, "bot-risk", bot] as const,
   limits: [...live, "limits"] as const,
   specs: ["specs"] as const,
   exposure: ["exposure"] as const,

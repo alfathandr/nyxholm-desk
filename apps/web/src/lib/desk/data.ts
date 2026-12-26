@@ -101,6 +101,8 @@ export const useHistory = () =>
 
 export const useLimits = () =>
   useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });
+export const useBotRisk = (bot: PythonBotId) =>
+  useQuery({ queryKey: keys.botRisk(bot), queryFn: ({ signal }) => botsApi.risk(bot, signal) });
 export const useSpecs = () =>
   useQuery({ queryKey: keys.specs, queryFn: ({ signal }) => tradingApi.specs(signal), refetchInterval: 60_000 });
 export const useExposure = () =>
