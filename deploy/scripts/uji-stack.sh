@@ -81,6 +81,8 @@ sama "API dari alamat bukan Cloudflare" "$(status "https://$HOST:$PORT/v1/auth/s
 echo "CLOUDFLARE_IPS=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' proxy_net)/32" >> .env
 ./scripts/deploy.sh baik
 tunggu halaman 200 status "https://$HOST:$PORT/login"
+# Traefik memasukkan rute gateway sendiri, beberapa saat setelah container sehat.
+tunggu "API tanpa login" 401 status "https://$HOST:$PORT/v1/users"
 
 langkah "login lewat HTTPS"
 sandi="uji-$(openssl rand -hex 12)"
