@@ -1056,10 +1056,10 @@ class TradingStore:
     def sync_active_instrument_risk_limits(self, instrument: str) -> TradingRiskLimits:
         """Align legacy flat risk_limits columns to the persisted row for ``instrument``."""
         canonical = normalize_instrument(instrument)
-        limits = self.get_risk_limits(instrument=canonical)
-        active_inst = limits.instruments[canonical]
         now_iso = utc_now().isoformat()
         with self.transaction() as conn:
+            limits = self.get_risk_limits(instrument=canonical)
+            active_inst = limits.instruments[canonical]
             conn.execute(
                 """
                 UPDATE risk_limits
