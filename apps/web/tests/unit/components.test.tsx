@@ -56,9 +56,9 @@ it("ProfileSwitcher tanpa akun tidak menampilkan apa pun", () => {
 
 it("BotSettings memberi tahu field yang berubah dan memperingatkan instrumen kosong", () => {
   const onChange = vi.fn();
-  const value = { enabled: false, mode: "demo_sim", instruments: [], aiGuard: false } as const;
+  const value = { enabled: false, instruments: [], aiGuard: false } as const;
   render(<BotSettings bot="mm_hunter" value={{ ...value, instruments: [] }} onChange={onChange} />);
   expect(screen.getByText(/Pilih minimal satu instrumen/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Live" }));
-  expect(onChange).toHaveBeenCalledWith({ ...value, mode: "live" }, "mode");
+  fireEvent.click(screen.getByRole("switch", { name: "MM Hunter di XAUUSD" }));
+  expect(onChange).toHaveBeenCalledWith({ ...value, instruments: ["XAUUSD"] }, "instruments");
 });

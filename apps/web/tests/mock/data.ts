@@ -15,7 +15,6 @@ import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../
 import type {
   TradingAccount,
   TradingCandlesWithStructures,
-  TradingDemoProfile,
   TradingHistoryItem,
   TradingOrder,
   TradingPosition,
@@ -38,7 +37,6 @@ const SECONDS: Record<TradingTimeframe, number> = { M1: 60, M5: 300, M15: 900, H
 const NAMES = {
   ai_autopilot: "AI Autopilot",
   mm_hunter: "MM Hunter",
-  hyper_scalper: "Hyper Scalper",
   trend_runner: "Trend Runner",
   manual: "Manual",
 } as const;
@@ -173,7 +171,7 @@ export function quote(sym: Sym, price: number, observedAt: number, maxAgeMs: num
 }
 
 export const account = (): TradingAccount => ({
-  mode: "demo_sim",
+  mode: "real",
   accountType: "raw_spread",
   currency: "USD",
   accountUnitsPerUsd: "1",
@@ -198,7 +196,7 @@ export const account = (): TradingAccount => ({
 export const positions = (): TradingPosition[] => [
   {
     id: "5001",
-    mode: "demo_sim",
+    mode: "real",
     instrument: "XAUUSD",
     side: "buy",
     volume: "0.02",
@@ -218,7 +216,7 @@ export const positions = (): TradingPosition[] => [
   },
   {
     id: "5002",
-    mode: "demo_sim",
+    mode: "real",
     instrument: "BTCUSD",
     side: "sell",
     volume: "0.01",
@@ -240,7 +238,7 @@ export const positions = (): TradingPosition[] => [
 export const orders = (): TradingOrder[] => [
   {
     id: "7001",
-    mode: "demo_sim",
+    mode: "real",
     instrument: "BTCUSD",
     orderType: "limit",
     state: "placed",
@@ -266,14 +264,14 @@ type Closed = [
 ];
 const CLOSED: Closed[] = [
   ["XAUUSD", "ai_autopilot", "buy", "0.02", "4461.30", "4474.80", "TP_HIT", "27.00", 73],
-  ["XAUUSD", "hyper_scalper", "sell", "0.01", "4470.10", "4474.20", "SL_HIT", "-4.10", 90],
+  ["XAUUSD", "mm_hunter", "sell", "0.01", "4470.10", "4474.20", "SL_HIT", "-4.10", 90],
   ["BTCUSD", "trend_runner", "sell", "0.01", "97240.00", "96905.00", "SL_PLUS_HIT", "3.35", 235],
   ["XAUUSD", "mm_hunter", "buy", "0.02", "4442.60", "4442.70", "BE_HIT", "0.20", 307],
 ];
 export const history = (): TradingHistoryItem[] =>
   CLOSED.map(([instrument, bot, side, volume, entryPrice, exitPrice, exitReason, netPnl, min], i) => ({
     id: `h${i + 1}`,
-    mode: "demo_sim",
+    mode: "real",
     kind: exitReason === "TP_HIT" ? "tp" : "sl",
     positionId: `49${i}0`,
     instrument,
@@ -304,7 +302,7 @@ export const botTrades = (): BotTrade[] =>
         botId: bot,
         botName: NAMES[bot],
         instrument,
-        mode: "demo_sim" as const,
+        mode: "live" as const,
         side,
         volume: Number(lot),
         entryPrice: e,
@@ -328,7 +326,7 @@ const bot = (id: PythonBotId, over: Partial<BotSummary>): BotSummary => ({
   botId: id,
   botName: NAMES[id],
   enabled: true,
-  executionMode: "demo_sim",
+  executionMode: "live",
   status: "SCANNING",
   paused: false,
   activeInstruments: ["XAUUSD"],
@@ -360,17 +358,6 @@ export const bots = (): BotSummary[] => [
     winRateToday: 0.67,
     monthRealizedPnlUsd: 412.35,
     monthTrades: 58,
-  }),
-  bot("hyper_scalper", {
-    enabled: false,
-    executionMode: "off",
-    status: "OFF",
-    activeInstruments: ["XAUUSD", "BTCUSD"],
-    todayRealizedPnlUsd: -12.8,
-    todayTrades: 7,
-    winRateToday: 0.43,
-    monthRealizedPnlUsd: 88.2,
-    monthTrades: 132,
   }),
   bot("trend_runner", {
     status: "IN_POSITION",
@@ -411,7 +398,6 @@ export function chartActivity(sym: Sym, open: TradingPosition[]): BotChartActivi
       side: p.side,
       price: p.openPrice,
       time: p.openedAt,
-      shadow: false,
       positionId: p.id,
     })),
     positions: mine.map((p) => ({
@@ -427,7 +413,6 @@ export function chartActivity(sym: Sym, open: TradingPosition[]): BotChartActivi
       pyramidLayer: null,
       floatingPnlUsd: Number(p.floatingPnl),
       rMultiple: sym === "XAUUSD" ? 0.41 : 0.8,
-      shadow: false,
       openedAt: p.openedAt,
       exitPlan: plan,
     })),
@@ -466,7 +451,7 @@ export const autopilot = (): TradingAutopilotState => ({
     {
       id: "c248",
       cycleNumber: 248,
-      mode: "demo_sim",
+      mode: "real",
       providerLabel: "Hermes",
       status: "ok",
       priceBid: "4482.06",
@@ -547,23 +532,6 @@ export const accounts = (): ExnessAccount[] => [
   }),
 ];
 
-export const demoProfile = (): TradingDemoProfile => ({
-  initialBalance: "10000.00",
-  accountType: "raw_spread",
-  currency: "USD",
-  accountUnitsPerUsd: "1",
-  leverage: 500,
-  contractSize: "100",
-  commissionPerLotSide: "3.50",
-  swapFree: true,
-  swapLongPerLot: "0",
-  swapShortPerLot: "0",
-  marginCallLevelPct: "30",
-  stopOutLevelPct: "0",
-  revision: 1,
-  updatedAt: ago(600),
-});
-
 export const exposure = (): BotExposure => ({
   items: [
     { instrument: "XAUUSD", totalLots: 0.02, netLots: 0.02, riskToSlUsd: 15.5, unprotectedPositions: 0 },
@@ -576,7 +544,7 @@ const AUDIT: [min: number, bot: PythonBotId, sym: Sym | null, event: string, rea
   [12, "mm_hunter", "XAUUSD", "SIGNAL_EXECUTED", null, "Sweep Low Asia ditolak, Buy 0,02 lot di 4478.95"],
   [28, "trend_runner", "BTCUSD", "SIGNAL_SKIPPED", "Spread di atas batas", "Breakout dilewati"],
   [61, "trend_runner", "BTCUSD", "SIGNAL_EXECUTED", null, "Breakout struktur, Sell 0,01 lot di 96828.50"],
-  [95, "hyper_scalper", null, "LIFECYCLE", null, "Bot dihentikan"],
+  [95, "mm_hunter", null, "LIFECYCLE", null, "Bot dihentikan"],
   [140, "mm_hunter", "XAUUSD", "SIGNAL_SKIPPED", "R:R di bawah batas", "Mean reversion dilewati"],
 ];
 export const audit = (): BotAuditItem[] =>
@@ -586,7 +554,7 @@ export const audit = (): BotAuditItem[] =>
     botName: NAMES[botId],
     instrument,
     eventType,
-    mode: "demo_sim",
+    mode: "live",
     skipReason,
     message,
     payload: null,

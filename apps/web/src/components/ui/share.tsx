@@ -25,7 +25,7 @@ export function Wordmark({ width = 60 }: WordmarkProps) {
   );
 }
 const SIZES: Record<"post" | "story", [number, number]> = { post: [1080, 1350], story: [1080, 1920] };
-const MODE = { live: "Live", demo_sim: "Demo Sim", shadow: "Shadow" };
+const MODE = { live: "Live" };
 
 type Data = ShareOrderData & SharePortfolioData;
 type Image = { url: string; blob: Blob | null };
@@ -249,7 +249,7 @@ function paint(
     W - P,
     footY - 42,
     null,
-    v(d.mode === "live" ? "mode-live" : d.mode === "demo_sim" ? "mode-demo" : "mode-shadow"),
+    v(`mode-${d.mode}`),
     true,
     true,
   );

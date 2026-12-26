@@ -600,7 +600,7 @@ components:
       type: object
       required: [id, status]
       properties:
-        id: { type: string, description: "gateway | sqlite | google | drive | r2 | backup | audit | trading" }
+        id: { type: string, description: "gateway | sqlite | trading | hermes | whatsapp" }
         status: { type: string, enum: [ok, degraded, down, unconfigured] }
         detail: { type: string, description: "Pesan pendek dan generik; tidak pernah memuat error mentah penyedia." }
         checkedAt: { type: string, format: date-time }

@@ -71,7 +71,6 @@ export function logDecision(log: TradingAutopilotLogItem): Decision {
 
 const SIGNAL: Record<string, AiFeedDecision["decision"]> = {
   SIGNAL_EXECUTED: "executed",
-  SIGNAL_SHADOW: "executed",
   PYRAMID_ADDED: "executed",
   PARTIAL_CLOSE: "executed",
   SIGNAL_SKIPPED: "skipped",

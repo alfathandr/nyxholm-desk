@@ -49,7 +49,7 @@ describe("nama bot dari catatan bot", () => {
   it("riwayat lewat catatan trade, dan order AI atau manual tidak meminta apa pun", async () => {
     const { botsApi, nameClosed } = await load();
     const get = vi.spyOn(botsApi, "trades").mockResolvedValue({ items: mock.botTrades(), nextCursor: null });
-    expect((await nameClosed(closed)).map((h) => h.botId)).toEqual([undefined, "hyper_scalper", "trend_runner", "mm_hunter"]);
+    expect((await nameClosed(closed)).map((h) => h.botId)).toEqual([undefined, "mm_hunter", "trend_runner", "mm_hunter"]);
     expect(get).toHaveBeenCalledTimes(1);
     get.mockClear();
     await nameClosed([closed[0]!]);

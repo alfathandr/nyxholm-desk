@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BotSettings, Button, ConfirmSheet, IconButton, InstrumentMark, Stepper, Switch } from "@/components/ui";
 import { BOTS } from "@/components/ui/base";
-import type { AiSettings, Mode, PythonBotSettings } from "@/components/ui/types";
+import type { AiSettings, PythonBotSettings } from "@/components/ui/types";
 import { fixed, sameDecimal } from "@/lib/decimal";
 import { notices, type BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
@@ -11,7 +11,7 @@ import { auditText, logDecision, newest } from "@/lib/desk/ai";
 import { cash, digitsOf, STOP, SYMBOLS, valueAt } from "@/lib/desk/base";
 import { useAudit, useAutopilot, useBots, useDesk, useEvents, usePositions } from "@/lib/desk/data";
 import type { PositionView } from "@/lib/desk/orders";
-import { useBotViews, useCondition, useLock, usePending, usePositionViews } from "@/lib/desk/views";
+import { useBotViews, useCondition, useLock, useOffline, usePending, usePositionViews } from "@/lib/desk/views";
 import { clock } from "@/lib/format";
 import { slots, useActions } from "./actions";
 import { CardHead, Dialog, Load } from "./parts";
@@ -35,7 +35,6 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
     if (!v) return;
     if (key === "enabled") return act.toggleBot(v, next.enabled, back);
     if ("scanInterval" in next) return setDraft((d) => ({ ...d, [key]: next[key as keyof AiSettings] }));
-    if (key === "mode") return act.setBotMode(v, next.mode as Mode, back);
     if (key === "aiGuard") return act.setAiGuard(v, next.aiGuard);
     const sym = SYMBOLS.find((s) => next.instruments.includes(s) !== v.instruments.includes(s));
     if (sym) act.setBotInstrument(v, sym, next.instruments.includes(sym), back);
@@ -132,7 +131,7 @@ function Notices() {
 
 function Confirming({ panel }: { panel: Confirm }) {
   const { leave } = useUi();
-  const lock = useLock();
+  const lock = useOffline();
   const { kind: _k, run, back: _b, ...text } = panel;
   const [busy, setBusy] = useState(false);
   const go = async () => {
@@ -257,7 +256,7 @@ function Levels({ id }: { id: string }) {
 
 function Stop() {
   const { close } = useUi();
-  const lock = useLock();
+  const lock = useOffline();
   const act = useActions();
   const [doing, setDoing] = useState<"bots" | "all" | null>(null);
   const positions = usePositions().data?.items.length;

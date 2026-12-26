@@ -52,7 +52,6 @@ export const LINE = {
 export const SHORT: Record<BotId, string> = {
   ai_autopilot: "AI",
   mm_hunter: "MM",
-  hyper_scalper: "Scalper",
   trend_runner: "Runner",
   manual: "Manual",
   python_bot: "Bot",
@@ -60,14 +59,10 @@ export const SHORT: Record<BotId, string> = {
 };
 export const botVar = (b: BotId) => `var(--bot-${BOTS[b].v})`;
 
-/** Bentuk penanda tiap bot, sama dengan Nyxholm: AI panah, MM belah ketupat, Scalper bintang, Runner segi enam, Manual lingkaran. */
+/** Bentuk penanda tiap bot, sama dengan Nyxholm: AI panah, MM belah ketupat, Runner segi enam, Manual lingkaran. */
 export function glyph(bot: BotId, r: number, flip?: boolean): string {
   const f = flip ? -1 : 1;
   if (bot === "mm_hunter") return `M0 ${-r * 1.15}L${r} 0L0 ${r * 1.15}L${-r} 0Z`;
-  if (bot === "hyper_scalper") {
-    const k = r * 0.38;
-    return `M0 ${-r * 1.2}L${k} ${-k}L${r * 1.2} 0L${k} ${k}L0 ${r * 1.2}L${-k} ${k}L${-r * 1.2} 0L${-k} ${-k}Z`;
-  }
   if (bot === "trend_runner") {
     const p = (i: number) =>
       `${(Math.cos((Math.PI / 3) * i) * r * 1.1).toFixed(2)} ${(Math.sin((Math.PI / 3) * i) * r * 1.1).toFixed(2)}`;

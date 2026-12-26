@@ -4,8 +4,9 @@
  *   pnpm galeri            galeri desain dengan komponen TSX dari src/, http://localhost:4400/galeri.html
  *   /asli/galeri.html      galeri desain asli, sebagai pembanding
  *
- * Halaman dan data contohnya memakai pratinjau di docs/desain apa adanya. Hanya bundel React dan
- * komponennya yang ditukar, jadi kedua sisi selalu dirender dengan data yang sama.
+ * Halaman dan data contohnya memakai pratinjau di docs/desain. Bot dan mode yang sudah dihapus dari aplikasi
+ * dibuang dari data contoh kedua sisi, lalu hanya bundel React dan komponennya yang ditukar, jadi keduanya
+ * selalu dirender dengan data yang sama.
  */
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -39,6 +40,17 @@ export async function buildGallery() {
   });
 }
 
+/** Desain masih memuat bot dan mode yang sudah dihapus. Pilihan mode di pengaturan bot juga sudah tidak ada. */
+const current = (html) =>
+  html
+    .replace(/hyper_scalper:(\{[^}]*\}|\[[^\]]*\]|"[^"]*"),/g, "")
+    .replace(/(?<!bot:)"hyper_scalper",/g, "")
+    .replaceAll('"shadow","demo_sim",', "")
+    .replaceAll("hyper_scalper", "mm_hunter")
+    .replaceAll('"demo_sim"', '"live"')
+    .replace("</head>", '<style>.nx-field:has([aria-label="Jenis aktif"]){display:none}</style></head>');
+/** Bundel desain: tanpa bot itu di saringan chart dan tanpa ikonnya di daftar ikon. */
+const currentBundle = (js) => js.replace('"hyper_scalper",', "").replace(/,scalper:\w+/, "");
 const page = (html) =>
   html
     .replace(/<script src="[^"]*vendor\/[^"]*"><\/script>/g, "")
@@ -67,7 +79,10 @@ export function serveGallery(port = 4400) {
       if (!(await stat(file)).isFile()) throw new Error("bukan berkas");
       const type = TYPES[extname(file)] ?? "application/octet-stream";
       res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
-      if (type.startsWith("text/html") && !original) res.end(page(await readFile(file, "utf8")));
+      if (type.startsWith("text/html") && !path.startsWith("/desain/")) {
+        const html = current(await readFile(file, "utf8"));
+        res.end(original ? html : page(html));
+      } else if (path === "/asli/components/bundle.js") res.end(currentBundle(await readFile(file, "utf8")));
       else createReadStream(file).pipe(res);
     } catch {
       res.writeHead(404).end();

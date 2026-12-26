@@ -8,10 +8,10 @@ import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { AccessExpiredError, ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import type { BotRunMode, PythonBotId } from "@/lib/api/types/bots";
+import type { PythonBotId } from "@/lib/api/types/bots";
 import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingStatus } from "@/lib/api/types/trading";
-import { DEMO_ID, ENV_ID, type BotKey, type BotView } from "@/lib/desk/account";
-import { accepted, draftMode, submit, type Outcome } from "@/lib/desk/act";
+import { type BotKey, type BotView } from "@/lib/desk/account";
+import { accepted, submit, type Outcome } from "@/lib/desk/act";
 import { ownerOf, symbolOf } from "@/lib/desk/base";
 import { keys } from "@/lib/desk/keys";
 import { markAccessExpired } from "@/lib/desk/link";
@@ -216,35 +216,29 @@ export function useActions() {
       });
     };
 
+    const accountsNow = () => qc.getQueryData<Awaited<ReturnType<typeof accountsApi.list>>>(keys.accounts);
     const pickProfile = (p: { id: string; name: string; detail: string }) => {
-      const demo = p.id === DEMO_ID;
-      const known = p.id === ENV_ID || p.id === "real";
-      const now = status()?.mode;
+      const a = accountsNow()?.accounts.find((x) => x.id === p.id);
+      if (!a) return;
       open({
         kind: "confirm",
-        title: `Ganti ke ${p.name}?`,
-        body: demo
-          ? "Order dan chat AI pindah ke simulator. AI Autopilot dimatikan. Posisi di akun Exness tetap terbuka di broker."
-          : now === "real"
-            ? "Order, chat AI, dan bot mode Live pindah ke akun ini. Posisi di akun sebelumnya tetap terbuka di broker. AI Autopilot dan batas risiko mengikuti simpanan akun ini."
-            : "Order, chat AI, dan bot mode Live memakai akun Exness ini. AI Autopilot dimatikan. Posisi di simulator tidak ikut pindah.",
+        title: status()?.mode === "none" ? `Hubungkan ${p.name}?` : `Ganti ke ${p.name}?`,
+        body:
+          status()?.mode === "none"
+            ? "Order, chat AI, dan bot memakai akun Exness ini."
+            : "Order, chat AI, dan bot pindah ke akun ini. Posisi di akun sebelumnya tetap terbuka di broker. AI Autopilot dan batas risiko mengikuti simpanan akun ini.",
         facts: [
           { label: "Profile", value: p.name },
           { label: "Akun", value: p.detail },
         ],
-        ...(demo ? {} : { acknowledge: "Saya paham akun ini memakai uang sungguhan." }),
-        confirmLabel: "Ganti profile",
-        danger: !demo,
+        ...(a.mode === "real" ? { acknowledge: "Saya paham akun ini memakai uang sungguhan." } : {}),
+        confirmLabel: status()?.mode === "none" ? "Hubungkan" : "Ganti profile",
+        danger: a.mode === "real",
         run: () =>
           act({
             slot: slots.account,
             sig: `profile:${p.id}`,
-            send: async (key) => {
-              if (demo) return tradingApi.setMode("demo_sim", key);
-              if (!known) await accountsApi.activate(p.id, key);
-              const s = known ? status() : await tradingApi.status();
-              return s?.mode === "real" ? s : tradingApi.setMode("real", crypto.randomUUID());
-            },
+            send: (key) => accountsApi.activate(p.id, key),
             done: `Profile aktif: ${p.name}.`,
             unsure: "Periksa akun aktif sebelum membuka order.",
             all: true,
@@ -254,40 +248,36 @@ export function useActions() {
 
     /* Bot */
     const profileName = () => {
-      const a = qc.getQueryData<Awaited<ReturnType<typeof accountsApi.list>>>(keys.accounts);
+      const a = accountsNow();
       return a?.accounts.find((x) => x.isActive)?.alias ?? a?.envAccount?.alias ?? "Akun Exness";
     };
-    const start = (bot: PythonBotId, mode: BotRunMode, confirmLive: boolean) =>
-      act({
-        slot: slots.bot(bot),
-        sig: `nyala:${bot}:${mode}`,
-        send: (key) => botsApi.start(bot, mode, confirmLive, key),
-        done: () => {
-          draftMode(bot, null);
-          const real = status()?.mode === "real";
-          return `${nameOf(bot)} berjalan di mode ${mode === "live" ? "Live" : mode === "demo_sim" ? "Demo Sim" : "Shadow"}.${
-            mode === "demo_sim" && real ? " Bot ini baru membuka order setelah profile diganti ke Demo Simulator." : ""
-          }`;
-        },
-        unsure: `Periksa status ${nameOf(bot)}.`,
-      });
-    const startAs = (b: BotView, mode: BotRunMode, back: Panel | null) => {
+    /** Akun Exness jenis demo tidak memakai uang sungguhan. Jenis yang belum diketahui dianggap real. */
+    const onDemo = () => {
+      const a = accountsNow();
+      return (a?.accounts.find((x) => x.isActive) ?? a?.envAccount)?.mode === "demo";
+    };
+    const start = (b: BotView, back: Panel | null) => {
       const bot = b.bot as PythonBotId;
       if (status()?.haltActive) return say(KILLED, true);
-      if (mode !== "live") return void start(bot, mode, false);
-      if (status()?.mode !== "real") return say("Mode Live butuh profile akun Exness. Ganti profile dulu.", true);
       open({
         kind: "confirm",
-        title: `Jalankan ${nameOf(bot)} di mode live?`,
+        title: `Jalankan ${nameOf(bot)}?`,
         body: "Bot akan mengirim order ke akun Exness tanpa bertanya lagi.",
         facts: [
           { label: "Profile", value: profileName() },
           { label: "Instrumen", value: b.instruments.join(", ") || "Belum ada" },
         ],
-        acknowledge: "Saya paham order ini memakai uang sungguhan.",
-        confirmLabel: "Jalankan live",
+        ...(onDemo() ? {} : { acknowledge: "Saya paham order ini memakai uang sungguhan." }),
+        confirmLabel: "Jalankan",
         back,
-        run: () => start(bot, "live", true),
+        run: () =>
+          act({
+            slot: slots.bot(bot),
+            sig: `nyala:${bot}`,
+            send: (key) => botsApi.start(bot, "live", true, key),
+            done: `${nameOf(bot)} berjalan.`,
+            unsure: `Periksa status ${nameOf(bot)}.`,
+          }),
       });
     };
     const toggleAi = (on: boolean) => {
@@ -303,7 +293,7 @@ export function useActions() {
     const toggleBot = (b: BotView, on: boolean, back: Panel | null = null) => {
       if (b.bot === "ai_autopilot") return toggleAi(on);
       const bot = b.bot;
-      if (on) return startAs(b, b.mode ?? "shadow", back);
+      if (on) return start(b, back);
       void act({
         slot: slots.bot(bot),
         sig: `mati:${bot}`,
@@ -311,10 +301,6 @@ export function useActions() {
         done: `${nameOf(bot)} dimatikan. Posisi terbuka tetap ada.`,
         unsure: `Periksa status ${nameOf(bot)}.`,
       });
-    };
-    const setBotMode = (b: BotView, mode: BotRunMode, back: Panel | null) => {
-      if (b.enabled) return startAs(b, mode, back);
-      draftMode(b.bot as PythonBotId, mode);
     };
     const pauseBot = (b: BotView) => {
       const bot = b.bot as PythonBotId;
@@ -439,7 +425,6 @@ export function useActions() {
       pickProfile,
       toggleBot,
       toggleAi,
-      setBotMode,
       pauseBot,
       setBotInstrument,
       setAiGuard,

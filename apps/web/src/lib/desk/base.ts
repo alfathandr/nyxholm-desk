@@ -16,7 +16,7 @@ export function symbolOf(s: string | null | undefined): Symbol4 | null {
   return SYMBOLS.find((x) => t.startsWith(x)) ?? null;
 }
 
-export const BOT_ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"];
+export const BOT_ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
 interface Owned {
   botId?: string | null;
   origin?: string | null;
@@ -32,7 +32,7 @@ export function ownerOf(p: Owned): BotId {
   return from === "AI_AUTOPILOT" ? "ai_autopilot" : from === "PYTHON_BOT" ? "python_bot" : from ? "manual" : "unknown";
 }
 
-export const accountMode = (m: TradingMode): Mode => (m === "real" ? "live" : "demo_sim");
+export const accountMode = (m: TradingMode): Mode | null => (m === "real" ? "live" : null);
 
 export interface Desk {
   specs: InstrumentSpec[];

@@ -242,7 +242,7 @@ type T = ReturnType<typeof useTerminal>;
 /** Order cepat: SL dan TP dihitung dari harga yang tampil, dan nilai yang tampil itulah yang dikirim. */
 function useQuick(t: T) {
   const { sym, active } = useUi();
-  const { lock, orderLock } = useCondition();
+  const { offline, orderLock } = useCondition();
   const status = useStatus().data;
   const busy = useBusy();
   const act = useActions();
@@ -281,7 +281,7 @@ function useQuick(t: T) {
     send: (side: "buy" | "sell") =>
       levels && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...levels[side] }),
     /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
-    activate: active && sym !== active ? { disabled: !!lock || busy.has(slots.account), run: () => act.activate(sym) } : null,
+    activate: active && sym !== active ? { disabled: !!offline || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
 }
 type Quick = ReturnType<typeof useQuick>;
@@ -359,7 +359,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
     <OrderTicket
       symbol={sym}
       profile={profiles?.list.find((p) => p.id === profiles.value)?.name ?? "-"}
-      mode={mode ?? "demo_sim"}
+      {...(mode ? { mode } : {})}
       types={pending || refused ? ["market", "limit", "stop"] : ["market"]}
       type={v.type}
       onType={(type) => fresh(v.side, type as Draft["type"])}
@@ -399,7 +399,6 @@ function Actions({ order }: { order: ChartOrder }) {
   const act = useActions();
   const { lock, orderLock } = useCondition();
   const busy = useBusy().has(slots.position(order.id));
-  /* Posisi virtual bot mode Shadow tidak ada di broker, jadi tidak punya aksi. */
   const p = usePositionViews().find((x) => x.id === order.id);
   const off = !p || !!lock || busy;
   return (

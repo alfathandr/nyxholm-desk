@@ -39,7 +39,7 @@ function useLive() {
   return { ai, live: ai.data && active ? liveState(ai.data, active, now) : null };
 }
 
-/** Saklar AI, scan, dan chat. Chat berfungsi sama di akun demo dan real, sesuai aturan backend. */
+/** Saklar AI, scan, dan chat. Chat berfungsi sama di akun Exness demo dan real, sesuai aturan backend. */
 function useAiActs() {
   const act = useActions();
   const lock = useLock();

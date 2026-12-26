@@ -13,7 +13,7 @@ import type {
 import type { BotChartActivity, BotChartPosition, BotTrade, ExitLevel } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingOrder, TradingPosition } from "@/lib/api/types/trading";
 import { clock, dayName, duration, EMPTY, lot, price, rMultiple, tone, toNumber } from "@/lib/format";
-import { accountMode, cash, digitsOf, ownerOf, symbolOf, usd, valueAt, type Desk } from "./base";
+import { cash, digitsOf, ownerOf, symbolOf, valueAt, type Desk } from "./base";
 
 type SlKind = NonNullable<ChartOrder["slKind"]>;
 const SL_LABEL: Record<SlKind, string> = { sl: "SL", sl_be: "BE", sl_plus: "SL+" };
@@ -52,7 +52,7 @@ export function positionView(
     raw: p,
     symbol: symbolOf(p.instrument) ?? (p.instrument as Symbol4),
     bot,
-    mode: accountMode(p.mode),
+    mode: "live",
     side: p.side,
     lot: lot(p.volume),
     entry: price(entry, digits),
@@ -102,7 +102,7 @@ function planOf(d: Desk, p: TradingPosition, levels: ExitLevel[]): OrderPlanLeve
   });
 }
 
-/** Order di chart: posisi broker, ditambah posisi virtual dari bot mode Shadow. */
+/** Order di chart: posisi broker. */
 export function chartOrders(
   d: Desk,
   symbol: Symbol4,
@@ -112,7 +112,7 @@ export function chartOrders(
 ): ChartOrder[] {
   const at = (iso: string | null | undefined) => (iso ? Math.max(0, indexAt(candles, seconds(iso))) : 0);
   const mine = positions.filter((p) => symbolOf(p.instrument) === symbol);
-  const real = mine.map((p): ChartOrder => {
+  return mine.map((p): ChartOrder => {
     const active = activity?.positions.find((x) => x.positionId === p.id);
     const [sl, tp] = [toNumber(p.stopLoss), toNumber(p.takeProfit)];
     const worth = (v: number) => cash(d, valueAt(d, { symbol, side: p.side, entry: p.openPrice, price: v, volume: p.volume }));
@@ -122,7 +122,7 @@ export function chartOrders(
       bot: ownerOf(p),
       side: p.side,
       lot: lot(p.volume),
-      mode: accountMode(p.mode),
+      mode: "live",
       entry: Number(p.openPrice),
       at: at(p.openedAt),
       pnl: cash(d, p.floatingPnl),
@@ -134,26 +134,6 @@ export function chartOrders(
       ...(tp === null ? {} : { tp, tpMoney: worth(tp) }),
     };
   });
-  const virtual = (activity?.positions ?? [])
-    .filter((a) => a.shadow && !mine.some((p) => p.id === a.positionId))
-    .map((a): ChartOrder => {
-      const [sl, tp] = [toNumber(a.stopLoss), toNumber(a.takeProfit)];
-      return {
-        id: a.positionId,
-        bot: ownerOf(a),
-        side: a.side,
-        lot: lot(a.volume),
-        mode: "shadow",
-        entry: Number(a.openPrice),
-        at: at(a.openedAt),
-        pnl: usd(a.floatingPnlUsd),
-        tone: tone(a.floatingPnlUsd),
-        ...(a.rMultiple === null ? {} : { r: rMultiple(a.rMultiple) }),
-        ...(sl === null ? {} : { sl }),
-        ...(tp === null ? {} : { tp }),
-      };
-    });
-  return [...real, ...virtual];
 }
 
 const CLOSING = new Set<TradingHistoryItem["kind"]>(["close", "sl", "tp", "stop_out"]);

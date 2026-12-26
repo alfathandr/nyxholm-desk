@@ -40,7 +40,7 @@ export function OrderLevels({ order, digits = 2 }: OrderLevelsProps) {
   );
 }
 
-const ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"];
+const ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
 /** Pilih order milik siapa yang tampil di chart. Sekaligus legenda bentuk penanda. */
 export function ChartBotFilter({
   value = ORDER,

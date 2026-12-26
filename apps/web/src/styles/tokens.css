@@ -32,12 +32,10 @@
   --info-soft: #10273d; /* Latar info dan status memindai. */
   --bot-ai: #f3bd4b; /* Identitas AI Autopilot: garis rencana, badge, dan log keputusan. Selalu dengan nama atau ikon bot. */
   --bot-mm: #4fd2e4; /* Identitas MM Hunter. Selalu dengan nama atau ikon bot. */
-  --bot-scalper: #ff93cb; /* Identitas Hyper Scalper. Selalu dengan nama atau ikon bot. */
+  --chart-vwap: #ff93cb; /* Garis VWAP di chart. */
   --bot-runner: #b3a6ff; /* Identitas Trend Runner. Selalu dengan nama atau ikon bot. */
   --bot-manual: #b4bdb8; /* Posisi manual atau dari luar aplikasi. */
   --mode-live: #ff7a83; /* Penanda mode live: uang sungguhan. Selalu dengan kata Live. */
-  --mode-demo: #7cc0ff; /* Penanda mode demo sim. Selalu dengan kata Demo. */
-  --mode-shadow: #b4bdb8; /* Penanda mode shadow. Selalu dengan kata Shadow. */
   --chart-grid: #1a1f1c; /* Garis grid chart. Hiasan. */
   --chart-axis: #a0aca6; /* Label sumbu harga dan waktu di atas surface-1. */
   --chart-candle-up: #5aa2ff; /* Badan dan sumbu candle naik, volume, dan volume per harga. Biru, keputusan pemilik. */
@@ -84,12 +82,10 @@
   --info-soft: #e0eefc;
   --bot-ai: #7d5600;
   --bot-mm: #0b6675;
-  --bot-scalper: #a12468;
+  --chart-vwap: #a12468;
   --bot-runner: #5642b8;
   --bot-manual: #4c5852;
   --mode-live: #b4232f;
-  --mode-demo: #1a5fa8;
-  --mode-shadow: #4c5852;
   --chart-grid: #e6ebe8;
   --chart-axis: #4c5852;
   --chart-candle-up: #1f66cc;

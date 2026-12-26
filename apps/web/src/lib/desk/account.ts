@@ -3,7 +3,6 @@ import type {
   BotCardProps,
   BotId,
   BotStatus,
-  Mode,
   PerformanceCardProps,
   ProfileSwitcherProps,
   RiskGuardProps,
@@ -12,17 +11,16 @@ import type {
 } from "@/components/ui/types";
 import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
 import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
-import type { BotExposure, BotRunMode, BotSummary } from "@/lib/api/types/bots";
+import type { BotExposure, BotSummary } from "@/lib/api/types/bots";
 import type { DeskEvent } from "@/lib/api/types/market";
 import type {
   TradingAccount,
-  TradingDemoProfile,
   TradingHistoryItem,
   TradingMode,
   TradingPosition,
   TradingRiskLimits,
 } from "@/lib/api/types/trading";
-import { clock, duration, EMPTY, money, percent, price, tone, toNumber, tradingDayStart } from "@/lib/format";
+import { clock, duration, EMPTY, percent, price, tone, toNumber, tradingDayStart } from "@/lib/format";
 import { aiEnabled } from "./ai";
 import { cash, currencyOf, ownerOf, plain, symbolOf, usd, type Desk } from "./base";
 import { closings } from "./orders";
@@ -121,7 +119,7 @@ export interface BotView extends Omit<BotCardProps, "onToggle" | "onSettings" | 
   note?: string;
   settings:
     | { enabled: boolean; scanInterval: number; guardInterval: number }
-    | { enabled: boolean; mode: Mode | "off"; instruments: Symbol4[]; aiGuard: boolean };
+    | { enabled: boolean; instruments: Symbol4[]; aiGuard: boolean };
   today: { label: string; value: string; tone?: Tone }[];
   month?: { label: string; value: string; tone?: Tone }[];
   monthSince?: string;
@@ -193,9 +191,7 @@ function botWarning(b: BotSummary): string | undefined {
   const need = size.lastRequiredRiskUsd;
   return `Lot minimum ${size.instrument} butuh risiko ${need === null ? "lebih besar" : usd(need, false)} per trade. Batas Anda ${usd(size.riskPerTradeUsd, false)}. Ubah batasnya di Nyxholm.`;
 }
-/** `draft`: mode yang sudah dipilih tetapi belum dikirim karena bot masih mati. */
-export function pythonBot(b: BotSummary, draft?: BotRunMode): BotView {
-  const mode = b.enabled ? b.executionMode : (draft ?? b.executionMode);
+export function pythonBot(b: BotSummary): BotView {
   const pnl = b.todayRealizedPnlUsd + b.todayFloatingPnlUsd;
   const instruments = b.activeInstruments.flatMap((s) => symbolOf(s) ?? []);
   const since = b.monthStartAtWib ? new Date(`${b.monthStartAtWib.slice(0, 10)}T00:00:00Z`) : null;
@@ -214,7 +210,6 @@ export function pythonBot(b: BotSummary, draft?: BotRunMode): BotView {
     winRate: win,
     settings: {
       enabled: b.enabled,
-      mode: mode === "off" ? "shadow" : mode,
       instruments,
       aiGuard: !!b.aiAutopilot?.enabled,
     },
@@ -224,7 +219,7 @@ export function pythonBot(b: BotSummary, draft?: BotRunMode): BotView {
       { label: "Trade", value: String(b.todayTrades) },
       { label: "Win rate", value: win },
     ],
-    ...(mode === "off" ? {} : { mode }),
+    ...(b.enabled && b.executionMode === "live" ? { mode: "live" as const } : {}),
     ...(b.status === "COOLDOWN" && b.cooldownUntil ? { statusDetail: `sampai ${clock(b.cooldownUntil)}` } : {}),
     ...(warning ? { warning } : {}),
     ...(b.monthRealizedPnlUsd === undefined
@@ -278,14 +273,14 @@ const TYPE: Record<string, string> = {
   raw_spread: "Raw Spread",
   zero: "Zero",
 };
-export const DEMO_ID = "demo";
 export const ENV_ID = "env";
+/** Belum ada akun Exness yang terhubung. */
+export const NO_ID = "none";
 type Profile = ProfileSwitcherProps["profiles"][number];
 export function profiles(
   mode: TradingMode,
   accounts: ExnessAccount[],
   env: ExnessEnvAccount | null,
-  demo: TradingDemoProfile | undefined,
   account: TradingAccount | undefined,
 ): { list: Profile[]; value: string } {
   const list: Profile[] = accounts
@@ -306,18 +301,11 @@ export function profiles(
       mode: "live",
       connection: env.connectionStatus === "ok" || env.connectionStatus === "connected" ? "ok" : "unknown",
     });
-  const currency = demo?.currency ?? (mode === "demo_sim" ? account?.currency : undefined);
-  list.push({
-    id: DEMO_ID,
-    name: "Demo Simulator",
-    detail: demo
-      ? `${currency ?? "USD"} · saldo awal ${money(demo.initialBalance, currency ?? "USD").replace(/,00(?=\D*$)/, "")}`
-      : "Simulator",
-    mode: "demo_sim",
-    connection: "ok",
-  });
   const active = accounts.find((a) => a.isActive && a.enabled);
-  if (mode === "demo_sim") return { list, value: DEMO_ID };
+  if (mode === "none") {
+    const none: Profile = { id: NO_ID, name: "Belum ada akun", detail: "Hubungkan akun Exness" };
+    return { list: [none, ...list], value: NO_ID };
+  }
   if (active || env) return { list, value: active?.id ?? ENV_ID };
   /* Akun real berjalan tetapi daftarnya tidak menyebut yang mana. */
   const real: Profile = {

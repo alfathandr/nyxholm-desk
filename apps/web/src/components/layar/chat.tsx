@@ -74,7 +74,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         .catch(() => undefined);
       if (!status) return "Status server belum dimuat.";
       return [
-        `Akun: ${status.mode === "real" ? "Exness (Live)" : "Demo Simulator"}`,
+        `Akun: ${status.mode === "real" ? "Exness (Live)" : "belum ada akun Exness"}`,
         `Instrumen aktif: ${status.instrument}`,
         `Kill switch: ${status.haltActive ? "aktif, trading terkunci" : "tidak aktif"}`,
         `AI Autopilot: ${ai ? (aiEnabled(ai) ? "menyala" : "mati") : "belum dimuat"}`,

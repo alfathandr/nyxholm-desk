@@ -97,19 +97,13 @@ describe("posisi dan order", () => {
     const candles = candlesOf(mock.candles("XAUUSD", "M5", 100));
     const [o] = chartOrders(desk, "XAUUSD", [gold, btc], mock.chartActivity("XAUUSD", [gold]), candles);
     /* (4471,20 - 4478,95) x 0,02 x 100 = -15,50 dan (4498 - 4478,95) x 2 = 38,10 */
-    expect(o).toMatchObject({ slMoney: "-$15,50", tpMoney: "+$38,10", slKind: "sl", mode: "demo_sim" });
+    expect(o).toMatchObject({ slMoney: "-$15,50", tpMoney: "+$38,10", slKind: "sl", mode: "live" });
     expect(o!.at).toBeGreaterThan(95);
     expect(o!.plan!.map((p) => p.kind)).toEqual(["be", "trail"]);
     const act = mock.chartActivity("XAUUSD", [gold]);
     act.positions[0]!.exitPlan![0]!.done = true;
     /* Target yang sudah kena tidak ikut digambar. */
     expect(chartOrders(desk, "XAUUSD", [gold], act, candles)[0]!.plan!.map((p) => p.kind)).toEqual(["trail"]);
-  });
-  it("posisi virtual Shadow ikut tampil", () => {
-    const a = mock.chartActivity("XAUUSD", [gold]);
-    a.positions[0]!.shadow = true;
-    const [o] = chartOrders(desk, "XAUUSD", [], a, candlesOf(mock.candles("XAUUSD", "M5", 100)));
-    expect(o).toMatchObject({ mode: "shadow", bot: "mm_hunter" });
   });
   it("penanda riwayat hanya saat diminta, dan yang di luar rentang dibuang", () => {
     const candles = candlesOf(mock.candles("XAUUSD", "M5", 100));
@@ -292,9 +286,9 @@ describe("akun, performa, dan bot", () => {
     });
   });
   it("bot Python", () => {
-    const [mm, scalper] = mock.bots() as [BotSummary, BotSummary];
-    expect(pythonBot(mm)).toMatchObject({ pnl: "+$61,20", winRate: "67%", mode: "demo_sim", status: "IN_POSITION" });
-    expect(pythonBot(scalper)).not.toHaveProperty("mode");
+    const [mm] = mock.bots() as [BotSummary];
+    expect(pythonBot(mm)).toMatchObject({ pnl: "+$61,20", winRate: "67%", mode: "live", status: "IN_POSITION" });
+    expect(pythonBot({ ...mm, enabled: false })).not.toHaveProperty("mode");
     expect(pythonBot({ ...mm, paused: true }).status).toBe("PAUSED");
     expect(
       pythonBot({
@@ -317,14 +311,14 @@ describe("akun, performa, dan bot", () => {
     ).toEqual([]);
   });
   it("profile aktif mengikuti mode akun", () => {
-    const at = (mode: "real" | "demo_sim", list = mock.accounts()) =>
-      profiles(mode, list, null, mock.demoProfile(), mock.account());
-    expect(at("demo_sim").value).toBe("demo");
+    const at = (mode: "real" | "none", list = mock.accounts()) => profiles(mode, list, null, mock.account());
+    /* Belum ada akun yang terhubung: akun tersimpan tetap bisa dipilih, tetapi tidak ada yang tampil aktif. */
+    expect(at("none").value).toBe("none");
+    expect(at("none").list.map((p) => p.name)).toEqual(["Belum ada akun", "Exness Raw", "Exness Standard"]);
     expect(at("real").value).toBe("acc-raw");
     expect(at("real").list.map((p) => [p.name, p.mode, p.connection])).toEqual([
       ["Exness Raw", "live", "ok"],
       ["Exness Standard", "live", "failed"],
-      ["Demo Simulator", "demo_sim", "ok"],
     ]);
     /* Akun real tanpa daftar tetap tampil sebagai Live. */
     expect(at("real", []).list[0]).toMatchObject({ mode: "live", id: at("real", []).value });

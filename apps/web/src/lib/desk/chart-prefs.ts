@@ -52,7 +52,7 @@ export const DEFAULTS: ChartPrefs = {
   tf: "M5",
   series: "candles",
   on: Object.fromEntries(INDICATORS.map((i) => [i.id, i.on])) as ChartPrefs["on"],
-  bots: ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"],
+  bots: ["ai_autopilot", "mm_hunter", "trend_runner", "manual"],
   orders: true,
   history: true,
   plan: true,

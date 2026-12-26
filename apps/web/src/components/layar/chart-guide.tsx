@@ -63,7 +63,7 @@ const SIGNS: [title: string, rows: Row[], of?: IndicatorId][] = [
   [
     "Penanda order",
     [
-      ...(["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"] as const).map(maker),
+      ...(["ai_autopilot", "mm_hunter", "trend_runner", "manual"] as const).map(maker),
       [
         <svg key="x" width="16" height="16" viewBox="-8 -8 16 16" aria-hidden>
           <circle r="5" fill="none" stroke="var(--text-muted)" strokeWidth="2" />
@@ -101,7 +101,7 @@ const LEVELS: typeof SIGNS = [
     "Penarik harga",
     [
       [level("poc"), "POC", 5, "vp"],
-      [line("--bot-scalper"), "VWAP", 4, "vwap"],
+      [line("--chart-vwap"), "VWAP", 4, "vwap"],
       [level("ppoc"), "pPOC", 3, "vp"],
       [level("pivot"), "P", 3, "pivot"],
       [area("var(--chart-candle-up)"), "VPVR", 3, "vpvr"],

@@ -6,8 +6,9 @@ import { BOTS } from "@/components/ui/base";
 import type { BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
 import { useAutopilot, useBots, useLimits, useStatus } from "@/lib/desk/data";
-import { activeText, useBotViews, useLock, useRisk } from "@/lib/desk/views";
+import { activeText, useBotViews, useLock, useNoAccount, useOffline, useRisk } from "@/lib/desk/views";
 import { slots, useActions } from "./actions";
+import { Connect } from "./akun";
 import { Positions } from "./cards";
 import { AuditRows, Settings } from "./panels";
 import { Empty, Head, Load } from "./parts";
@@ -48,7 +49,7 @@ function Cards({ picked, onPick, audit }: { picked?: BotKey | undefined; onPick:
 
 function Guard() {
   const items = useRisk();
-  const lock = useLock();
+  const lock = useOffline();
   const act = useActions();
   const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
@@ -71,11 +72,13 @@ export function Bot() {
   const [picked, setPicked] = useState<BotKey>("mm_hunter");
   const views = useBotViews();
   const killed = !!useStatus().data?.haltActive;
+  const none = useNoAccount();
   const of = [useBots(), useAutopilot()];
   if (screen.layout === "mobile")
     return (
       <main className="ly-page">
         <MobileTitle title="Bot" side={activeText(views, killed)} />
+        {none ? <Connect /> : null}
         <Load name="Bot" as="cards" space={956} of={of}>
           <Cards onPick={(bot) => open({ kind: "bot", bot })} audit />
         </Load>
@@ -91,6 +94,7 @@ export function Bot() {
   };
   const list = (
     <>
+      {none ? <Connect /> : null}
       <Load name="Bot" as="cards" space={480} of={of}>
         <div className="ly-two">
           <Cards picked={beside ? picked : undefined} onPick={pick} />

@@ -13,7 +13,6 @@ export interface AuthStatus {
   accessEmail: string;
   hasPasskey: boolean;
   authenticated: boolean;
-  vaultInitialized: boolean;
 }
 
 export interface DeviceRequest {

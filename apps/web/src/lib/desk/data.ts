@@ -38,8 +38,10 @@ const useBeat = (open: number, closed: number) => (useLink().socket === "open" ?
 
 export const useStatus = () =>
   useQuery({ queryKey: keys.status, queryFn: ({ signal }) => tradingApi.status(signal), refetchInterval: useBeat(15_000, 5000) });
+/** Tanpa akun Exness tidak ada saldo untuk ditanyakan, dan server menolaknya. */
 export const useAccount = () =>
   useQuery({
+    enabled: useStatus().data?.mode !== "none",
     queryKey: keys.account,
     queryFn: ({ signal }) => tradingApi.account(signal),
     refetchInterval: useBeat(15_000, 5000),
@@ -65,7 +67,7 @@ export const useAutopilot = () =>
 export const useBots = () =>
   useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
 
-const PYTHON = new Set<BotId>(["mm_hunter", "hyper_scalper", "trend_runner"]);
+const PYTHON = new Set<BotId>(["mm_hunter", "trend_runner"]);
 const PAGE = 100;
 const PAGES = 10;
 export interface History {
@@ -101,8 +103,6 @@ export const useExposure = () =>
   useQuery({ queryKey: keys.exposure, queryFn: ({ signal }) => botsApi.exposure(signal), refetchInterval: 15_000 });
 export const useAccounts = () =>
   useQuery({ queryKey: keys.accounts, queryFn: ({ signal }) => accountsApi.list(signal), refetchInterval: 60_000 });
-export const useDemoProfile = () =>
-  useQuery({ queryKey: keys.demo, queryFn: ({ signal }) => tradingApi.demoProfile(signal), refetchInterval: 60_000 });
 export const useEvents = (enabled: boolean) =>
   useQuery({ queryKey: keys.events, queryFn: ({ signal }) => tradingApi.events({ limit: 30 }, signal), enabled });
 /** Tanpa `bot`, semua bot sekaligus. */

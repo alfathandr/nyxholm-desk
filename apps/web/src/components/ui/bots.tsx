@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Icon, IconButton, Button, Segmented, Switch, Stepper, BotBadge, StatusPill, ModeTag, Delta, BOTS, cx } from "./base";
+import { Icon, IconButton, Button, Switch, Stepper, BotBadge, StatusPill, ModeTag, Delta, BOTS, cx } from "./base";
 import type {
   AiSettings,
   PythonBotSettings,
@@ -345,30 +345,6 @@ export function BotSettings({
         </>
       ) : (
         <>
-          <div className="nx-field">
-            <span className="label">Jenis aktif</span>
-            <Segmented
-              label="Jenis aktif"
-              options={[
-                { value: "shadow", label: "Shadow" },
-                { value: "demo_sim", label: "Demo Sim" },
-                { value: "live", label: "Live" },
-              ]}
-              value={v.mode}
-              onChange={set("mode")}
-              disabled={off}
-            />
-            <span className={cx("caption", v.mode === "live" ? "nx-down" : "nx-muted")}>
-              {
-                {
-                  off: "Bot sedang mati.",
-                  shadow: "Posisi virtual. Tidak ada order ke broker.",
-                  demo_sim: "Order masuk ke Demo Simulator.",
-                  live: "Order masuk ke akun Exness dengan uang sungguhan.",
-                }[v.mode]
-              }
-            </span>
-          </div>
           <div className="nx-field" role="group" aria-label="Instrumen aktif">
             <span className="label">Instrumen aktif</span>
             <div className="nx-insgrid">

@@ -28,12 +28,12 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 ## Aturan trading
 
 - Instrumen aktif hanya satu per pengguna. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
-- Mode `demo_sim` dan `shadow` dihapus di Fase 2. Label Demo atau Real mengikuti jenis akun Exness dan selalu terlihat.
+- Mode `demo_sim` dan `shadow` sudah dihapus dan tidak dikembalikan. Mode engine hanya `none` (belum ada akun) dan `real`, mode bot hanya `off` dan `live`. Tanpa akun, order, chat, dan bot terkunci, sedangkan chart dan Rekomendasi Entry tetap jalan. Label Demo atau Real mengikuti jenis akun Exness dan selalu terlihat.
 - `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
 - Buy dan Sell cepat langsung terkirim saat ditekan, juga di akun `real`. Ini keputusan pemilik, jangan ditambah konfirmasi atau tekan-tahan.
 - Buka posisi wajib menyertakan `stopLoss`, dan nilainya terlihat sebelum tombol ditekan.
 - Satu `Idempotency-Key` per niat, dipakai ulang saat dicoba lagi. Jangan retry order secara otomatis. Hasil tidak pasti: muat ulang posisi dan order.
-- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun `demo_sim` dan `real`. Seperti aksi lain, chat nonaktif saat offline.
+- `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun Exness demo maupun real. Seperti aksi lain, chat nonaktif saat offline.
 - Kill switch menutup semua posisi dan membatalkan pending order. Teks di layar harus mengatakan itu.
 - Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.
 - Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.

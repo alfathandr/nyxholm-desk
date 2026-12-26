@@ -2,7 +2,7 @@
 
 Responsibilities:
 - Owns the single authoritative latest TickSnapshot with explicit provenance & staleness.
-- Fans out ticks to DemoSimulator, frontend WebSocket subscribers, and Layer 1 Quant filter.
+- Fans out ticks to frontend WebSocket subscribers, and Layer 1 Quant filter.
 - Aggregates live ticks into bounded M1 / M5 / M15 / H1 / H4 OHLC candle ring buffers.
 """
 

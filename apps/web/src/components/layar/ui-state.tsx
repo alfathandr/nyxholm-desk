@@ -59,7 +59,7 @@ export function useUi(): UiState {
   return v;
 }
 
-export const ALL_BOTS: BotId[] = ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner", "manual"];
+export const ALL_BOTS: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
 
 export function UiProvider({ children }: { children: ReactNode }) {
   const screen = useScreen();

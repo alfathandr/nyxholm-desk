@@ -15,10 +15,8 @@ import type {
 import type {
   TradingAccount,
   TradingCandlesWithStructures,
-  TradingDemoProfile,
   TradingHistoryResponse,
   TradingKillSwitchResult,
-  TradingMode,
   TradingModifyOrderRequest,
   TradingOpenPositionRequest,
   TradingOperationAck,
@@ -47,7 +45,6 @@ export const tradingApi = {
     get<TradingCandlesWithStructures>("/candles", s, q),
   orderBook: (depth: number, s?: Signal) => get<TradingOrderBookResponse>("/orderbook", s, { depth }),
   riskLimits: (s?: Signal) => get<TradingRiskLimits>("/risk-limits", s),
-  demoProfile: (s?: Signal) => get<TradingDemoProfile>("/demo/profile", s),
   performance: (s?: Signal) => get<PerformanceSummary>("/performance/summary", s),
   events: (q: { limit?: number; cursor?: string }, s?: Signal) =>
     get<{ events: DeskEvent[]; nextCursor: string }>("/events", s, q),
@@ -55,8 +52,6 @@ export const tradingApi = {
   wsTicket: () => request<TradingWsTicket>(`${T}/ws-ticket`, { method: "POST" }),
 
   /* Aksi. `key` adalah Idempotency-Key milik satu niat pengguna. */
-  setMode: (mode: TradingMode, key: string) =>
-    request<TradingStatus>(`${T}/mode`, { method: "PUT", body: { mode }, idempotencyKey: key }),
   setInstrument: (instrument: string, key: string) =>
     request<TradingStatus>(`${T}/instrument`, { method: "PUT", body: { instrument }, idempotencyKey: key }),
   openPosition: (body: TradingOpenPositionRequest, key: string) =>

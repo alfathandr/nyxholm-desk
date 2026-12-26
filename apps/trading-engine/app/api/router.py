@@ -982,29 +982,32 @@ async def trading_ws(websocket: WebSocket) -> None:
             while True:
                 tick = await tick_q.get()
                 limits = rt.store.get_risk_limits(instrument=tick.instrument)
-                acct = await rt.active_adapter().get_account(tick)
-                try:
-                    units_per_usd = max(
-                        Decimal("1"), parse_decimal(acct.account_units_per_usd or "1")
-                    )
-                    eff_cs = parse_decimal(acct.contract_size) / units_per_usd
-                except ValueError:
-                    eff_cs = None
+                # Prices keep streaming before an account is attached, without an account block.
+                acct = None if rt.real is None else await rt.active_adapter().get_account(tick)
+                eff_cs = None
+                if acct is not None:
+                    try:
+                        units_per_usd = max(
+                            Decimal("1"), parse_decimal(acct.account_units_per_usd or "1")
+                        )
+                        eff_cs = parse_decimal(acct.contract_size) / units_per_usd
+                    except ValueError:
+                        eff_cs = None
                 try:
                     ref_lot = parse_decimal(limits.max_lot_per_trade)
                 except ValueError:
                     ref_lot = None
-                await websocket.send_json(
-                    {
-                        "type": "tick",
-                        "quote": tick.to_schema(
-                            max_age_ms=limits.max_quote_age_ms,
-                            contract_size=eff_cs,
-                            ref_lot=ref_lot,
-                        ).model_dump(mode="json", by_alias=True),
-                        "account": acct.model_dump(mode="json", by_alias=True),
-                    }
-                )
+                message: dict[str, Any] = {
+                    "type": "tick",
+                    "quote": tick.to_schema(
+                        max_age_ms=limits.max_quote_age_ms,
+                        contract_size=eff_cs,
+                        ref_lot=ref_lot,
+                    ).model_dump(mode="json", by_alias=True),
+                }
+                if acct is not None:
+                    message["account"] = acct.model_dump(mode="json", by_alias=True)
+                await websocket.send_json(message)
 
         async def _forward_events() -> None:
             while True:

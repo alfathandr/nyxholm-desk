@@ -61,7 +61,7 @@ function asGateway<T extends { botId?: string | null; botName?: string | null }>
 }
 const fresh = () => ({
   scenario: "normal" as Scenario,
-  mode: "demo_sim" as TradingMode,
+  mode: "real" as TradingMode,
   instrument: "XAUUSD" as sample.Sym,
   halt: false,
   price: sample.MARKET.XAUUSD.last,
@@ -104,7 +104,7 @@ export async function startMock(port = 0): Promise<MockServer> {
     supportedInstruments: [...sample.SYMBOLS],
     exnessConnected: true,
     marketFeedSource: "simulated_fallback",
-    realAccountConfigured: true,
+    realAccountConfigured: s.mode === "real",
     autopilotPhase: s.autopilot.phase,
     haltActive: s.halt,
     haltReason: s.halt ? "Kill switch" : null,
@@ -118,7 +118,11 @@ export async function startMock(port = 0): Promise<MockServer> {
   });
   const push = (m: TradingWsMessage) => sockets.forEach((w) => w.send(JSON.stringify(m)));
   const ack = (over: Body = {}) => ({ operationId: randomUUID(), status: "confirmed", mode: s.mode, ...over });
+  const needAccount = () => {
+    if (s.mode === "none") throw new Problem(409, "no_exness_account", "Belum ada akun Exness yang terhubung.");
+  };
   const guard = () => {
+    needAccount();
     if (s.halt) throw new Problem(422, "risk_guard_blocked", "HALT_ACTIVE:Kill switch");
     if (s.scenario === "ditolak")
       throw new Problem(422, "risk_guard_blocked", "ENTRY_STOP_RISK_EXCEEDS_BUDGET:$15.50>$10.00; SPREAD_TOO_WIDE:0.42>0.35");
@@ -148,7 +152,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         return tokens();
       }
       if (is("GET", "status"))
-        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: !out, vaultInitialized: true };
+        return { accessEmail: "contoh@example.com", hasPasskey: true, authenticated: !out };
       if (is("POST", "passkey/login/begin"))
         return { publicKey: { challenge: randomUUID().replaceAll("-", ""), rpId: "localhost", userVerification: "required" } };
       if (is("POST", "passkey/login/finish")) return enter();
@@ -189,7 +193,10 @@ export async function startMock(port = 0): Promise<MockServer> {
     if (area === "public" && is("GET", "trading/board")) return sample.publicBoard(s.instrument, s.positions);
     if (area === "trading") {
       if (is("GET", "status")) return status();
-      if (is("GET", "account")) return account();
+      if (is("GET", "account")) {
+        needAccount();
+        return account();
+      }
       if (is("GET", "positions")) return { mode: s.mode, items: s.positions.map((x) => asGateway({ ...x, mode: s.mode })) };
       if (is("GET", "orders")) return { mode: s.mode, items: s.orders };
       if (is("GET", "history"))
@@ -203,7 +210,6 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "risk-limits")) return { ...sample.riskLimits(), activeInstrument: s.instrument };
       if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
       if (is("GET", "events")) return { events: sample.events(), nextCursor: "" };
-      if (is("GET", "demo/profile")) return sample.demoProfile();
       if (is("GET", "orderbook")) return sample.orderBook(s.instrument);
       if (is("GET", "python-bots/coordination/exposure")) return sample.exposure();
       if (is("GET", "autopilot/state")) return s.autopilot;
@@ -242,11 +248,6 @@ export async function startMock(port = 0): Promise<MockServer> {
         const ticket = randomUUID();
         s.tickets.add(ticket);
         return { ticket, expiresAt: new Date(Date.now() + 30_000).toISOString() };
-      }
-      if (is("PUT", "mode")) {
-        s.mode = body["mode"] as TradingMode;
-        s.autopilot = { ...s.autopilot, phase: "off", config: { ...s.autopilot.config, enabled: false } };
-        return status();
       }
       if (is("PUT", "instrument")) {
         if (!sample.isSym(body["instrument"])) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");
@@ -351,6 +352,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       }
       if (is("POST", "accounts/*/activate")) {
         s.accounts = s.accounts.map((a) => ({ ...a, isActive: a.id === p[1] }));
+        s.mode = "real";
         return s.accounts.find((a) => a.id === p[1]);
       }
       if (is("POST", "python-bots/pause-all")) {

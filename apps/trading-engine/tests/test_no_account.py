@@ -50,6 +50,17 @@ def test_chart_data_still_works(client: TestClient) -> None:
     assert client.get("/v1/trading/python-bots").status_code == 200
 
 
+def test_prices_keep_streaming(client: TestClient) -> None:
+    with client.websocket_connect("/v1/trading/ws") as ws:
+        assert ws.receive_json()["status"]["mode"] == "none"
+        for _ in range(2):
+            client.portal.call(_publish, client)
+            while (message := ws.receive_json())["type"] != "tick":
+                pass
+            assert message["quote"]["bid"] == "3650.00"
+            assert "account" not in message
+
+
 def test_account_and_orders_answer_409(client: TestClient) -> None:
     client.portal.call(_publish, client)
     order = {"side": "buy", "volume": "0.01", "stopLoss": "3645.00"}

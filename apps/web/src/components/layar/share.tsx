@@ -6,7 +6,7 @@ import { ShareSheet } from "@/components/ui";
 import type { ShareOrderData, ShareSheetProps, Symbol4 } from "@/components/ui/types";
 import { useAccount, useDesk, useHistory, usePositions, useShareBars, useShareTrade } from "@/lib/desk/data";
 import { closedOrder, sharePortfolio, sharePosition, shareTrade } from "@/lib/desk/share";
-import { useMode, usePositionViews, useTrades } from "@/lib/desk/views";
+import { useMode, useNoAccount, usePositionViews, useTrades } from "@/lib/desk/views";
 import { CardHead, Empty, Load } from "./parts";
 import { useUi } from "./ui-state";
 
@@ -29,10 +29,17 @@ export function SharePortfolio() {
   const { close, say } = useUi();
   const desk = useDesk();
   const mode = useMode();
+  const none = useNoAccount();
   const [history, account] = [useHistory(), useAccount()];
   const [periods, setPeriods] = useState<NonNullable<ShareSheetProps["periods"]> | null>(null);
   if (!periods && history.data && account.data && mode) setPeriods(sharePortfolio(desk, history.data, mode));
   if (periods?.length) return <ShareSheet kind="portfolio" periods={periods} onClose={close} onNotice={say} />;
+  if (none)
+    return (
+      <Waiting title="Bagikan portfolio">
+        <Empty>Belum ada akun Exness yang terhubung.</Empty>
+      </Waiting>
+    );
   return (
     <Waiting title="Bagikan portfolio">
       <Load name="Performa" of={[history, account]}>

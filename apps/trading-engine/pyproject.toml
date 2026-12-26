@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nyxholm-trading-engine"
 version = "0.1.0"
-description = "Nyxholm XAU/USD Trading Engine, Exness-Mirrored Demo Simulator, Hard Risk Guard, and On-Demand AI Bot"
+description = "Nyxholm XAU/USD Trading Engine, Hard Risk Guard, and On-Demand AI Bot"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",

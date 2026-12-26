@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { cumulative, heroView, performance, PERIODS, periodStart, trades, type Period } from "@/lib/desk/account";
 import { useAccount, useAudit, useAutopilot, useDesk, useHistory, useInstruments, usePositions } from "@/lib/desk/data";
 import { useBusy } from "@/lib/desk/act";
-import { useBotViews, useLock, usePositionViews } from "@/lib/desk/views";
+import { useBotViews, useLock, useNoAccount, usePositionViews } from "@/lib/desk/views";
 import { slots } from "./actions";
+import { Connect } from "./akun";
 import { Hud, useDecisions } from "./ai-parts";
 import { BotTiles, Positions, Trades } from "./cards";
 import { Empty, Head, Load } from "./parts";
@@ -114,23 +115,30 @@ function Table() {
 
 export function Beranda() {
   const { screen } = useUi();
+  const none = useNoAccount();
   if (screen.layout === "mobile") return <Mobile />;
   const tablet = screen.layout === "tablet";
   return (
     <div className={tablet ? "t-home t-one" : "d-home"}>
       <div className="nx-scroll ly-col">
-        <Hero />
-        <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
-        {tablet ? <Positions two empty={QUIET} /> : <Table />}
-        <div className="t-late ly-col">
-          <Performance />
-        </div>
-        <div className="t-late">
-          <Head title="Trade terakhir" />
-        </div>
-        <div className="t-late">
-          <Trades two max={2} flat />
-        </div>
+        {none ? (
+          <Connect />
+        ) : (
+          <>
+            <Hero />
+            <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
+            {tablet ? <Positions two empty={QUIET} /> : <Table />}
+            <div className="t-late ly-col">
+              <Performance />
+            </div>
+            <div className="t-late">
+              <Head title="Trade terakhir" />
+            </div>
+            <div className="t-late">
+              <Trades two max={2} flat />
+            </div>
+          </>
+        )}
       </div>
       <div className="nx-scroll ly-col">
         <Head title="Bot trading" more="Kelola bot" href="/bot" />
@@ -148,21 +156,34 @@ function Mobile() {
   const router = useRouter();
   const items = useInstruments();
   const bots = useBotViews();
+  const none = useNoAccount();
   return (
     <main className="ly-page is-home">
       <h1 className="nx-sr">Beranda</h1>
-      <Hero header />
-      <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
-      <Positions
-        empty={
-          <div className="ly-empty">
-            <div className="label nx-text">Tidak ada posisi terbuka</div>
-            <div className="caption" style={{ marginTop: 4 }}>
-              Bot yang aktif tetap memindai pasar.
-            </div>
+      {none ? (
+        <>
+          <div className="nx-row" style={{ justifyContent: "space-between" }}>
+            <Profile />
+            <Bell />
           </div>
-        }
-      />
+          <Connect />
+        </>
+      ) : (
+        <>
+          <Hero header />
+          <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
+          <Positions
+            empty={
+              <div className="ly-empty">
+                <div className="label nx-text">Tidak ada posisi terbuka</div>
+                <div className="caption" style={{ marginTop: 4 }}>
+                  Bot yang aktif tetap memindai pasar.
+                </div>
+              </div>
+            }
+          />
+        </>
+      )}
       <Head title="Bot trading" />
       <BotTiles />
       <Head title="Instrumen" more="Lihat pasar" href="/pasar" />

@@ -26,7 +26,6 @@ import {
   IconTrendingDown,
   IconSparkles,
   IconCrosshair,
-  IconBolt,
   IconRoute,
   IconHandClick,
   IconRadar2,
@@ -123,7 +122,6 @@ const ICONS: Record<string, TablerIcon> = {
   "trend-down": IconTrendingDown,
   ai: IconSparkles,
   hunter: IconCrosshair,
-  scalper: IconBolt,
   runner: IconRoute,
   manual: IconHandClick,
   scan: IconRadar2,
@@ -399,7 +397,6 @@ export function Stepper({
 export const BOTS = {
   ai_autopilot: { name: "AI Autopilot", icon: "ai", v: "ai", focus: "Analisa AI, buka dan kawal posisi" },
   mm_hunter: { name: "MM Hunter", icon: "hunter", v: "mm", focus: "Liquidity sweep, mean reversion" },
-  hyper_scalper: { name: "Hyper Scalper", icon: "scalper", v: "scalper", focus: "Momentum M1, time stop ketat" },
   trend_runner: { name: "Trend Runner", icon: "runner", v: "runner", focus: "Breakout, partial TP, pyramiding" },
   manual: { name: "Manual", icon: "manual", v: "manual", focus: "Posisi Anda sendiri" },
   /* Bot yang belum tercatat di engine sebagai pemilik posisi. Namanya sama dengan yang dikirim engine. */
@@ -436,7 +433,7 @@ export function StatusPill({ status, detail }: StatusPillProps) {
     </span>
   );
 }
-const MODE = { shadow: "Shadow", demo_sim: "Demo Sim", live: "Live" };
+const MODE = { live: "Live" };
 export function ModeTag({ mode }: ModeTagProps) {
   return <span className={cx("nx-mode", `nx-mode-${mode}`)}>{MODE[mode]}</span>;
 }

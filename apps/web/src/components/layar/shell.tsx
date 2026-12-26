@@ -10,7 +10,7 @@ import { BASE_PATH } from "@/lib/config";
 import { makeClient, useInstruments, useStatus } from "@/lib/desk/data";
 import { startLink, useLink } from "@/lib/desk/link";
 import { resetActs, useBusy } from "@/lib/desk/act";
-import { useCondition, useLock, useMode, useProfiles } from "@/lib/desk/views";
+import { useCondition, useOffline, useMode, useProfiles } from "@/lib/desk/views";
 import { applyUpdate, install, postponeUpdate, usePwa } from "@/lib/pwa";
 import { logout } from "@/lib/session";
 import { slots, useActions } from "./actions";
@@ -79,7 +79,7 @@ export function Profile({ hero }: { hero?: boolean }) {
   const { say, open } = useUi();
   const pwa = usePwa();
   const act = useActions();
-  const lock = useLock();
+  const lock = useOffline();
   const busy = useBusy().has(slots.account);
   const pick = (id: string) => {
     const to = p.list.find((x) => x.id === id);
@@ -110,7 +110,7 @@ export function Bell({ variant = "solid" }: { variant?: "solid" | "hero" }) {
 
 function Kill() {
   const act = useActions();
-  const lock = useLock();
+  const lock = useOffline();
   const busy = useBusy().has(slots.halt);
   const killed = !!useStatus().data?.haltActive;
   return (

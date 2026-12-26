@@ -21,40 +21,44 @@ interface Spy {
 }
 type W = Window & { spy: Spy };
 const test = base.extend<{ mock: MockServer }>({
-  mock: async ({ page }, give) => {
-    /* Teks yang dicetak ke kanvas dicatat, jadi isi gambar bisa diperiksa. */
-    await page.addInitScript(() => {
-      const spy: Spy = { texts: [], shared: [], copied: 0 };
-      (window as unknown as W).spy = spy;
-      const [draw, size] = [
-        CanvasRenderingContext2D.prototype.fillText,
-        HTMLCanvasElement.prototype.getContext,
-      ];
-      HTMLCanvasElement.prototype.getContext = function (
-        this: HTMLCanvasElement,
-        ...a: unknown[]
-      ) {
-        if (this.width === 1080) spy.texts = [];
-        return (size as (...x: unknown[]) => unknown).apply(this, a);
-      } as typeof size;
-      CanvasRenderingContext2D.prototype.fillText = function (t, ...a) {
-        if (this.canvas.width === 1080) spy.texts.push(t);
-        return draw.call(this, t, ...a);
-      };
-      /* Tanpa menu berbagi dan tanpa clipboard, kecuali test menyalakannya. */
-      Object.defineProperty(navigator, "canShare", {
-        value: undefined,
-        configurable: true,
+  mock: [
+    async ({ page }, give) => {
+      /* Teks yang dicetak ke kanvas dicatat, jadi isi gambar bisa diperiksa. */
+      await page.addInitScript(() => {
+        const spy: Spy = { texts: [], shared: [], copied: 0 };
+        (window as unknown as W).spy = spy;
+        const [draw, size] = [
+          CanvasRenderingContext2D.prototype.fillText,
+          HTMLCanvasElement.prototype.getContext,
+        ];
+        HTMLCanvasElement.prototype.getContext = function (
+          this: HTMLCanvasElement,
+          ...a: unknown[]
+        ) {
+          if (this.width === 1080) spy.texts = [];
+          return (size as (...x: unknown[]) => unknown).apply(this, a);
+        } as typeof size;
+        CanvasRenderingContext2D.prototype.fillText = function (t, ...a) {
+          if (this.canvas.width === 1080) spy.texts.push(t);
+          return draw.call(this, t, ...a);
+        };
+        /* Tanpa menu berbagi dan tanpa clipboard, kecuali test menyalakannya. */
+        Object.defineProperty(navigator, "canShare", {
+          value: undefined,
+          configurable: true,
+        });
+        Object.defineProperty(navigator, "clipboard", {
+          value: undefined,
+          configurable: true,
+        });
       });
-      Object.defineProperty(navigator, "clipboard", {
-        value: undefined,
-        configurable: true,
-      });
-    });
-    const mock = await ownServer(page);
-    await give(mock);
-    await mock.close();
-  },
+      const mock = await ownServer(page);
+      await give(mock);
+      await mock.close();
+    },
+    /* Pencatat teksnya dipakai semua test, juga yang tidak mengubah mock. */
+    { auto: true },
+  ],
 });
 
 const open = async (page: Page, path: string, screen: Screen) => {
@@ -86,59 +90,52 @@ async function png(page: Page, button: string, name: string) {
 const PRIVATE = /10\.184|10184|Ekuitas|\$|\blot\b|MT5|Exness|Raw/;
 
 for (const screen of Object.keys(SCREENS) as Screen[])
-  for (const mode of ["real", "demo_sim"] as const)
-    test(`portfolio menjadi PNG, ${screen}, akun ${mode}`, async ({
-      page,
-      mock,
-    }) => {
-      mock.edit((s) => void (s.mode = mode));
-      await open(page, "/", screen);
-      await page.getByRole("button", { name: "Bagikan portfolio" }).click();
-      const box = page.getByRole("dialog", { name: "Bagikan portfolio" });
-      await ready(page);
-      await box
-        .getByRole("radio", { name: "Bulan ini" })
-        .or(box.getByRole("button", { name: "Bulan ini" }))
-        .first()
-        .click();
-      await expect.poll(() => texts(page)).toContain("PnL bulan ini");
-      const plain = await texts(page);
-      expect(plain).not.toMatch(PRIVATE);
-      expect(plain).toContain(mode === "real" ? "Live" : "Demo Sim");
-      expect(plain).not.toContain(mode === "real" ? "Demo Sim" : "Live");
-      expect(await png(page, "Simpan", `portfolio-${screen}-${mode}`)).toEqual({
-        name: "nyxholm-bulan-ini-post.png",
-        size: [1080, 1350],
-      });
-      await expect(page.locator(".ly-toast")).toHaveText(
-        "Gambar dikirim ke unduhan.",
-      );
-      if (mode === "real") {
-        const axe = await new AxeBuilder({ page })
-          .include("[role=dialog]")
-          .analyze();
-        expect(
-          axe.violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
-        ).toEqual([]);
-        if (OUT) await page.screenshot({ path: `${OUT}/layar-${screen}.png` });
-      }
-
-      await box.getByText("Story 9:16").click();
-      await box.getByText("Tampilkan nominal").click();
-      await expect.poll(() => texts(page)).toContain("Ekuitas $");
-      /* Tanpa menu berbagi dan clipboard, tombol Bagikan mengunduh gambarnya. */
-      expect(
-        await png(page, "Bagikan", `portfolio-${screen}-${mode}-story`),
-      ).toEqual({
-        name: "nyxholm-bulan-ini-story.png",
-        size: [1080, 1920],
-      });
-      await box.getByRole("button", { name: "Tutup panel" }).click();
-      await expect(box).toBeHidden();
+  test(`portfolio menjadi PNG, ${screen}`, async ({
+    page,
+  }) => {
+    await open(page, "/", screen);
+    await page.getByRole("button", { name: "Bagikan portfolio" }).click();
+    const box = page.getByRole("dialog", { name: "Bagikan portfolio" });
+    await ready(page);
+    await box
+      .getByRole("radio", { name: "Bulan ini" })
+      .or(box.getByRole("button", { name: "Bulan ini" }))
+      .first()
+      .click();
+    await expect.poll(() => texts(page)).toContain("PnL bulan ini");
+    const plain = await texts(page);
+    expect(plain).not.toMatch(PRIVATE);
+    expect(plain).toContain("Live");
+    expect(await png(page, "Simpan", `portfolio-${screen}`)).toEqual({
+      name: "nyxholm-bulan-ini-post.png",
+      size: [1080, 1350],
     });
+    await expect(page.locator(".ly-toast")).toHaveText(
+      "Gambar dikirim ke unduhan.",
+    );
+    const axe = await new AxeBuilder({ page })
+      .include("[role=dialog]")
+      .analyze();
+    expect(
+      axe.violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+    ).toEqual([]);
+    if (OUT) await page.screenshot({ path: `${OUT}/layar-${screen}.png` });
+
+    await box.getByText("Story 9:16").click();
+    await box.getByText("Tampilkan nominal").click();
+    await expect.poll(() => texts(page)).toContain("Ekuitas $");
+    /* Tanpa menu berbagi dan clipboard, tombol Bagikan mengunduh gambarnya. */
+    expect(
+      await png(page, "Bagikan", `portfolio-${screen}-story`),
+    ).toEqual({
+      name: "nyxholm-bulan-ini-story.png",
+      size: [1080, 1920],
+    });
+    await box.getByRole("button", { name: "Tutup panel" }).click();
+    await expect(box).toBeHidden();
+  });
 
 test("posisi berjalan di mobile lewat menu berbagi", async ({ page, mock }) => {
-  mock.edit((s) => void (s.mode = "real"));
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "canShare", { value: () => true });
     Object.defineProperty(navigator, "share", {
@@ -225,9 +222,7 @@ test("tombol yang ditekan saat gambar masih dibuat tetap dijalankan, dengan pili
 
 test("trade selesai: bot Python membawa R, AI memakai perubahan harga", async ({
   page,
-  mock,
 }) => {
-  mock.edit((s) => void (s.mode = "real"));
   await open(page, "/terminal", "mobile");
   await page.getByText("Riwayat", { exact: true }).click();
   const share = page.getByRole("button", { name: /^Bagikan order XAUUSD/ });

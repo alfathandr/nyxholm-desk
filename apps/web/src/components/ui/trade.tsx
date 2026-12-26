@@ -76,7 +76,7 @@ export function OrderTicket({
             <span className="caption nx-muted">{profile}</span>
           </div>
         </div>
-        <ModeTag mode={mode} />
+        {mode ? <ModeTag mode={mode} /> : null}
       </header>
       <div className="nx-sidepick" role="radiogroup" aria-label="Arah order">
         {(["sell", "buy"] as const).map((s) => (

@@ -29,7 +29,6 @@ import {
   trades,
 } from "./account";
 import {
-  accountMode,
   BOT_ORDER,
   cash,
   digitsOf,
@@ -254,7 +253,7 @@ export function shareTrade(
     symbol: o.symbol,
     side: o.side,
     bot: o.bot,
-    mode: accountMode(o.item.mode),
+    mode: "live",
     status: STATUS[o.view.exit],
     date: moment(o.closedAt),
     duration:

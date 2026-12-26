@@ -95,7 +95,7 @@ export interface OriginKpis {
 }
 /** Ringkasan satu season, uang dalam mata uang akun. */
 export interface PerformanceSummary {
-  mode: "demo_sim" | "real";
+  mode: "none" | "real";
   currency: string;
   seasonId: number;
   periodStartAt: string;

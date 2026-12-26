@@ -31,7 +31,7 @@ export async function nameOpen(items: TradingPosition[], signal?: AbortSignal): 
   const work = Promise.allSettled(
     SYMBOLS.filter((s) => lost.includes(s)).map(async (s) => {
       const r = await botsApi.chartActivity(s, signal);
-      learn([...r.markers, ...r.positions].filter((x) => !x.shadow));
+      learn([...r.markers, ...r.positions]);
     }),
   );
   if (lost.length) await brief(work);
@@ -46,7 +46,7 @@ export async function nameClosed(items: TradingHistoryItem[], signal?: AbortSign
       let cursor: string | null = null;
       for (let i = 0; i < PAGES; i++) {
         const r = await botsApi.trades({ since, limit: 500, ...(cursor ? { cursor } : {}) }, signal);
-        learn(r.items.filter((t) => t.mode !== "shadow"));
+        learn(r.items);
         if (!r.nextCursor || r.nextCursor === cursor) break;
         cursor = r.nextCursor;
       }

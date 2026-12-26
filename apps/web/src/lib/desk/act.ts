@@ -5,7 +5,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, NoAnswerError } from "@/lib/api/http";
 import type { TradingOperationAck } from "@/lib/api/types/trading";
-import type { BotRunMode, PythonBotId } from "@/lib/api/types/bots";
 
 let busy: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
@@ -91,27 +90,7 @@ export async function accepted(ack: Promise<TradingOperationAck>): Promise<Tradi
   return a;
 }
 
-/** Mode yang dipilih saat bot mati. Baru dikirim ketika bot dinyalakan. */
-export type DraftModes = Partial<Record<PythonBotId, BotRunMode>>;
-let drafts: DraftModes = {};
-export function draftMode(bot: PythonBotId, mode: BotRunMode | null): void {
-  const { [bot]: _old, ...rest } = drafts;
-  drafts = mode ? { ...rest, [bot]: mode } : rest;
-  listeners.forEach((l) => l());
-}
-const NO_DRAFT: DraftModes = {};
-export const useDraftModes = (): DraftModes =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => void listeners.delete(l);
-    },
-    () => drafts,
-    () => NO_DRAFT,
-  );
-
 /** Dipanggil saat sesi berakhir. Niat dan pilihan milik sesi lama tidak boleh terbawa. */
 export function resetActs(): void {
   unsure.clear();
-  drafts = {};
 }

@@ -1,70 +1,12 @@
 /** Kontrak REST trading, disalin dari skema OpenAPI Nyxholm. Uang, harga, dan lot berupa string desimal. */
 import type { TradingChartStructures } from "./autopilot";
 
-export type TradingMode = "demo_sim" | "real";
+/** `none`: belum ada akun Exness yang terhubung. */
+export type TradingMode = "none" | "real";
 
 export type TradingSide = "buy" | "sell";
 
 export type TradingAccountType = "standard" | "standard_cent" | "pro" | "raw_spread" | "zero" | "unknown";
-
-export type TradingDemoAccountType = "standard" | "standard_cent" | "pro" | "raw_spread" | "zero";
-
-export type TradingDemoCurrency =
-  | "AED"
-  | "ARS"
-  | "AUD"
-  | "AZN"
-  | "BDT"
-  | "BHD"
-  | "BND"
-  | "BRL"
-  | "CAD"
-  | "CHF"
-  | "CNY"
-  | "EGP"
-  | "EUR"
-  | "GBP"
-  | "GHS"
-  | "HKD"
-  | "HUF"
-  | "IDR"
-  | "INR"
-  | "JOD"
-  | "JPY"
-  | "KES"
-  | "KRW"
-  | "KWD"
-  | "KZT"
-  | "MAD"
-  | "MBT"
-  | "MXN"
-  | "MYR"
-  | "NGN"
-  | "NZD"
-  | "OMR"
-  | "PHP"
-  | "PKR"
-  | "QAR"
-  | "SAR"
-  | "SGD"
-  | "THB"
-  | "UAH"
-  | "UGX"
-  | "USD"
-  | "UZS"
-  | "VND"
-  | "XOF"
-  | "ZAR"
-  | "USC"
-  | "EUC"
-  | "GBC"
-  | "CHC"
-  | "AUC"
-  | "CAC"
-  | "IDC"
-  | "VNC"
-  | "JPC"
-  | "THC";
 
 export interface TradingMarketHours {
   instrument: string;
@@ -334,25 +276,6 @@ export interface TradingHistoryResponse {
   mode: TradingMode;
   items: TradingHistoryItem[];
   nextCursor?: string | null;
-}
-
-export interface TradingDemoProfile {
-  /** Initial balance in account currency */
-  initialBalance: string;
-  accountType: TradingDemoAccountType;
-  currency?: TradingDemoCurrency;
-  /** Fixed simulator conversion rate for one USD */
-  accountUnitsPerUsd?: string;
-  leverage: number;
-  contractSize: string;
-  commissionPerLotSide: string;
-  swapFree: boolean;
-  swapLongPerLot: string;
-  swapShortPerLot: string;
-  marginCallLevelPct: string;
-  stopOutLevelPct: string;
-  revision: number;
-  updatedAt: string;
 }
 
 export interface TradingInstrumentRiskLimits {

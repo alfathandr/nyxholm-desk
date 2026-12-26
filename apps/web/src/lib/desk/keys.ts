@@ -23,7 +23,6 @@ export const keys = {
   specs: ["specs"] as const,
   exposure: ["exposure"] as const,
   accounts: ["accounts"] as const,
-  demo: ["demo"] as const,
   events: ["events"] as const,
   /** Nomor revisi setelan ikut di kunci, jadi setelan bot yang diubah langsung dihitung ulang. */
   signal: (s: Symbol4, revision: number | null) => ["sinyal", s, revision] as const,

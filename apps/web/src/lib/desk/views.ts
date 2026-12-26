@@ -5,7 +5,6 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BotId } from "@/components/ui/types";
 import { ApiError } from "@/lib/api/http";
 import { clock } from "@/lib/format";
-import { useDraftModes } from "./act";
 import { aiBot, profiles, pythonBot, riskItems, type BotView } from "./account";
 import { accountMode, symbolOf } from "./base";
 import {
@@ -15,7 +14,6 @@ import {
   useActivities,
   useAutopilot,
   useBots,
-  useDemoProfile,
   useDesk,
   useExposure,
   useHistory,
@@ -59,7 +57,9 @@ export interface Condition {
   /** Untuk pita peringatan. Null bila semua berjalan biasa. */
   alert: string | null;
   reload: boolean;
-  /** Alasan semua aksi dan chat terkunci: tidak ada jalan ke server. */
+  /** Tidak ada jalan ke server. Cukup untuk memilih akun dan instrumen, yang tidak butuh akun Exness. */
+  offline: string | null;
+  /** Alasan semua aksi dan chat terkunci: tidak ada jalan ke server, atau belum ada akun Exness. */
   lock: string | null;
   /**
    * Alasan order baru dan perubahan SL/TP terkunci. Lebih ketat: harga di layar harus harga sekarang.
@@ -82,15 +82,19 @@ export function useCondition(): Condition {
         : open && status && (status.quote?.isStale || quiet)
           ? `Harga basi.${at ? ` Terakhir ${clock(at, true)} WIB.` : ""}`
           : null;
-  const lock = !link.online || link.accessExpired ? text : null;
+  const offline = !link.online || link.accessExpired ? text : null;
+  const account = status?.mode === "none" ? "Belum ada akun Exness yang terhubung." : null;
   return {
     alert: text,
     reload: link.accessExpired,
-    lock,
-    orderLock: text ?? (!status || !link.synced ? "Menyambung ke harga langsung." : null),
+    offline,
+    lock: offline ?? account,
+    orderLock: text ?? account ?? (!status || !link.synced ? "Menyambung ke harga langsung." : null),
   };
 }
 export const useLock = () => useCondition().lock;
+export const useOffline = () => useCondition().offline;
+export const useNoAccount = () => useStatus().data?.mode === "none";
 
 export function usePositionViews(): PositionView[] {
   const desk = useDesk();
@@ -120,7 +124,7 @@ export function useTrades() {
   return useMemo(() => tradeViews(desk, items ?? []), [desk, items]);
 }
 
-const LIST: BotId[] = ["ai_autopilot", "mm_hunter", "hyper_scalper", "trend_runner"];
+const LIST: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner"];
 export function useBotViews(): BotView[] {
   const desk = useDesk();
   const bots = useBots().data?.items;
@@ -129,14 +133,13 @@ export function useBotViews(): BotView[] {
   const positions = usePositions().data?.items;
   const active = useActiveSymbol();
   const mode = useMode();
-  const drafts = useDraftModes();
   return useMemo(
     () =>
       [
         ...(ai ? [{ ...aiBot(desk, ai, history ?? [], positions ?? [], active), ...(mode ? { mode } : {}) }] : []),
-        ...(bots ?? []).map((b) => pythonBot(b, drafts[b.botId])),
+        ...(bots ?? []).map((b) => pythonBot(b)),
       ].sort((a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot)),
-    [desk, bots, ai, history, positions, active, mode, drafts],
+    [desk, bots, ai, history, positions, active, mode],
   );
 }
 export const activeText = (bots: BotView[], killed: boolean) =>
@@ -149,11 +152,10 @@ export function useRisk() {
 export function useProfiles() {
   const mode = useStatus().data?.mode;
   const accounts = useAccounts().data;
-  const demo = useDemoProfile().data;
   const account = useAccount().data;
   return useMemo(
-    () => (mode ? profiles(mode, accounts?.accounts ?? [], accounts?.envAccount ?? null, demo, account) : null),
-    [mode, accounts, demo, account],
+    () => (mode ? profiles(mode, accounts?.accounts ?? [], accounts?.envAccount ?? null, account) : null),
+    [mode, accounts, account],
   );
 }
 export function useMode() {

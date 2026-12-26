@@ -2,7 +2,7 @@
 
 Stores:
 - Active instrument, halt flag, and the single AI Autopilot switch
-- Demo Simulator profile (with optimistic concurrency `revision`), positions, orders, deals
+- Cached positions, orders, deals
 - Safety-belt risk limits (lot / positions / daily USD loss / quote age)
 - Crash-safe pending broker action markers
 - Hash-chained SHA-256 audit ledger (verified before every append)

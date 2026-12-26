@@ -1,11 +1,11 @@
-/** Kontrak tiga bot Python, disalin dari klien web Nyxholm. */
+/** Kontrak bot Python, disalin dari klien web Nyxholm. */
 
-export type PythonBotId = "mm_hunter" | "hyper_scalper" | "trend_runner";
+export type PythonBotId = "mm_hunter" | "trend_runner";
 
 /** `python_bot`: posisi salah satu bot yang belum tercatat pemiliknya. */
 export type BotId = "ai_autopilot" | PythonBotId | "python_bot" | "manual";
 
-export type BotExecutionMode = "off" | "shadow" | "demo_sim" | "live";
+export type BotExecutionMode = "off" | "live";
 
 export type BotRunMode = Exclude<BotExecutionMode, "off">;
 
@@ -61,7 +61,7 @@ export interface BotSummary {
   monthTrades?: number;
   monthStartAt?: string;
   monthStartAtWib?: string;
-  /** Instrumen yang benar-benar dieksekusi bot non-shadow saat ini. Tidak ada = backend lama. */
+  /** Instrumen yang benar-benar dieksekusi bot saat ini. Tidak ada = backend lama. */
   executableInstruments?: string[];
   /** Alasan per instrumen yang tidak bisa dieksekusi (kunci = simbol). */
   nonExecutableReasons?: Record<string, string>;
@@ -159,7 +159,6 @@ export interface BotChartMarker {
   price: string;
   time: string;
   label?: string | null;
-  shadow: boolean;
   positionId?: string | null;
   entryReason?: string | null;
   spreadAtEntry?: number | null;
@@ -193,7 +192,6 @@ export interface BotChartPosition {
   pyramidLayer: number | null;
   floatingPnlUsd: number | null;
   rMultiple: number | null;
-  shadow: boolean;
   entryReason?: string | null;
   regimeSnapshot?: Record<string, unknown> | null;
   openedAt?: string | null;

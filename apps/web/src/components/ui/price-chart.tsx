@@ -505,7 +505,6 @@ function Chart({
       fillOpacity=".16"
       stroke={`var(${v})`}
       strokeOpacity=".55"
-      strokeDasharray={so!.mode === "shadow" ? "4 3" : undefined}
     />
   );
 
@@ -852,7 +851,7 @@ function Chart({
             {smas.map((d, i) => (
               <path key={i} d={lineP(d)} fill="none" stroke="var(--text)" strokeWidth="1.3" strokeDasharray="6 3" opacity=".7" />
             ))}
-            {vwap ? <path d={lineP(vwap)} fill="none" stroke="var(--bot-scalper)" strokeWidth="1.6" /> : null}
+            {vwap ? <path d={lineP(vwap)} fill="none" stroke="var(--chart-vwap)" strokeWidth="1.6" /> : null}
             {emas.map((e, i) => (
               <path key={i} d={lineP(e.data)} fill="none" stroke={`var(--chart-ema-${e.speed})`} strokeWidth="1.5" />
             ))}
@@ -896,7 +895,6 @@ function Chart({
                   opacity={so && o.id !== sel ? 0.25 : 1}
                   stroke={botVar(o.bot)}
                   strokeWidth={o.id === sel ? 2.2 : 1.4}
-                  strokeDasharray={o.mode === "shadow" ? "4 3" : undefined}
                 />
               ))}
             {marks.map(({ m, ex, label, x, y, dy }, i) => (
