@@ -5,7 +5,7 @@ Versi 16. Satu server, satu database `nyxholm`, satu skema per pemakai:
 | Skema | Pemakai | Berkas URL |
 |---|---|---|
 | `app` | Gateway | `deploy/secrets/app_database_url`, dibaca lewat `NYX_DATABASE_URL_FILE` |
-| `engine_<id>` | Engine satu pengguna | `deploy/secrets/engine_<id>_database_url`, dibaca lewat `TRADING_DATABASE_URL_FILE` |
+| `engine_<id>` | Engine satu pengguna | Tidak ada berkas. URL-nya disegel di database gateway dan hanya diberikan ke pengawas engine |
 
 Tiap skema punya pengguna database sendiri yang hanya bisa membuka skema itu. Tabelnya dibuat sendiri oleh gateway dan engine saat pertama menyala. Database harus memakai locale `C.UTF-8`, karena waktu disimpan sebagai teks dan dibandingkan sebagai teks. Gateway dan engine menolak menyala bila locale-nya lain.
 
@@ -19,17 +19,19 @@ Server lain dipakai lewat `TEST_DATABASE_URL`. Penggunanya harus boleh membuat s
 
 ## Membuat skema
 
-Dijalankan sekali untuk gateway, lalu sekali untuk setiap pengguna:
+Dijalankan sekali di server baru, untuk gateway lalu untuk penyedia:
 
 ```bash
 ./deploy/scripts/buat-skema.sh app
 ```
 
 ```bash
-./deploy/scripts/buat-skema.sh engine_admin
+./deploy/scripts/buat-skema.sh penyedia
 ```
 
-Kata sandinya acak dan hanya ditulis ke berkas URL di atas.
+Kata sandinya acak dan hanya ditulis ke `deploy/secrets/<nama>_database_url`.
+
+`penyedia` adalah pengguna database yang dipakai gateway (`NYX_ENGINES_DATABASE_URL_FILE`) untuk membuat skema `engine_<id>` beserta penggunanya saat seseorang menambahkan akun Exness pertamanya. Penyedia tidak bisa membaca isi skema itu. Perintah yang sama membuat `deploy/secrets/engines_token`, yaitu token pengawas engine ke gateway (`NYX_ENGINES_TOKEN_FILE`).
 
 ## Cadangan
 

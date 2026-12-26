@@ -6,8 +6,8 @@
 | 1 | Salin engine dan gateway, CI | Selesai |
 | 2 | Pangkas: shadow, demo sim, Hyper Scalper, modul di luar trading | Selesai |
 | 3 | PostgreSQL | Selesai |
-| 4 | Login, role, halaman Pengguna | Selesai, menunggu konfirmasi pemilik |
-| 5 | Engine per pengguna, akun Exness, tampilan admin | Belum |
+| 4 | Login, role, halaman Pengguna | Selesai |
+| 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai, menunggu konfirmasi pemilik |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Belum |
 | 7 | Uji di alamat terpisah | Belum |
 | 8 | Pindah ke alamat utama dan akun real | Belum |
@@ -64,7 +64,7 @@ Selebihnya test dan berkas pendukung:
 | Ganti akun | Akun real minta persetujuan uang sungguhan. Akun demo Exness tidak |
 | Galeri desain | Bot dan mode yang dihapus dibuang dari data contoh kedua sisi sebelum dibandingkan. Berkas di `docs/desain` tidak diubah |
 
-Label akun masih Live untuk semua akun Exness. Label Demo atau Real menurut jenis akun dikerjakan di Fase 5, bersama halaman untuk menambah akun.
+Label Demo atau Real menurut jenis akun menyusul di Fase 5.
 
 ## Fase 3
 
@@ -119,11 +119,47 @@ Yang sengaja belum ada:
 
 | Hal | Dikerjakan |
 |---|---|
-| Hanya admin yang punya engine. Pengguna lain dijawab 409 `no_exness_account` | Fase 5 |
-| Izin bot dicabut atau pengguna dinonaktifkan: aksesnya langsung tertutup, tetapi bot yang sedang berjalan belum dihentikan | Fase 5 |
-| "Rugi harian" di layar bot tampil `-` untuk pengguna, karena angkanya masih berasal dari AI Autopilot | Fase 5 |
 | Notifikasi dan daftar kejadian hanya untuk admin | Fase 6 |
 | `CF-Connecting-IP` dipercaya sebagai alamat pengunjung, jadi gateway hanya boleh terjangkau lewat tunnel Cloudflare | Fase 7 |
+
+## Fase 5
+
+| Bagian | Sekarang |
+|---|---|
+| Engine | Satu proses per pengguna, dijalankan satu pengawas di satu container. Yang mati dinyalakan lagi sendiri. Yang lain tidak ikut berhenti |
+| Pemilihan engine | Gateway mengambilnya dari sesi login. Tiap proses punya token, folder data, skema, dan pengguna database sendiri. Engine `user` tidak menerima alamat dan kunci AI |
+| Engine pertama | Dibuat otomatis saat pengguna menambahkan akun Exness pertamanya |
+| Memori | Sekitar 97 MB per engine saat diukur, batasnya 512 MB. Bila memori server tidak cukup, engine baru tidak dinyalakan dan alasannya tampil di halaman Pengguna |
+| Akun Exness | Tambah, tes koneksi, ganti API key, pilih, dan hapus di halaman Akun. Kunci yang ditolak Exness tidak disimpan. Satu nomor akun hanya pada satu pengguna |
+| Riwayat | Terpisah per akun Exness. Kembali ke akun lama memunculkan riwayatnya lagi |
+| Tampilan admin | Saldo, ekuitas, PnL hari ini, posisi, dan keadaan engine tiap pengguna, dan halaman detail yang hanya bisa dilihat. Pengguna diberi tahu bahwa admin bisa melihat datanya |
+| Izin bot dicabut, atau pengguna dinonaktifkan | Botnya dihentikan tanpa menutup posisi. Admin diperingatkan bila pengguna nonaktif masih punya posisi |
+| Label akun | Demo atau Real, selalu terlihat |
+| Rugi harian di layar bot | Dihitung dari akun, seperti yang dipakai penjaga risiko di engine |
+
+Kesalahan bawaan yang ikut diperbaiki:
+
+| Masalah | Perbaikan |
+|---|---|
+| Order yang pasti ditolak broker tetap tercatat menggantung, sehingga engine mengunci trading saat menyala ulang | Dicatat sebagai ditolak. Hasil yang benar-benar tidak pasti tetap mengunci |
+| API secret berbentuk PEM rusak saat ditempel ke kolom satu baris | Bentuknya disusun ulang sebelum disimpan |
+
+Bukti DoD ada di `apps/web/e2e/gateway/dua-akun.spec.ts`: browser, gateway, pengawas, dan dua proses engine asli di depan Exness tiruan.
+
+| Syarat | Yang diperiksa |
+|---|---|
+| Dua pengguna, data tidak tercampur | Saldo, order, posisi, dan riwayat masing-masing. Menutup posisi milik orang lain ditolak |
+| Satu engine dimatikan | Prosesnya dihentikan paksa. Pemiliknya mendapat 502, pengguna lain tetap dilayani, lalu engine itu menyala lagi dengan posisi utuh |
+| Ganti akun dan kembali | Riwayat akun baru kosong, dan riwayat lama muncul lagi sama persis |
+
+Yang belum ada:
+
+| Hal | Keterangan |
+|---|---|
+| Layar untuk pengguna mengubah lot bot dan batas risiko (D8) | Nilainya tampil, tetapi belum bisa diubah dari aplikasi |
+| Jenis akun Exness diperiksa otomatis | API Exness tidak menyebutkannya, jadi label Demo atau Real mengikuti pilihan saat akun ditambahkan |
+| Notifikasi dan daftar kejadian untuk pengguna | Fase 6 |
+| `docker-compose.yml` untuk gateway, pengawas, dan PostgreSQL | Fase 7 |
 
 ## Belum diuji
 

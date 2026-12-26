@@ -32,6 +32,14 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Kill switch dan loop yang menjaga posisi tidak boleh berhenti karena database mati.
 - Test memakai PostgreSQL sungguhan, satu skema per test. Lihat `docs/postgres.md`.
 
+## Engine per pengguna
+
+- Gateway mencatat engine tiap pengguna. Satu pengawas (`python -m app.supervisor`) menanyakan daftarnya tiap 3 detik dan menjalankan satu proses per pengguna.
+- Pemilik permintaan ada di context (`internal/owner`): dari sesi, dari token engine, atau ditetapkan server. Kode yang memanggil engine, membaca akun, atau mengirim event harus memakainya. Tanpa pemilik, panggilannya ditolak.
+- Admin membaca akun pengguna lewat `GET /v1/users/{id}/trading/...` dengan daftar bacaan tetap di `trading_users.go`. Jangan menambah rute tulis di sana.
+- Satu nomor akun Exness hanya pada satu pengguna. API secret tidak pernah dikirim kembali ke browser.
+- `apps/web/scripts/uji-gateway.sh` menjalankan gateway, pengawas, dan engine asli di depan Exness tiruan.
+
 ## Aturan trading
 
 - Instrumen aktif hanya satu per pengguna. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
