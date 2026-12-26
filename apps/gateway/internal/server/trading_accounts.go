@@ -46,7 +46,7 @@ func (f *Features) exnessProblem(w http.ResponseWriter, r *http.Request, err err
 	case errors.Is(err, exnessacct.ErrTaken):
 		problem.Write(w, r, http.StatusConflict, "account_taken", "Nomor akun Exness ini sudah terdaftar.")
 	case errors.Is(err, engines.ErrNoMemory):
-		problem.Write(w, r, http.StatusServiceUnavailable, "engine_no_memory", "Memori server tidak cukup untuk menyalakan akun trading baru. Hubungi admin.")
+		problem.Write(w, r, http.StatusServiceUnavailable, "engine_no_memory", noMemory)
 	case errors.Is(err, engines.ErrNotReady), errors.Is(err, engines.ErrNone):
 		problem.Write(w, r, http.StatusServiceUnavailable, "engine_starting", "Akun trading masih disiapkan. Coba lagi sebentar.")
 	case errors.Is(err, exnessacct.ErrDisabled):

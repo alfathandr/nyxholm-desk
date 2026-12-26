@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -151,9 +152,16 @@ func NormalizeAccountID(s string) (string, error) {
 
 // CleanSecret strips every whitespace character (pasted keys often carry newlines or spaces).
 func CleanSecret(s string) string {
-	if t := strings.TrimSpace(s); strings.HasPrefix(t, "-----BEGIN ") {
-		return t // a PEM key needs its spaces and line breaks
+	if m := pemKey.FindStringSubmatch(strings.TrimSpace(s)); m != nil {
+		// A one-line form field drops the line breaks that a PEM key needs, so they are put back.
+		return "-----BEGIN " + m[1] + "-----\n" + stripSpace(m[2]) + "\n-----END " + m[3] + "-----"
 	}
+	return stripSpace(s)
+}
+
+var pemKey = regexp.MustCompile(`(?s)^-----BEGIN ([A-Z0-9 ]+)-----(.*)-----END ([A-Z0-9 ]+)-----$`)
+
+func stripSpace(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == 0x200b || r == 0xfeff {
 			return -1

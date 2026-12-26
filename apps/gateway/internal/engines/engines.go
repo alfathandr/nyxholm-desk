@@ -167,6 +167,9 @@ func (r *Registry) Target(ctx context.Context) (tradingx.Target, error) {
 	if err != nil {
 		return tradingx.Target{}, err
 	}
+	if s, _ := r.Status(id); s.State == StateNoMemory {
+		return tradingx.Target{}, ErrNoMemory
+	}
 	return tradingx.Target{
 		URL:   &url.URL{Scheme: "http", Host: net.JoinHostPort(r.host, strconv.Itoa(port))},
 		Token: r.Token(id),

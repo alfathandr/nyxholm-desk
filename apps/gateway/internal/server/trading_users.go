@@ -20,6 +20,8 @@ import (
 var userTradingReads = map[string]bool{
 	"status": true, "account": true, "positions": true, "orders": true, "history": true,
 	"risk-limits": true, "performance/summary": true, "python-bots": true,
+	// The names of the bots behind the positions and the history.
+	"python-bots/chart-activity": true, "python-bots/trades": true,
 }
 
 // userTradingSummary is one row of the admin's user list. Values the engine did not send are null.
@@ -69,7 +71,7 @@ func (f *Features) userTradingSummary(ctx context.Context, id string) userTradin
 		return out
 	}
 	out.AccountAlias, out.AccountMode = a.Alias, a.Mode
-	if st.State != engines.StateRunning {
+	if st.State == engines.StateNoMemory {
 		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -85,6 +87,7 @@ func (f *Features) userTradingSummary(ctx context.Context, id string) userTradin
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/account", nil, "", &acc); err != nil {
 		return out
 	}
+	out.EngineState = engines.StateRunning // it answered, and the supervisor reports only every few seconds
 	out.Currency, out.Balance, out.Equity = acc.Currency, acc.Balance, acc.Equity
 	out.FloatingPnL, out.RealizedPnL, out.Positions = acc.FloatingPnL, acc.RealizedPnL, acc.Positions
 	return out

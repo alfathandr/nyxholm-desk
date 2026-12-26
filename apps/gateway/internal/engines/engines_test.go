@@ -216,6 +216,9 @@ func TestWaitReadyReportsMissingMemory(t *testing.T) {
 	if err := r.WaitReady(ctx, down, time.Minute); !errors.Is(err, ErrNoMemory) {
 		t.Fatalf("no memory: %v", err)
 	}
+	if _, err := r.Target(ctx); !errors.Is(err, ErrNoMemory) {
+		t.Fatalf("a request must say why the engine is off: %v", err)
+	}
 	if err := r.WaitReady(ctx, func(context.Context) error { return nil }, time.Minute); err != nil {
 		t.Fatal(err)
 	}

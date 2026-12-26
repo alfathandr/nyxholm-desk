@@ -15,6 +15,7 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/engines"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
@@ -38,8 +39,13 @@ func mapTradingErr(err error) error {
 		}
 		return problem.Err(up.Status, up.Code, msg)
 	}
+	if errors.Is(err, engines.ErrNoMemory) {
+		return problem.Err(http.StatusServiceUnavailable, "engine_no_memory", noMemory)
+	}
 	return problem.Err(http.StatusBadGateway, "trading_unavailable", "Trading engine is unavailable")
 }
+
+const noMemory = "Memori server tidak cukup untuk menyalakan akun trading baru. Hubungi admin."
 
 func requestIdempotencyKey(ctx context.Context) string {
 	if r := httpctx.Request(ctx); r != nil {

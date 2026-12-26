@@ -330,4 +330,7 @@ func TestCleanSecretKeepsPEM(t *testing.T) {
 	if got := CleanSecret(" " + pem + "\n"); got != pem {
 		t.Fatalf("%q", got)
 	}
+	if got := CleanSecret("-----BEGIN PRIVATE KEY-----MC4C-----END PRIVATE KEY-----"); got != pem {
+		t.Fatalf("one line: %q", got)
+	}
 }
