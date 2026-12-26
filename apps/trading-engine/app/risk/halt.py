@@ -1,21 +1,25 @@
-"""Dual Kill Switch: atomic filesystem sentinel (/data/HALT) + SQLite halt flag.
+"""Dual Kill Switch: atomic filesystem sentinel (/data/HALT) + database halt flag.
 
 Adopts the Vibe-Trading fail-closed kill-switch invariant:
 - Writing /data/HALT uses a same-directory temp file + fsync + os.replace (atomic).
 - Existence of /data/HALT ALONE trips the halt (even if manually touched or corrupt).
-- is_halted() returns True if EITHER the sentinel file OR SQLite app_state.halt_active is set.
+- is_halted() returns True if EITHER the sentinel file OR database app_state.halt_active is set.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app import db
 from app.domain import utc_now
 from app.ledger.store import TradingStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +31,7 @@ class HaltStatus:
 
 
 class DualKillSwitch:
-    """Coordinates atomic /data/HALT sentinel with SQLite WAL halt_active state."""
+    """Coordinates atomic /data/HALT sentinel with the stored halt_active state."""
 
     def __init__(self, halt_path: Path, store: TradingStore) -> None:
         self.halt_path = halt_path
@@ -46,7 +50,17 @@ class DualKillSwitch:
 
     def status(self) -> HaltStatus:
         file_present = self.halt_path.exists()
-        app_state = self._store.get_app_state()
+        try:
+            app_state = self._store.get_app_state()
+        except db.Error:
+            if not file_present:
+                raise  # unknown is not "not halted": the caller's order must fail
+            return HaltStatus(
+                active=True,
+                file_present=True,
+                db_active=False,
+                reason=self._read_sentinel_reason(),
+            )
         db_active = bool(app_state["halt_active"])
         reason = app_state.get("halt_reason") or self._read_sentinel_reason()
         return HaltStatus(
@@ -60,7 +74,7 @@ class DualKillSwitch:
         return self.status().active
 
     def trip(self, *, by: str, reason: str) -> HaltStatus:
-        """Atomically write /data/HALT sentinel AND set SQLite halt_active=1 + bot OFF."""
+        """Atomically write /data/HALT sentinel AND set database halt_active=1 + bot OFF."""
         payload: dict[str, Any] = {
             "tripped_at": utc_now().isoformat(),
             "by": by,
@@ -76,11 +90,15 @@ class DualKillSwitch:
             except OSError:
                 pass
         os.replace(tmp, self.halt_path)
-        self._store.set_halt_flag(True, reason, by=by)
+        try:
+            self._store.set_halt_flag(True, reason, by=by)
+        except db.Error as exc:
+            # The sentinel alone halts trading, and the caller still has positions to close.
+            logger.error("Halt flag not stored in the database, the sentinel stands: %s", exc)
         return self.status()
 
     def clear(self, *, by: str = "manual") -> HaltStatus:
-        """Clear both sentinel file and SQLite halt flag (privileged passkey action only)."""
+        """Clear both sentinel file and database halt flag (privileged passkey action only)."""
         try:
             self.halt_path.unlink(missing_ok=True)
         except OSError:

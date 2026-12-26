@@ -30,6 +30,7 @@ from app.strategies.runtime_vars import (
     resolve_profile_key,
 )
 from app.strategies.store import StrategyStore, StrategyVersionConflict
+from tests.pg import db_url
 from tests.sim_broker import sim_app
 
 
@@ -40,6 +41,7 @@ def _settings(tmp_path: Path) -> Settings:
         http_host="127.0.0.1",
         http_port=8090,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument="XAUUSD",
         exness_discovery_base_url="",
         exness_api_key="",
@@ -103,7 +105,7 @@ def test_gold_variant_detection() -> None:
 
 
 def test_runtime_vars_derive_xau_defaults_from_limits(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     limits = store.get_risk_limits(instrument="XAUUSD")
     rv = build_runtime_vars(
         instrument="XAUUSD",
@@ -126,7 +128,7 @@ def test_runtime_vars_derive_xau_defaults_from_limits(tmp_path: Path) -> None:
 
 
 def test_runtime_vars_commission_live_wins_over_fallback(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     limits = store.get_risk_limits(instrument="XAUUSD")
     assert fallback_roundtrip_commission_usd("raw_spread", "XAUUSDr") == Decimal("7.0")
     assert fallback_roundtrip_commission_usd("zero", "XAUUSDz") == Decimal("11.0")
@@ -168,7 +170,7 @@ def test_strip_pending_instructions_keeps_prohibitions() -> None:
 
 
 def test_guard_rejects_pending_for_gold_and_disabled_instruments(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     guard = HardRiskGuard(store, DualKillSwitch(tmp_path / "HALT", store))
     gold_lim = store.get_risk_limits(instrument="XAUUSD").model_copy(
         update={"allow_pending_orders": True}
@@ -219,7 +221,7 @@ def test_guard_rejects_pending_for_gold_and_disabled_instruments(tmp_path: Path)
 
 
 def test_store_never_persists_pending_permission_for_gold(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     saved = store.update_risk_limits(
         store.get_risk_limits().model_copy(update={"allow_pending_orders": True})
     )
@@ -266,7 +268,7 @@ async def test_total_lot_cap_blocks_second_order_and_receipt_has_limits_version(
 
 
 def test_pending_actions_record_limits_version(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     lim = store.get_risk_limits()
     store.record_pending_action(
         client_request_id="cid-1",
@@ -301,7 +303,7 @@ async def test_api_rejects_manual_gold_limit_order(tmp_path: Path) -> None:
 
 
 def test_seed_is_idempotent_and_never_overwrites_user_rows(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     strategies = StrategyStore(store)
     general = strategies.get_active("general")
     assert general is not None and general.version == 1 and general.source == "seed"

@@ -5,7 +5,7 @@ reconciliation, strategy exits, BE+/trailing), then (2) if enabled and not pause
 instruments for a new entry through the shared gates, sub-limits and conflict policy.
 
 State that must survive restarts (enabled, mode, paused, cooldown, day halt, streak, config) is
-in SQLite. On start the orchestrator reconciles open positions and UNKNOWN orders per bot before
+in database. On start the orchestrator reconciles open positions and UNKNOWN orders per bot before
 the first loop iteration, and never turns on a bot that was off or paused.
 """
 
@@ -826,17 +826,13 @@ class PyBotsEngine:
         dump["executionMode"] = mode
         self._configs[bot] = (validate_config(bot, dump), rev)
         # lifecycle flags are mirrored in the stored config without a new revision
-        got = self.store.get_config(bot)
-        if got is not None:
-            raw, _ = got
-            raw["enabled"] = enabled
-            raw["executionMode"] = mode
-            with self._rt.store.transaction() as conn:
-                import json as _json
-
+        with self._rt.store.transaction() as conn:
+            got = self.store.get_config(bot)
+            if got is not None:
+                raw = {**got[0], "enabled": enabled, "executionMode": mode}
                 conn.execute(
                     "UPDATE python_bot_configs SET config_json = ? WHERE bot_id = ?",
-                    (_json.dumps(raw, sort_keys=True), bot),
+                    (json.dumps(raw, sort_keys=True), bot),
                 )
 
     def start_bot(
@@ -1084,20 +1080,26 @@ class PyBotsEngine:
                 raise
             except Exception as exc:
                 logger.exception("Python bot %s cycle failed", bot)
-                self.store.update_state(bot, last_error=f"{type(exc).__name__}: {exc}"[:300])
-                now_m = time.monotonic()
-                if now_m - self._error_notified.get(bot, -1e9) >= 900:
-                    self._error_notified[bot] = now_m
-                    st_now = self._state(bot)
-                    self._notify(
-                        bot,
-                        "bot_error",
-                        mode=st_now["execution_mode"],
-                        instrument=None,
-                        reason=f"{type(exc).__name__}: {exc}",
-                    )
-                self.store.audit(bot, "ERROR", f"cycle error: {exc}"[:400])
+                try:
+                    self._report_cycle_error(bot, exc)
+                except Exception:  # the loop also guards open positions, so it must go on
+                    logger.exception("Python bot %s error could not be stored", bot)
             await asyncio.sleep(interval)
+
+    def _report_cycle_error(self, bot: str, exc: Exception) -> None:
+        self.store.update_state(bot, last_error=f"{type(exc).__name__}: {exc}"[:300])
+        now_m = time.monotonic()
+        if now_m - self._error_notified.get(bot, -1e9) >= 900:
+            self._error_notified[bot] = now_m
+            st_now = self._state(bot)
+            self._notify(
+                bot,
+                "bot_error",
+                mode=st_now["execution_mode"],
+                instrument=None,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+        self.store.audit(bot, "ERROR", f"cycle error: {exc}"[:400])
 
     def _engine_mode(self) -> str:
         return str(getattr(self._rt, "active_mode", "none"))

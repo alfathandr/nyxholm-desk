@@ -21,6 +21,7 @@ from app.bot.quant import (
 )
 from app.public_chart import _normalize_instrument, _public_commentary
 from app.schemas.trading import TradingAutopilotConfig, TradingCandle
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime
 
 
@@ -360,6 +361,7 @@ def test_autopilot_run_cycle_skips_when_market_closed(tmp_path) -> None:
             http_host="127.0.0.1",
             http_port=8091,
             data_dir=tmp_path,
+            database_url=db_url(tmp_path),
             instrument="EURUSD",
             exness_discovery_base_url="https://api.example.com",
             exness_api_key="",
@@ -421,4 +423,3 @@ def test_autopilot_run_cycle_skips_when_market_closed(tmp_path) -> None:
     assert log_item is not None
     assert log_item.status == "skipped"
     assert log_item.receipts == ["MARKET_CLOSED:closed_weekend:EURUSD"]
-

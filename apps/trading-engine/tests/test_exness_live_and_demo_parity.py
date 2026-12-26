@@ -32,6 +32,7 @@ from app.schemas.trading import (
     TradingPlaceOrderRequest,
     TradingPosition,
 )
+from tests.pg import db_url
 from tests.sim_broker import (
     DemoSimulatorAdapter,
     SimRuntime,
@@ -47,6 +48,7 @@ def _make_settings(tmp_path: Path) -> Settings:
         http_host="127.0.0.1",
         http_port=8090,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument="XAUUSD",
         exness_discovery_base_url="",
         exness_api_key="",
@@ -126,7 +128,7 @@ async def test_exness_open_position_202_resolves_via_ws_event_and_pybot_confirms
         open_position_guarded=fake_open_guarded,
         _origin_account_key=lambda: "acct:123456",
     )
-    store = TradingStore(tmp_path / "trading.db", audit_jsonl_path=tmp_path / "audit.jsonl")
+    store = TradingStore(db_url(tmp_path / "trading.db"), audit_jsonl_path=tmp_path / "audit.jsonl")
     bridge = ExecutionBridge(rt, PyBotStore(store))
 
     async def push_ws() -> None:
@@ -301,7 +303,7 @@ async def test_runtime_binds_parked_origins_and_tracks_per_instrument_hmr(
 def test_guard_hedged_margin_matches_suffixed_symbols_and_cent_committed_risk(
     tmp_path: Path,
 ) -> None:
-    store = TradingStore(tmp_path / "trading.db", audit_jsonl_path=tmp_path / "audit.jsonl")
+    store = TradingStore(db_url(tmp_path / "trading.db"), audit_jsonl_path=tmp_path / "audit.jsonl")
     ks = DualKillSwitch(tmp_path / "HALT", store)
     guard = HardRiskGuard(store, ks, InstrumentSpec(instrument="XAUUSDm", point_digits=2))
 
@@ -394,7 +396,7 @@ def test_guard_hedged_margin_matches_suffixed_symbols_and_cent_committed_risk(
 async def test_demo_simulator_cent_pending_risk_per_instrument_swap_hmr_and_margin_call(
     tmp_path: Path,
 ) -> None:
-    store = TradingStore(tmp_path / "trading.db", audit_jsonl_path=tmp_path / "audit.jsonl")
+    store = TradingStore(db_url(tmp_path / "trading.db"), audit_jsonl_path=tmp_path / "audit.jsonl")
     md = MarketDataGateway("XAUUSD")
     sim = DemoSimulatorAdapter(store, md)
 
@@ -445,7 +447,7 @@ async def test_demo_simulator_cent_pending_risk_per_instrument_swap_hmr_and_marg
     assert is_demo_hmr_window("BTCUSD", fri_pre_close, calendar_blackout=True) is True
 
     # 4. Cent pending order risk check (no 100x undercount)
-    store2 = TradingStore(tmp_path / "cent.db", audit_jsonl_path=tmp_path / "cent.jsonl")
+    store2 = TradingStore(db_url(tmp_path / "cent.db"), audit_jsonl_path=tmp_path / "cent.jsonl")
     md2 = MarketDataGateway("XAUUSD")
     sim2 = DemoSimulatorAdapter(store2, md2)
     sim2.update_profile(
@@ -478,7 +480,7 @@ async def test_demo_simulator_cent_pending_risk_per_instrument_swap_hmr_and_marg
     assert "ENTRY_STOP_RISK_EXCEEDS_PER_TRADE_CAP" in cent_events[0]["reason"]
 
     # 5. Margin call event fires once between stop_out and margin_call_level
-    store3 = TradingStore(tmp_path / "mc.db", audit_jsonl_path=tmp_path / "mc.jsonl")
+    store3 = TradingStore(db_url(tmp_path / "mc.db"), audit_jsonl_path=tmp_path / "mc.jsonl")
     md3 = MarketDataGateway("XAUUSD")
     sim3 = DemoSimulatorAdapter(store3, md3)
     sim3.update_profile(
@@ -500,7 +502,7 @@ async def test_demo_simulator_cent_pending_risk_per_instrument_swap_hmr_and_marg
     assert not any(e["event"] == "margin_call" for e in mc_events_2)
 
     # 6. Pro instant execution requote rejection
-    store4 = TradingStore(tmp_path / "pro.db", audit_jsonl_path=tmp_path / "pro.jsonl")
+    store4 = TradingStore(db_url(tmp_path / "pro.db"), audit_jsonl_path=tmp_path / "pro.jsonl")
     md4 = MarketDataGateway("XAUUSD")
     sim4 = DemoSimulatorAdapter(store4, md4)
     sim4.update_profile(
@@ -609,5 +611,3 @@ async def test_kill_switch_trigger_and_reset(tmp_path: Path) -> None:
     assert reset_again.halt_active is False
     assert reset_again.was_active is False
     assert reset_again.previous_reason is None
-
-

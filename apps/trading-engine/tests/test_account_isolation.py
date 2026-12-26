@@ -16,13 +16,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.domain import utc_now
 from app.instruments import SUPPORTED_INSTRUMENTS, is_supported_instrument
 from app.ledger import season as season_ledger
 from app.ledger.performance import save_baseline
 from app.main import create_app
 from app.schemas.trading import TradingAutopilotUpdateRequest, TradingRiskLimits
+from tests.pg import engine_settings
 from tests.test_multi_account import FakeExness, _switch_runtime
 
 POSITIONS: dict[str, list[dict[str, Any]]] = {
@@ -71,7 +71,7 @@ def test_only_four_instruments_are_official() -> None:
 
 def test_unsupported_symbol_rejected_with_indonesian_message(tmp_path: Path) -> None:
     app = create_app(
-        Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}), auto_connect_exness=False
+        engine_settings(tmp_path), auto_connect_exness=False
     )
     with TestClient(app) as client:
         resp = client.put("/v1/trading/instrument", json={"instrument": "USDJPY"})
@@ -191,7 +191,7 @@ async def test_deactivate_account_stops_streams_and_returns_to_demo(tmp_path: Pa
 
 def test_deactivate_endpoint_without_account(tmp_path: Path) -> None:
     app = create_app(
-        Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}), auto_connect_exness=False
+        engine_settings(tmp_path), auto_connect_exness=False
     )
     with TestClient(app) as client:
         resp = client.post("/v1/trading/accounts/deactivate")

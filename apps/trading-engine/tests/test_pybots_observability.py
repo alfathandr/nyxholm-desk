@@ -255,15 +255,6 @@ def test_build_flags_and_bot_health_over_http(
         assert cfg.status_code == 200 and "adaptiveLotSizing" in cfg.json()
 
 
-def test_old_database_gains_the_new_columns(tmp_path: Path) -> None:
-    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
-    with TestClient(app):
-        store = app.state.runtime.pybots.store
-        with store._store.connect() as conn:  # noqa: SLF001
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(python_bot_positions)")}
-    assert {"broker_sl", "exit_slippage_usd", "attribution_json"} <= cols
-
-
 def test_mandate_empty_list_needs_an_explicit_permission() -> None:
     from app.pybots.mandates import MandateParam, _check_value
 

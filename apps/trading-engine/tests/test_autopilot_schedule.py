@@ -19,6 +19,7 @@ from app.schemas.trading import (
     TradingAutopilotUpdateRequest,
     TradingOpenPositionRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime, sim_app
 
 
@@ -29,6 +30,7 @@ def _settings(tmp_path: Path, *, instrument: str = "XAUUSD") -> Settings:
         http_host="127.0.0.1",
         http_port=8091,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument=instrument,
         exness_discovery_base_url="https://api.example.com",
         exness_api_key="",
@@ -251,7 +253,7 @@ async def test_schedule_auto_start_stop_wind_down_and_manual_overrides(tmp_path:
 
     # Still suppressed on subsequent evaluation & across fresh TradingStore reload
     assert not await rt.autopilot.evaluate_schedule(now=t_in_2)
-    reloaded = TradingStore(settings.data_dir / "trading.db")
+    reloaded = TradingStore(db_url(settings.data_dir))
     suppressed, _ = reloaded.get_autopilot_schedule_runtime()
     assert suppressed is not None
 
@@ -466,4 +468,3 @@ async def test_schedule_emits_wa_notifications_but_manual_does_not(tmp_path: Pat
         "winding_down",
         "stopped",
     ]
-

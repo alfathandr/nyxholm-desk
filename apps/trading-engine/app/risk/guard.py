@@ -393,7 +393,7 @@ class HardRiskGuard:
         reasons: list[str] = []
         checked: list[str] = []
 
-        # 1. Dual Kill Switch (filesystem /data/HALT OR SQLite halt_active)
+        # 1. Dual Kill Switch (filesystem /data/HALT OR database halt_active)
         checked.append("kill_switch")
         halt = self._kill_switch.status()
         if halt.active:

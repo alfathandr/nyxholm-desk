@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import re
-import sqlite3
 import time
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -23,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
+from app import db
 from app.domain import ZERO, fmt_money, fmt_price, parse_decimal, utc_now
 from app.instruments import (
     SUPPORTED_INSTRUMENTS,
@@ -613,7 +613,7 @@ class PublicBoardBuilder:
                 f"AND created_at > ? AND {scope} ORDER BY created_at DESC, rowid DESC LIMIT ?",
                 (mode, reset, *scope_args, MAX_DECISIONS),
             ).fetchall()
-            done: dict[str, list[sqlite3.Row]] = {}
+            done: dict[str, list[db.Row]] = {}
             if cycles:
                 marks = ", ".join("?" for _ in cycles)
                 for a in conn.execute(
@@ -629,7 +629,7 @@ class PublicBoardBuilder:
         return out[:MAX_DECISIONS]
 
     def _cycle(
-        self, c: sqlite3.Row, done: list[sqlite3.Row], account: str, private: tuple[str, ...]
+        self, c: db.Row, done: list[db.Row], account: str, private: tuple[str, ...]
     ) -> BoardDecision:
         canon = _canon(c["instrument"])
         kinds = {a["kind"] for a in done}
@@ -688,7 +688,7 @@ class PublicBoardBuilder:
         ]
 
     def _bot_decision(
-        self, r: sqlite3.Row, account: str, private: tuple[str, ...]
+        self, r: db.Row, account: str, private: tuple[str, ...]
     ) -> BoardDecision | None:
         if r["bot_id"] not in _BOTS:
             return None

@@ -61,6 +61,8 @@ class Settings:
     # TRADING_PUBLIC_ID_KEY_FILE (optional): base64 key for the opaque ids shown to guests. Empty =
     # the engine keeps its own generated key in the data directory.
     public_id_key: str = field(default="", repr=False)
+    # TRADING_DATABASE_URL_FILE, or TRADING_DATABASE_URL in development. Its user owns one schema.
+    database_url: str = field(default="", repr=False)
 
     @property
     def real_account_configured(self) -> bool:
@@ -72,10 +74,6 @@ class Settings:
             and self.exness_account_id
             and self.exness_account_id.isdigit()
         )
-
-    @property
-    def db_path(self) -> Path:
-        return self.data_dir / "trading.db"
 
     @property
     def halt_file_path(self) -> Path:
@@ -139,4 +137,5 @@ class Settings:
             pybots_live_multi_instrument=get("PYBOTS_LIVE_MULTI_INSTRUMENT", "1").lower()
             not in ("0", "false", "off", "no"),
             public_id_key=read_secret("TRADING_PUBLIC_ID_KEY_FILE"),
+            database_url=read_secret("TRADING_DATABASE_URL_FILE") or get("TRADING_DATABASE_URL"),
         )

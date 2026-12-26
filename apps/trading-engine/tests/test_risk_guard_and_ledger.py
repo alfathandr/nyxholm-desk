@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.domain import TickSnapshot, compute_true_breakeven
 from app.ledger.audit import LedgerCorruptionError, compute_record_hash
 from app.ledger.reconciler import DeltaKind, reconcile_broker_state
@@ -21,6 +20,7 @@ from app.risk.guard import (
 )
 from app.risk.halt import DualKillSwitch
 from app.schemas.trading import TradingAccount, TradingRiskLimits
+from tests.pg import db_url, engine_settings
 from tests.sim_broker import sim_app
 
 
@@ -73,10 +73,8 @@ def _account(
     )
 
 
-def test_sqlite_wal_mode_and_hash_chain_tamper_detection(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db", audit_jsonl_path=tmp_path / "audit.jsonl")
-    assert store.get_journal_mode() == "wal"
-
+def test_hash_chain_tamper_detection(tmp_path: Path) -> None:
+    store = TradingStore(db_url(tmp_path / "trading.db"), audit_jsonl_path=tmp_path / "audit.jsonl")
     r1 = store.append_audit("test.event.1", {"amount": "100.00"})
     r2 = store.append_audit("test.event.2", {"amount": "200.00"})
     r3 = store.append_audit("test.event.3", {"amount": "300.00"})
@@ -135,7 +133,7 @@ def test_independent_reconciler_catches_broker_ambiguity() -> None:
 
 
 def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     ks = DualKillSwitch(tmp_path / "HALT", store)
     guard = HardRiskGuard(store, ks)
 
@@ -219,7 +217,7 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
 
 
 def test_api_end_to_end_guarded_open_and_kill_switch_flattens_positions(tmp_path: Path) -> None:
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
@@ -258,9 +256,9 @@ def test_api_end_to_end_guarded_open_and_kill_switch_flattens_positions(tmp_path
         assert rt.store.verify_audit_chain().valid is True
 
 
-def test_micro_20_defaults_and_idempotent_upgrade_migration(tmp_path: Path) -> None:
+def test_micro_20_defaults_survive_a_restart(tmp_path: Path) -> None:
     """Verify $20 defaults (0.01 lot, max 2 pos, $2 daily loss) and user customizability."""
-    fresh = TradingStore(tmp_path / "fresh.db")
+    fresh = TradingStore(db_url(tmp_path / "fresh.db"))
     lim = fresh.get_risk_limits()
     assert lim.max_lot_per_trade == "0.01"
     assert lim.max_open_positions == 2
@@ -281,7 +279,7 @@ def test_micro_20_defaults_and_idempotent_upgrade_migration(tmp_path: Path) -> N
     assert updated.max_open_positions == 4
     assert updated.max_daily_loss_usd == "10.00"
 
-    reloaded = TradingStore(tmp_path / "fresh.db").get_risk_limits()
+    reloaded = TradingStore(db_url(tmp_path / "fresh.db")).get_risk_limits()
     assert reloaded.max_lot_per_trade == "0.05"
     assert reloaded.max_open_positions == 4
     assert reloaded.max_daily_loss_usd == "10.00"
@@ -341,7 +339,7 @@ def test_compute_true_breakeven_standard_vs_commission_accounts() -> None:
 def test_guard_bid_ask_sl_validation_min_floor_le_spread_margin(
     tmp_path: Path,
 ) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     ks = DualKillSwitch(tmp_path / "HALT", store)
     guard = HardRiskGuard(store, ks)
     limits = TradingRiskLimits(
@@ -418,7 +416,7 @@ def test_guard_bid_ask_sl_validation_min_floor_le_spread_margin(
 
 
 def test_hard_risk_guard_enforces_fibonacci_rr_for_ai_entries_only(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     ks = DualKillSwitch(tmp_path / "HALT", store)
     guard = HardRiskGuard(store, ks)
     limits = TradingRiskLimits(
@@ -517,7 +515,7 @@ def test_hard_risk_guard_enforces_fibonacci_rr_for_ai_entries_only(tmp_path: Pat
 
 
 def test_guard_uses_converted_idr_daily_loss_and_margin(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     guard = HardRiskGuard(store, DualKillSwitch(tmp_path / "HALT", store))
     req = RiskEvaluationInput(instrument="XAUUSD", side="buy", volume="0.01", stop_loss="2640.00")
     quote = _fresh_tick()

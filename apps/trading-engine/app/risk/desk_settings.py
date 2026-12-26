@@ -19,10 +19,9 @@ from app.risk.sizing import CENT_CURRENCIES, RiskMode
 
 logger = logging.getLogger("nyxholm.trading.desk_settings")
 
-# Ratchet breathing gate in multiples of the initial risk. 0.5R since FIXED_BUCKET desks moved
-# off the old 1.0R default (see migrate_fixed_bucket_breathing).
+# Ratchet breathing gate in multiples of the initial risk. With a $3.00 bucket a 1.0R
+# gate kept SL at its initial level until +$3.00, so a +$2.00 peak could give it all back.
 DEFAULT_BREATHING_R = 0.5
-LEGACY_BREATHING_R = 1.0
 
 # python attribute -> JSON alias
 DESK_FIELDS: dict[str, str] = {
@@ -85,67 +84,6 @@ def desk_kwargs_from_json(raw: str | None) -> dict[str, Any]:
         return {}
     aliases = set(DESK_FIELDS.values())
     return {k: v for k, v in data.items() if k in aliases}
-
-
-def migrate_fixed_bucket_breathing(conn: Any) -> None:
-    """One-off: FIXED_BUCKET desks still on the old 1.0R breathing default move to 0.5R.
-
-    With a $3.00 bucket a 1.0R gate kept SL at its initial level until +$3.00 floating, so a
-    +$2.00..$2.99 peak that reversed gave the whole bucket back. Explicit values other than the
-    old default are kept, and the owner can set 1.0 again afterwards (this runs once).
-    """
-    row = conn.execute("SELECT desk_json FROM risk_limits WHERE id = 1").fetchone()
-    if row is None or not row["desk_json"]:
-        return  # nothing stored: the schema default (0.5) applies
-    try:
-        data = json.loads(row["desk_json"])
-    except (TypeError, ValueError):
-        return
-    if not isinstance(data, dict):
-        return
-    if str(data.get("riskMode") or "FIXED_BUCKET") != "FIXED_BUCKET":
-        return
-    try:
-        current = float(data.get("breathingR", LEGACY_BREATHING_R))
-    except (TypeError, ValueError):
-        return
-    if abs(current - LEGACY_BREATHING_R) > 1e-9:
-        return
-    data["breathingR"] = DEFAULT_BREATHING_R
-    conn.execute(
-        "UPDATE risk_limits SET desk_json = ? WHERE id = 1",
-        (json.dumps(data, sort_keys=True),),
-    )
-
-
-def migrate_ratchet_profile_r(conn: Any) -> None:
-    """One-off (owner decision 16 Des 2026): every stored desk moves to the R ratchet profile.
-
-    The money curve locked +$0.50 at a +$1.50 peak whatever the trade's risk, so a $2.86 SL
-    got SL+ before 1R. Profile R measures the steps in multiples of the initial SL distance:
-    BE+ (lock 0.1R) only from a 1R peak. Money ``ratchetSteps`` and ``bigRunnerMoney`` would be
-    misread as R multiples, so they are cleared and the default R steps apply. Rows already on
-    R are left as they are; the owner can pick another profile afterwards (this runs once).
-    """
-    rows = conn.execute("SELECT id, desk_json FROM risk_limits").fetchall()
-    for row in rows:
-        if not row["desk_json"]:
-            continue  # nothing stored: the schema default (R) applies
-        try:
-            data = json.loads(row["desk_json"])
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        if str(data.get("ratchetProfile") or "AUTO").upper() == "R":
-            continue
-        data["ratchetProfile"] = "R"
-        data["ratchetSteps"] = None
-        data["bigRunnerMoney"] = None
-        conn.execute(
-            "UPDATE risk_limits SET desk_json = ? WHERE id = ?",
-            (json.dumps(data, sort_keys=True), row["id"]),
-        )
 
 
 def merged_desk_json(current: Any, incoming: Any) -> str:

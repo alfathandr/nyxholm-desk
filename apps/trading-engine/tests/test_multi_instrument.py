@@ -37,6 +37,7 @@ from app.schemas.trading import (
     TradingQuote,
     _infer_point_digits,
 )
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime
 
 
@@ -47,6 +48,7 @@ def _settings(tmp_path: Path) -> Settings:
         http_host="127.0.0.1",
         http_port=8091,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument="XAUUSD",
         exness_discovery_base_url="https://api.example.com",
         exness_api_key="",
@@ -371,7 +373,7 @@ async def test_exness_resolve_instrument_account_type_and_clear_caches() -> None
 
 
 def test_risk_guard_uses_instrument_profile_min_sl_floor(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "guard.db")
+    store = TradingStore(db_url(tmp_path / "guard.db"))
     ks = DualKillSwitch(tmp_path / "HALT", store)
     guard = HardRiskGuard(store, ks)
 
@@ -471,7 +473,7 @@ async def test_per_instrument_risk_limits_isolation_and_switch_persistence(
 def test_dual_spread_guard_btcusd_live_and_eurusd_and_spread_cost(
     tmp_path: Path,
 ) -> None:
-    store = TradingStore(tmp_path / "spread_guard.sqlite")
+    store = TradingStore(db_url(tmp_path / "spread_guard.sqlite"))
     ks = DualKillSwitch(tmp_path / "HALT_spread", store)
     guard = HardRiskGuard(store, ks)
 
@@ -639,7 +641,7 @@ async def test_allow_pending_orders_gate_and_market_hours(tmp_path: Path) -> Non
     assert btc_maint.is_open and btc_maint.status == "maintenance_caution"
 
     # 4) HardRiskGuard enforces market hours in real mode when closed
-    store = TradingStore(tmp_path / "mkt_hours.sqlite")
+    store = TradingStore(db_url(tmp_path / "mkt_hours.sqlite"))
     guard = HardRiskGuard(store, DualKillSwitch(tmp_path / "HALT_mkt", store))
     real_acct = TradingAccount(
         mode="real",
@@ -683,4 +685,3 @@ async def test_allow_pending_orders_gate_and_market_hours(tmp_path: Path) -> Non
     )
     assert not closed_decision.allowed
     assert any("MARKET_CLOSED" in r for r in closed_decision.reasons)
-

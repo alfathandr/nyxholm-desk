@@ -10,6 +10,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app import db
 from app.api.accounts import router as accounts_router
 from app.api.public import router as public_router
 from app.api.router import router as trading_router
@@ -99,6 +100,22 @@ def create_app(
                 "status": 409,
                 "code": NO_ACCOUNT_CODE,
                 "detail": str(exc),
+            },
+            media_type="application/problem+json",
+        )
+
+    @application.exception_handler(db.Error)
+    async def handle_database_error(_request: Request, exc: db.Error) -> JSONResponse:
+        logger.error("Database error: %s: %s", type(exc).__name__, exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "type": "about:blank",
+                "title": "Database unavailable",
+                "status": 503,
+                "code": "database_unavailable",
+                "detail": "Database trading sedang tidak bisa dipakai. Hasil permintaan ini tidak "
+                "pasti: periksa posisi dan order sebelum mencoba lagi.",
             },
             media_type="application/problem+json",
         )

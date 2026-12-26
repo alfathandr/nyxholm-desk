@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ledger.origins import ORIGIN_PYTHON_BOT, PositionOriginRegistry
+from app.ledger.origins import ORIGIN_PYTHON_BOT
 from app.pybots import indicators as ind
 from app.pybots.config import (
     ConfigError,
@@ -443,25 +442,6 @@ def test_lifecycle_persists_and_kill_switch_stops(tmp_path: Path) -> None:
     assert s2["trend_runner"]["status"] == "PAUSED"
     rt2.pybots.on_kill_switch("test")
     assert not any(i["enabled"] for i in rt2.pybots.overview()["items"])
-
-
-def test_origin_table_migrates_old_check(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    db = rt.store.db_path
-    with sqlite3.connect(db) as conn:
-        conn.execute("DROP TABLE position_origins")
-        conn.execute(
-            "CREATE TABLE position_origins (account_key TEXT NOT NULL, position_id TEXT NOT NULL, "
-            "origin TEXT NOT NULL CHECK (origin IN "
-            "('AI_AUTOPILOT','MANUAL','EXTERNAL_MCP','EXTERNAL')), "
-            "client_order_id TEXT, comment_tag TEXT, manual_ratchet_allowed INTEGER NOT NULL "
-            "DEFAULT 0, "
-            "created_at TEXT NOT NULL, PRIMARY KEY (account_key, position_id))"
-        )
-        conn.execute("INSERT INTO position_origins VALUES ('k','p1','MANUAL',NULL,NULL,0,'t')")
-    reg = PositionOriginRegistry(rt.store, lambda: "k")
-    reg.register("p2", ORIGIN_PYTHON_BOT, client_order_id="abc")
-    assert reg.get_origin("p1") == "MANUAL" and reg.get_origin("p2") == ORIGIN_PYTHON_BOT
 
 
 # ---------------------------------------------------------------------------------------------

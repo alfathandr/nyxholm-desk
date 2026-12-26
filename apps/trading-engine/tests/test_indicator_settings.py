@@ -17,13 +17,13 @@ from app.bot.quant import (
     detect_candle_patterns,
     detect_recent_pattern_markers,
 )
-from app.config import Settings
 from app.indicator_settings import (
     IndicatorSettings,
     bind_indicator_settings_store,
     get_indicator_settings,
 )
 from app.schemas.trading import TradingCandle
+from tests.pg import engine_settings
 from tests.sim_broker import sim_app
 
 STEP = 900  # M15
@@ -246,7 +246,7 @@ def test_settings_defaults_and_validation() -> None:
 
 
 def test_indicator_settings_api_roundtrip_and_accessor(tmp_path: Path) -> None:
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     client = TestClient(sim_app(cfg))
     try:
         first = client.get("/v1/trading/indicator-settings")

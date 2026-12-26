@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.pg import db_url, engine_settings
 
 
 def test_settings_reads_docker_secret_files_and_detects_real_config(tmp_path: Path) -> None:
@@ -22,6 +23,7 @@ def test_settings_reads_docker_secret_files_and_detects_real_config(tmp_path: Pa
         {
             "NYX_ENV": "prod",
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "EXN_DISCOVERY_BASE_URL": "https://api.exness.com/",
             "EXN_API_KEY_FILE": str(key_file),
             "EXN_API_SECRET_FILE": str(secret_file),
@@ -42,6 +44,7 @@ def test_settings_fail_closed_when_secrets_missing_or_empty(tmp_path: Path) -> N
     cfg = Settings.from_env(
         {
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "EXN_API_KEY_FILE": str(empty_file),
             "EXN_API_SECRET_FILE": str(tmp_path / "nonexistent"),
             "EXN_ACCOUNT_ID_FILE": str(empty_file),
@@ -52,7 +55,7 @@ def test_settings_fail_closed_when_secrets_missing_or_empty(tmp_path: Path) -> N
 
 
 def test_healthz_and_skeleton_status_endpoint(tmp_path: Path) -> None:
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     client = TestClient(create_app(cfg))
 
     health = client.get("/healthz")

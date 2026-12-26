@@ -1,4 +1,4 @@
-"""SQLite WAL persistence layer for Nyxholm trading-engine.
+"""PostgreSQL persistence layer for Nyxholm trading-engine.
 
 Stores:
 - Active instrument, halt flag, and the single AI Autopilot switch
@@ -11,7 +11,6 @@ Stores:
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -20,6 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from app import db
 from app.domain import fmt_lot, fmt_money, parse_decimal, utc_now
 from app.indicator_settings import (
     DEFAULT_INDICATOR_SETTINGS,
@@ -45,12 +45,11 @@ from app.ledger.audit import (
     verify_records,
 )
 from app.ledger.lifecycle import SCHEMA as LIFECYCLE_SCHEMA
+from app.ledger.performance import SCHEMA as BASELINE_SCHEMA
 from app.risk.desk_settings import (
     SL_GATE_ATTR_ALIASES,
     desk_kwargs_from_json,
     merged_desk_json,
-    migrate_fixed_bucket_breathing,
-    migrate_ratchet_profile_r,
     sl_gate_overrides_from_json,
 )
 from app.risk.limits_version import describe_risk_limits
@@ -64,7 +63,7 @@ from app.schemas.trading import (
     TradingMode,
     TradingRiskLimits,
 )
-from app.strategies.legacy_prompt import clean_owner_note, is_legacy_strategy_preset
+from app.strategies.legacy_prompt import clean_owner_note
 from app.timeutil import wib_date_str, wib_day_bounds_utc
 
 SL_GATE_OVERRIDE_FIELDS = frozenset(SL_GATE_ATTR_ALIASES)
@@ -74,7 +73,7 @@ if TYPE_CHECKING:
 
 
 class OptimisticConcurrencyError(RuntimeError):
-    """Raised when a state mutation's expected_revision does not match current SQLite revision."""
+    """Raised when a state mutation's expected_revision does not match the stored revision."""
 
 
 # Multi-row tables whose real-mode rows belong to one trading account (``account_key``).
@@ -91,6 +90,11 @@ _ACCOUNT_SCOPED_TABLES: tuple[str, ...] = (
     "autopilot_config",
 )
 _ACCOUNT_SCOPE_SCHEMA = """
+CREATE INDEX IF NOT EXISTS idx_autopilot_logs_account_key ON autopilot_logs(account_key);
+CREATE INDEX IF NOT EXISTS idx_autopilot_sessions_account_key ON autopilot_sessions(account_key);
+CREATE INDEX IF NOT EXISTS idx_pending_actions_account_key ON pending_actions(account_key);
+CREATE INDEX IF NOT EXISTS idx_trade_journal_account_key ON trade_journal(account_key);
+
 CREATE TABLE IF NOT EXISTS account_scoped_state (
     account_key TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -108,34 +112,44 @@ CREATE TABLE IF NOT EXISTS real_day_baselines (
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS app_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+    id BIGINT PRIMARY KEY CHECK (id = 1),
     instrument TEXT NOT NULL DEFAULT 'XAUUSD',
-    halt_active INTEGER NOT NULL DEFAULT 0,
+    halt_active BIGINT NOT NULL DEFAULT 0,
     halt_reason TEXT,
     real_day_start_date TEXT,
     real_day_start_equity TEXT,
     loss_reset_at TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    public_chart_enabled BIGINT NOT NULL DEFAULT 1,
+    active_account_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS _audit_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    needs_full_verify INTEGER NOT NULL DEFAULT 1
+    id BIGINT PRIMARY KEY CHECK (id = 1),
+    needs_full_verify BIGINT NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS risk_limits (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    require_stop_loss INTEGER NOT NULL DEFAULT 1,
+    id BIGINT PRIMARY KEY CHECK (id = 1),
+    require_stop_loss BIGINT NOT NULL DEFAULT 1,
     max_lot_per_trade TEXT NOT NULL DEFAULT '0.01',
-    max_open_positions INTEGER NOT NULL DEFAULT 2,
+    max_open_positions BIGINT NOT NULL DEFAULT 2,
     max_spread_usd TEXT NOT NULL DEFAULT '0.40',
     max_spread_points TEXT NOT NULL DEFAULT '40.00',
     max_daily_drawdown_pct TEXT NOT NULL DEFAULT '20.00',
     daily_profit_target_pct TEXT NOT NULL DEFAULT '0.00',
-    max_quote_age_ms INTEGER NOT NULL DEFAULT 5000,
+    max_quote_age_ms BIGINT NOT NULL DEFAULT 5000,
     min_sl_distance_usd TEXT NOT NULL DEFAULT '0.30',
     min_sl_distance_points TEXT NOT NULL DEFAULT '30.00',
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1,
+    max_daily_loss_usd TEXT NOT NULL DEFAULT '2.00',
+    max_spread_limit_usd TEXT,
+    max_risk_per_trade_usd TEXT,
+    max_risk_pct_of_equity TEXT,
+    max_entry_drift_usd TEXT,
+    pro_deviation_factor TEXT NOT NULL DEFAULT '0.40',
+    desk_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS instrument_risk_limits (
@@ -146,8 +160,10 @@ CREATE TABLE IF NOT EXISTS instrument_risk_limits (
     max_entry_drift_price TEXT,
     max_chase_price TEXT,
     min_room_to_target_price TEXT,
-    allow_pending_orders INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
+    allow_pending_orders BIGINT NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    max_total_lots TEXT,
+    revision BIGINT NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS pending_actions (
@@ -160,27 +176,30 @@ CREATE TABLE IF NOT EXISTS pending_actions (
     volume TEXT,
     status TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    resolved_at TEXT
+    resolved_at TEXT,
+    risk_limits_version TEXT,
+    risk_limits_snapshot TEXT,
+    account_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS autopilot_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    enabled INTEGER NOT NULL DEFAULT 0,
-    interval_seconds INTEGER NOT NULL DEFAULT 300,
-    active_position_interval_seconds INTEGER NOT NULL DEFAULT 180,
-    align_to_candle_close INTEGER NOT NULL DEFAULT 1,
-    fast_profit_guard INTEGER NOT NULL DEFAULT 1,
-    auto_execute_plans INTEGER NOT NULL DEFAULT 0,
-    armed_plan_ttl_minutes INTEGER NOT NULL DEFAULT 20,
-    allow_open_position INTEGER NOT NULL DEFAULT 1,
-    allow_modify_sltp INTEGER NOT NULL DEFAULT 1,
-    allow_close_position INTEGER NOT NULL DEFAULT 1,
-    allow_pending_orders INTEGER NOT NULL DEFAULT 1,
-    adaptive_lot_sizing INTEGER NOT NULL DEFAULT 0,
-    auto_breakeven_enabled INTEGER NOT NULL DEFAULT 1,
+    id BIGINT PRIMARY KEY CHECK (id = 1),
+    enabled BIGINT NOT NULL DEFAULT 0,
+    interval_seconds BIGINT NOT NULL DEFAULT 300,
+    active_position_interval_seconds BIGINT NOT NULL DEFAULT 180,
+    align_to_candle_close BIGINT NOT NULL DEFAULT 1,
+    fast_profit_guard BIGINT NOT NULL DEFAULT 1,
+    auto_execute_plans BIGINT NOT NULL DEFAULT 0,
+    armed_plan_ttl_minutes BIGINT NOT NULL DEFAULT 20,
+    allow_open_position BIGINT NOT NULL DEFAULT 1,
+    allow_modify_sltp BIGINT NOT NULL DEFAULT 1,
+    allow_close_position BIGINT NOT NULL DEFAULT 1,
+    allow_pending_orders BIGINT NOT NULL DEFAULT 1,
+    adaptive_lot_sizing BIGINT NOT NULL DEFAULT 0,
+    auto_breakeven_enabled BIGINT NOT NULL DEFAULT 1,
     breakeven_trigger_usd TEXT NOT NULL DEFAULT '0.80',
     breakeven_offset_usd TEXT NOT NULL DEFAULT '0.10',
-    trailing_sl_enabled INTEGER NOT NULL DEFAULT 1,
+    trailing_sl_enabled BIGINT NOT NULL DEFAULT 1,
     trailing_start_usd TEXT NOT NULL DEFAULT '1.50',
     trailing_step_usd TEXT NOT NULL DEFAULT '0.70',
     breakeven_trigger_points TEXT NOT NULL DEFAULT '80.00',
@@ -188,20 +207,21 @@ CREATE TABLE IF NOT EXISTS autopilot_config (
     trailing_start_points TEXT NOT NULL DEFAULT '150.00',
     trailing_step_points TEXT NOT NULL DEFAULT '70.00',
     strategy_prompt TEXT NOT NULL DEFAULT '',
-    schedule_enabled INTEGER NOT NULL DEFAULT 0,
+    schedule_enabled BIGINT NOT NULL DEFAULT 0,
     schedule_start_time TEXT NOT NULL DEFAULT '08:00',
     schedule_end_time TEXT NOT NULL DEFAULT '22:00',
     schedule_days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
     schedule_timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta',
     schedule_suppressed_window_key TEXT,
-    schedule_override_outside INTEGER NOT NULL DEFAULT 0,
-    cycles_count INTEGER NOT NULL DEFAULT 0,
-    actions_executed_count INTEGER NOT NULL DEFAULT 0,
+    schedule_override_outside BIGINT NOT NULL DEFAULT 0,
+    cycles_count BIGINT NOT NULL DEFAULT 0,
+    actions_executed_count BIGINT NOT NULL DEFAULT 0,
     last_cycle_at TEXT,
     last_status TEXT NOT NULL DEFAULT 'idle',
     last_summary TEXT,
     last_error TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    wind_down_reason TEXT
 );
 
 CREATE TABLE IF NOT EXISTS trading_view_resets (
@@ -220,25 +240,27 @@ CREATE TABLE IF NOT EXISTS autopilot_sessions (
     started_at TEXT NOT NULL,
     ended_at TEXT,
     end_reason TEXT,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    account_key TEXT,
+    rowid BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE TABLE IF NOT EXISTS autopilot_session_tokens (
     session_id TEXT PRIMARY KEY REFERENCES autopilot_sessions(id) ON DELETE CASCADE,
-    calls INTEGER NOT NULL,
-    reported_calls INTEGER NOT NULL,
-    input_tokens INTEGER,
-    output_tokens INTEGER,
-    total_tokens INTEGER
+    calls BIGINT NOT NULL,
+    reported_calls BIGINT NOT NULL,
+    input_tokens BIGINT,
+    output_tokens BIGINT,
+    total_tokens BIGINT
 );
 CREATE TABLE IF NOT EXISTS autopilot_session_model_tokens (
     session_id TEXT NOT NULL REFERENCES autopilot_sessions(id) ON DELETE CASCADE,
     engine_type TEXT NOT NULL,
     model_name TEXT NOT NULL,
-    calls INTEGER NOT NULL,
-    reported_calls INTEGER NOT NULL,
-    input_tokens INTEGER,
-    output_tokens INTEGER,
-    total_tokens INTEGER,
+    calls BIGINT NOT NULL,
+    reported_calls BIGINT NOT NULL,
+    input_tokens BIGINT,
+    output_tokens BIGINT,
+    total_tokens BIGINT,
     PRIMARY KEY (session_id, engine_type, model_name)
 );
 CREATE INDEX IF NOT EXISTS idx_autopilot_sessions_mode_started
@@ -246,14 +268,14 @@ CREATE INDEX IF NOT EXISTS idx_autopilot_sessions_mode_started
 
 CREATE TABLE IF NOT EXISTS autopilot_logs (
     id TEXT PRIMARY KEY,
-    cycle_number INTEGER NOT NULL,
+    cycle_number BIGINT NOT NULL,
     session_id TEXT,
     mode TEXT NOT NULL,
     engine_type TEXT,
     model_name TEXT,
     provider_label TEXT NOT NULL,
     status TEXT NOT NULL,
-    latency_ms INTEGER,
+    latency_ms BIGINT,
     price_bid TEXT,
     price_ask TEXT,
     analysis TEXT NOT NULL,
@@ -261,8 +283,21 @@ CREATE TABLE IF NOT EXISTS autopilot_logs (
     receipts_json TEXT NOT NULL DEFAULT '[]',
     plan_visuals_json TEXT NOT NULL DEFAULT '[]',
     public_details_json TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    error_category TEXT,
+    quota_reset_at TEXT,
+    retry_at TEXT,
+    instrument TEXT,
+    account_key TEXT,
+    rowid BIGINT GENERATED ALWAYS AS IDENTITY
 );
+CREATE INDEX IF NOT EXISTS idx_autopilot_ai_health ON autopilot_logs(created_at DESC)
+    WHERE error_category IS NOT NULL
+    OR (status = 'ok' AND engine_type IN ('cli','hermes','ai-bridge','custom'));
+CREATE INDEX IF NOT EXISTS idx_autopilot_logs_session ON autopilot_logs(session_id, rowid)
+    WHERE session_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_autopilot_logs_mode_created
+    ON autopilot_logs(mode, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS chart_activity (
     mode TEXT NOT NULL,
@@ -271,19 +306,24 @@ CREATE TABLE IF NOT EXISTS chart_activity (
     instrument TEXT NOT NULL,
     side TEXT NOT NULL,
     kind TEXT NOT NULL,
-    time INTEGER NOT NULL,
-    stop_loss REAL,
+    time BIGINT NOT NULL,
+    stop_loss DOUBLE PRECISION,
     request_id TEXT,
-    previous_price REAL,
-    price REAL,
-    take_profit REAL,
+    previous_price DOUBLE PRECISION,
+    price DOUBLE PRECISION,
+    take_profit DOUBLE PRECISION,
     public_id TEXT,
+    cycle_log_id TEXT,
+    recorded_at TEXT,
+    rowid BIGINT GENERATED ALWAYS AS IDENTITY,
     PRIMARY KEY (mode, event_key)
 );
 CREATE INDEX IF NOT EXISTS idx_chart_activity_position ON chart_activity(mode, position_id);
 CREATE INDEX IF NOT EXISTS idx_chart_activity_instrument ON chart_activity(mode, instrument);
 CREATE INDEX IF NOT EXISTS idx_chart_activity_pending ON chart_activity(request_id)
     WHERE request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS chart_activity_cycle_idx ON chart_activity(cycle_log_id)
+    WHERE cycle_log_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
@@ -307,7 +347,7 @@ CREATE TABLE IF NOT EXISTS trade_journal (
     exit_price TEXT,
     stop_loss TEXT,
     take_profit TEXT,
-    pnl_usd REAL NOT NULL,
+    pnl_usd DOUBLE PRECISION NOT NULL,
     outcome TEXT NOT NULL,
     close_kind TEXT NOT NULL DEFAULT 'close',
     entry_source TEXT,
@@ -315,22 +355,27 @@ CREATE TABLE IF NOT EXISTS trade_journal (
     plan_kind TEXT,
     session_name TEXT NOT NULL DEFAULT 'off_hours',
     m5_trend TEXT,
-    rvol REAL,
-    spread_usd REAL,
-    atr14 REAL,
-    max_favorable_usd REAL,
-    duration_sec REAL,
+    rvol DOUBLE PRECISION,
+    spread_usd DOUBLE PRECISION,
+    atr14 DOUBLE PRECISION,
+    max_favorable_usd DOUBLE PRECISION,
+    duration_sec DOUBLE PRECISION,
     mistake_tags_json TEXT NOT NULL DEFAULT '[]',
     lesson TEXT NOT NULL DEFAULT '',
     opened_at TEXT,
     closed_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    exit_reason TEXT,
+    account_key TEXT,
+    rowid BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX IF NOT EXISTS idx_trade_journal_mode_closed
     ON trade_journal(mode, closed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trade_journal_session ON trade_journal(session_id)
+    WHERE session_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS audit_ledger (
-    seq INTEGER PRIMARY KEY,
+    seq BIGINT PRIMARY KEY,
     event_type TEXT NOT NULL,
     timestamp TEXT NOT NULL,
     payload_json TEXT NOT NULL,
@@ -338,553 +383,99 @@ CREATE TABLE IF NOT EXISTS audit_ledger (
     record_hash TEXT NOT NULL
 );
 
-CREATE TRIGGER IF NOT EXISTS trg_audit_ledger_upd
-AFTER UPDATE ON audit_ledger
+CREATE OR REPLACE FUNCTION audit_ledger_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     UPDATE _audit_state SET needs_full_verify = 1 WHERE id = 1;
+    RETURN NULL;
 END;
-
-CREATE TRIGGER IF NOT EXISTS trg_audit_ledger_del
-AFTER DELETE ON audit_ledger
-BEGIN
-    UPDATE _audit_state SET needs_full_verify = 1 WHERE id = 1;
-END;
+$$;
+CREATE OR REPLACE TRIGGER trg_audit_ledger_changed
+AFTER UPDATE OR DELETE ON audit_ledger
+FOR EACH ROW EXECUTE FUNCTION audit_ledger_changed();
 """
 
 
 class TradingStore:
-    """SQLite WAL state & ledger store with optimistic concurrency and hash-chained audit."""
+    """State and ledger store with optimistic concurrency and hash-chained audit."""
 
-    def __init__(self, db_path: Path, audit_jsonl_path: Path | None = None) -> None:
-        self.db_path = db_path
+    def __init__(self, database_url: str, audit_jsonl_path: Path | None = None) -> None:
+        self.database = db.Database(database_url)
         self.audit_jsonl_path = audit_jsonl_path
         self._staged_audits: dict[int, list[AuditRecord]] = {}
         # Active trading account scope (gateway account id or "env:<accountId>"); "" = none.
         self.active_account_key: str = ""
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if audit_jsonl_path is not None:
+            audit_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=FULL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        conn.execute("PRAGMA busy_timeout=10000;")
-        try:
+    def connect(self) -> Iterator[db.Connection]:
+        with self.database.connect() as conn:
             yield conn
-        finally:
-            conn.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Iterator[db.Connection]:
+        """One writer at a time per schema: what is read here is still true at the commit."""
         with self.connect() as conn:
             conn_id = id(conn)
             self._staged_audits[conn_id] = []
-            conn.execute("BEGIN IMMEDIATE;")
             try:
+                conn.begin()
                 yield conn
-                if conn.in_transaction:
-                    conn.execute("COMMIT;")
+                conn.commit()
                 staged = self._staged_audits.pop(conn_id, [])
                 if self.audit_jsonl_path is not None and staged:
                     for rec in staged:
                         append_jsonl_record(self.audit_jsonl_path, rec)
-            except Exception:
+            except BaseException:
                 self._staged_audits.pop(conn_id, None)
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
+                raise  # the connection is rolled back when it is released
 
     def _init_db(self) -> None:
         now_iso = utc_now().isoformat()
-        wib_date_str(utc_now())
         with self.connect() as conn:
-            conn.executescript(_SCHEMA_SQL + LIFECYCLE_SCHEMA + INDICATOR_SETTINGS_SCHEMA)
-            log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(autopilot_logs)")}
-            if "public_details_json" not in log_cols:
-                conn.execute("ALTER TABLE autopilot_logs ADD COLUMN public_details_json TEXT")
-            if "plan_visuals_json" not in log_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_logs ADD COLUMN plan_visuals_json TEXT "
-                    "NOT NULL DEFAULT '[]'"
-                )
-            if "session_id" not in log_cols:
-                conn.execute("ALTER TABLE autopilot_logs ADD COLUMN session_id TEXT")
-            if "engine_type" not in log_cols:
-                conn.execute("ALTER TABLE autopilot_logs ADD COLUMN engine_type TEXT")
-            if "model_name" not in log_cols:
-                conn.execute("ALTER TABLE autopilot_logs ADD COLUMN model_name TEXT")
-            if "latency_ms" not in log_cols:
-                conn.execute("ALTER TABLE autopilot_logs ADD COLUMN latency_ms INTEGER")
-            # Nullable: rows written before this column keep NULL (instrument not recorded).
-            for column in ("error_category", "quota_reset_at", "retry_at", "instrument"):
-                if column not in log_cols:
-                    conn.execute(f"ALTER TABLE autopilot_logs ADD COLUMN {column} TEXT")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_autopilot_ai_health "
-                "ON autopilot_logs(created_at DESC) WHERE error_category IS NOT NULL "
-                "OR (status = 'ok' AND engine_type IN ('cli','hermes','ai-bridge','custom'))"
+            conn.executescript(
+                _SCHEMA_SQL
+                + _ACCOUNT_SCOPE_SCHEMA
+                + LIFECYCLE_SCHEMA
+                + BASELINE_SCHEMA
+                + INDICATOR_SETTINGS_SCHEMA
             )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_autopilot_logs_session "
-                "ON autopilot_logs(session_id) WHERE session_id IS NOT NULL"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_autopilot_logs_mode_created "
-                "ON autopilot_logs(mode, created_at DESC)"
-            )
-            tj_cols = {r["name"] for r in conn.execute("PRAGMA table_info(trade_journal)")}
-            if "session_id" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN session_id TEXT")
-            if "engine_type" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN engine_type TEXT")
-            if "model_name" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN model_name TEXT")
-            if "provider_label" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN provider_label TEXT")
-            if "cycle_log_id" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN cycle_log_id TEXT")
-            if "exit_reason" not in tj_cols:
-                conn.execute("ALTER TABLE trade_journal ADD COLUMN exit_reason TEXT")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_trade_journal_session "
-                "ON trade_journal(session_id) WHERE session_id IS NOT NULL"
-            )
-            chart_cols = {r["name"] for r in conn.execute("PRAGMA table_info(chart_activity)")}
-            if "previous_price" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN previous_price REAL")
-            if "price" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN price REAL")
-            if "take_profit" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN take_profit REAL")
-            if "public_id" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN public_id TEXT")
-            conn.execute(
-                "UPDATE chart_activity SET public_id = lower(hex(randomblob(16))) "
-                "WHERE public_id IS NULL"
-            )
-            if "cycle_log_id" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN cycle_log_id TEXT")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS chart_activity_cycle_idx "
-                "ON chart_activity(cycle_log_id) WHERE cycle_log_id IS NOT NULL"
-            )
-            if "recorded_at" not in chart_cols:
-                conn.execute("ALTER TABLE chart_activity ADD COLUMN recorded_at TEXT")
-            conn.execute(
-                "INSERT OR IGNORE INTO trading_view_resets "
-                "(mode, section, started_at) VALUES ('real', 'public_ledger', ?)",
-                (now_iso,),
-            )
-            app_cols = {
-                str(r["name"]) for r in conn.execute("PRAGMA table_info(app_state)").fetchall()
-            }
-            if "public_chart_enabled" not in app_cols:
-                conn.execute(
-                    "ALTER TABLE app_state ADD COLUMN public_chart_enabled "
-                    "INTEGER NOT NULL DEFAULT 1"
-                )
-            if "real_day_start_date" not in app_cols:
-                conn.execute("ALTER TABLE app_state ADD COLUMN real_day_start_date TEXT")
-            if "real_day_start_equity" not in app_cols:
-                conn.execute("ALTER TABLE app_state ADD COLUMN real_day_start_equity TEXT")
-            if "loss_reset_at" not in app_cols:
-                conn.execute("ALTER TABLE app_state ADD COLUMN loss_reset_at TEXT")
-            risk_cols = {
-                str(r["name"]) for r in conn.execute("PRAGMA table_info(risk_limits)").fetchall()
-            }
-            if "max_spread_usd" not in risk_cols:
-                conn.execute(
-                    "ALTER TABLE risk_limits ADD COLUMN max_spread_usd TEXT NOT NULL DEFAULT '0.40'"
-                )
-            if "min_sl_distance_usd" not in risk_cols:
-                conn.execute(
-                    "ALTER TABLE risk_limits "
-                    "ADD COLUMN min_sl_distance_usd TEXT NOT NULL DEFAULT '0.30'"
-                )
-            if "revision" not in risk_cols:
-                conn.execute(
-                    "ALTER TABLE risk_limits ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
-                )
-            irl_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(instrument_risk_limits)").fetchall()
-            }
-            if "max_total_lots" not in irl_cols:
-                conn.execute("ALTER TABLE instrument_risk_limits ADD COLUMN max_total_lots TEXT")
-            if "revision" not in irl_cols:
-                conn.execute(
-                    "ALTER TABLE instrument_risk_limits "
-                    "ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
-                )
-            pa_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(pending_actions)").fetchall()
-            }
-            if "risk_limits_version" not in pa_cols:
-                conn.execute("ALTER TABLE pending_actions ADD COLUMN risk_limits_version TEXT")
-            if "risk_limits_snapshot" not in pa_cols:
-                conn.execute("ALTER TABLE pending_actions ADD COLUMN risk_limits_snapshot TEXT")
         with self.transaction() as conn:
+            # The audit chain is verified in full once per start.
             conn.execute(
-                "INSERT OR REPLACE INTO _audit_state (id, needs_full_verify) VALUES (1, 1)"
+                "INSERT INTO _audit_state (id, needs_full_verify) VALUES (1, 1) "
+                "ON CONFLICT(id) DO UPDATE SET needs_full_verify = 1"
             )
             conn.execute(
-                """
-                INSERT OR IGNORE INTO app_state (id, instrument, halt_active, updated_at)
-                VALUES (1, 'XAUUSD', 0, ?)
-                """,
+                "INSERT INTO trading_view_resets (mode, section, started_at) "
+                "VALUES ('real', 'public_ledger', ?) ON CONFLICT DO NOTHING",
                 (now_iso,),
             )
             conn.execute(
-                """
-                INSERT OR IGNORE INTO risk_limits (
-                    id, require_stop_loss, max_lot_per_trade, max_open_positions,
-                    max_spread_usd, max_spread_points, max_daily_drawdown_pct,
-                    daily_profit_target_pct, max_quote_age_ms,
-                    min_sl_distance_usd, min_sl_distance_points, updated_at
-                ) VALUES (
-                    1, 1, '0.01', 2, '0.40', '40.00', '20.00', '0.00', 5000, '0.30', '30.00', ?
-                )
-                """,
+                "INSERT INTO app_state (id, updated_at) VALUES (1, ?) ON CONFLICT DO NOTHING",
                 (now_iso,),
             )
-            ap_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(autopilot_config)").fetchall()
-            }
-            if "active_position_interval_seconds" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN active_position_interval_seconds INTEGER NOT NULL DEFAULT 30"
-                )
-            if "align_to_candle_close" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN align_to_candle_close INTEGER NOT NULL DEFAULT 1"
-                )
-            if "fast_profit_guard" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN fast_profit_guard INTEGER NOT NULL DEFAULT 0"
-                )
-            if "auto_execute_plans" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN auto_execute_plans INTEGER NOT NULL DEFAULT 0"
-                )
-            if "armed_plan_ttl_minutes" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN armed_plan_ttl_minutes INTEGER NOT NULL DEFAULT 20"
-                )
-            if "adaptive_lot_sizing" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN adaptive_lot_sizing INTEGER NOT NULL DEFAULT 0"
-                )
-            if "breakeven_trigger_usd" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN breakeven_trigger_usd TEXT NOT NULL DEFAULT '0.80'"
-                )
-            if "breakeven_offset_usd" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN breakeven_offset_usd TEXT NOT NULL DEFAULT '0.10'"
-                )
-            if "trailing_start_usd" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN trailing_start_usd TEXT NOT NULL DEFAULT '1.50'"
-                )
-            if "trailing_step_usd" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN trailing_step_usd TEXT NOT NULL DEFAULT '0.70'"
-                )
-            # Single-Autopilot refactor: wind-down state + USD daily loss cap (legacy columns
-            # for BE/trailing/spread/min-SL are intentionally left in place but no longer read).
-            if "wind_down_reason" not in ap_cols:
-                conn.execute("ALTER TABLE autopilot_config ADD COLUMN wind_down_reason TEXT")
-            if "schedule_enabled" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_enabled INTEGER NOT NULL DEFAULT 0"
-                )
-            if "schedule_start_time" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_start_time TEXT NOT NULL DEFAULT '08:00'"
-                )
-            if "schedule_end_time" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_end_time TEXT NOT NULL DEFAULT '22:00'"
-                )
-            if "schedule_days_json" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]'"
-                )
-            if "schedule_timezone" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_timezone TEXT NOT NULL DEFAULT 'Asia/Jakarta'"
-                )
-            if "schedule_suppressed_window_key" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_suppressed_window_key TEXT"
-                )
-            if "schedule_override_outside" not in ap_cols:
-                conn.execute(
-                    "ALTER TABLE autopilot_config "
-                    "ADD COLUMN schedule_override_outside INTEGER NOT NULL DEFAULT 0"
-                )
-            if "max_daily_loss_usd" not in risk_cols:
-                conn.execute(
-                    "ALTER TABLE risk_limits "
-                    "ADD COLUMN max_daily_loss_usd TEXT NOT NULL DEFAULT '2.00'"
-                )
-            if "max_spread_limit_usd" not in risk_cols:
-                conn.execute("ALTER TABLE risk_limits ADD COLUMN max_spread_limit_usd TEXT")
-            if "max_risk_per_trade_usd" not in risk_cols:
-                conn.execute("ALTER TABLE risk_limits ADD COLUMN max_risk_per_trade_usd TEXT")
-            if "max_risk_pct_of_equity" not in risk_cols:
-                conn.execute("ALTER TABLE risk_limits ADD COLUMN max_risk_pct_of_equity TEXT")
-            if "max_entry_drift_usd" not in risk_cols:
-                conn.execute("ALTER TABLE risk_limits ADD COLUMN max_entry_drift_usd TEXT")
-
             conn.execute(
-                """
-                INSERT OR IGNORE INTO autopilot_config (
-                    id, enabled, interval_seconds, active_position_interval_seconds,
-                    align_to_candle_close, fast_profit_guard, allow_open_position,
-                    allow_modify_sltp, allow_close_position, allow_pending_orders,
-                    auto_breakeven_enabled, breakeven_trigger_usd, breakeven_offset_usd,
-                    trailing_sl_enabled, trailing_start_usd, trailing_step_usd,
-                    breakeven_trigger_points, breakeven_offset_points,
-                    trailing_start_points, trailing_step_points, strategy_prompt,
-                    cycles_count, actions_executed_count, last_status, updated_at
-                ) VALUES (
-                    1, 0, 300, 15, 1, 1, 1, 1, 1, 1,
-                    1, '0.80', '0.10', 1, '1.50', '0.70',
-                    '80.00', '10.00', '150.00', '70.00', '',
-                    0, 0, 'idle', ?
-                )
-                """,
+                "INSERT INTO autopilot_config (id, updated_at) VALUES (1, ?) "
+                "ON CONFLICT DO NOTHING",
                 (now_iso,),
             )
-
-            mig = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'micro_20_defaults_v1'"
-            ).fetchone()
-            if mig is None:
-                conn.execute(
-                    """
-                    UPDATE risk_limits
-                    SET max_lot_per_trade = '0.01',
-                        max_open_positions = 2,
-                        max_spread_usd = '0.40',
-                        max_spread_points = '40.00',
-                        max_daily_drawdown_pct = '20.00',
-                        daily_profit_target_pct = '0.00',
-                        max_quote_age_ms = 5000,
-                        min_sl_distance_usd = '0.30',
-                        min_sl_distance_points = '30.00',
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    """
-                    UPDATE autopilot_config
-                    SET breakeven_trigger_usd = '0.80',
-                        breakeven_offset_usd = '0.10',
-                        trailing_start_usd = '1.50',
-                        trailing_step_usd = '0.70',
-                        breakeven_trigger_points = '80.00',
-                        breakeven_offset_points = '10.00',
-                        trailing_start_points = '150.00',
-                        trailing_step_points = '70.00',
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("micro_20_defaults_v1", now_iso),
-                )
-
-            mig_dual = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'autopilot_dual_interval_v1'"
-            ).fetchone()
-            if mig_dual is None:
-                conn.execute(
-                    """
-                    UPDATE autopilot_config
-                    SET interval_seconds = CASE
-                            WHEN interval_seconds = 30 THEN 60
-                            ELSE interval_seconds
-                        END,
-                        active_position_interval_seconds = 15,
-                        align_to_candle_close = 1,
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("autopilot_dual_interval_v1", now_iso),
-                )
-
-            mig_fast = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'autopilot_fast_scan_v1'"
-            ).fetchone()
-            if mig_fast is None:
-                conn.execute(
-                    """
-                    UPDATE autopilot_config
-                    SET interval_seconds = CASE
-                            WHEN interval_seconds = 300 THEN 60
-                            ELSE interval_seconds
-                        END,
-                        active_position_interval_seconds = CASE
-                            WHEN active_position_interval_seconds = 30 THEN 15
-                            ELSE active_position_interval_seconds
-                        END,
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("autopilot_fast_scan_v1", now_iso),
-                )
-
-            # M5-aligned stable scan: a 60s idle LLM scan rewrites M5 plans before a
-            # single M5 candle closes ("plan churn"). Move the old 60s default to 300s
-            # once; any other custom interval chosen by the user is left untouched.
-            mig_stable = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'autopilot_stable_scan_v1'"
-            ).fetchone()
-            if mig_stable is None:
-                conn.execute(
-                    """
-                    UPDATE autopilot_config
-                    SET interval_seconds = CASE
-                            WHEN interval_seconds = 60 THEN 300
-                            ELSE interval_seconds
-                        END,
-                        align_to_candle_close = CASE
-                            WHEN interval_seconds = 60 THEN 1
-                            ELSE align_to_candle_close
-                        END,
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("autopilot_stable_scan_v1", now_iso),
-                )
-
-            mig_active_guard = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'autopilot_stable_active_guard_v1'"
-            ).fetchone()
-            if mig_active_guard is None:
-                conn.execute(
-                    """
-                    UPDATE autopilot_config
-                    SET active_position_interval_seconds = CASE
-                            WHEN active_position_interval_seconds = 15 THEN 180
-                            ELSE active_position_interval_seconds
-                        END,
-                        updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (now_iso,),
-                )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("autopilot_stable_active_guard_v1", now_iso),
-                )
-
-            mig_usd = conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'usd_units_v1'"
-            ).fetchone()
-            if mig_usd is None:
-                rl_row = conn.execute(
-                    "SELECT max_spread_points, min_sl_distance_points FROM risk_limits WHERE id = 1"
-                ).fetchone()
-                if rl_row is not None:
-                    sp_usd = fmt_money(
-                        Decimal(str(rl_row["max_spread_points"] or "40")) / Decimal("100")
-                    )
-                    sl_usd = fmt_money(
-                        Decimal(str(rl_row["min_sl_distance_points"] or "30")) / Decimal("100")
-                    )
-                    conn.execute(
-                        """
-                        UPDATE risk_limits
-                        SET max_spread_usd = ?, min_sl_distance_usd = ?, updated_at = ?
-                        WHERE id = 1
-                        """,
-                        (sp_usd, sl_usd, now_iso),
-                    )
-                ap_row = conn.execute(
-                    """
-                    SELECT breakeven_trigger_points, breakeven_offset_points,
-                           trailing_start_points, trailing_step_points
-                    FROM autopilot_config WHERE id = 1
-                    """
-                ).fetchone()
-                if ap_row is not None:
-                    be_trig_usd = fmt_money(
-                        Decimal(str(ap_row["breakeven_trigger_points"] or "80")) / Decimal("100")
-                    )
-                    be_off_usd = fmt_money(
-                        Decimal(str(ap_row["breakeven_offset_points"] or "10")) / Decimal("100")
-                    )
-                    tr_start_usd = fmt_money(
-                        Decimal(str(ap_row["trailing_start_points"] or "150")) / Decimal("100")
-                    )
-                    tr_step_usd = fmt_money(
-                        Decimal(str(ap_row["trailing_step_points"] or "70")) / Decimal("100")
-                    )
-                    conn.execute(
-                        """
-                        UPDATE autopilot_config
-                        SET breakeven_trigger_usd = ?,
-                            breakeven_offset_usd = ?,
-                            trailing_start_usd = ?,
-                            trailing_step_usd = ?,
-                            updated_at = ?
-                        WHERE id = 1
-                        """,
-                        (be_trig_usd, be_off_usd, tr_start_usd, tr_step_usd, now_iso),
-                    )
-                conn.execute(
-                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                    ("usd_units_v1", now_iso),
-                )
+            xau = get_instrument_profile("XAUUSD").default_risk_limits_dict()
+            conn.execute(
+                "INSERT INTO risk_limits (id, max_lot_per_trade, max_spread_limit_usd, "
+                "max_entry_drift_usd, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (xau["maxLotPerTrade"], xau["maxSpreadPrice"], xau["maxEntryDriftPrice"], now_iso),
+            )
             for sym in SUPPORTED_INSTRUMENTS:
                 dflt = get_instrument_profile(sym).default_risk_limits_dict()
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO instrument_risk_limits (
+                    INSERT INTO instrument_risk_limits (
                         instrument, max_lot_per_trade, max_spread_price, max_spread_cost_usd,
                         max_entry_drift_price, max_chase_price, min_room_to_target_price,
                         allow_pending_orders, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
                     """,
                     (
                         sym,
@@ -898,166 +489,10 @@ class TradingStore:
                         now_iso,
                     ),
                 )
-
-            if conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                ("multi_instrument_risk_limits_v1", now_iso),
-            ).rowcount:
-                cur_rl = conn.execute(
-                    """
-                    SELECT max_lot_per_trade, max_spread_limit_usd, max_entry_drift_usd
-                    FROM risk_limits WHERE id = 1
-                    """
-                ).fetchone()
-                cur_app = conn.execute(
-                    "SELECT instrument FROM app_state WHERE id = 1"
-                ).fetchone()
-                active_inst = normalize_instrument(
-                    str(cur_app["instrument"]) if cur_app is not None else "XAUUSD"
-                )
-                if cur_rl is not None:
-                    xau_prof = get_instrument_profile("XAUUSD")
-                    eff_xau_lot = xau_prof.default_max_lot
-                    raw_lot = cur_rl["max_lot_per_trade"]
-                    if raw_lot is not None and str(raw_lot).strip():
-                        try:
-                            lot_dec = parse_decimal(raw_lot, name="maxLotPerTrade")
-                            if (
-                                xau_prof.volume_min <= lot_dec <= xau_prof.volume_max
-                                and (lot_dec % xau_prof.volume_step) == Decimal("0")
-                            ):
-                                eff_xau_lot = lot_dec
-                        except ValueError:
-                            pass
-                    # Carry sane XAUUSD-scoped overrides only into XAUUSD
-                    # (never leak them into BTCUSD, ETHUSD, or EURUSD).
-                    upd_xau_spread: str | None = None
-                    upd_xau_cost: str | None = None
-                    raw_sp = cur_rl["max_spread_limit_usd"]
-                    if raw_sp is not None and str(raw_sp).strip():
-                        try:
-                            sp_dec = parse_decimal(raw_sp, name="maxSpreadUsd")
-                            if Decimal("0.05") <= sp_dec <= Decimal("5.00"):
-                                upd_xau_spread = xau_prof.format_price(sp_dec)
-                                est_cost = sp_dec * xau_prof.contract_size * eff_xau_lot
-                                upd_xau_cost = (
-                                    f"{max(xau_prof.default_max_spread_cost_usd, est_cost):.2f}"
-                                )
-                        except ValueError:
-                            pass
-                    upd_xau_drift: str | None = None
-                    raw_dr = cur_rl["max_entry_drift_usd"]
-                    if raw_dr is not None and str(raw_dr).strip():
-                        try:
-                            dr_dec = parse_decimal(raw_dr, name="maxEntryDriftUsd")
-                            if Decimal("0.10") <= dr_dec <= Decimal("10.00"):
-                                upd_xau_drift = xau_prof.format_price(dr_dec)
-                        except ValueError:
-                            pass
-                    xau_row = conn.execute(
-                        "SELECT * FROM instrument_risk_limits WHERE instrument = 'XAUUSD'"
-                    ).fetchone()
-                    if xau_row is not None and active_inst == "XAUUSD":
-                        conn.execute(
-                            """
-                            UPDATE instrument_risk_limits
-                            SET max_lot_per_trade = ?,
-                                max_spread_price = COALESCE(?, max_spread_price),
-                                max_spread_cost_usd = COALESCE(?, max_spread_cost_usd),
-                                max_entry_drift_price = COALESCE(?, max_entry_drift_price),
-                                updated_at = ?
-                            WHERE instrument = 'XAUUSD'
-                            """,
-                            (
-                                fmt_lot(eff_xau_lot),
-                                upd_xau_spread,
-                                upd_xau_cost,
-                                upd_xau_drift,
-                                now_iso,
-                            ),
-                        )
-                # Keep flat columns in risk_limits aligned with active instrument defaults/overrides
-                act_row = conn.execute(
-                    "SELECT * FROM instrument_risk_limits WHERE instrument = ?",
-                    (active_inst,),
-                ).fetchone()
-                if act_row is not None:
-                    conn.execute(
-                        """
-                        UPDATE risk_limits
-                        SET max_lot_per_trade = ?,
-                            max_spread_limit_usd = COALESCE(?, max_spread_limit_usd),
-                            max_entry_drift_usd = COALESCE(?, max_entry_drift_usd),
-                            updated_at = ?
-                        WHERE id = 1
-                        """,
-                        (
-                            act_row["max_lot_per_trade"],
-                            act_row["max_spread_price"],
-                            act_row["max_entry_drift_price"],
-                            now_iso,
-                        ),
-                    )
-            self._init_account_scope(conn)
+            row = conn.execute("SELECT active_account_key FROM app_state WHERE id = 1").fetchone()
+        self.active_account_key = str(row["active_account_key"] or "")
 
     # -- per-account state isolation -----------------------------------------
-
-    def _init_account_scope(self, conn: sqlite3.Connection) -> None:
-        """Schema for multi-account isolation (idempotent, additive)."""
-        for table in _ACCOUNT_KEYED_TABLES:
-            cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})")}
-            if "account_key" not in cols:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN account_key TEXT")
-            conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_{table}_account_key ON {table}(account_key)"
-            )
-        app_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(app_state)")}
-        if "active_account_key" not in app_cols:
-            conn.execute("ALTER TABLE app_state ADD COLUMN active_account_key TEXT")
-        risk_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(risk_limits)")}
-        if "pro_deviation_factor" not in risk_cols:
-            conn.execute(
-                "ALTER TABLE risk_limits "
-                "ADD COLUMN pro_deviation_factor TEXT NOT NULL DEFAULT '0.40'"
-            )
-        if "desk_json" not in risk_cols:
-            conn.execute("ALTER TABLE risk_limits ADD COLUMN desk_json TEXT")
-        if (
-            conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name = 'python_ratchet_default_on_v1'"
-            ).fetchone()
-            is None
-        ):
-            # Python Ratchet replaces the Fibonacci guard and is on by default.
-            conn.execute("UPDATE autopilot_config SET fast_profit_guard = 1")
-            conn.execute(
-                "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-                ("python_ratchet_default_on_v1", utc_now().isoformat()),
-            )
-        if conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-            ("fixed_bucket_breathing_r_half_v1", utc_now().isoformat()),
-        ).rowcount:
-            migrate_fixed_bucket_breathing(conn)
-        if conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-            ("ratchet_profile_r_v1", utc_now().isoformat()),
-        ).rowcount:
-            migrate_ratchet_profile_r(conn)
-        if conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-            ("legacy_strategy_prompt_cleanup_v1", utc_now().isoformat()),
-        ).rowcount:
-            # Modular strategy layers are the source of truth: drop the old hardcoded preset.
-            for ap in conn.execute("SELECT id, strategy_prompt FROM autopilot_config").fetchall():
-                if is_legacy_strategy_preset(ap["strategy_prompt"]):
-                    conn.execute(
-                        "UPDATE autopilot_config SET strategy_prompt = '' WHERE id = ?",
-                        (ap["id"],),
-                    )
-        conn.executescript(_ACCOUNT_SCOPE_SCHEMA)
-        row = conn.execute("SELECT active_account_key FROM app_state WHERE id = 1").fetchone()
-        self.active_account_key = str(row["active_account_key"] or "") if row else ""
 
     def _scope_sql(self, alias: str = "") -> tuple[str, tuple[Any, ...]]:
         """WHERE fragment keeping only the active account's rows."""
@@ -1068,7 +503,7 @@ class TradingStore:
         return f"({p}mode <> 'real' OR {p}account_key = ?)", (key,)
 
     def _stamp_account_key(
-        self, conn: sqlite3.Connection, table: str, where: str, arg: Any
+        self, conn: db.Connection, table: str, where: str, arg: Any
     ) -> None:
         if self.active_account_key and table in _ACCOUNT_KEYED_TABLES:
             conn.execute(
@@ -1076,7 +511,7 @@ class TradingStore:
                 (self.active_account_key, arg),
             )
 
-    def _snapshot_scope(self, conn: sqlite3.Connection, account_key: str) -> None:
+    def _snapshot_scope(self, conn: db.Connection, account_key: str) -> None:
         now_iso = utc_now().isoformat()
         for kind in _ACCOUNT_SCOPED_TABLES:
             rows = [dict(r) for r in conn.execute(f"SELECT * FROM {kind}").fetchall()]  # noqa: S608 - internal table/column identifiers only
@@ -1090,7 +525,7 @@ class TradingStore:
                 (account_key, kind, json.dumps(rows, default=str), now_iso),
             )
 
-    def _restore_scope(self, conn: sqlite3.Connection, account_key: str) -> bool:
+    def _restore_scope(self, conn: db.Connection, account_key: str) -> bool:
         saved = {
             str(r["kind"]): json.loads(str(r["payload_json"]))
             for r in conn.execute(
@@ -1101,7 +536,15 @@ class TradingStore:
         if not all(saved.get(kind) for kind in _ACCOUNT_SCOPED_TABLES):
             return False
         for kind in _ACCOUNT_SCOPED_TABLES:
-            cols = [str(r["name"]) for r in conn.execute(f"PRAGMA table_info({kind})")]
+            cols = [
+                str(r["column_name"])
+                for r in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ? "
+                    "ORDER BY ordinal_position",
+                    (kind,),
+                )
+            ]
             conn.execute(f"DELETE FROM {kind}")  # noqa: S608 - internal table/column identifiers only
             for row in saved[kind]:
                 use = [c for c in cols if c in row]
@@ -1151,7 +594,8 @@ class TradingStore:
                         (key,),
                     ).rowcount
                 conn.execute(
-                    "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (?, ?)",
+                    "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?) "
+                    "ON CONFLICT DO NOTHING",
                     ("account_key_backfill_v1", now_iso),
                 )
             else:
@@ -1220,11 +664,6 @@ class TradingStore:
                     (mode, target, now),
                 )
         return self.get_view_resets(mode)
-
-    def get_journal_mode(self) -> str:
-        with self.connect() as conn:
-            row = conn.execute("PRAGMA journal_mode;").fetchone()
-            return str(row[0]).lower() if row else ""
 
     # -- app_state -----------------------------------------------------------
 
@@ -1391,7 +830,7 @@ class TradingStore:
         legacy_day = f"{day_str}:{account_key}" if account_key else day_str
         zero = Decimal("0")
         hundred = Decimal("100")
-        with self.connect() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 "SELECT real_day_start_date, real_day_start_equity FROM app_state WHERE id = 1"
             ).fetchone()
@@ -1408,13 +847,12 @@ class TradingStore:
                     cur_date = f"{acct_row['day']}:{account_key}"
                     cur_eq_raw = acct_row["equity"]
 
-        if cur_date != legacy_day or not cur_eq_raw:
-            now_iso = utc_now().isoformat()
-            start_value = equity
-            if balance is not None and realized_today is not None and realized_today != zero:
-                start_value = balance - realized_today
-            eq_str = fmt_money(start_value)
-            with self.transaction() as conn:
+            if cur_date != legacy_day or not cur_eq_raw:
+                now_iso = utc_now().isoformat()
+                start_value = equity
+                if balance is not None and realized_today is not None and realized_today != zero:
+                    start_value = balance - realized_today
+                eq_str = fmt_money(start_value)
                 conn.execute(
                     """
                     UPDATE app_state
@@ -1434,9 +872,9 @@ class TradingStore:
                         """,
                         (account_key, day_str, eq_str, now_iso),
                     )
-            day_start_eq = Decimal(eq_str)
-        else:
-            day_start_eq = Decimal(str(cur_eq_raw))
+                day_start_eq = Decimal(eq_str)
+            else:
+                day_start_eq = Decimal(str(cur_eq_raw))
 
         dd_pct = zero
         profit_pct = zero
@@ -1462,7 +900,7 @@ class TradingStore:
 
     @staticmethod
     def _row_to_instrument_limits(
-        row: sqlite3.Row | None, symbol: str
+        row: db.Row | None, symbol: str
     ) -> TradingInstrumentRiskLimits:
         prof = get_instrument_profile(symbol)
         dflt = prof.default_risk_limits_dict()
@@ -1642,6 +1080,12 @@ class TradingStore:
 
     def update_risk_limits(
         self, limits: TradingRiskLimits, *, instrument: str | None = None
+    ) -> TradingRiskLimits:
+        with self.transaction() as conn:
+            return self._update_risk_limits_in_tx(conn, limits, instrument)
+
+    def _update_risk_limits_in_tx(
+        self, conn: db.Connection, limits: TradingRiskLimits, instrument: str | None
     ) -> TradingRiskLimits:
         now_iso = utc_now().isoformat()
         target = (
@@ -1837,109 +1281,108 @@ class TradingStore:
                 exclude={"revision", *SL_GATE_OVERRIDE_FIELDS},  # stored in desk_json
             )
 
-        with self.transaction() as conn:
-            for sym, item in merged_map.items():
-                prev = cur_limits.instruments.get(sym)
-                rev = prev.revision if prev is not None else 1
-                if prev is None or _content(prev) != _content(item):
-                    rev += 1
-                merged_map[sym] = item.model_copy(update={"revision": rev})
-                conn.execute(
-                    """
-                    INSERT INTO instrument_risk_limits (
-                        instrument, max_lot_per_trade, max_spread_price, max_spread_cost_usd,
-                        max_entry_drift_price, max_chase_price, min_room_to_target_price,
-                        allow_pending_orders, max_total_lots, revision, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(instrument) DO UPDATE SET
-                        max_lot_per_trade = excluded.max_lot_per_trade,
-                        max_spread_price = excluded.max_spread_price,
-                        max_spread_cost_usd = excluded.max_spread_cost_usd,
-                        max_entry_drift_price = excluded.max_entry_drift_price,
-                        max_chase_price = excluded.max_chase_price,
-                        min_room_to_target_price = excluded.min_room_to_target_price,
-                        allow_pending_orders = excluded.allow_pending_orders,
-                        max_total_lots = excluded.max_total_lots,
-                        revision = excluded.revision,
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        sym,
-                        item.max_lot_per_trade,
-                        item.max_spread_price,
-                        item.max_spread_cost_usd,
-                        item.max_entry_drift_price,
-                        item.max_chase_price,
-                        item.min_room_to_target_price,
-                        1 if item.allow_pending_orders else 0,
-                        item.max_total_lots,
-                        rev,
-                        now_iso,
-                    ),
-                )
+        for sym, item in merged_map.items():
+            prev = cur_limits.instruments.get(sym)
+            rev = prev.revision if prev is not None else 1
+            if prev is None or _content(prev) != _content(item):
+                rev += 1
+            merged_map[sym] = item.model_copy(update={"revision": rev})
             conn.execute(
                 """
-                UPDATE risk_limits
-                SET require_stop_loss = 1,
-                    max_lot_per_trade = ?,
-                    max_open_positions = ?,
-                    max_daily_loss_usd = ?,
-                    max_quote_age_ms = ?,
-                    max_spread_limit_usd = ?,
-                    max_risk_per_trade_usd = ?,
-                    max_risk_pct_of_equity = ?,
-                    max_entry_drift_usd = ?,
-                    pro_deviation_factor = ?,
-                    desk_json = ?,
-                    revision = revision + 1,
-                    updated_at = ?
-                WHERE id = 1
+                INSERT INTO instrument_risk_limits (
+                    instrument, max_lot_per_trade, max_spread_price, max_spread_cost_usd,
+                    max_entry_drift_price, max_chase_price, min_room_to_target_price,
+                    allow_pending_orders, max_total_lots, revision, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(instrument) DO UPDATE SET
+                    max_lot_per_trade = excluded.max_lot_per_trade,
+                    max_spread_price = excluded.max_spread_price,
+                    max_spread_cost_usd = excluded.max_spread_cost_usd,
+                    max_entry_drift_price = excluded.max_entry_drift_price,
+                    max_chase_price = excluded.max_chase_price,
+                    min_room_to_target_price = excluded.min_room_to_target_price,
+                    allow_pending_orders = excluded.allow_pending_orders,
+                    max_total_lots = excluded.max_total_lots,
+                    revision = excluded.revision,
+                    updated_at = excluded.updated_at
                 """,
                 (
-                    mirror.max_lot_per_trade,
-                    max_open_positions,
-                    max_daily_loss_usd,
-                    max_quote_age_ms,
-                    mirror.max_spread_price,
-                    risk_val,
-                    pct_val,
-                    mirror.max_entry_drift_price,
-                    pro_dev,
-                    desk_json,
+                    sym,
+                    item.max_lot_per_trade,
+                    item.max_spread_price,
+                    item.max_spread_cost_usd,
+                    item.max_entry_drift_price,
+                    item.max_chase_price,
+                    item.min_room_to_target_price,
+                    1 if item.allow_pending_orders else 0,
+                    item.max_total_lots,
+                    rev,
                     now_iso,
                 ),
             )
-            new_rev_row = conn.execute("SELECT revision FROM risk_limits WHERE id = 1").fetchone()
-            result = TradingRiskLimits(
-                requireStopLoss=True,
-                maxLotPerTrade=merged_map[target].max_lot_per_trade,
-                maxOpenPositions=max_open_positions,
-                maxDailyLossUsd=max_daily_loss_usd,
-                maxQuoteAgeMs=max_quote_age_ms,
-                maxSpreadUsd=merged_map[target].max_spread_price,
-                maxRiskPerTradeUsd=risk_val,
-                maxRiskPctOfEquity=pct_val,
-                maxEntryDriftUsd=merged_map[target].max_entry_drift_price,
-                activeInstrument=target,
-                maxSpreadPrice=merged_map[target].max_spread_price,
-                maxSpreadCostUsd=merged_map[target].max_spread_cost_usd,
-                maxEntryDriftPrice=merged_map[target].max_entry_drift_price,
-                maxChasePrice=merged_map[target].max_chase_price,
-                minRoomToTargetPrice=merged_map[target].min_room_to_target_price,
-                allowPendingOrders=merged_map[target].allow_pending_orders,
-                maxTotalLots=merged_map[target].max_total_lots,
-                proDeviationFactor=pro_dev,
-                instruments=merged_map,
-                revision=int(new_rev_row["revision"]) if new_rev_row is not None else 1,
-                **desk_kwargs_from_json(desk_json),
-            )
-            version, _ = describe_risk_limits(result, target)
-            result = result.model_copy(update={"risk_limits_version": version})
-            self._append_audit_in_tx(
-                conn,
-                "trading.risk_limits.updated",
-                result.model_dump(by_alias=True),
-            )
+        conn.execute(
+            """
+            UPDATE risk_limits
+            SET require_stop_loss = 1,
+                max_lot_per_trade = ?,
+                max_open_positions = ?,
+                max_daily_loss_usd = ?,
+                max_quote_age_ms = ?,
+                max_spread_limit_usd = ?,
+                max_risk_per_trade_usd = ?,
+                max_risk_pct_of_equity = ?,
+                max_entry_drift_usd = ?,
+                pro_deviation_factor = ?,
+                desk_json = ?,
+                revision = revision + 1,
+                updated_at = ?
+            WHERE id = 1
+            """,
+            (
+                mirror.max_lot_per_trade,
+                max_open_positions,
+                max_daily_loss_usd,
+                max_quote_age_ms,
+                mirror.max_spread_price,
+                risk_val,
+                pct_val,
+                mirror.max_entry_drift_price,
+                pro_dev,
+                desk_json,
+                now_iso,
+            ),
+        )
+        new_rev_row = conn.execute("SELECT revision FROM risk_limits WHERE id = 1").fetchone()
+        result = TradingRiskLimits(
+            requireStopLoss=True,
+            maxLotPerTrade=merged_map[target].max_lot_per_trade,
+            maxOpenPositions=max_open_positions,
+            maxDailyLossUsd=max_daily_loss_usd,
+            maxQuoteAgeMs=max_quote_age_ms,
+            maxSpreadUsd=merged_map[target].max_spread_price,
+            maxRiskPerTradeUsd=risk_val,
+            maxRiskPctOfEquity=pct_val,
+            maxEntryDriftUsd=merged_map[target].max_entry_drift_price,
+            activeInstrument=target,
+            maxSpreadPrice=merged_map[target].max_spread_price,
+            maxSpreadCostUsd=merged_map[target].max_spread_cost_usd,
+            maxEntryDriftPrice=merged_map[target].max_entry_drift_price,
+            maxChasePrice=merged_map[target].max_chase_price,
+            minRoomToTargetPrice=merged_map[target].min_room_to_target_price,
+            allowPendingOrders=merged_map[target].allow_pending_orders,
+            maxTotalLots=merged_map[target].max_total_lots,
+            proDeviationFactor=pro_dev,
+            instruments=merged_map,
+            revision=int(new_rev_row["revision"]) if new_rev_row is not None else 1,
+            **desk_kwargs_from_json(desk_json),
+        )
+        version, _ = describe_risk_limits(result, target)
+        result = result.model_copy(update={"risk_limits_version": version})
+        self._append_audit_in_tx(
+            conn,
+            "trading.risk_limits.updated",
+            result.model_dump(by_alias=True),
+        )
         return result
 
     # -- pending_actions (crash-safe broker marker) --------------------------
@@ -1961,11 +1404,18 @@ class TradingStore:
         with self.transaction() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO pending_actions (
+                INSERT INTO pending_actions (
                     client_request_id, operation_id, mode, action_type, instrument,
                     side, volume, status, created_at, resolved_at,
                     risk_limits_version, risk_limits_snapshot
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'submitted', ?, NULL, ?, ?)
+                ON CONFLICT(client_request_id) DO UPDATE SET
+                    operation_id = excluded.operation_id, mode = excluded.mode,
+                    action_type = excluded.action_type, instrument = excluded.instrument,
+                    side = excluded.side, volume = excluded.volume, status = excluded.status,
+                    created_at = excluded.created_at, resolved_at = NULL,
+                    risk_limits_version = excluded.risk_limits_version,
+                    risk_limits_snapshot = excluded.risk_limits_snapshot, account_key = NULL
                 """,
                 (
                     client_request_id,
@@ -2028,14 +1478,15 @@ class TradingStore:
             scope, scope_args = self._scope_sql()
             rows = conn.execute(
                 "SELECT * FROM pending_actions "  # noqa: S608 - internal table/column identifiers only
-                f"WHERE mode = ? AND status IN ('submitted', 'accepted') AND {scope}",
+                f"WHERE mode = ? AND status IN ('submitted', 'accepted') AND {scope} "
+                "ORDER BY created_at",
                 (mode, *scope_args),
             ).fetchall()
             return [dict(r) for r in rows]
 
     # -- hash-chained audit ledger -------------------------------------------
 
-    def _load_audit_records(self, conn: sqlite3.Connection) -> list[AuditRecord]:
+    def _load_audit_records(self, conn: db.Connection) -> list[AuditRecord]:
         rows = conn.execute(
             "SELECT seq, event_type, timestamp, payload_json, prev_record_hash, record_hash "
             "FROM audit_ledger ORDER BY seq ASC"
@@ -2054,7 +1505,7 @@ class TradingStore:
 
     def _append_audit_in_tx(
         self,
-        conn: sqlite3.Connection,
+        conn: db.Connection,
         event_type: str,
         payload: Mapping[str, Any],
     ) -> AuditRecord:
@@ -2071,7 +1522,8 @@ class TradingStore:
                     f"Refusing to extend corrupted audit chain: {check.reason}"
                 )
             conn.execute(
-                "INSERT OR REPLACE INTO _audit_state (id, needs_full_verify) VALUES (1, 0)"
+                "INSERT INTO _audit_state (id, needs_full_verify) VALUES (1, 0) "
+                "ON CONFLICT(id) DO UPDATE SET needs_full_verify = 0"
             )
             seq = len(existing) + 1
             prev_hash = existing[-1].record_hash if existing else GENESIS_PREV_HASH
@@ -2156,7 +1608,7 @@ class TradingStore:
     # -- AI Autopilot (Always-On) --------------------------------------------
 
     @staticmethod
-    def _row_to_autopilot_config(row: sqlite3.Row) -> TradingAutopilotConfig:
+    def _row_to_autopilot_config(row: db.Row) -> TradingAutopilotConfig:
         keys = set(row.keys())
         days_default = [0, 1, 2, 3, 4, 5, 6]
         if "schedule_days_json" in keys and row["schedule_days_json"]:
@@ -2222,7 +1674,7 @@ class TradingStore:
         )
 
     @staticmethod
-    def _row_to_autopilot_log(row: sqlite3.Row) -> TradingAutopilotLogItem:
+    def _row_to_autopilot_log(row: db.Row) -> TradingAutopilotLogItem:
         keys = set(row.keys())
         try:
             actions = json.loads(row["actions_json"] or "[]")
@@ -2410,35 +1862,35 @@ class TradingStore:
         *,
         audit_event: str = "trading.autopilot.config_updated",
     ) -> TradingAutopilotConfig:
-        cur = self.get_autopilot_config()
-
-        def pick(new: Any, old: Any) -> Any:
-            return new if new is not None else old
-
-        merged = TradingAutopilotConfig(
-            enabled=pick(req.enabled, cur.enabled),
-            intervalSeconds=pick(req.interval_seconds, cur.interval_seconds),
-            activePositionIntervalSeconds=pick(
-                req.active_position_interval_seconds, cur.active_position_interval_seconds
-            ),
-            alignToCandleClose=pick(req.align_to_candle_close, cur.align_to_candle_close),
-            fastProfitGuard=pick(req.fast_profit_guard, cur.fast_profit_guard),
-            autoExecutePlans=pick(req.auto_execute_plans, cur.auto_execute_plans),
-            armedPlanTtlMinutes=pick(req.armed_plan_ttl_minutes, cur.armed_plan_ttl_minutes),
-            allowOpenPosition=pick(req.allow_open_position, cur.allow_open_position),
-            allowModifySltp=pick(req.allow_modify_sltp, cur.allow_modify_sltp),
-            allowClosePosition=pick(req.allow_close_position, cur.allow_close_position),
-            allowPendingOrders=pick(req.allow_pending_orders, cur.allow_pending_orders),
-            adaptiveLotSizing=pick(req.adaptive_lot_sizing, cur.adaptive_lot_sizing),
-            strategyPrompt=clean_owner_note(pick(req.strategy_prompt, cur.strategy_prompt)),
-            scheduleEnabled=pick(req.schedule_enabled, cur.schedule_enabled),
-            scheduleStartTime=pick(req.schedule_start_time, cur.schedule_start_time),
-            scheduleEndTime=pick(req.schedule_end_time, cur.schedule_end_time),
-            scheduleDays=pick(req.schedule_days, cur.schedule_days),
-            scheduleTimezone=pick(req.schedule_timezone, cur.schedule_timezone),
-        )
-        now_iso = utc_now().isoformat()
         with self.transaction() as conn:
+            cur = self.get_autopilot_config()
+
+            def pick(new: Any, old: Any) -> Any:
+                return new if new is not None else old
+
+            merged = TradingAutopilotConfig(
+                enabled=pick(req.enabled, cur.enabled),
+                intervalSeconds=pick(req.interval_seconds, cur.interval_seconds),
+                activePositionIntervalSeconds=pick(
+                    req.active_position_interval_seconds, cur.active_position_interval_seconds
+                ),
+                alignToCandleClose=pick(req.align_to_candle_close, cur.align_to_candle_close),
+                fastProfitGuard=pick(req.fast_profit_guard, cur.fast_profit_guard),
+                autoExecutePlans=pick(req.auto_execute_plans, cur.auto_execute_plans),
+                armedPlanTtlMinutes=pick(req.armed_plan_ttl_minutes, cur.armed_plan_ttl_minutes),
+                allowOpenPosition=pick(req.allow_open_position, cur.allow_open_position),
+                allowModifySltp=pick(req.allow_modify_sltp, cur.allow_modify_sltp),
+                allowClosePosition=pick(req.allow_close_position, cur.allow_close_position),
+                allowPendingOrders=pick(req.allow_pending_orders, cur.allow_pending_orders),
+                adaptiveLotSizing=pick(req.adaptive_lot_sizing, cur.adaptive_lot_sizing),
+                strategyPrompt=clean_owner_note(pick(req.strategy_prompt, cur.strategy_prompt)),
+                scheduleEnabled=pick(req.schedule_enabled, cur.schedule_enabled),
+                scheduleStartTime=pick(req.schedule_start_time, cur.schedule_start_time),
+                scheduleEndTime=pick(req.schedule_end_time, cur.schedule_end_time),
+                scheduleDays=pick(req.schedule_days, cur.schedule_days),
+                scheduleTimezone=pick(req.schedule_timezone, cur.schedule_timezone),
+            )
+            now_iso = utc_now().isoformat()
             conn.execute(
                 """
                 UPDATE autopilot_config
@@ -2863,7 +2315,7 @@ class TradingStore:
         return not (to_dt is not None and dt > to_dt)
 
     @staticmethod
-    def _row_to_trade_journal_dict(r: sqlite3.Row) -> dict[str, Any]:
+    def _row_to_trade_journal_dict(r: db.Row) -> dict[str, Any]:
         keys = set(r.keys())
         try:
             loaded_tags = json.loads(r["mistake_tags_json"] or "[]")
@@ -2911,7 +2363,7 @@ class TradingStore:
         }
 
     def record_trade_journal_entry(self, entry: Mapping[str, Any]) -> bool:
-        """Persist a closed trade diagnosis idempotently (INSERT OR IGNORE on unique id)."""
+        """Persist a closed trade diagnosis idempotently (a known id is left as it is)."""
         from app.bot.journal import classify_session
 
         def pick(*keys: str) -> Any:
@@ -2951,7 +2403,7 @@ class TradingStore:
         with self.transaction() as conn:
             cur = conn.execute(
                 """
-                INSERT OR IGNORE INTO trade_journal (
+                INSERT INTO trade_journal (
                     id, mode, session_id, engine_type, model_name, provider_label, cycle_log_id,
                     position_id, deal_id, instrument, side, volume,
                     entry_price, exit_price, stop_loss, take_profit,
@@ -2967,7 +2419,7 @@ class TradingStore:
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?
-                )
+                ) ON CONFLICT DO NOTHING
                 """,
                 (
                     entry_id,
@@ -3018,13 +2470,13 @@ class TradingStore:
             if mode is not None:
                 rows = conn.execute(
                     f"SELECT * FROM trade_journal WHERE mode = ? AND {scope} "  # noqa: S608 - internal table/column identifiers only
-                    "ORDER BY closed_at DESC, created_at DESC LIMIT ?",
+                    "ORDER BY closed_at DESC, created_at DESC, rowid DESC LIMIT ?",
                     (mode, *scope_args, safe_limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     f"SELECT * FROM trade_journal WHERE {scope} "  # noqa: S608 - internal table/column identifiers only
-                    "ORDER BY closed_at DESC, created_at DESC LIMIT ?",
+                    "ORDER BY closed_at DESC, created_at DESC, rowid DESC LIMIT ?",
                     (*scope_args, safe_limit),
                 ).fetchall()
         return [self._row_to_trade_journal_dict(r) for r in rows]
@@ -3040,16 +2492,16 @@ class TradingStore:
         total = usage.get("total")
         with self.transaction() as conn:
             conn.execute(
-                """INSERT INTO autopilot_session_tokens VALUES (?, 1, ?, ?, ?, ?)
+                """INSERT INTO autopilot_session_tokens AS t VALUES (?, 1, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
-                    calls = calls + 1,
-                    reported_calls = reported_calls + excluded.reported_calls,
-                    input_tokens = CASE WHEN excluded.input_tokens IS NULL THEN input_tokens
-                        ELSE COALESCE(input_tokens, 0) + excluded.input_tokens END,
-                    output_tokens = CASE WHEN excluded.output_tokens IS NULL THEN output_tokens
-                        ELSE COALESCE(output_tokens, 0) + excluded.output_tokens END,
-                    total_tokens = CASE WHEN excluded.total_tokens IS NULL THEN total_tokens
-                        ELSE COALESCE(total_tokens, 0) + excluded.total_tokens END""",
+                    calls = t.calls + 1,
+                    reported_calls = t.reported_calls + excluded.reported_calls,
+                    input_tokens = CASE WHEN excluded.input_tokens IS NULL THEN t.input_tokens
+                        ELSE COALESCE(t.input_tokens, 0) + excluded.input_tokens END,
+                    output_tokens = CASE WHEN excluded.output_tokens IS NULL THEN t.output_tokens
+                        ELSE COALESCE(t.output_tokens, 0) + excluded.output_tokens END,
+                    total_tokens = CASE WHEN excluded.total_tokens IS NULL THEN t.total_tokens
+                        ELSE COALESCE(t.total_tokens, 0) + excluded.total_tokens END""",
                 (
                     session_id,
                     int(total is not None),
@@ -3061,16 +2513,18 @@ class TradingStore:
 
             if engine_type and model_name:
                 conn.execute(
-                    """INSERT INTO autopilot_session_model_tokens VALUES (?, ?, ?, 1, ?, ?, ?, ?)
+                    """INSERT INTO autopilot_session_model_tokens AS t
+                    VALUES (?, ?, ?, 1, ?, ?, ?, ?)
                     ON CONFLICT(session_id, engine_type, model_name) DO UPDATE SET
-                        calls = calls + 1,
-                        reported_calls = reported_calls + excluded.reported_calls,
-                        input_tokens = CASE WHEN excluded.input_tokens IS NULL THEN input_tokens
-                            ELSE COALESCE(input_tokens, 0) + excluded.input_tokens END,
-                        output_tokens = CASE WHEN excluded.output_tokens IS NULL THEN output_tokens
-                            ELSE COALESCE(output_tokens, 0) + excluded.output_tokens END,
-                        total_tokens = CASE WHEN excluded.total_tokens IS NULL THEN total_tokens
-                            ELSE COALESCE(total_tokens, 0) + excluded.total_tokens END""",
+                        calls = t.calls + 1,
+                        reported_calls = t.reported_calls + excluded.reported_calls,
+                        input_tokens = CASE WHEN excluded.input_tokens IS NULL THEN t.input_tokens
+                            ELSE COALESCE(t.input_tokens, 0) + excluded.input_tokens END,
+                        output_tokens = CASE WHEN excluded.output_tokens IS NULL
+                            THEN t.output_tokens
+                            ELSE COALESCE(t.output_tokens, 0) + excluded.output_tokens END,
+                        total_tokens = CASE WHEN excluded.total_tokens IS NULL THEN t.total_tokens
+                            ELSE COALESCE(t.total_tokens, 0) + excluded.total_tokens END""",
                     (
                         session_id, engine_type, model_name, int(total is not None),
                         usage.get("input"), usage.get("output"), total,
@@ -3087,17 +2541,19 @@ class TradingStore:
         end_iso = end.isoformat() if end else None
         with self.connect() as conn:
             rows = conn.execute(
-                """SELECT c.engine_type AS engineType, c.model_name AS modelName,
-                          SUM(c.calls) AS calls, SUM(c.reported_calls) AS reportedCalls,
-                          SUM(c.input_tokens) AS inputTokens, SUM(c.output_tokens) AS outputTokens,
-                          SUM(c.total_tokens) AS totalTokens
+                """SELECT c.engine_type AS "engineType", c.model_name AS "modelName",
+                          SUM(c.calls) AS calls, SUM(c.reported_calls) AS "reportedCalls",
+                          SUM(c.input_tokens) AS "inputTokens",
+                          SUM(c.output_tokens) AS "outputTokens",
+                          SUM(c.total_tokens) AS "totalTokens"
                    FROM autopilot_session_model_tokens c
                    JOIN autopilot_sessions s ON s.id = c.session_id
-                   WHERE (? IS NULL OR s.mode = ?) AND (? IS NULL OR s.id = ?)
+                   WHERE (?::text IS NULL OR s.mode = ?) AND (?::text IS NULL OR s.id = ?)
                      AND (? = '' OR s.mode <> 'real' OR s.account_key = ?)
-                     AND (? IS NULL OR julianday(s.started_at) >= julianday(?))
-                     AND (? IS NULL OR julianday(s.started_at) <= julianday(?))
-                   GROUP BY c.engine_type, c.model_name""",
+                     AND (?::text IS NULL OR s.started_at::timestamptz >= ?::timestamptz)
+                     AND (?::text IS NULL OR s.started_at::timestamptz <= ?::timestamptz)
+                   GROUP BY c.engine_type, c.model_name
+                   ORDER BY c.engine_type, c.model_name""",
                 (
                     mode, mode, session_id, session_id,
                     self.active_account_key, self.active_account_key,
@@ -3184,7 +2640,6 @@ class TradingStore:
         if not sessions:
             return None
         with self.connect() as conn:
-            conn.execute("BEGIN")
             if through is None:
                 through = conn.execute(
                     "SELECT COALESCE(MAX(rowid), 0) FROM autopilot_logs WHERE session_id = ?",

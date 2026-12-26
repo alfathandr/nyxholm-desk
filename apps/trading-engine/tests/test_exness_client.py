@@ -14,7 +14,6 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from app.config import Settings
 from app.domain import TickSnapshot, TradingAdapter
 from app.exness.client import (
     USER_AGENT,
@@ -37,6 +36,7 @@ from app.schemas.trading import (
     TradingCandlesResponse,
     TradingOpenPositionRequest,
 )
+from tests.pg import engine_settings
 from tests.sim_broker import SimRuntime
 
 
@@ -398,7 +398,7 @@ async def test_exness_real_adapter_get_candles_parses_iso_and_epoch_sorted() -> 
 async def test_simulator_backfills_historical_candles_and_merges_live_ticks(
     tmp_path: Path,
 ) -> None:
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     rt = SimRuntime(cfg)
 
     bucket_prev = 1764204300
@@ -494,7 +494,7 @@ async def test_simulator_backfills_historical_candles_and_merges_live_ticks(
 
 
 def test_engine_without_an_exness_account_runs_and_refuses_orders(tmp_path: Path) -> None:
-    rt = TradingRuntime(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}))
+    rt = TradingRuntime(engine_settings(tmp_path))
     status = rt.get_status()
     assert status.mode == "none"
     assert status.real_account_configured is False

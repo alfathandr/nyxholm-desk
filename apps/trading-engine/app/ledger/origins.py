@@ -13,11 +13,11 @@ The registry is the single accessor for the ratchet and the autopilot state mach
 from __future__ import annotations
 
 import re
-import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from app import db
 from app.domain import utc_now
 
 if TYPE_CHECKING:
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS position_origins (
     ),
     client_order_id TEXT,
     comment_tag TEXT,
-    manual_ratchet_allowed INTEGER NOT NULL DEFAULT 0,
+    manual_ratchet_allowed BIGINT NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     PRIMARY KEY (account_key, position_id)
 );
@@ -148,7 +148,7 @@ def origin_matches_filter(origin: str | None, flt: str) -> bool:
 
 
 class PositionOriginRegistry:
-    """sqlite-backed origin registry living in trading.db (separate from market.db)."""
+    """Origin registry in the engine schema."""
 
     def __init__(
         self, store: TradingStore, account_key_fn: Callable[[], str] | None = None
@@ -162,29 +162,6 @@ class PositionOriginRegistry:
         self.bot_owners_fn: Callable[[], Mapping[str, str]] | None = None
         with store.connect() as conn:
             conn.executescript(SCHEMA)
-        self._migrate_origin_check()
-
-    def _migrate_origin_check(self) -> None:
-        """Older databases carry a CHECK without PYTHON_BOT: rebuild the table once."""
-        with self._store.connect() as conn:
-            row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'position_origins'"
-            ).fetchone()
-        ddl = str(row[0] if row is not None else "")
-        if not ddl or ORIGIN_PYTHON_BOT in ddl:
-            return
-        with self._store.transaction() as conn:
-            conn.execute("ALTER TABLE position_origins RENAME TO position_origins_old")
-            conn.execute("DROP INDEX IF EXISTS idx_position_origins_cid")
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    conn.execute(stmt)
-            conn.execute(
-                "INSERT INTO position_origins SELECT account_key, position_id, origin, "
-                "client_order_id, comment_tag, manual_ratchet_allowed, created_at "
-                "FROM position_origins_old"
-            )
-            conn.execute("DROP TABLE position_origins_old")
 
     @property
     def account_key(self) -> str:
@@ -216,16 +193,16 @@ class PositionOriginRegistry:
         with self._store.transaction() as conn:
             conn.execute(
                 """
-                INSERT INTO position_origins (
+                INSERT INTO position_origins AS o (
                     account_key, position_id, origin, client_order_id, comment_tag,
                     manual_ratchet_allowed, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(account_key, position_id) DO UPDATE SET
                     origin = excluded.origin,
-                    client_order_id = COALESCE(excluded.client_order_id, client_order_id),
-                    comment_tag = COALESCE(excluded.comment_tag, comment_tag),
-                    manual_ratchet_allowed = MAX(
-                        manual_ratchet_allowed, excluded.manual_ratchet_allowed
+                    client_order_id = COALESCE(excluded.client_order_id, o.client_order_id),
+                    comment_tag = COALESCE(excluded.comment_tag, o.comment_tag),
+                    manual_ratchet_allowed = GREATEST(
+                        o.manual_ratchet_allowed, excluded.manual_ratchet_allowed
                     )
                 """,
                 (
@@ -323,7 +300,7 @@ class PositionOriginRegistry:
         fn = self.bot_owner_fn
         try:
             owned = fn is not None and bool(fn(position_id))
-        except sqlite3.Error:
+        except db.Error:
             owned = False
         return ORIGIN_PYTHON_BOT if owned else ORIGIN_EXTERNAL
 
@@ -333,7 +310,8 @@ class PositionOriginRegistry:
             rows = conn.execute(
                 "SELECT position_id, client_order_id FROM position_origins "
                 "WHERE account_key = ? "
-                "AND (position_id LIKE 'cid:%' OR position_id LIKE 'order:%')",
+                "AND (position_id LIKE 'cid:%' OR position_id LIKE 'order:%') "
+                "ORDER BY created_at",
                 (key,),
             ).fetchall()
         for r in rows:
@@ -344,7 +322,7 @@ class PositionOriginRegistry:
 
     # -- reads ----------------------------------------------------------------------------------
 
-    def _row(self, position_id: str) -> sqlite3.Row | None:
+    def _row(self, position_id: str) -> db.Row | None:
         with self._store.connect() as conn:
             return conn.execute(
                 "SELECT * FROM position_origins WHERE account_key = ? AND position_id = ?",

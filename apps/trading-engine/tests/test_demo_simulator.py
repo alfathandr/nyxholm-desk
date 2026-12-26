@@ -18,6 +18,7 @@ from app.schemas.trading import (
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import DemoSimulatorAdapter, TradingDemoProfileUpdate, reconcile_demo_ledger
 
 
@@ -35,7 +36,7 @@ def _tick(bid: str, ask: str, *, digits: int = 2) -> TickSnapshot:
 
 
 def _make_sim(tmp_path: Path) -> tuple[TradingStore, MarketDataGateway, DemoSimulatorAdapter]:
-    store = TradingStore(tmp_path / "trading.db", audit_jsonl_path=tmp_path / "audit.jsonl")
+    store = TradingStore(db_url(tmp_path / "trading.db"), audit_jsonl_path=tmp_path / "audit.jsonl")
     md = MarketDataGateway("XAUUSD")
     sim = DemoSimulatorAdapter(store, md)
     assert isinstance(sim, TradingAdapter)
@@ -626,4 +627,3 @@ async def test_demo_get_candles_preserves_higher_rest_volume_and_grows_live_volu
     assert by_t[b1].volume == "1500"
     # Live forming bar (5 WS ticks > 2 cached REST ticks) must grow to 5
     assert by_t[b2].volume == "5"
-

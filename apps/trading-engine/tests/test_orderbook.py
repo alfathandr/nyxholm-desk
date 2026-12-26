@@ -17,6 +17,7 @@ from app.config import Settings
 from app.domain import TickSnapshot
 from app.orderbook import CryptoOrderBookClient, summary_for_ai
 from app.schemas.trading import TradingAutopilotConfig
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime
 
 
@@ -27,6 +28,7 @@ def _settings(tmp_path: Path, *, instrument: str = "BTCUSD") -> Settings:
         http_host="127.0.0.1",
         http_port=8091,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument=instrument,
         exness_discovery_base_url="https://api.example.com",
         exness_api_key="",
@@ -457,4 +459,3 @@ async def test_deep_whale_walls_aggregation_spacing_and_cache_basis_shift(
     )
     eth_resp = await eth_client.fetch("ETHUSD", depth=10)
     assert eth_resp.whale_walls == []
-

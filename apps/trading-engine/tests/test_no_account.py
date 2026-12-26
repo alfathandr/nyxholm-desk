@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.domain import TickSnapshot
 from app.main import create_app
+from tests.pg import engine_settings
 
 
 @pytest.fixture
 def client(tmp_path: Path):
     app = create_app(
-        Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}), auto_connect_exness=False
+        engine_settings(tmp_path), auto_connect_exness=False
     )
     with TestClient(app) as c:
         yield c

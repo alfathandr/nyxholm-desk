@@ -6,7 +6,7 @@ import json
 import logging
 import math
 import re
-import sqlite3
+import secrets
 import unicodedata
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
+from app import db
 from app.domain import utc_now
 from app.instruments import (
     broker_symbol_variants,
@@ -270,7 +271,7 @@ _PUBLIC_STALE_PLAN_DISTANCE_USD = 4.50
 
 
 def _extract_public_plan_visuals(
-    cycles: Sequence[Mapping[str, Any] | sqlite3.Row],
+    cycles: Sequence[Mapping[str, Any] | db.Row],
     *,
     live_mid: float | None = None,
     instrument: str = "XAUUSD",
@@ -373,7 +374,7 @@ class ChartActivity:
         if (not position_id and request_id is None) or side not in ("buy", "sell"):
             return
         try:
-            with self.store.connect() as conn:
+            with self.store.transaction() as conn:
                 if request_id is not None:
                     conn.execute(
                         "DELETE FROM chart_activity WHERE request_id IS NOT NULL AND time < ?",
@@ -410,7 +411,7 @@ class ChartActivity:
                     "(mode, event_key, position_id, instrument, side, kind, time, stop_loss, "
                     "request_id, previous_price, price, take_profit, public_id, "
                     "cycle_log_id, recorded_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(16))), ?, ?) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(mode, event_key) DO UPDATE SET "
                     "price = COALESCE(chart_activity.price, excluded.price)",
                     (
@@ -426,11 +427,12 @@ class ChartActivity:
                         _price(previous_price),
                         _price(price),
                         _price(take_profit),
+                        secrets.token_hex(16),
                         active_cycle_log_id.get(),
                         recorded_at.isoformat(),
                     ),
                 )
-        except sqlite3.Error:
+        except db.Error:
             # Public telemetry must never change the outcome of an executed trade.
             logger.warning("Could not record chart activity", exc_info=True)
 
@@ -442,7 +444,7 @@ class ChartActivity:
         if status == "accepted" and not position_id:
             return
         try:
-            with self.store.connect() as conn:
+            with self.store.transaction() as conn:
                 if status == "confirmed":
                     confirmed_at = utc_now()
                     fill = _price(fill_price)
@@ -480,7 +482,7 @@ class ChartActivity:
                         "WHERE request_id = ? AND position_id = ''",
                         (position_id, request_id),
                     )
-        except sqlite3.Error:
+        except db.Error:
             logger.warning("Could not reconcile chart activity", exc_info=True)
 
     def snapshot(
@@ -611,7 +613,7 @@ class ChartActivity:
             cycles, live_mid=live_mid, instrument=norm_instrument
         )
 
-        def project_action(row: sqlite3.Row) -> PublicChartAction:
+        def project_action(row: db.Row) -> PublicChartAction:
             return PublicChartAction(
                 event_id=row["public_id"],
                 time=row["time"],

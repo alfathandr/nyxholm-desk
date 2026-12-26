@@ -7,13 +7,13 @@ import dataclasses
 import json
 import logging
 import re
-import sqlite3
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from time import monotonic
 from typing import Any
 
+from app import db
 from app.accounts import (
     AccountCredentials,
     CredentialSourceError,
@@ -307,7 +307,7 @@ class TradingRuntime:
         self._pivot_lock = asyncio.Lock()
         self._order_entry_lock = asyncio.Lock()
         self._pivot_cache: tuple[date, float, TradingDailyPivot | None] | None = None
-        self.store = TradingStore(settings.db_path, audit_jsonl_path=settings.audit_log_path)
+        self.store = TradingStore(settings.database_url, audit_jsonl_path=settings.audit_log_path)
         bind_indicator_settings_store(self.store)
         self.strategies = StrategyStore(self.store)
         active_instrument = self.store.get_instrument() or normalize_instrument(settings.instrument)
@@ -3489,7 +3489,7 @@ class TradingRuntime:
         """Python bot whose ledger holds the position on the active account, else None."""
         try:
             return self.pybots.store.owner_of(self._origin_account_key(), str(position_id))
-        except sqlite3.Error as exc:
+        except db.Error as exc:
             logger.debug("bot owner lookup for %s failed: %s", position_id, exc)
             return None
 
@@ -4988,10 +4988,15 @@ class TradingRuntime:
         return RiskDecision(allowed=True), ack
 
     async def trigger_kill_switch(self, *, by: str, reason: str) -> TradingKillSwitchResult:
-        """Trip dual kill switch (/data/HALT + SQLite OFF) and flatten all open exposure."""
+        """Trip dual kill switch (/data/HALT + database OFF) and flatten all open exposure."""
+        errors: list[str] = []
         self.kill_switch.trip(by=by, reason=reason)
-        if self.store.get_autopilot_config().enabled:
-            self.store.set_autopilot_enabled(False, reason=f"kill_switch:{reason}")
+        try:
+            if self.store.get_autopilot_config().enabled:
+                self.store.set_autopilot_enabled(False, reason=f"kill_switch:{reason}")
+        except db.Error as exc:  # closing positions does not need the database
+            logger.error("Kill switch runs without the database: %s", exc)
+            errors.append("database: tidak terjangkau, catatan tidak tersimpan")
         try:
             self.pybots.on_kill_switch(reason)
         except Exception as exc:  # the flatten below must still run
@@ -5001,7 +5006,6 @@ class TradingRuntime:
         quote = self.market_data.latest_tick
         closed = 0
         cancelled = 0
-        errors: list[str] = []
 
         try:
             for order in await adapter.list_orders():
@@ -5157,7 +5161,7 @@ class TradingRuntime:
     async def reset_kill_switch(
         self, *, by: str, reason: str | None = None
     ) -> TradingKillSwitchResetResult:
-        """Clear dual kill switch (/data/HALT + SQLite) so trading and bots can resume."""
+        """Clear dual kill switch (/data/HALT + database) so trading and bots can resume."""
         before = self.kill_switch.status()
         after = self.kill_switch.clear(by=by if not reason else f"{by}:{reason}")
         try:

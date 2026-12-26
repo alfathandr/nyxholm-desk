@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
-from app.ledger.store import TradingStore
 from app.risk.desk_settings import ratchet_curve
 from app.risk.ratchet import (
     PositionGuardState,
@@ -100,50 +96,3 @@ def test_peak_two_to_three_dollars_moves_sl_to_be_plus_and_holds(peak_bid: float
     back = on_tick(d.state, pos2, TickInput(bid=2000.6, ask=2000.6), curve=curve, spec=XAU)
     assert back.new_sl is None or back.new_sl >= d.new_sl
     assert back.state.current_lock_money == pytest.approx(locked)
-
-
-def _desk_json(db: Path) -> dict[str, object]:
-    with sqlite3.connect(db) as conn:
-        raw = conn.execute("SELECT desk_json FROM risk_limits WHERE id = 1").fetchone()[0]
-    return json.loads(raw)
-
-
-def _set_desk_and_forget_migration(db: Path, desk: dict[str, object]) -> None:
-    with sqlite3.connect(db) as conn:
-        conn.execute("UPDATE risk_limits SET desk_json = ? WHERE id = 1", (json.dumps(desk),))
-        conn.execute(
-            "DELETE FROM schema_migrations WHERE name = 'fixed_bucket_breathing_r_half_v1'"
-        )
-
-
-def test_migration_moves_legacy_fixed_bucket_breathing_once(tmp_path: Path) -> None:
-    db = tmp_path / "trading.db"
-    store = TradingStore(db)
-    store.update_risk_limits(_limits())  # persist desk_json
-    desk = _desk_json(db)
-    desk["breathingR"] = 1.0
-    _set_desk_and_forget_migration(db, desk)
-
-    store = TradingStore(db)
-    assert store.get_risk_limits().breathing_r == pytest.approx(0.5)
-
-    # still editable afterwards, and the one-off does not run again
-    store.update_risk_limits(_limits(breathingR=1.0))
-    store = TradingStore(db)
-    assert store.get_risk_limits().breathing_r == pytest.approx(1.0)
-
-
-@pytest.mark.parametrize(
-    "desk_patch",
-    [{"breathingR": 0.8}, {"breathingR": 1.0, "riskMode": "PERCENT_EQUITY", "riskValue": "1.00"}],
-)
-def test_migration_keeps_explicit_or_percent_equity_values(
-    tmp_path: Path, desk_patch: dict[str, object]
-) -> None:
-    db = tmp_path / "trading.db"
-    store = TradingStore(db)
-    store.update_risk_limits(_limits())
-    desk = {**_desk_json(db), **desk_patch}
-    _set_desk_and_forget_migration(db, desk)
-    store = TradingStore(db)
-    assert store.get_risk_limits().breathing_r == pytest.approx(float(desk_patch["breathingR"]))

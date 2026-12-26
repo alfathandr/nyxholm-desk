@@ -414,38 +414,6 @@ def test_profile_r_moves_to_be_plus_at_one_r() -> None:
     assert d.lock_money == pytest.approx(0.1 * 2.86, abs=0.01)
 
 
-def test_migration_moves_stored_money_profile_to_r(tmp_path: Path) -> None:
-    import sqlite3
-
-    from app.ledger.store import TradingStore
-    from app.schemas.trading import TradingRiskLimits
-
-    db = tmp_path / "trading.db"
-    store = TradingStore(db)
-    store.update_risk_limits(
-        TradingRiskLimits.model_validate(
-            {
-                "maxDailyLossUsd": "7.50",
-                "ratchetProfile": "USD",
-                "ratchetSteps": [[1.5, 0.5], [2.0, 1.0]],
-                "bigRunnerMoney": "10",
-            }
-        )
-    )
-    assert store.get_risk_limits().ratchet_profile == "USD"
-    with sqlite3.connect(db) as conn:
-        conn.execute("DELETE FROM schema_migrations WHERE name = 'ratchet_profile_r_v1'")
-    store = TradingStore(db)
-    lim = store.get_risk_limits()
-    assert lim.ratchet_profile == "R"
-    assert lim.ratchet_steps is None and lim.big_runner_money is None
-    assert lim.max_daily_loss_usd == "7.50"
-
-    # One-off: the owner can choose USD again and it sticks.
-    store.update_risk_limits(lim.model_copy(update={"ratchet_profile": "USD"}))
-    assert TradingStore(db).get_risk_limits().ratchet_profile == "USD"
-
-
 @pytest.mark.asyncio
 async def test_desk_counts_journal_losses_per_instrument(tmp_path: Path) -> None:
     """The journal sync passes the deal instrument, so the streak is filed under XAUUSD."""

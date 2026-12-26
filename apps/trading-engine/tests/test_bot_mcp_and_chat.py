@@ -29,6 +29,7 @@ from app.schemas.trading import (
     TradingCandle,
     TradingOpenPositionRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import sim_app
 
 
@@ -39,6 +40,7 @@ def _make_settings(tmp_path: Path, *, hermes_base_url: str = "") -> Settings:
         http_host="127.0.0.1",
         http_port=8090,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument="XAUUSD",
         exness_discovery_base_url="",
         exness_api_key="",
@@ -287,6 +289,7 @@ async def test_ai_chat_direct_execution_open_modify_sltp_close_and_guard(tmp_pat
     settings = Settings.from_env(
         {
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
         }
     )
@@ -394,6 +397,7 @@ async def test_chat_null_tp_preservation_be_clearance_drift_guard_no_stepup_and_
     settings = Settings.from_env(
         {
             "TRADING_DATA_DIR": str(tmp_path / "demo"),
+            "TRADING_DATABASE_URL": db_url(tmp_path / "demo"),
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
         }
     )
@@ -535,6 +539,7 @@ async def test_chat_null_tp_preservation_be_clearance_drift_guard_no_stepup_and_
     real_cfg = Settings.from_env(
         {
             "TRADING_DATA_DIR": str(tmp_path / "real_data"),
+            "TRADING_DATABASE_URL": db_url(tmp_path / "real_data"),
             "EXN_DISCOVERY_BASE_URL": "https://api.exness.com",
             "EXN_API_KEY_FILE": str(key_f),
             "EXN_API_SECRET_FILE": str(sec_f),

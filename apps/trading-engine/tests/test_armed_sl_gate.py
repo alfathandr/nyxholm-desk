@@ -21,6 +21,7 @@ from app.schemas.trading import (
     TradingCandlesResponse,
     TradingRiskLimits,
 )
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime, sim_app
 
 D = Decimal
@@ -110,7 +111,8 @@ def test_normal_case_passes_and_default_config_is_disabled() -> None:
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         env="test", log_level="warning", http_host="127.0.0.1", http_port=8090,
-        data_dir=tmp_path, instrument="XAUUSD", exness_discovery_base_url="",
+        data_dir=tmp_path, database_url=db_url(tmp_path),
+        instrument="XAUUSD", exness_discovery_base_url="",
         exness_api_key="", exness_api_secret="", exness_account_id="", egress_proxy_url="",
         hermes_base_url="", hermes_api_key="", hermes_model="",
     )

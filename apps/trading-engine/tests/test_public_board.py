@@ -21,7 +21,6 @@ from app.api.public import router as public_router
 from app.api.router import router as trading_router
 from app.domain import InstrumentSpec, TickSnapshot
 from app.exness.client import ExnessRealAdapter, ExnessRestClient
-from app.ledger.store import TradingStore
 from app.public_board import PublicBoard, public_text
 from app.public_ids import KEY_FILE_NAME, PublicIds, load_or_create_key
 from app.pybots.indicators import Bar
@@ -353,19 +352,6 @@ async def test_old_rows_have_no_symbol_and_resets_hide_history(tmp_path: Path) -
     rt.store.reset_view("real", "ledger")
     board = await rt.public_board.build()
     assert board.decisions == [] and board.trades == [] and len(board.positions) == 1
-
-
-def test_instrument_column_is_added_to_an_existing_database(tmp_path: Path) -> None:
-    path = tmp_path / "t.db"
-    store = TradingStore(path)
-    with store.connect() as conn:
-        conn.execute("ALTER TABLE autopilot_logs DROP COLUMN instrument")
-        conn.execute(
-            "INSERT INTO autopilot_logs (id, cycle_number, mode, provider_label, status, analysis, "
-            "created_at) VALUES ('old', 1, 'real', 'x', 'ok', 'a', '2026-01-01T00:00:00+00:00')"
-        )
-    with TradingStore(path).connect() as conn:
-        assert conn.execute("SELECT instrument FROM autopilot_logs").fetchone()[0] is None
 
 
 def _client(rt: TradingRuntime) -> TestClient:

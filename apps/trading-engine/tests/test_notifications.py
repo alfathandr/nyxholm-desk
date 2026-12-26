@@ -20,6 +20,7 @@ from app.schemas.trading import (
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime
 
 
@@ -28,6 +29,7 @@ def _make_settings(tmp_path: Path) -> Settings:
         {
             "NYX_ENV": "test",
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
         }
     )
@@ -707,6 +709,7 @@ async def _make_real_test_runtime(tmp_path: Path, exness_handler):
         {
             "NYX_ENV": "test",
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
             "EXN_DISCOVERY_BASE_URL": "https://api.exness.com",
             "EXN_API_KEY_FILE": str(key_file),
@@ -1327,4 +1330,3 @@ async def test_real_guarded_close_populates_net_pnl_and_post_close_balance(
         assert closed[0]["closeTrigger"] == "ai_close"
     finally:
         await rt.real.rest.aclose()
-

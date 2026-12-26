@@ -8,7 +8,6 @@ diuji adalah jalur akun yang terhubung (mode ``real``).
 from __future__ import annotations
 
 import logging
-import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -22,6 +21,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI
 from pydantic import Field
 
+from app import db
 from app.config import Settings
 from app.domain import (
     HUNDRED,
@@ -219,24 +219,24 @@ DEMO_ACCOUNT_KEY = "real"
 
 DEMO_SCHEMA = """
 CREATE TABLE IF NOT EXISTS demo_profile (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+    id BIGINT PRIMARY KEY CHECK (id = 1),
     initial_balance TEXT NOT NULL,
     ledger_initial_balance TEXT,
     balance TEXT NOT NULL,
     account_type TEXT NOT NULL,
     currency TEXT NOT NULL DEFAULT 'USD',
     account_units_per_usd TEXT NOT NULL DEFAULT '1',
-    leverage INTEGER NOT NULL,
+    leverage BIGINT NOT NULL,
     contract_size TEXT NOT NULL DEFAULT '100',
     commission_per_lot_side TEXT NOT NULL,
-    swap_free INTEGER NOT NULL DEFAULT 1,
+    swap_free BIGINT NOT NULL DEFAULT 1,
     swap_long_per_lot TEXT NOT NULL DEFAULT '-18.50',
     swap_short_per_lot TEXT NOT NULL DEFAULT '4.20',
     margin_call_level_pct TEXT NOT NULL DEFAULT '60.00',
     stop_out_level_pct TEXT NOT NULL DEFAULT '0.00',
     day_start_date TEXT NOT NULL,
     day_start_equity TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 0,
+    revision BIGINT NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
 
@@ -291,13 +291,14 @@ CREATE TABLE IF NOT EXISTS demo_deals (
     net_pnl TEXT NOT NULL DEFAULT '0.00',
     balance_delta TEXT NOT NULL DEFAULT '0.00',
     reason TEXT,
-    timestamp TEXT NOT NULL
+    timestamp TEXT NOT NULL,
+    rowid BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX IF NOT EXISTS idx_demo_deals_timestamp ON demo_deals(timestamp);
 """
 
 DEMO_PROFILE_INSERT = """
-                INSERT OR IGNORE INTO demo_profile (
+                INSERT INTO demo_profile (
                     id, initial_balance, balance, account_type, leverage, contract_size,
                     commission_per_lot_side, swap_free, swap_long_per_lot, swap_short_per_lot,
                     margin_call_level_pct, stop_out_level_pct, day_start_date, day_start_equity,
@@ -306,7 +307,7 @@ DEMO_PROFILE_INSERT = """
                     1, '20.00', '20.00', 'standard', 2000, '100',
                     '0.00', 1, '-18.50', '4.20',
                     '60.00', '0.00', ?, '20.00', 0, ?
-                )
+                ) ON CONFLICT DO NOTHING
                 """
 
 
@@ -330,7 +331,9 @@ def reconcile_demo_ledger(
     with store.connect() as conn:
         profile = conn.execute("SELECT * FROM demo_profile WHERE id = 1").fetchone()
         deals = conn.execute("SELECT * FROM demo_deals ORDER BY rowid ASC").fetchall()
-        positions = conn.execute("SELECT * FROM demo_positions WHERE state = 'open'").fetchall()
+        positions = conn.execute(
+                "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
+            ).fetchall()
 
     initial_balance = parse_decimal(
         profile["ledger_initial_balance"] or profile["initial_balance"],
@@ -707,7 +710,7 @@ class DemoSimulatorAdapter:
 
     def bump_demo_balance_optimistic(
         self,
-        conn: sqlite3.Connection,
+        conn: db.Connection,
         *,
         expected_revision: int,
         new_balance: Decimal,
@@ -1087,13 +1090,10 @@ class DemoSimulatorAdapter:
     @staticmethod
     def _season_baseline(conn: Any) -> tuple[datetime, Decimal] | None:
         """(timestamp, balance in account units) of the latest Reset Season baseline (season 2+)."""
-        try:
-            row = conn.execute(
-                "SELECT baseline_timestamp, baseline_balance FROM desk_baselines "
-                "WHERE season_id > 1 ORDER BY season_id DESC LIMIT 1"
-            ).fetchone()
-        except sqlite3.OperationalError:  # desk_baselines not created yet
-            return None
+        row = conn.execute(
+            "SELECT baseline_timestamp, baseline_balance FROM desk_baselines "
+            "WHERE season_id > 1 ORDER BY season_id DESC LIMIT 1"
+        ).fetchone()
         if row is None:
             return None
         ts = parse_ts(row["baseline_timestamp"])
@@ -1128,10 +1128,7 @@ class DemoSimulatorAdapter:
 
     @staticmethod
     def _loss_reset_at(conn: Any) -> datetime | None:
-        try:
-            row = conn.execute("SELECT loss_reset_at FROM app_state WHERE id = 1").fetchone()
-        except sqlite3.OperationalError:
-            return None
+        row = conn.execute("SELECT loss_reset_at FROM app_state WHERE id = 1").fetchone()
         return parse_ts(row["loss_reset_at"]) if row and row["loss_reset_at"] else None
 
     def _profile_for_day(self, conn: Any, profile: dict[str, Any], wib_day: str) -> dict[str, Any]:
@@ -1189,7 +1186,7 @@ class DemoSimulatorAdapter:
             open_pos = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM demo_positions WHERE state = 'open'"
+                    "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
                 ).fetchall()
             ]
             realized_today = self._realized_pnl_today(conn, today)
@@ -1202,7 +1199,7 @@ class DemoSimulatorAdapter:
                     open_pos = [
                         dict(r)
                         for r in conn.execute(
-                            "SELECT * FROM demo_positions WHERE state = 'open'"
+                            "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
                         ).fetchall()
                     ]
                     realized_today = self._realized_pnl_today(conn, today)
@@ -1391,7 +1388,9 @@ class DemoSimulatorAdapter:
         rev = int(profile["revision"]) if expected_revision is None else expected_revision
         open_pos = [
             dict(r)
-            for r in conn.execute("SELECT * FROM demo_positions WHERE state = 'open'").fetchall()
+            for r in conn.execute(
+                "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
+            ).fetchall()
         ]
         today = wib_date_str(utc_now())
         metrics = self._compute_metrics(
@@ -1762,7 +1761,7 @@ class DemoSimulatorAdapter:
         )
 
     @staticmethod
-    def _order_from_row(r: sqlite3.Row) -> TradingOrder:
+    def _order_from_row(r: db.Row) -> TradingOrder:
         return TradingOrder(
             id=r["id"],
             mode="real",
@@ -2023,7 +2022,6 @@ class DemoSimulatorAdapter:
     ) -> TradingHistoryResponse:
         offset = int(cursor) if cursor and cursor.isdigit() else 0
         with self._store.connect() as conn:
-            conn.execute("BEGIN")
             rate = parse_decimal(
                 conn.execute(
                     "SELECT account_units_per_usd FROM demo_profile WHERE id = 1"
@@ -2160,7 +2158,8 @@ class DemoSimulatorAdapter:
                         open_rows = [
                             dict(r)
                             for r in conn.execute(
-                                "SELECT * FROM demo_positions WHERE state = 'open'"
+                                "SELECT * FROM demo_positions WHERE state = 'open' "
+                                "ORDER BY opened_at"
                             ).fetchall()
                         ]
                         if len(open_rows) >= lim.max_open_positions:
@@ -2275,7 +2274,7 @@ class DemoSimulatorAdapter:
             open_pos = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM demo_positions WHERE state = 'open'"
+                    "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
                 ).fetchall()
             ]
             if profile_check["day_start_date"] != today:
@@ -2349,7 +2348,7 @@ class DemoSimulatorAdapter:
                 remaining_pos = [
                     dict(r)
                     for r in conn.execute(
-                        "SELECT * FROM demo_positions WHERE state = 'open'"
+                        "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
                     ).fetchall()
                 ]
                 if not remaining_pos:
@@ -2498,7 +2497,7 @@ class DemoSimulatorAdapter:
             open_pos = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM demo_positions WHERE state = 'open'"
+                    "SELECT * FROM demo_positions WHERE state = 'open' ORDER BY opened_at"
                 ).fetchall()
             ]
             if not open_pos:

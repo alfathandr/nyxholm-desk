@@ -7,13 +7,13 @@ season (season_id defaults to 1; the Reset Season flow will insert season 2, 3, 
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from app import db
 from app.domain import fmt_money, parse_decimal, utc_now
 from app.ledger.pairing import CLOSE_KINDS
 
@@ -28,7 +28,7 @@ DEFAULT_SEASON_ID = 1
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS desk_baselines (
     account_key TEXT NOT NULL,
-    season_id INTEGER NOT NULL DEFAULT 1,
+    season_id BIGINT NOT NULL DEFAULT 1,
     baseline_balance TEXT NOT NULL,
     baseline_timestamp TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'reconstructed',
@@ -100,7 +100,7 @@ def save_baseline(
                 baseline_balance = excluded.baseline_balance,
                 baseline_timestamp = excluded.baseline_timestamp,
                 source = excluded.source
-            WHERE CAST(desk_baselines.baseline_balance AS REAL) <= 0
+            WHERE CAST(desk_baselines.baseline_balance AS NUMERIC) <= 0
             """,
             (
                 account_key,
@@ -116,7 +116,7 @@ def save_baseline(
     return saved
 
 
-def clear_baselines_in_tx(conn: sqlite3.Connection, account_key: str) -> None:
+def clear_baselines_in_tx(conn: db.Connection, account_key: str) -> None:
     """Drop every season baseline of `account_key` inside the caller's transaction."""
     conn.execute(SCHEMA)
     conn.execute("DELETE FROM desk_baselines WHERE account_key = ?", (account_key,))

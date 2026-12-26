@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -28,6 +27,7 @@ from app.schemas.trading import (
     TradingOrder,
     TradingPlaceOrderRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import TradingDemoProfileUpdate, sim_app
 
 
@@ -38,6 +38,7 @@ def _settings(tmp_path: Path, *, instrument: str = "BTCUSD") -> Settings:
         http_host="127.0.0.1",
         http_port=8091,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument=instrument,
         exness_discovery_base_url="https://api.example.com",
         exness_api_key="",
@@ -234,36 +235,10 @@ async def test_deep_pullback_limit_survival_reap_threshold_and_feedback(tmp_path
     )
 
 
-def test_active_guard_interval_default_and_migration(tmp_path: Path):
+def test_active_guard_interval_default(tmp_path: Path):
     fresh_db = tmp_path / "fresh.db"
-    fresh_store = TradingStore(fresh_db)
+    fresh_store = TradingStore(db_url(fresh_db))
     assert fresh_store.get_autopilot_config().active_position_interval_seconds == 180
-
-    mig_db = tmp_path / "legacy15.db"
-    TradingStore(mig_db)
-    with sqlite3.connect(mig_db) as conn:
-        conn.execute(
-            "UPDATE autopilot_config SET active_position_interval_seconds = 15 WHERE id = 1"
-        )
-        conn.execute(
-            "DELETE FROM schema_migrations WHERE name = 'autopilot_stable_active_guard_v1'"
-        )
-        conn.commit()
-    reopened = TradingStore(mig_db)
-    assert reopened.get_autopilot_config().active_position_interval_seconds == 180
-
-    custom_db = tmp_path / "custom60.db"
-    TradingStore(custom_db)
-    with sqlite3.connect(custom_db) as conn:
-        conn.execute(
-            "UPDATE autopilot_config SET active_position_interval_seconds = 60 WHERE id = 1"
-        )
-        conn.execute(
-            "DELETE FROM schema_migrations WHERE name = 'autopilot_stable_active_guard_v1'"
-        )
-        conn.commit()
-    reopened_custom = TradingStore(custom_db)
-    assert reopened_custom.get_autopilot_config().active_position_interval_seconds == 60
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -14,6 +13,7 @@ from app.strategies.legacy_prompt import clean_owner_note, is_legacy_strategy_pr
 from app.strategies.runtime_vars import SEED_DIR
 from app.strategies.store import SEED_FILES, StrategyStore
 from app.strategies.sync_workspace import main as sync_main
+from tests.pg import db_url
 
 LEGACY = (
     "XAU/USD Pro Liquidity + Volume Profile + Runner (Exness Standard 1:2000).\n\n"
@@ -43,47 +43,21 @@ def test_detects_legacy_preset_but_keeps_owner_notes() -> None:
     assert clean_owner_note(None) == ""
 
 
-def _reset_cleanup(db: Path, text: str) -> None:
-    with sqlite3.connect(db) as conn:
-        conn.execute("UPDATE autopilot_config SET strategy_prompt = ? WHERE id = 1", (text,))
-        conn.execute(
-            "DELETE FROM schema_migrations WHERE name = 'legacy_strategy_prompt_cleanup_v1'"
-        )
-
-
-def _raw_prompt(db: Path) -> str:
-    with sqlite3.connect(db) as conn:
+def _raw_prompt(store: TradingStore) -> str:
+    with store.connect() as conn:
         return str(
             conn.execute("SELECT strategy_prompt FROM autopilot_config WHERE id = 1").fetchone()[0]
         )
 
 
-def test_startup_cleanup_empties_legacy_prompt_in_db(tmp_path: Path) -> None:
-    db = tmp_path / "trading.db"
-    TradingStore(db)
-    _reset_cleanup(db, LEGACY)
-    store = TradingStore(db)
-    assert _raw_prompt(db) == ""
-    assert store.get_autopilot_config().strategy_prompt == ""
-
-
-def test_startup_cleanup_keeps_owner_note(tmp_path: Path) -> None:
-    db = tmp_path / "trading.db"
-    TradingStore(db)
-    _reset_cleanup(db, "Fokus sesi London.")
-    TradingStore(db)
-    assert _raw_prompt(db) == "Fokus sesi London."
-
-
 def test_writes_drop_legacy_text_and_reads_hide_it(tmp_path: Path) -> None:
-    db = tmp_path / "trading.db"
-    store = TradingStore(db)
+    store = TradingStore(db_url(tmp_path))
     cfg = store.update_autopilot_config(TradingAutopilotUpdateRequest(strategyPrompt=LEGACY))
-    assert cfg.strategy_prompt == "" and _raw_prompt(db) == ""
+    assert cfg.strategy_prompt == "" and _raw_prompt(store) == ""
     cfg = store.update_autopilot_config(TradingAutopilotUpdateRequest(strategyPrompt="Catatan."))
     assert cfg.strategy_prompt == "Catatan."
     # a legacy row written behind the store's back is never served
-    with sqlite3.connect(db) as conn:
+    with store.connect() as conn:
         conn.execute("UPDATE autopilot_config SET strategy_prompt = ? WHERE id = 1", (LEGACY,))
     assert store.get_autopilot_config().strategy_prompt == ""
 
@@ -111,7 +85,7 @@ def _workspace(tmp_path: Path) -> Path:
 
 
 def test_workspace_sync_reports_then_imports_only_changed_docs(tmp_path: Path) -> None:
-    strategies = StrategyStore(TradingStore(tmp_path / "trading.db"))
+    strategies = StrategyStore(TradingStore(db_url(tmp_path / "trading.db")))
     root = _workspace(tmp_path)
     report = strategies.sync_from_dir(root, apply=False)
     assert {r["status"] for r in report} == {"unchanged"}
@@ -138,16 +112,16 @@ def test_workspace_sync_reports_then_imports_only_changed_docs(tmp_path: Path) -
 
 
 def test_workspace_sync_cli_dry_run_and_apply(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    db = tmp_path / "trading.db"
+    monkeypatch.setenv("TRADING_DATABASE_URL", db_url(tmp_path))
     root = _workspace(tmp_path)
     gen = root / "general/general-core.md"
     gen.write_text(gen.read_text(encoding="utf-8") + "\n\nTambahan general.\n", "utf-8")
-    assert sync_main([str(root), "--db", str(db)]) == 0
+    assert sync_main([str(root)]) == 0
     assert '"changed"' in capsys.readouterr().out
-    assert sync_main([str(root), "--db", str(db), "--apply"]) == 0
+    assert sync_main([str(root), "--apply"]) == 0
     assert '"imported"' in capsys.readouterr().out
-    doc = StrategyStore(TradingStore(db)).get_active("general")
+    doc = StrategyStore(TradingStore(db_url(tmp_path))).get_active("general")
     assert doc is not None and "Tambahan general." in doc.markdown
     assert sync_main([str(tmp_path / "nope")]) == 2

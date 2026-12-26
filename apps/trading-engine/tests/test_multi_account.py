@@ -41,6 +41,7 @@ from app.schemas.trading import (
     TradingPosition,
     TradingRiskLimits,
 )
+from tests.pg import db_url, engine_settings
 
 
 def _pem() -> str:
@@ -236,7 +237,7 @@ async def test_connection_auth_failure_and_mismatch_and_bad_secret() -> None:
 
 
 def test_connection_endpoint_always_200_and_never_echoes_secret(tmp_path: Path) -> None:
-    app = create_app(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}),
+    app = create_app(engine_settings(tmp_path),
                      auto_connect_exness=False)
     broker = FakeExness(_cent_account())
     app.state.exness_test_transport = httpx.MockTransport(broker.handler)
@@ -300,7 +301,10 @@ def _gateway_handler(creds: dict[str, dict[str, Any]], calls: list[str]):
 def _switch_runtime(tmp_path: Path) -> tuple[TradingRuntime, FakeExness, list[str]]:
     rt = TradingRuntime(
         Settings.from_env(
-            {"TRADING_DATA_DIR": str(tmp_path), "NYX_TRADING_AI_BRIDGE_URL": "http://gw:8091"}
+            {
+                "TRADING_DATA_DIR": str(tmp_path),
+                "TRADING_DATABASE_URL": db_url(tmp_path),
+                "NYX_TRADING_AI_BRIDGE_URL": "http://gw:8091"}
         )
     )
     broker = FakeExness(_cent_account(), _pro_account())
@@ -392,7 +396,7 @@ async def test_account_switch_reloads_symbols_and_isolates_limits_and_autopilot(
 
 def test_account_endpoints_report_engine_view(tmp_path: Path) -> None:
     app = create_app(
-        Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}), auto_connect_exness=False
+        engine_settings(tmp_path), auto_connect_exness=False
     )
     with TestClient(app) as client:
         view = client.get("/v1/trading/accounts/active").json()
@@ -406,7 +410,7 @@ def test_account_endpoints_report_engine_view(tmp_path: Path) -> None:
 
 
 def test_backfill_migration_assigns_existing_rows_and_isolates_queries(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     store.record_pending_action(
         client_request_id="cid-old", mode="real", action_type="open_position",
         instrument="XAUUSD", side="buy", volume="0.01",
@@ -438,7 +442,7 @@ def test_backfill_migration_assigns_existing_rows_and_isolates_queries(tmp_path:
     assert {j["id"] for j in store.list_trade_journal(mode="real")} == {"tj-b"}
 
     # Reopening the DB keeps the active scope; switching back restores account history
-    reopened = TradingStore(tmp_path / "trading.db")
+    reopened = TradingStore(db_url(tmp_path / "trading.db"))
     assert reopened.active_account_key == "acc-b"
     reopened.activate_account_scope("env:123")
     assert {j["id"] for j in reopened.list_trade_journal(mode="real")} == {"tj-old"}
@@ -446,7 +450,7 @@ def test_backfill_migration_assigns_existing_rows_and_isolates_queries(tmp_path:
 
 
 def test_real_daily_baseline_is_per_account(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     start_a, _, _ = store.sync_real_daily_baseline(
         Decimal("100"), today="2026-12-12", account_key="111:USD"
     )
@@ -461,7 +465,7 @@ def test_real_daily_baseline_is_per_account(tmp_path: Path) -> None:
 
 
 def test_pro_deviation_factor_validated_in_risk_limits(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     assert store.get_risk_limits().pro_deviation_factor == "0.40"
     with pytest.raises(ValueError, match="0.30 dan 0.50"):
         store.update_risk_limits(TradingRiskLimits(proDeviationFactor="0.9"))
@@ -616,7 +620,7 @@ async def test_pro_close_requote_gives_up_after_two_retries() -> None:
 
 @pytest.mark.asyncio
 async def test_runtime_pro_deviation_uses_max_chase_and_factor(tmp_path: Path) -> None:
-    rt = TradingRuntime(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}))
+    rt = TradingRuntime(engine_settings(tmp_path))
     limits = rt.store.get_risk_limits(instrument="XAUUSD")
     chase = Decimal(limits.instruments["XAUUSD"].max_chase_price or "0")
     assert chase > 0
@@ -636,7 +640,7 @@ async def test_partial_close_respects_broker_min_lot(tmp_path: Path) -> None:
         sent.append(f"{request.method} {request.url.path}")
         return httpx.Response(202, json={"operation_id": "op", "status": "accepted"})
 
-    rt = TradingRuntime(Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)}))
+    rt = TradingRuntime(engine_settings(tmp_path))
     rest = ExnessRestClient(
         discovery_base_url="https://api.exness.test", api_key="k",
         private_key=Ed25519PrivateKey.generate(), account_id="333",

@@ -1,6 +1,6 @@
 """Persisted indicator settings shared by the chart payload, the AI context and future MCP tools.
 
-One JSON row per ``account_key`` lives in the ``indicator_settings`` SQLite table. Modules that
+One JSON row per ``account_key`` lives in the ``indicator_settings`` table. Modules that
 need the active values call :func:`get_indicator_settings`, which falls back to the defaults
 when no store has been bound (unit tests, scripts).
 """
@@ -27,7 +27,7 @@ INDICATOR_SETTINGS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS indicator_settings (
     account_key TEXT PRIMARY KEY,
     settings_json TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1,
+    revision BIGINT NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
 """

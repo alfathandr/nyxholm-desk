@@ -10,6 +10,7 @@ import pytest
 import time_machine
 
 from app import instruments
+from tests import pg
 
 # A Wednesday morning with every market open. Leverage, sessions and market hours depend on the
 # clock, so tests that read the real time failed near the daily break and on weekends.
@@ -21,6 +22,13 @@ def open_market_clock() -> Iterator[None]:
     """Start every test at the same market hour; time keeps running from there."""
     with time_machine.travel(OPEN_MARKET, tick=True):
         yield
+
+
+@pytest.fixture(autouse=True)
+def drop_test_schemas() -> Iterator[None]:
+    """Every database a test opened through ``pg.db_url`` disappears with the test."""
+    yield
+    pg.drop_all()
 
 
 @pytest.fixture

@@ -27,6 +27,7 @@ from app.ledger.store import TradingStore
 from app.risk.guard import HardRiskGuard, RiskEvaluationInput
 from app.risk.halt import DualKillSwitch
 from app.schemas.trading import TradingOpenPositionRequest
+from tests.pg import db_url, engine_settings
 from tests.sim_broker import TradingDemoProfileUpdate, sim_app
 
 
@@ -50,7 +51,7 @@ def _ed25519_pem() -> str:
 
 def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> None:
     """[C-01 & M-01] /orders enforces HardRiskGuard, protects SL, and allows hedged margin."""
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
@@ -161,7 +162,7 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_c02_and_c03_real_daily_drawdown_and_ws_snapshot_cache(tmp_path: Path) -> None:
     """[C-02 & C-03] ExnessRealAdapter tracks daily drawdown & caches snapshot across ticks."""
-    store = TradingStore(tmp_path / "trading.db")
+    store = TradingStore(db_url(tmp_path / "trading.db"))
     store.update_risk_limits(
         store.get_risk_limits().model_copy(
             update={"max_lot_per_trade": "0.10", "max_daily_drawdown_pct": "3.00"}
@@ -251,7 +252,7 @@ async def test_c02_and_c03_real_daily_drawdown_and_ws_snapshot_cache(tmp_path: P
 
 def test_h01_kill_switch_trip_then_autopilot_start_clear_halt(tmp_path: Path) -> None:
     """[H-01] Verify kill-switch -> autopilot/start(clearHalt=True) succeeds cleanly."""
-    cfg = Settings.from_env({"TRADING_DATA_DIR": str(tmp_path)})
+    cfg = engine_settings(tmp_path)
     app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
 
@@ -293,6 +294,7 @@ def _real_env_with_secrets(
     acc_f.write_text(account_id, encoding="utf-8")
     return {
         "TRADING_DATA_DIR": str(tmp_path / "data"),
+        "TRADING_DATABASE_URL": db_url(tmp_path / "data"),
         "EXN_DISCOVERY_BASE_URL": "https://api.exness.com",
         "EXN_API_KEY_FILE": str(key_f),
         "EXN_API_SECRET_FILE": str(sec_f),

@@ -16,13 +16,13 @@ import csv
 import io
 import json
 import logging
-import sqlite3
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from app import db
 from app.domain import fmt_money, parse_decimal, utc_now
 from app.ledger.origins import origin_matches_filter
 from app.ledger.pairing import CLOSE_KINDS
@@ -39,8 +39,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS season_archive (
     id TEXT PRIMARY KEY,
     account_key TEXT NOT NULL,
-    season_id INTEGER NOT NULL,
-    next_season_id INTEGER NOT NULL,
+    season_id BIGINT NOT NULL,
+    next_season_id BIGINT NOT NULL,
     note TEXT,
     created_at TEXT NOT NULL,
     summary_json TEXT NOT NULL,
@@ -133,10 +133,12 @@ def ensure_archive_schema(store: Any) -> None:
         conn.executescript(SCHEMA)
 
 
-def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+def _table_exists(conn: db.Connection, name: str) -> bool:
     return (
         conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (name,),
         ).fetchone()
         is not None
     )
@@ -158,7 +160,7 @@ def _scope_where(table: str, mode: str, account_key: str) -> tuple[str, tuple[An
 
 
 def _dump(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     table: str,
     limit: int | None = None,
     where: tuple[str, tuple[Any, ...]] = ("1 = 1", ()),
@@ -168,7 +170,12 @@ def _dump(
     sql = f"SELECT * FROM {table} WHERE {where[0]}"  # noqa: S608 - fixed internal table names
     if limit is not None:
         sql += f" ORDER BY rowid DESC LIMIT {int(limit)}"
-    return [dict(r) for r in conn.execute(sql, where[1]).fetchall()]
+    else:
+        sql += " ORDER BY rowid"
+    rows = [dict(r) for r in conn.execute(sql, where[1]).fetchall()]
+    for row in rows:
+        row.pop("rowid", None)  # insertion counter, no part of the record
+    return rows
 
 
 def list_archives(store: Any, account_key: str | None = None) -> list[dict[str, Any]]:

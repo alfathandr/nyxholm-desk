@@ -28,6 +28,7 @@ from app.ledger.performance import (
 from app.ledger.store import TradingStore
 from app.schemas.trading import TradingAccount, TradingHistoryItem
 from app.timeutil import wib_date_str, wib_day_bounds_utc, wib_day_start
+from tests.pg import db_url
 from tests.test_notifications import _make_real_test_runtime, _tick
 
 T0 = datetime(2026, 12, 10, 3, 0, tzinfo=UTC)
@@ -248,7 +249,7 @@ def test_demo_realized_today_uses_wib_cutoff(tmp_path: Path) -> None:
     from app.market_data.gateway import MarketDataGateway
     from tests.sim_broker import DemoSimulatorAdapter
 
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     sim = DemoSimulatorAdapter(store, MarketDataGateway.__new__(MarketDataGateway))
     rows = [
         ("d1", "2026-12-11T16:59:00+00:00", "-3.00"),  # 23:59 WIB Dec 11
@@ -268,7 +269,7 @@ def test_demo_realized_today_uses_wib_cutoff(tmp_path: Path) -> None:
 
 
 def test_real_daily_baseline_reconstructs_when_missing_mid_day(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     day_start, dd_pct, _ = store.sync_real_daily_baseline(
         Decimal("95.00"),
         today="2026-12-12",
@@ -321,7 +322,7 @@ def test_baseline_reconstruction_is_never_zero() -> None:
 
 
 def test_performance_summary_separates_deposits_and_tracks_drawdown(tmp_path: Path) -> None:
-    store = TradingStore(tmp_path / "t.db")
+    store = TradingStore(db_url(tmp_path / "t.db"))
     deals = [
         _deal("o1", "open", "buy", net="-0.50", commission="0.50", minutes=1),
         _deal("c1", "close", "sell", net="20.00", minutes=2),

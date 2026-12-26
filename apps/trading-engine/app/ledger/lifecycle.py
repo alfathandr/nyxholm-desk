@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import math
-import sqlite3
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from app import db
 from app.domain import utc_now
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trade_lifecycle (
-    id INTEGER PRIMARY KEY,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     mode TEXT NOT NULL,
     kind TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -85,7 +85,7 @@ def record(
     source_event_key: str | None = None,
 ) -> None:
     try:
-        with store.connect() as conn:
+        with store.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO trade_lifecycle (
@@ -115,16 +115,16 @@ def record(
                     source_event_key,
                 ),
             )
-    except sqlite3.Error:
+    except db.Error:
         logger.exception("Could not record private trade lifecycle event")
 
 
 def _related(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     mode: str,
     key: str,
     values: set[str],
-) -> list[sqlite3.Row]:
+) -> list[db.Row]:
     if not values:
         return []
     # Keys are fixed column names from query(), values are bound parameters.
@@ -135,12 +135,12 @@ def _related(
     ).fetchall()
 
 
-def _ids(events: Iterable[sqlite3.Row], key: str) -> set[str]:
+def _ids(events: Iterable[db.Row], key: str) -> set[str]:
     return {row[key] for row in events if row[key]}
 
 
 def _event(
-    row: sqlite3.Row,
+    row: db.Row,
     request_kinds: dict[str, str],
     operation_kinds: dict[str, str],
 ) -> dict[str, Any]:

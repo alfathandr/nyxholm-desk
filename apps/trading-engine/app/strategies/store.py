@@ -7,12 +7,12 @@ version for its key. Saving General never touches a Profile record and vice vers
 
 from __future__ import annotations
 
-import sqlite3
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from app import db
 from app.domain import utc_now
 from app.strategies.runtime_vars import PROFILE_KEYS, SEED_DIR
 
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS strategy_documents (
     scope TEXT NOT NULL CHECK (scope IN ('general', 'profile')),
     profile_key TEXT,
     title TEXT NOT NULL,
-    version INTEGER NOT NULL CHECK (version >= 1),
+    version BIGINT NOT NULL CHECK (version >= 1),
     markdown TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     updated_by TEXT NOT NULL,
@@ -61,11 +61,11 @@ CREATE TABLE IF NOT EXISTS strategy_proposals (
     created_by TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'accepted', 'rejected')),
-    base_version INTEGER,
+    base_version BIGINT,
     created_at TEXT NOT NULL,
     resolved_at TEXT,
     resolved_by TEXT,
-    accepted_version INTEGER
+    accepted_version BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_proposals_created
     ON strategy_proposals(created_at DESC);
@@ -150,7 +150,7 @@ class StrategyDocument:
         }
 
 
-def _row_to_doc(row: sqlite3.Row) -> StrategyDocument:
+def _row_to_doc(row: db.Row) -> StrategyDocument:
     return StrategyDocument(
         id=str(row["id"]),
         scope=str(row["scope"]),
@@ -164,7 +164,7 @@ def _row_to_doc(row: sqlite3.Row) -> StrategyDocument:
     )
 
 
-def _row_to_proposal(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_proposal(row: db.Row) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
         "scope": str(row["scope"]),
@@ -182,7 +182,7 @@ def _row_to_proposal(row: sqlite3.Row) -> dict[str, Any]:
 
 
 class StrategyStore:
-    """SQLite-backed strategy documents sharing the trading engine database."""
+    """Strategy documents sharing the trading engine database."""
 
     def __init__(self, store: TradingStore) -> None:
         self._store = store
@@ -262,7 +262,7 @@ class StrategyStore:
     # -- reads -----------------------------------------------------------------
 
     @staticmethod
-    def _latest_row(conn: sqlite3.Connection, doc_key: str) -> sqlite3.Row | None:
+    def _latest_row(conn: db.Connection, doc_key: str) -> db.Row | None:
         return conn.execute(
             "SELECT * FROM strategy_documents WHERE doc_key = ? ORDER BY version DESC LIMIT 1",
             (doc_key,),
@@ -302,7 +302,7 @@ class StrategyStore:
 
     def _insert_version(
         self,
-        conn: sqlite3.Connection,
+        conn: db.Connection,
         *,
         doc_key: str,
         markdown: str,

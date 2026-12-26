@@ -1,4 +1,4 @@
-"""SQLite persistence for the Python bots (lives in trading.db next to the ledger).
+"""Persistence for the Python bots (same schema as the ledger).
 
 Tables:
   python_bot_configs            current config JSON + revision per bot
@@ -30,14 +30,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS python_bot_configs (
     bot_id TEXT PRIMARY KEY,
     config_json TEXT NOT NULL,
-    revision INTEGER NOT NULL,
+    revision BIGINT NOT NULL,
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS python_bot_config_revisions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     bot_id TEXT NOT NULL,
-    revision INTEGER NOT NULL,
+    revision BIGINT NOT NULL,
     config_json TEXT NOT NULL,
     diff_json TEXT NOT NULL,
     updated_by TEXT NOT NULL,
@@ -47,12 +47,12 @@ CREATE TABLE IF NOT EXISTS python_bot_config_revisions (
 );
 CREATE TABLE IF NOT EXISTS python_bot_runtime_state (
     bot_id TEXT PRIMARY KEY,
-    enabled INTEGER NOT NULL DEFAULT 0,
+    enabled BIGINT NOT NULL DEFAULT 0,
     execution_mode TEXT NOT NULL DEFAULT 'off',
-    paused INTEGER NOT NULL DEFAULT 0,
+    paused BIGINT NOT NULL DEFAULT 0,
     cooldown_until TEXT,
     daily_halted_day TEXT,
-    consecutive_losses INTEGER NOT NULL DEFAULT 0,
+    consecutive_losses BIGINT NOT NULL DEFAULT 0,
     last_cycle_at TEXT,
     last_signal_summary TEXT,
     last_error TEXT,
@@ -67,37 +67,45 @@ CREATE TABLE IF NOT EXISTS python_bot_positions (
     position_id TEXT NOT NULL,
     instrument TEXT NOT NULL,
     side TEXT NOT NULL,
-    volume REAL NOT NULL,
-    initial_volume REAL NOT NULL,
-    open_price REAL NOT NULL,
-    stop_loss REAL,
-    take_profit REAL,
-    initial_sl REAL NOT NULL,
-    initial_tp REAL,
+    volume DOUBLE PRECISION NOT NULL,
+    initial_volume DOUBLE PRECISION NOT NULL,
+    open_price DOUBLE PRECISION NOT NULL,
+    stop_loss DOUBLE PRECISION,
+    take_profit DOUBLE PRECISION,
+    initial_sl DOUBLE PRECISION NOT NULL,
+    initial_tp DOUBLE PRECISION,
     sl_state TEXT NOT NULL DEFAULT 'initial',
     client_order_id TEXT NOT NULL,
     broker_cid TEXT,
     entry_reason TEXT,
     regime_json TEXT,
-    config_revision INTEGER,
+    config_revision BIGINT,
     strategy_version TEXT,
     pyramid_group_id TEXT,
-    pyramid_layer INTEGER NOT NULL DEFAULT 1,
+    pyramid_layer BIGINT NOT NULL DEFAULT 1,
     parent_position_id TEXT,
-    spread_at_entry REAL,
-    contract_size REAL NOT NULL DEFAULT 1,
-    bar_ts INTEGER,
+    spread_at_entry DOUBLE PRECISION,
+    contract_size DOUBLE PRECISION NOT NULL DEFAULT 1,
+    bar_ts BIGINT,
     status TEXT NOT NULL DEFAULT 'open',
-    partial_done INTEGER NOT NULL DEFAULT 0,
-    best_price REAL,
-    worst_price REAL,
-    realized_partial_usd REAL NOT NULL DEFAULT 0,
-    fees_usd REAL NOT NULL DEFAULT 0,
+    partial_done BIGINT NOT NULL DEFAULT 0,
+    best_price DOUBLE PRECISION,
+    worst_price DOUBLE PRECISION,
+    realized_partial_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    fees_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
     opened_at TEXT NOT NULL,
     closed_at TEXT,
-    close_price REAL,
+    close_price DOUBLE PRECISION,
     close_reason TEXT,
-    net_pnl_usd REAL
+    net_pnl_usd DOUBLE PRECISION,
+    broker_sl DOUBLE PRECISION,
+    broker_tp DOUBLE PRECISION,
+    entry_fill_price DOUBLE PRECISION,
+    exit_planned_kind TEXT,
+    exit_planned_price DOUBLE PRECISION,
+    exit_slippage_price DOUBLE PRECISION,
+    exit_slippage_usd DOUBLE PRECISION,
+    attribution_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pybot_pos_open ON python_bot_positions(status, bot_id, instrument);
 CREATE INDEX IF NOT EXISTS idx_pybot_pos_pid ON python_bot_positions(account_key, position_id);
@@ -107,14 +115,14 @@ CREATE INDEX IF NOT EXISTS idx_pybot_pos_bot_closed
 CREATE INDEX IF NOT EXISTS idx_pybot_pos_acct_bot_closed
     ON python_bot_positions(account_key, bot_id, status, mode, closed_at);
 CREATE TABLE IF NOT EXISTS python_bot_sltp_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     position_row_id TEXT NOT NULL,
     bot_id TEXT NOT NULL,
     position_id TEXT NOT NULL,
     at TEXT NOT NULL,
     field TEXT NOT NULL,
-    from_value REAL,
-    to_value REAL,
+    from_value DOUBLE PRECISION,
+    to_value DOUBLE PRECISION,
     actor TEXT NOT NULL,
     note TEXT
 );
@@ -136,7 +144,7 @@ CREATE TABLE IF NOT EXISTS python_bot_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_pybot_orders_status ON python_bot_orders(bot_id, instrument, status);
 CREATE TABLE IF NOT EXISTS python_bot_audit_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     bot_id TEXT NOT NULL,
     instrument TEXT,
     event_type TEXT NOT NULL,
@@ -152,18 +160,18 @@ CREATE TABLE IF NOT EXISTS python_bot_skip_counts (
     instrument TEXT NOT NULL,
     skip_reason TEXT NOT NULL,
     mode TEXT NOT NULL,
-    hour_ts INTEGER NOT NULL,
-    count INTEGER NOT NULL,
+    hour_ts BIGINT NOT NULL,
+    count BIGINT NOT NULL,
     PRIMARY KEY (bot_id, instrument, skip_reason, mode, hour_ts)
 );
 CREATE TABLE IF NOT EXISTS python_bot_coordination (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+    id BIGINT PRIMARY KEY CHECK (id = 1),
     config_json TEXT NOT NULL,
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS python_bot_coordination_revisions (
-    revision INTEGER PRIMARY KEY,
+    revision BIGINT PRIMARY KEY,
     config_json TEXT NOT NULL,
     diff_json TEXT NOT NULL,
     updated_by TEXT NOT NULL,
@@ -171,7 +179,7 @@ CREATE TABLE IF NOT EXISTS python_bot_coordination_revisions (
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS python_bot_virtual_signals (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     kind TEXT NOT NULL,
     variant TEXT NOT NULL DEFAULT '',
     experiment_id TEXT,
@@ -180,17 +188,17 @@ CREATE TABLE IF NOT EXISTS python_bot_virtual_signals (
     mode TEXT,
     skip_reason TEXT,
     side TEXT NOT NULL,
-    entry REAL NOT NULL,
-    sl REAL NOT NULL,
-    tp REAL,
-    bar_ts INTEGER,
+    entry DOUBLE PRECISION NOT NULL,
+    sl DOUBLE PRECISION NOT NULL,
+    tp DOUBLE PRECISION,
+    bar_ts BIGINT,
     created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open',
     outcome TEXT,
-    exit_price REAL,
-    r_multiple REAL,
-    best_r REAL NOT NULL DEFAULT 0,
-    worst_r REAL NOT NULL DEFAULT 0,
+    exit_price DOUBLE PRECISION,
+    r_multiple DOUBLE PRECISION,
+    best_r DOUBLE PRECISION NOT NULL DEFAULT 0,
+    worst_r DOUBLE PRECISION NOT NULL DEFAULT 0,
     closed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pybot_virtual ON python_bot_virtual_signals(status, bot_id, kind);
@@ -219,13 +227,13 @@ CREATE TABLE IF NOT EXISTS python_bot_settings (
 );
 CREATE TABLE IF NOT EXISTS python_bot_presets (
     name TEXT NOT NULL,
-    version INTEGER NOT NULL,
+    version BIGINT NOT NULL,
     bot_id TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     config_json TEXT NOT NULL,
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (name, version)
 );
 CREATE TABLE IF NOT EXISTS python_bot_blackouts (
@@ -238,7 +246,7 @@ CREATE TABLE IF NOT EXISTS python_bot_blackouts (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-CREATE VIEW IF NOT EXISTS python_bot_trades AS
+CREATE OR REPLACE VIEW python_bot_trades AS
     SELECT * FROM python_bot_positions WHERE status = 'closed';
 """
 
@@ -315,29 +323,6 @@ class PyBotStore:
         self._store = store
         with store.connect() as conn:
             conn.executescript(SCHEMA)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(python_bot_runtime_state)")}
-            if "daily_reset_at" not in cols:  # DB produksi lama
-                conn.execute("ALTER TABLE python_bot_runtime_state ADD COLUMN daily_reset_at TEXT")
-            pcols = {r[1] for r in conn.execute("PRAGMA table_info(python_bot_positions)")}
-            if "initial_tp" not in pcols:  # DB produksi lama
-                conn.execute("ALTER TABLE python_bot_positions ADD COLUMN initial_tp REAL")
-            for col, kind in (  # exit slippage, broker SL/TP seen, attribution (B2, B7)
-                ("broker_sl", "REAL"),
-                ("broker_tp", "REAL"),
-                ("entry_fill_price", "REAL"),
-                ("exit_planned_kind", "TEXT"),
-                ("exit_planned_price", "REAL"),
-                ("exit_slippage_price", "REAL"),
-                ("exit_slippage_usd", "REAL"),
-                ("attribution_json", "TEXT"),
-            ):
-                if col not in pcols:
-                    conn.execute(f"ALTER TABLE python_bot_positions ADD COLUMN {col} {kind}")
-
-            ocols = {r[1] for r in conn.execute("PRAGMA table_info(python_bot_orders)")}
-            for col in ("intent_json", "operation_id"):  # DB produksi lama
-                if col not in ocols:
-                    conn.execute(f"ALTER TABLE python_bot_orders ADD COLUMN {col} TEXT")
 
     # -- config ---------------------------------------------------------------------------------
 
@@ -459,9 +444,8 @@ class PyBotStore:
         bad = set(fields) - allowed
         if bad:
             raise KeyError(f"unknown state fields {bad}")
-        cur = self.get_state(bot_id)
-        cur.update(fields)
         with self._store.transaction() as conn:
+            cur = {**self.get_state(bot_id), **fields}
             conn.execute(
                 """
                 INSERT INTO python_bot_runtime_state (bot_id, enabled, execution_mode, paused,
@@ -579,7 +563,8 @@ class PyBotStore:
     def owners_map(self, account_key: str) -> dict[str, str]:
         with self._store.connect() as conn:
             rows = conn.execute(
-                "SELECT position_id, bot_id FROM python_bot_positions WHERE account_key = ?",
+                "SELECT position_id, bot_id FROM python_bot_positions WHERE account_key = ? "
+                "ORDER BY opened_at",
                 (account_key,),
             ).fetchall()
         return {str(r["position_id"]): str(r["bot_id"]) for r in rows}
@@ -758,9 +743,9 @@ class PyBotStore:
         """Insert as SUBMITTED. False when this clientOrderId was already used (duplicate)."""
         with self._store.transaction() as conn:
             cur = conn.execute(
-                "INSERT OR IGNORE INTO python_bot_orders (client_order_id, bot_id, instrument, "
+                "INSERT INTO python_bot_orders (client_order_id, bot_id, instrument, "
                 "side, mode, broker_cid, status, created_at, intent_json) VALUES "
-                "(?, ?, ?, ?, ?, ?, 'SUBMITTED', ?, ?)",
+                "(?, ?, ?, ?, ?, ?, 'SUBMITTED', ?, ?) ON CONFLICT DO NOTHING",
                 (
                     client_order_id,
                     bot_id,
@@ -803,7 +788,7 @@ class PyBotStore:
             q += " AND bot_id = ?"
             args.append(bot_id)
         with self._store.connect() as conn:
-            return [dict(r) for r in conn.execute(q, args).fetchall()]
+            return [dict(r) for r in conn.execute(q + " ORDER BY created_at", args).fetchall()]
 
     # -- audit ----------------------------------------------------------------------------------
 
@@ -821,7 +806,8 @@ class PyBotStore:
         with self._store.transaction() as conn:
             cur = conn.execute(
                 "INSERT INTO python_bot_audit_logs (bot_id, instrument, event_type, mode, "
-                "skip_reason, message, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "skip_reason, message, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "RETURNING id",
                 (
                     bot_id,
                     instrument,
@@ -833,7 +819,7 @@ class PyBotStore:
                     _now(),
                 ),
             )
-            return int(cur.lastrowid or 0)
+            return int(cur.fetchone()["id"])
 
     def audit_rows(
         self,
@@ -901,7 +887,7 @@ class PyBotStore:
         if bot_id:
             q += " AND bot_id = ?"
             args.append(bot_id)
-        q += " GROUP BY bot_id, event_type, sr"
+        q += " GROUP BY bot_id, event_type, sr ORDER BY bot_id, event_type, sr"
         with self._store.connect() as conn:
             return [dict(r) for r in conn.execute(q, args).fetchall()]
 
@@ -909,11 +895,11 @@ class PyBotStore:
         hour = int(datetime.now(UTC).timestamp()) // 3600 * 3600
         with self._store.transaction() as conn:
             conn.execute(
-                "INSERT INTO python_bot_skip_counts (bot_id, instrument, skip_reason, mode, "
+                "INSERT INTO python_bot_skip_counts AS c (bot_id, instrument, skip_reason, mode, "
                 "hour_ts, "
                 "count) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(bot_id, instrument, "
                 "skip_reason, mode, "
-                "hour_ts) DO UPDATE SET count = count + 1",
+                "hour_ts) DO UPDATE SET count = c.count + 1",
                 (bot_id, instrument, reason, mode, hour),
             )
 
@@ -1015,7 +1001,7 @@ class PyBotStore:
             cur = conn.execute(
                 "INSERT INTO python_bot_virtual_signals (kind, variant, experiment_id, bot_id, "
                 "instrument, mode, skip_reason, side, entry, sl, tp, bar_ts, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 (
                     row["kind"],
                     row.get("variant", ""),
@@ -1032,7 +1018,7 @@ class PyBotStore:
                     _now(),
                 ),
             )
-            return int(cur.lastrowid or 0)
+            return int(cur.fetchone()["id"])
 
     def virtual_exists(
         self, kind: str, bot_id: str, instrument: str, bar_ts: int | None, key: str, ref: str
@@ -1045,7 +1031,7 @@ class PyBotStore:
         with self._store.connect() as conn:
             row = conn.execute(
                 "SELECT 1 FROM python_bot_virtual_signals WHERE kind = ? AND bot_id = ? AND "  # noqa: S608
-                f"instrument = ? AND bar_ts IS ? AND {col} = ?{extra} LIMIT 1",
+                f"instrument = ? AND bar_ts IS NOT DISTINCT FROM ? AND {col} = ?{extra} LIMIT 1",
                 args,
             ).fetchone()
         return row is not None
@@ -1057,7 +1043,7 @@ class PyBotStore:
             q += " AND instrument = ?"
             args.append(instrument)
         with self._store.connect() as conn:
-            return [dict(r) for r in conn.execute(q, args).fetchall()]
+            return [dict(r) for r in conn.execute(q + " ORDER BY id", args).fetchall()]
 
     def update_virtual(self, vid: int, **fields: Any) -> None:
         allowed = {

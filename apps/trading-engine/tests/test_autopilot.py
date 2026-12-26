@@ -19,6 +19,7 @@ from app.schemas.trading import (
     TradingOpenPositionRequest,
     TradingPlaceOrderRequest,
 )
+from tests.pg import db_url
 from tests.sim_broker import sim_app
 
 
@@ -29,6 +30,7 @@ def _settings(tmp_path: Path) -> Settings:
         http_host="127.0.0.1",
         http_port=8090,
         data_dir=tmp_path,
+        database_url=db_url(tmp_path),
         instrument="XAUUSD",
         exness_discovery_base_url="",
         exness_api_key="",

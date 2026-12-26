@@ -13,6 +13,7 @@ import pytest
 
 from app.config import Settings
 from app.notifications import TradeNotifier, scrub_event_payload
+from tests.pg import db_url
 from tests.sim_broker import SimRuntime
 
 KEY = "EXN-EVT-FAKE-KEY-3a91"
@@ -27,6 +28,7 @@ def _settings(tmp_path: Path) -> Settings:
         {
             "NYX_ENV": "test",
             "TRADING_DATA_DIR": str(tmp_path),
+            "TRADING_DATABASE_URL": db_url(tmp_path),
             "NYX_TRADING_AI_BRIDGE_URL": "http://gateway:8091",
             "EXN_API_KEY": KEY,
         }

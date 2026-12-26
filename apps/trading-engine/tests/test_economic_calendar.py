@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.economic_calendar import _fed_events, _ical_events
+from tests.pg import db_url
 
 BLS_ICS = """BEGIN:VCALENDAR
 BEGIN:VEVENT
@@ -124,6 +125,7 @@ async def test_economic_calendar_transient_backoff_and_browser_headers(monkeypat
         http_host="127.0.0.1",
         http_port=8090,
         data_dir=Path(tmp_path),
+        database_url=db_url(Path(tmp_path)),
         instrument="XAUUSD",
         exness_discovery_base_url="",
         exness_api_key="",
