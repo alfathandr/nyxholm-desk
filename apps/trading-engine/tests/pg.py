@@ -1,6 +1,6 @@
 """PostgreSQL schemas for tests: one per path, so a store can be reopened by the same path.
 
-``TEST_DATABASE_URL`` names a database whose user may create schemas. See docs/pengembangan.md.
+``TEST_DATABASE_URL`` names a database whose user may create schemas. See docs/postgres.md.
 """
 
 from __future__ import annotations

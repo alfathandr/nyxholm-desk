@@ -46,8 +46,8 @@ export function problem(status: number, body: unknown, retryAfter?: number): Api
   const text = [p["title"], p["message"], p["error"]].find((v): v is string => typeof v === "string" && v !== "");
   const code = typeof p["code"] === "string" ? p["code"] : undefined;
   const message = details[0] ?? text ?? `Permintaan gagal (HTTP ${status})`;
-  /* 502 dan 504 datang dari perantara: hasil di engine tidak diketahui. */
-  return status === 502 || status === 504
+  /* 502 dan 504 datang dari perantara, dan database engine bisa mati setelah order terkirim: hasilnya tidak diketahui. */
+  return status === 502 || status === 504 || code === "database_unavailable"
     ? new NoAnswerError(message, status, code, details, retryAfter)
     : new ApiError(message, status, code, details, retryAfter);
 }

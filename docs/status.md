@@ -4,8 +4,8 @@
 |---|---|---|
 | 0 | Repo dan rencana | Selesai, disetujui 26 Desember 2026 |
 | 1 | Salin engine dan gateway, CI | Selesai |
-| 2 | Pangkas: shadow, demo sim, Hyper Scalper, modul di luar trading | Selesai, menunggu konfirmasi pemilik |
-| 3 | PostgreSQL | Belum |
+| 2 | Pangkas: shadow, demo sim, Hyper Scalper, modul di luar trading | Selesai |
+| 3 | PostgreSQL | Selesai, menunggu konfirmasi pemilik |
 | 4 | Login, role, halaman Pengguna | Belum |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Belum |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Belum |
@@ -66,10 +66,33 @@ Selebihnya test dan berkas pendukung:
 
 Label akun masih Live untuk semua akun Exness. Label Demo atau Real menurut jenis akun dikerjakan di Fase 5, bersama halaman untuk menambah akun.
 
+## Fase 3
+
+Cara pakai, cadangan, dan pemulihan ada di `docs/postgres.md`.
+
+| Bagian | Sekarang |
+|---|---|
+| Engine | `app/db.py` memberi antarmuka yang sama seperti `sqlite3`, jadi pemanggilnya tetap. Yang diubah hanya SQL khusus SQLite |
+| Gateway | Driver pgx, migrasi dan sqlc dipindah ke PostgreSQL. `NYX_DATA_DIR` diganti `NYX_DATABASE_URL_FILE` |
+| Satu penulis | Transaksi tulis di skema yang sama saling menunggu, seperti di SQLite. Baca lalu tulis yang dulu di luar transaksi (batas risiko, setelan Autopilot, status bot, patokan harian, gagal login, rotasi token sesi) dipindah ke dalamnya |
+| Migrasi database lama | Dihapus, karena database ini baru. Isi awal, kolom, tipe, dan indeks dibandingkan otomatis dengan database SQLite baru dan hasilnya sama |
+| Status sistem | Komponen `sqlite` menjadi `database` |
+
+Database kini proses terpisah yang bisa mati sendiri, jadi ini ikut diperbaiki:
+
+| Masalah | Perbaikan |
+|---|---|
+| Kill switch berhenti sebelum menutup posisi bila database mati | Posisi tetap ditutup dan pending order dibatalkan. Kegagalan catatannya dilaporkan |
+| Tugas bot berhenti selamanya bila database mati sebentar, termasuk penjagaan posisinya | Siklus berikutnya tetap berjalan |
+| Gagal database dijawab 500 | 503 `database_unavailable`. Web memperlakukannya sebagai hasil tidak pasti: posisi dan order dimuat ulang, order tidak dikirim ulang |
+
+Test order bersamaan ada di `apps/trading-engine/tests/test_database.py`. Test itu sudah dibuktikan gagal ketika kunci penulis atau kunci entry dilepas.
+
 ## Belum diuji
 
+- Cadangan ke penyimpanan luar yang sebenarnya. Uji pemulihan memakai folder lokal sebagai tujuan rclone.
+- Memori PostgreSQL dengan batas 512 MB dan data berbulan-bulan. Diukur di Fase 7.
 - `apps/web/e2e/gateway` masih ditulis untuk login passkey dan gateway lama, tidak ikut CI, dan ditulis ulang di Fase 4.
-
 - Exness sungguhan. Semua test memakai broker tiruan.
 - Penggabungan fitur dari `nyxholm-trading` baru dicoba dengan perubahan buatan di clone sementara.
 - Deploy. Compose dan skrip di `deploy/` masih milik frontend lama dan ditulis ulang di Fase 7.

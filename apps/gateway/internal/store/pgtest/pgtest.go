@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// DefaultURL is the local test database (docs/pengembangan.md); TEST_DATABASE_URL overrides it.
+// DefaultURL is the local test database (docs/postgres.md); TEST_DATABASE_URL overrides it.
 const DefaultURL = "postgresql://uji:uji@127.0.0.1:5433/uji"
 
 // Server returns the URL of a database user that may create schemas and roles.

@@ -9,9 +9,12 @@ Aplikasi trading Nyxholm dengan backend sendiri. Belum bisa dipasang, lihat `doc
 | `apps/trading-engine` | Engine Python. Dari `nyxholm` |
 | `api/` | Kontrak OpenAPI gateway |
 | `docs/rencana.md` | Struktur, database, hak akses, fase |
+| `docs/postgres.md` | Database: test, skema, cadangan, pemulihan |
 | `docs/status.md` | Kemajuan dan bukti tiap fase |
 
 ## Menjalankan test
+
+Test engine dan gateway butuh PostgreSQL 16 di port 5433. Cara menyalakannya ada di `docs/postgres.md`.
 
 ```bash
 cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e --trace off

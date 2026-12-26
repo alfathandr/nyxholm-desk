@@ -28,6 +28,8 @@ describe("problem", () => {
 
   it("menandai 502 dan 504 sebagai hasil yang tidak diketahui", () => {
     expect(problem(504, null)).toBeInstanceOf(NoAnswerError);
+    expect(problem(503, { code: "database_unavailable" })).toBeInstanceOf(NoAnswerError);
+    expect(problem(503, null)).not.toBeInstanceOf(NoAnswerError);
     expect(problem(422, null)).not.toBeInstanceOf(NoAnswerError);
   });
 });

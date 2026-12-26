@@ -25,6 +25,13 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Mock API hanya untuk test dan pengembangan UI, di folder test, tidak ikut build produksi.
 - `docs/` tidak ikut build atau image produksi. `support.js` dan `bundle.js` dari desain tidak dimuat di produksi.
 
+## Database
+
+- Baca lalu tulis harus di dalam satu transaksi: `TradingStore.transaction()` di engine, `store.Tx` atau `store.BeginWrite` di gateway. Hanya itu yang memegang kunci penulis. Di luar itu dua permintaan bisa membaca nilai lama yang sama.
+- Placeholder engine tetap `?`, diterjemahkan `app/db.py`. Gateway memakai `$1`, dan kueri di `queries.sql` dibuat ulang dengan sqlc.
+- Kill switch dan loop yang menjaga posisi tidak boleh berhenti karena database mati.
+- Test memakai PostgreSQL sungguhan, satu skema per test. Lihat `docs/postgres.md`.
+
 ## Aturan trading
 
 - Instrumen aktif hanya satu per pengguna. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
