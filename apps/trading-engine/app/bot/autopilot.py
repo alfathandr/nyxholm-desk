@@ -2582,7 +2582,7 @@ class AIAutopilotRunner:
                         ),
                     )
                     receipt = (
-                        f"- ⚡ **Python Armed Executor (Limit Retrace):** "
+                        f"- **Python Armed Executor (Limit Retrace):** "
                         f"**{side.upper()} LIMIT {vol} lot** @ `{limit_px_str}` "
                         f"(diskon `{retrace_fmt}` dari `{tf}` close `{bar.close}` "
                         f"Rencana AI #{cycle_ref}) | SL: `{sl_str}` | TP: `{tp_str}`"
@@ -2673,7 +2673,7 @@ class AIAutopilotRunner:
                             "liveRr": None if gate.live_rr is None else f"{gate.live_rr:.3f}",
                         }
                     ],
-                    receipts=[f"- ⛔ **Python Armed Executor:** {gate.message}"],
+                    receipts=[f"- **Python Armed Executor:** {gate.message}"],
                     increment_cycle=False,
                 )
                 continue
@@ -2747,7 +2747,7 @@ class AIAutopilotRunner:
                     overwrite_existing=True,
                 )
                 receipt = (
-                    f"- ⚡ **Python Armed Executor:** **{side.upper()} {vol} lot** "
+                    f"- **Python Armed Executor:** **{side.upper()} {vol} lot** "
                     f"@ `{fmt_price(live_entry, tick.point_digits)}` "
                     f"(konfirmasi {tf} close `{bar.close}` dari Rencana AI #{cycle_ref}) "
                     f"| SL: `{sl_str}` | TP: `{tp_str}`"
@@ -3059,7 +3059,7 @@ class AIAutopilotRunner:
         if reason is not None:
             self._last_urgent_wake_at = now
             self._pending_urgent_reason = reason
-            self._current_activity = f"⚡ {reason}"
+            self._current_activity = reason
             self._wake_event.set()
             await self._broadcast_state()
 
@@ -3173,14 +3173,14 @@ class AIAutopilotRunner:
         sized = dict(act)
         sized.pop("lot", None)
         sized["volume"] = sizing.volume
-        notes = [f"- 📐 {sizing.reason}"]
+        notes = [f"- {sizing.reason}"]
         notes.extend(f"- {w}" for w in sizing.warnings)
         plan = sizing.exit_plan
         if plan is not None and plan.kind == "SPLIT" and sizing.is_l2:
             # minLot L1 + new L2: L1 keeps its structural TP, the new ticket is the runner.
             sized.pop("takeProfit", None)
             sized.pop("take_profit", None)
-            notes.append(f"- ✂️ {plan.reason}")
+            notes.append(f"- {plan.reason}")
         elif plan is not None and plan.kind == "PARTIAL":
             tp1 = self._opt_float(act.get("tp1"))
             if tp1 is not None:
@@ -3188,7 +3188,7 @@ class AIAutopilotRunner:
                     "tp1": tp1,
                     "closeVolume": f"{plan.tp1_close_volume:g}",
                 }
-                notes.append(f"- ✂️ {plan.reason} (TP1 {act.get('tp1')})")
+                notes.append(f"- {plan.reason} (TP1 {act.get('tp1')})")
         return sized, "\n".join(notes)
 
     @staticmethod
@@ -3420,7 +3420,7 @@ class AIAutopilotRunner:
                                 .upper()
                             )
                             note = (
-                                f"- 🔒 **Plan Lock Clamp ({side.upper()} {order_type_lbl}):** "
+                                f"- **Plan Lock Clamp ({side.upper()} {order_type_lbl}):** "
                                 f"harga `{raw_px}` dikunci kembali ke `{locked_px_str}`."
                             )
                             return clamped, note, None
@@ -3518,17 +3518,17 @@ class AIAutopilotRunner:
 
             self._running_cycle = True
             if trigger_reason:
-                self._current_activity = f"⚡ {trigger_reason}"
+                self._current_activity = trigger_reason
             elif wind_down_reason:
                 self._current_activity = (
                     f"⏳ Mengawal {self._active_open_positions} posisi tersisa..."
                 )
             elif self._active_guard_mode:
                 self._current_activity = (
-                    f"🛡️ Menganalisa M1/M5/M15 & mengawal {self._active_open_positions} posisi..."
+                    f"Menganalisa M1/M5/M15 & mengawal {self._active_open_positions} posisi..."
                 )
             else:
-                self._current_activity = f"🔍 Menganalisa M1/M5/M15 peluang {display_name}..."
+                self._current_activity = f"Menganalisa M1/M5/M15 peluang {display_name}..."
             await self._broadcast_state()
 
             ai_meta = None
@@ -3671,12 +3671,12 @@ class AIAutopilotRunner:
                     live_ctx_positions = []
                 clamped_locks: dict[str, dict[str, Any]] = {}
                 for lock_note in plan_lock_notes:
-                    if lock_note.startswith("🔒 Plan Lock "):
+                    if lock_note.startswith("Plan Lock "):
                         for pv in plan_visuals:
                             pv_side = str(pv.get("side") or "").strip().lower()
                             if (
                                 pv_side in ("buy", "sell")
-                                and f"🔒 Plan Lock {pv_side.upper()}" in lock_note
+                                and f"Plan Lock {pv_side.upper()}:" in lock_note
                                 and pv.get("locked") is True
                             ):
                                 clamped_locks[pv_side] = dict(pv)
@@ -3698,7 +3698,7 @@ class AIAutopilotRunner:
                 router_model = ai_meta.get("routerModel") or model_name
                 receipts.insert(
                     0,
-                    f"- 🧭 Router AI: role `{ai_meta.get('role') or role}`"
+                    f"- Router AI: role `{ai_meta.get('role') or role}`"
                     + (f", model `{router_model}`" if router_model else "")
                     + (f", effort `{ai_meta.get('effort')}`" if ai_meta.get("effort") else "")
                     + (" (cadangan)" if ai_meta.get("fallbackUsed") else ""),

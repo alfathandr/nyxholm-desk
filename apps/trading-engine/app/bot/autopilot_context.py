@@ -2182,7 +2182,7 @@ def apply_plan_lock(
             "invalidated": "level invalidasi tersentuh",
             "drifted": f"harga menjauh > {drift_lbl}",
         }[reason]
-        notes.append(f"🔓 Plan Lock {side.upper()}{ref_txt} dilepas ({reason_txt}).")
+        notes.append(f"Plan Lock {side.upper()}{ref_txt} dilepas ({reason_txt}).")
 
     final: list[dict[str, object]] = []
     used_sides: set[str] = set()
@@ -2200,7 +2200,7 @@ def apply_plan_lock(
             clean = {k: v for k, v in plan.items() if k != "replaceLock"}
             final.append(dict(clean, lockedAtTs=now_ts))
             notes.append(
-                f"🔁 Plan Lock {side.upper()} diganti AI (struktur berubah, `replaceLock`)."
+                f"Plan Lock {side.upper()} diganti AI (struktur berubah, `replaceLock`)."
             )
             continue
         locked_at = lock.get("lockedAtTs")
@@ -2217,8 +2217,8 @@ def apply_plan_lock(
         merged["locked"] = True
         final.append(merged)
         notes.append(
-            f"🔒 Plan Lock {side.upper()}: AI menggeser level {old_ref:.{d}f} → {new_ref:.{d}f}; "
+            f"Plan Lock {side.upper()}: AI menggeser level {old_ref:.{d}f} -> {new_ref:.{d}f}; "
             f"level awal {old_ref:.{d}f} dipertahankan (belum invalid, jarak harga "
-            f"{abs(price - old_ref):.{d}f} ≤ {drift_lbl})."
+            f"{abs(price - old_ref):.{d}f} <= {drift_lbl})."
         )
     return final, notes

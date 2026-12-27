@@ -343,6 +343,11 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 		return
 	}
 	router := f.tradingAIRouter()
+	if router.Paused(ctx) {
+		w.Header().Set("X-Trading-AI-Hold", "1")
+		http.Error(w, "Model Hermes sedang dijeda sementara karena batas kuota. Tunggu jeda berakhir atau reset kuota.", http.StatusBadGateway)
+		return
+	}
 	rawMsgs := make([]json.RawMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		role := m.Role
@@ -376,11 +381,21 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 	w.WriteHeader(http.StatusOK)
 	_ = rc.Flush()
 
-	if err := f.Hermes.StreamTextDeltas(ctx, prof.ID, chatReq, func(delta string) {
+	started := time.Now()
+	var sample strings.Builder
+	streamErr := f.Hermes.StreamTextDeltas(ctx, prof.ID, chatReq, func(delta string) {
+		if sample.Len() < 640 {
+			sample.WriteString(delta)
+		}
 		writeSSE(rc, delta)
-	}); err != nil {
-		router.RecordFailure(ctx, tradingx.RoleFastScannerAndGuard, err)
-		writeSSE(rc, fmt.Sprintf("\n\n[Hermes profile %q error: %v]", prof.Name, err))
+	})
+	if streamErr != nil {
+		router.RecordFailure(ctx, tradingx.RoleFastScannerAndGuard, streamErr)
+		writeSSE(rc, fmt.Sprintf("\n\n[Hermes profile %q error: %v]", prof.Name, streamErr))
+	} else if txt := sample.String(); tradingx.IsQuotaReply(txt) {
+		router.RecordFailure(ctx, tradingx.RoleFastScannerAndGuard, &tradingx.AIRuntimeError{Status: 429, Message: txt})
+	} else {
+		router.RecordSuccess(ctx, tradingx.RoleFastScannerAndGuard, time.Since(started).Milliseconds())
 	}
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	_ = rc.Flush()

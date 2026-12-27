@@ -357,6 +357,7 @@ func LoadRouterConfig(ctx context.Context, db *sql.DB) (AIRouterConfig, error) {
 		return LegacyRouterConfig(), nil
 	}
 	cfg := SingleRouterConfig(stored.TimeoutSeconds)
+	cfg.Configured = true
 	for _, r := range routerRoles {
 		if rr, ok := stored.Roles[r.ID]; ok && rr.TimeoutSeconds >= 1 && rr.TimeoutSeconds <= routerMaxTimeoutSeconds {
 			cur := cfg.Roles[r.ID]
@@ -374,6 +375,7 @@ func SaveRouterConfig(ctx context.Context, db *sql.DB, in AIRouterConfig) (AIRou
 	if err != nil {
 		return AIRouterConfig{}, err
 	}
+	cfg.Configured = true
 	cfg.UpdatedAt = time.Now().Unix()
 	if db == nil {
 		cfg.Revision = in.Revision + 1

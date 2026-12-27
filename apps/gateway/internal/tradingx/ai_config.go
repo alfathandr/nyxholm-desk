@@ -86,6 +86,8 @@ func LoadAIConfig(ctx context.Context, db *sql.DB) (AIConfig, error) {
 	if err != nil {
 		return DefaultAIConfig(), err
 	}
+	// Single-model routing: drop any stale override left in existing DB rows before simplification.
+	cfg.HermesModel, cfg.HermesProvider = "", ""
 	return cfg, nil
 }
 

@@ -111,11 +111,17 @@ func TestTradingAIRouterSingleModelUsesHermesDefault(t *testing.T) {
 	}
 	if res := h.do("PUT", "/v1/trading/ai-router/config", map[string]any{"roles": map[string]any{
 		"fast_scanner_and_guard": map[string]any{"primaryModel": "hermes_default", "timeoutSeconds": 33},
-	}}, hdr); res.status != http.StatusOK || !strings.Contains(string(res.body), `"timeoutSeconds":33`) {
+	}}, hdr); res.status != http.StatusOK || !strings.Contains(string(res.body), `"timeoutSeconds":33`) || !strings.Contains(string(res.body), `"configured":true`) {
 		t.Fatalf("timeout edit %d %s", res.status, res.body)
 	}
+	if res := h.do("PUT", "/v1/trading/ai-router/config", map[string]any{
+		"revision": 999,
+		"roles":    map[string]any{"fast_scanner_and_guard": map[string]any{"primaryModel": "hermes_default", "timeoutSeconds": 40}},
+	}, hdr); res.status != http.StatusConflict {
+		t.Fatalf("stale revision must 409, got %d %s", res.status, res.body)
+	}
 
-	// Test ping works, then a Hermes 429 pauses the single model and holds the engine.
+	// Test ping works, then a Hermes 429 pauses the single model and holds both advise and live chat.
 	if test := h.do("POST", "/v1/trading/ai-router/test", map[string]any{"role": "fast_scanner_and_guard"}, hdr); test.status != http.StatusOK || !strings.Contains(string(test.body), `"ok":true`) {
 		t.Fatalf("router test %d %s", test.status, test.body)
 	}
@@ -131,6 +137,12 @@ func TestTradingAIRouterSingleModelUsesHermesDefault(t *testing.T) {
 	mu.Unlock()
 	if rec := advise(`{"systemPrompt":"sys","userPayload":"{}"}`); rec.Code != http.StatusBadGateway || rec.Header().Get("X-Trading-AI-Hold") != "1" {
 		t.Fatalf("paused advise %d", rec.Code)
+	}
+	chatReq := httptest.NewRequest(http.MethodPost, "/internal/trading/ai/chat/stream", bytes.NewBufferString(`{"systemPrompt":"sys","messages":[{"role":"user","content":"hi"}]}`))
+	chatRec := httptest.NewRecorder()
+	h.fromEngine(chatRec, chatReq)
+	if chatRec.Code != http.StatusBadGateway || chatRec.Header().Get("X-Trading-AI-Hold") != "1" {
+		t.Fatalf("paused live chat must 502 with hold header, got %d %s", chatRec.Code, chatRec.Body.String())
 	}
 	mu.Lock()
 	if len(calls) != n {
@@ -261,11 +273,6 @@ func TestTradingHermesModelsMergesAllProfiles(t *testing.T) {
 		t.Fatalf("explicit profile must stay scoped: %s", one.body)
 	}
 }
-
-// Reproduces the reported failure and the fix. A Hermes whose chat endpoint hangs up when a model
-// arrives without a provider (so the profile's own default provider serves it) answers fine when
-// the model carries "anthropic". The router must send the provider, say what it used, report the
-// real latency and error, and separate a dead agent from a path that is simply not served.
 
 func TestResolveRouterPutPartialRoles(t *testing.T) {
 	current := tradingx.LegacyRouterConfig()

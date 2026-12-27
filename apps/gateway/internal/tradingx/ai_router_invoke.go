@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -76,8 +75,12 @@ var (
 	unavailErrRe = regexp.MustCompile(`(?i)model[^.\n]{0,80}(?:not found|not available|unavailable|deprecated|does not exist|not supported|no longer|retired|unknown|decommissioned)|(?:unknown|invalid|unsupported|deprecated|retired) model|no such model|model_not_found`)
 )
 
-// isQuotaReply reports a quota notice delivered as content: short, no JSON, explicit wording.
+// IsQuotaReply reports a quota notice delivered as content: short, no JSON, explicit wording.
 // quotaErrRe is deliberately not used: it matches words that occur in market analysis.
+func IsQuotaReply(content string) bool {
+	return isQuotaReply(content)
+}
+
 func isQuotaReply(content string) bool {
 	text := strings.ToLower(strings.TrimSpace(content))
 	return len(text) < 600 && !strings.Contains(text, "{") && quotaReplyRe.MatchString(text)
@@ -435,6 +438,13 @@ func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest)
 	return AIRouterResult{}, failed
 }
 
+// RecordSuccess lets other Hermes consumers (Live Chat stream) report a healthy completion
+// on the shared model.
+func (r *AIRouter) RecordSuccess(ctx context.Context, role string, latencyMs int64) {
+	r.ensureLoaded(ctx)
+	r.recordSuccess(ctx, role, routerKey, latencyMs)
+}
+
 // RecordFailure lets other Hermes consumers (Live Chat stream) report an upstream failure so a
 // quota limit pauses the shared model for every role.
 func (r *AIRouter) RecordFailure(ctx context.Context, role string, err error) {
@@ -702,27 +712,13 @@ func (r *AIRouter) recordFailure(ctx context.Context, role, key, reason, kind, e
 	})
 }
 
-// Statuses returns the effective status for every catalog model plus any stored custom keys.
+// Statuses returns the effective status for the single Hermes catalog model.
 func (r *AIRouter) Statuses(ctx context.Context) []AIModelStatus {
 	r.ensureLoaded(ctx)
 	now := r.now()
-	seen := map[string]bool{}
 	out := make([]AIModelStatus, 0, len(routerCatalog))
 	for _, m := range routerCatalog {
 		out = append(out, r.statusOf(m.ID, now))
-		seen[m.ID] = true
-	}
-	r.mu.Lock()
-	extra := make([]string, 0)
-	for k := range r.statuses {
-		if !seen[k] {
-			extra = append(extra, k)
-		}
-	}
-	r.mu.Unlock()
-	sort.Strings(extra)
-	for _, k := range extra {
-		out = append(out, r.statusOf(k, now))
 	}
 	return out
 }

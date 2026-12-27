@@ -215,15 +215,34 @@ func TestSingleRouterPersistence(t *testing.T) {
 	}
 	_, _ = r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{})
 
+	// Simulate legacy multi-model rows left in an upgraded database.
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO trading_ai_model_status (model, status, updated_at) VALUES ('gemini-4-neon', 'READY', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO trading_ai_config (id, mode, hermes_profile_id, hermes_model, hermes_provider, updated_at) VALUES (1, 'hermes', 'p1', 'gemini-4-neon', 'antigravity', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	loadedAI, err := LoadAIConfig(ctx, st.DB)
+	if err != nil || loadedAI.HermesModel != "" || loadedAI.HermesProvider != "" {
+		t.Fatalf("LoadAIConfig must strip legacy overrides: %v %+v", err, loadedAI)
+	}
+
 	r2 := NewAIRouter(st.DB, &fakeRouterRuntime{})
 	got, err := r2.Config(ctx)
-	if err != nil || got.Roles[RoleDeepAuditAndReeval].TimeoutSeconds != 77 || got.Roles[RoleDeepAuditAndReeval].PrimaryModel != ModelHermesDefault {
+	if err != nil || !got.Configured || got.Roles[RoleDeepAuditAndReeval].TimeoutSeconds != 77 || got.Roles[RoleDeepAuditAndReeval].PrimaryModel != ModelHermesDefault {
 		t.Fatalf("config: %v %+v", err, got)
+	}
+	if statuses := r2.Statuses(ctx); len(statuses) != 1 || statuses[0].Model != ModelHermesDefault {
+		t.Fatalf("Statuses must only report the single Hermes model, got %+v", statuses)
 	}
 	if !r2.Paused(ctx) {
 		t.Fatal("quota pause must persist across router instances")
 	}
 	if err := r2.ClearConfig(ctx); err != nil {
 		t.Fatal(err)
+	}
+	cleared, err := r2.Config(ctx)
+	if err != nil || cleared.Configured {
+		t.Fatalf("cleared config must have configured=false: %v %+v", err, cleared)
 	}
 }
