@@ -102,6 +102,9 @@ ACCOUNTS = {
         Account("10010002", "USC", 70000),
         Account("10010003", "USD", 900),
         Account("10010004", "USD", 1500),
+        Account("10010005", "USD", 1500),
+        Account("10010006", "USD", 800),
+        Account("10010007", "USD", 1000),
     )
 }
 ORDERS: list[dict[str, Any]] = []

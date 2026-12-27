@@ -12,9 +12,9 @@ test("jurnal: trade tercatat sendiri, terpisah per akun Exness, dan admin hanya 
   const [admin, friend] = [await contexts[0]!.newPage(), await contexts[1]!.newPage()];
   await login(admin);
   await expect(home(admin)).toBeVisible();
-  const made = await invite(admin, "Sari");
+  const made = await invite(admin, "Gita");
   await login(friend, made.email, made.password);
-  await connect(friend, "10010004");
+  await connect(friend, "10010005");
   await expect(home(friend)).toBeAttached({ timeout: 60_000 });
   let position = "";
 
@@ -44,34 +44,34 @@ test("jurnal: trade tercatat sendiri, terpisah per akun Exness, dan admin hanya 
     await expect(box).toContainText("Ditutup manual di");
     await expect(box).toContainText("Stop Loss dipasang di");
     await box.getByRole("button", { name: "FOMO" }).click();
-    await box.getByLabel("Catatan", { exact: true }).fill("Catatan Sari");
+    await box.getByLabel("Catatan", { exact: true }).fill("Catatan Gita");
     await box.getByRole("button", { name: "Simpan catatan" }).click();
     await expect(box.getByRole("status")).toHaveText("Catatan disimpan.");
   });
 
-  await test.step("admin membaca lewat akun Sari, dan tidak ada rute untuk mengubahnya", async () => {
+  await test.step("admin membaca lewat akun Gita, dan tidak ada rute untuk mengubahnya", async () => {
     const { body } = await call<{ items: { id: string; email: string }[] }>(admin, "GET", "/users");
     const id = body.items.find((u) => u.email === made.email)!.id;
     await admin.goto(at(`/pengguna/${id}/jurnal`));
     await expect(admin.getByRole("button", { name: /BTCUSD.*FOMO/ })).toBeVisible();
     expect((await call(admin, "PUT", `/users/${id}/trading/journal/${position}`, { note: "x" })).status).toBe(405);
     expect((await call(friend, "GET", `/users/${id}/trading/journal`)).status).toBe(403);
-    /* Jurnal admin sendiri tidak memuat trade Sari. */
+    /* Jurnal admin sendiri tidak memuat trade Gita. */
     expect(((await read(admin)).items ?? []).map((t) => t.positionId)).not.toContain(position);
   });
 
   await test.step("akun Exness lain punya jurnal sendiri, dan yang lama kembali saat akunnya dipakai lagi", async () => {
     await friend.goto(at("/akun"));
     await friend.getByRole("button", { name: "Tambah akun Exness" }).click();
-    await connect(friend, "10010003");
+    await connect(friend, "10010006");
     const card = (n: string) => friend.getByRole("group", { name: `Akun ${n}` });
-    await expect(card("10010003")).toContainText("Dipakai", { timeout: 30_000 });
+    await expect(card("10010006")).toContainText("Dipakai", { timeout: 30_000 });
     expect((await read(friend)).items).toEqual([]);
     expect((await call(friend, "GET", `/trading/journal/${position}`)).status).toBe(404);
-    await card("10010004").getByRole("button", { name: "Pakai akun ini" }).click();
-    await card("10010004").getByRole("button", { name: "Pakai Akun 10010004" }).click();
-    await expect(card("10010004")).toContainText("Dipakai", { timeout: 30_000 });
-    expect((await read(friend)).items.map((t) => [t.positionId, t.note])).toEqual([[position, "Catatan Sari"]]);
+    await card("10010005").getByRole("button", { name: "Pakai akun ini" }).click();
+    await card("10010005").getByRole("button", { name: "Pakai Akun 10010005" }).click();
+    await expect(card("10010005")).toContainText("Dipakai", { timeout: 30_000 });
+    expect((await read(friend)).items.map((t) => [t.positionId, t.note])).toEqual([[position, "Catatan Gita"]]);
   });
   for (const c of contexts) await c.close();
 });

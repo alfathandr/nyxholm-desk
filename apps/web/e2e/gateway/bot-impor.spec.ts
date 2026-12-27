@@ -24,12 +24,12 @@ test("bot impor milik teman trading di akunnya sendiri, dan hanya admin yang bis
   const [admin, friend] = [await contexts[0]!.newPage(), await contexts[1]!.newPage()];
   await login(admin);
   await expect(home(admin)).toBeVisible();
-  const made = await invite(admin, "Rani");
+  const made = await invite(admin, "Wulan");
   await login(friend, made.email, made.password);
-  await connect(friend, "10010003");
+  await connect(friend, "10010007");
   await expect(home(friend)).toBeAttached({ timeout: 60_000 });
   await admin.goto(at("/pengguna"));
-  const card = admin.getByRole("region", { name: "Rani", exact: true });
+  const card = admin.getByRole("region", { name: "Wulan", exact: true });
 
   await test.step("tanpa izin admin, impor ditolak server dan bagiannya tidak tampil", async () => {
     expect((await call(friend, "POST", "/trading/python-bots/custom", { text: JSON.stringify(RULES) })).status).toBe(403);
@@ -88,7 +88,7 @@ test("bot impor milik teman trading di akunnya sendiri, dan hanya admin yang bis
   });
 
   await test.step("admin melihat bot dan PnL-nya, pengguna lain tidak, dan izin yang dicabut mematikan bot", async () => {
-    await card.getByRole("link", { name: "Lihat akun Rani" }).click();
+    await card.getByRole("link", { name: "Lihat akun Wulan" }).click();
     const row = admin.getByRole("group", { name: "Bot Teman" });
     await expect(row).toContainText("PnL hari ini");
     await row.getByRole("button", { name: "Aturan bot" }).click();
