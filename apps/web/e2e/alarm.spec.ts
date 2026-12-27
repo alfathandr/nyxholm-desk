@@ -113,6 +113,21 @@ test("margin tinggi terlihat di chart, tiket, dan syarat instrumen", async ({ pa
   });
   await open(page, 1440, 900);
   await expect(page.locator(".nx-hmr")).toHaveText(/^Margin tinggi sampai .* WIB, leverage 1:200$/);
+  /* Di ponsel teksnya tetap utuh dan tidak keluar dari chart, juga jadwal terpanjang. */
+  await page.setViewportSize({ width: 360, height: 740 });
+  const label = page.locator(".nx-hmr");
+  const whole = () => label.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth);
+  await expect.poll(whole).toBe(true);
+  await shot(page, "margin-ponsel");
+  mock.edit((s) => (s.highMargin = [{ startsAt: new Date(Date.now() + hour).toISOString(), endsAt: new Date(Date.now() + 3 * hour).toISOString(), leverage: 200 }]));
+  await page.reload();
+  await expect(label).toHaveText(/^Margin tinggi .* WIB sampai .* WIB, leverage 1:200$/);
+  expect(await whole()).toBe(true);
+  await shot(page, "margin-ponsel-nanti");
+  mock.edit((s) => (s.highMargin = [{ startsAt: new Date(Date.now() - hour).toISOString(), endsAt: new Date(Date.now() + hour).toISOString(), leverage: 200 }]));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expect(label).toHaveText(/leverage 1:200$/);
   await page.getByRole("radio", { name: "Order", exact: true }).first().click();
   const ticket = page.getByRole("region", { name: "Order XAUUSD" });
   await expect(ticket).toContainText("Order baru butuh margin lebih besar.");

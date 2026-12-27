@@ -152,7 +152,7 @@ test("pengguna mengatur nomornya sendiri dan mengirim pesan uji, tanpa menyentuh
   await box.getByRole("button", { name: "Kirim pesan uji" }).click();
   await expect(box.getByRole("status")).toHaveText("Pesan uji dikirim ke +6281200001111.");
   expect(writes(mock, /notifications/).slice(-2)).toEqual([
-    ["PUT", "/trading/notifications/config", { enabled: true, number: "0812 0000 1111", categories: ["execution", "ratchet", "system_health"] }],
+    ["PUT", "/trading/notifications/config", { enabled: true, number: "0812 0000 1111", categories: ["execution", "ratchet", "system_health", "alarm"] }],
     ["POST", "/trading/notifications/test", expect.anything()],
   ]);
   expect(mock.calls().filter((c) => /^\/(users|wa|hermes|trading\/ai)(\/|$)/.test(c.path))).toEqual([]);

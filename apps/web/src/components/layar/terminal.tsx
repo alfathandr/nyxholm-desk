@@ -227,7 +227,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               {alarms.layer(g)}
               {levels.layer(g)}
               {margin && !only ? (
-                <span className={cx("nx-hmr caption nx-num", margin.now && "is-now")} style={{ top: g.height - 24, maxWidth: g.width - 12 }}>
+                <span className={cx("nx-hmr caption nx-num", margin.now && "is-now")} style={{ top: g.height - 4, maxWidth: g.width - 12 }}>
                   {margin.text}
                 </span>
               ) : null}
