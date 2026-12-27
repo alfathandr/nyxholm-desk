@@ -11,7 +11,12 @@ import json
 from typing import Any
 
 from app.instruments import get_instrument_profile, normalize_instrument
-from app.schemas.trading import TradingRiskLimits
+from app.schemas.trading import LimitName, TradingRiskLimits
+
+
+def limit_off(limits: Any, name: LimitName) -> bool:
+    """The owner switched this account limit off."""
+    return name in (getattr(limits, "disabled_limits", None) or ())
 
 
 def effective_max_total_lots(limits: TradingRiskLimits, instrument: str | None = None) -> str:
@@ -70,6 +75,7 @@ def risk_limits_snapshot(
             if limits.max_risk_pct_of_equity
             else {}
         ),
+        **({"disabledLimits": sorted(limits.disabled_limits)} if limits.disabled_limits else {}),
         **per,
     }
 

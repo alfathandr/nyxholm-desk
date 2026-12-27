@@ -99,6 +99,14 @@ class _Pending:
     at: float
 
 
+def trading_plan(bot: str) -> str:
+    """An imported bot is described by the first conditions of its trades (``entryReason``)."""
+    return TRADING_PLAN.get(bot) or (
+        "Bot aturan buatan pengguna. Alasan entry setiap posisi ada di entryReason. Rencana batal "
+        "bila alasan itu tidak berlaku lagi dan struktur harga berbalik melawan posisi."
+    )
+
+
 @dataclass
 class _Watch:
     """Review state of one bot on one instrument, named like the Autopilot runner's attributes
@@ -872,7 +880,7 @@ def _task(bot: str, pairs: list[tuple[dict[str, Any], Any]]) -> str:
     ]
     return (
         f"TUGAS: PANTAU POSISI BOT {BOT_NAMES[bot]}. openPositions dibuka oleh bot ini. "
-        f"Trading plan bot: {TRADING_PLAN[bot]} "
+        f"Trading plan bot: {trading_plan(bot)} "
         f"Detail plan per posisi: {json.dumps(plans, ensure_ascii=False)}\n"
         "Script bot (auto BE, SL+, partial close) tetap berjalan sendiri. Nilai apakah struktur "
         "harga masih sejalan dengan plan, lalu putuskan sendiri: tahan, modify_sltp, remove_tp "

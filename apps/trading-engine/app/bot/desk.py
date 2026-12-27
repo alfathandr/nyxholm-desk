@@ -74,6 +74,7 @@ from app.bot.state_machine import (
 from app.domain import TickSnapshot, fmt_price, parse_decimal, utc_now
 from app.instruments import get_instrument_profile, normalize_instrument
 from app.risk.desk_settings import ratchet_curve, risk_mode
+from app.risk.limits_version import limit_off
 from app.risk.ratchet import (
     PositionGuardState,
     RatchetCurve,
@@ -1484,7 +1485,10 @@ class AutopilotDesk:
             # clamped to maxLotPerTrade. Both only tighten: the guard still checks every order.
             cap_money = min(cap_money, risk_budget(equity, mode_, risk_value))
             owner_max = float(parse_decimal(limits.max_lot_per_trade))
-            if spec.min_lot <= owner_max < spec.max_lot:
+            if (
+                not limit_off(limits, "lotPerTrade")
+                and spec.min_lot <= owner_max < spec.max_lot
+            ):
                 spec = replace(spec, max_lot=owner_max)
         if limits.max_risk_pct_of_equity:
             # Stricter only; a non-positive equity yields a zero cap and the entry is skipped.

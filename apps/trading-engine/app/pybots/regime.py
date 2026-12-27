@@ -16,7 +16,8 @@ from app.pybots import indicators as ind
 from app.pybots.indicators import Bar
 from app.pybots.market import TF_SECONDS, MarketDataHub, Quote
 
-BAR_COUNTS = {"M1": 200, "M5": 300, "M15": 300, "H1": 200, "H4": 120}
+# Deep enough for the longest period an imported bot may use (app.pybots.rules).
+BAR_COUNTS = {"M1": 320, "M5": 320, "M15": 320, "H1": 320, "H4": 320}
 WIB_OFFSET_SECONDS = 7 * 3600
 
 

@@ -961,11 +961,10 @@ def test_live_halts_and_needs_confirm_to_reset_or_downgrade(tmp_path: Path) -> N
         )
     eng.update_config("mm_hunter", off, updated_by="u", reason="uji", confirm_live=True)
     assert eng.summary("mm_hunter")["dailyHalted"] is False  # halt tak berlaku lagi
-    # start ke live mengaktifkan kembali proteksi secara otomatis
+    # Saklar adalah pilihan pengguna: menyalakan bot tidak mengubahnya.
     _start(rt, "mm_hunter", "live")
-    cfg = eng.config("mm_hunter")[0]
-    assert cfg.risk.enableDailyLossHalt and "live" in cfg.risk.dailyHaltAppliesToExecutionModes
-    assert eng.summary("mm_hunter")["dailyHalted"] is True
+    assert eng.config("mm_hunter")[0].risk.enableDailyLossHalt is False
+    assert eng.summary("mm_hunter")["dailyHalted"] is False
 
 
 @pytest.mark.asyncio

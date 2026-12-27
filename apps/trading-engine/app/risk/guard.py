@@ -30,7 +30,7 @@ from app.instruments import (
 )
 from app.ledger.store import TradingStore
 from app.risk.halt import DualKillSwitch
-from app.risk.limits_version import describe_risk_limits, effective_max_total_lots
+from app.risk.limits_version import describe_risk_limits, effective_max_total_lots, limit_off
 from app.risk.sizing import SlotPosition, check_slots
 from app.schemas.trading import (
     TradingAccount,
@@ -439,7 +439,8 @@ class HardRiskGuard:
                 reasons.append(f"STALE_QUOTE:age_ms={quote.age_ms(now)}>{lim.max_quote_age_ms}")
             # Optional engine-enforced spread price delta cap (in native quote price units)
             max_sp_str = lim.max_spread_price or lim.max_spread_usd
-            if max_sp_str and str(max_sp_str).strip():
+            spread_off = limit_off(lim, "spread")
+            if not spread_off and max_sp_str and str(max_sp_str).strip():
                 checked.append("max_spread")
                 try:
                     max_sp = parse_decimal(max_sp_str, name="maxSpreadPrice")
@@ -454,7 +455,12 @@ class HardRiskGuard:
             # Optional engine-enforced actual USD spread cost cap
             # (`spreadPrice * lot * contractSize`). It grows with the lot, so for an order by hand
             # it would be a second lot limit, one that no screen shows.
-            if not manual and lim.max_spread_cost_usd and str(lim.max_spread_cost_usd).strip():
+            if (
+                not manual
+                and not spread_off
+                and lim.max_spread_cost_usd
+                and str(lim.max_spread_cost_usd).strip()
+            ):
                 checked.append("max_spread_cost")
                 try:
                     max_sp_cost = parse_decimal(
@@ -488,7 +494,7 @@ class HardRiskGuard:
                 reasons.append("INVALID_VOLUME:non_positive")
             elif vol < eff_vol_min:
                 reasons.append(f"VOLUME_TOO_SMALL:{vol}<{eff_vol_min}")
-            elif vol > max_lot:
+            elif vol > max_lot and not limit_off(lim, "lotPerTrade"):
                 reasons.append(f"LOT_LIMIT_EXCEEDED:{vol}>{max_lot}")
             elif spec.volume_max > ZERO and vol > spec.volume_max:
                 # Exness docs (InstrumentVolumeString): volume <= volume_max (5002).
@@ -565,7 +571,9 @@ class HardRiskGuard:
 
         # 3b. Aggregate lot cap: open positions + resting entry orders of this instrument plus
         # this order. A second 0.01 order cannot slip past a 0.01 cap.
-        if vol is not None and vol > ZERO and not manual:
+        if (
+            vol is not None and vol > ZERO and not manual and not limit_off(lim, "totalLots")
+        ):
             checked.append("total_lot_limit")
             try:
                 max_total = parse_decimal(
@@ -693,7 +701,11 @@ class HardRiskGuard:
         # the slot rule instead of maxOpenPositions; manual entries have no cap.
         is_python_bot = req.source in PYTHON_BOT_SOURCES
         is_ai_entry = req.source in AI_ORDER_SOURCES or is_python_bot
-        if open_positions is not None and not manual:
+        if (
+            open_positions is not None
+            and not manual
+            and not limit_off(lim, "openPositions")
+        ):
             checked.append("risk_slots")
             spread_cost = float(quote.spread_price) if quote is not None else 0.0
             slot_items = [
@@ -729,7 +741,11 @@ class HardRiskGuard:
             )
             if not slots.allowed:
                 reasons.append(f"SLOT_LIMIT_REACHED:{slots.reason_id}:{slots.reason}")
-        if not manual and (not is_ai_entry or is_python_bot or open_positions is None):
+        if (
+            not manual
+            and not limit_off(lim, "openPositions")
+            and (not is_ai_entry or is_python_bot or open_positions is None)
+        ):
             checked.append("max_open_positions")
             if account.open_positions_count >= lim.max_open_positions:
                 reasons.append(

@@ -530,6 +530,9 @@ class TradingHistoryResponse(StrictModel):
 
 RiskModeName = Literal["FIXED_BUCKET", "PERCENT_EQUITY"]
 RatchetProfileName = Literal["AUTO", "USD", "USC", "R"]
+# Account limits with an off switch of their own. The two others are off by value:
+# maxDailyLossUsd 0 and an empty maxRiskPerTradeUsd.
+LimitName = Literal["openPositions", "lotPerTrade", "totalLots", "spread"]
 
 
 class TradingInstrumentRiskLimits(StrictModel):
@@ -621,6 +624,8 @@ class TradingRiskLimits(StrictModel):
     min_live_rr: float = Field(default=0.0, alias="minLiveRr", ge=0.0, le=20.0, allow_inf_nan=False)
     # true: an AI llm_timeout cancels armed plans immediately instead of Python revalidating.
     block_armed_on_llm_timeout: bool = Field(default=False, alias="blockArmedOnLlmTimeout")
+    # Limits the owner switched off. Their values stay stored and apply again when switched on.
+    disabled_limits: list[LimitName] = Field(default_factory=list, alias="disabledLimits")
     instruments: dict[str, TradingInstrumentRiskLimits] = Field(default_factory=dict)
     # Read-only on output (ignored on PUT): global row revision and the content-addressed
     # version string of the active instrument's effective limits.

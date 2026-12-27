@@ -239,6 +239,7 @@ _SKIP_TEXT = {
     "BLOCKED_HOSTILE_REGIME": "Kondisi pasar tidak cocok untuk strategi ini.",
     "BLOCKED_SPREAD_RATIO": "Spread terlalu lebar.",
     "BLOCKED_SESSION": "Di luar jam sesi strategi.",
+    "BLOCKED_SCHEDULE": "Di luar jadwal bot.",
     "BLOCKED_BLACKOUT": "Menunggu jendela rilis berita selesai.",
     "BLOCKED_STALE_QUOTE": "Harga belum segar.",
     "BLOCKED_NO_DATA": "Data harga belum cukup.",

@@ -19,7 +19,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.instruments import normalize_instrument
-from app.pybots import insights, lab
+from app.pybots import custom_guide, insights, lab, rules
 from app.pybots.config import BOT_IDS, ConfigError, config_schema
 from app.pybots.execution import OwnershipViolation
 from app.pybots.mandates import MandateBody, MandatePolicy
@@ -582,6 +582,81 @@ async def put_ai_autopilot(request: Request, bot_id: str, body: AiAutopilotBody)
         return _engine(request).set_ai_autopilot(
             bot_id, body.enabled, updated_by=body.updatedBy
         )
+    except Exception as exc:
+        return _handle(exc)
+
+
+# -- imported bots -------------------------------------------------------------------------------
+
+
+class DefinitionText(_Body):
+    """What the user pasted or the file they picked, as it is. The checker finds the JSON in it."""
+
+    text: str = Field(..., min_length=1, max_length=rules.MAX_TEXT)
+    updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
+
+
+class ImportBody(DefinitionText):
+    replaceBotId: str | None = Field(None, max_length=32)  # noqa: N815
+
+
+def _parsed(text: str) -> rules.Program | JSONResponse:
+    try:
+        return rules.parse(text)
+    except rules.DefinitionError as exc:
+        resp = _with_errors(
+            _problem(422, "invalid_definition", "JSON bot tidak valid", str(exc)), exc.items
+        )
+        body = json.loads(resp.body)
+        body["fixText"] = custom_guide.error_text(exc.items)
+        return JSONResponse(body, status_code=422, media_type="application/problem+json")
+
+
+@router.get("/custom")
+async def custom_bots(request: Request) -> Any:
+    return _engine(request).custom_view()
+
+
+@router.get("/custom/guide")
+async def guide_for_ai() -> Any:
+    return {"text": custom_guide.guide(), "examples": custom_guide.EXAMPLES}
+
+
+@router.post("/custom/check")
+async def check_custom_bot(request: Request, body: ImportBody) -> Any:
+    """Read a definition without storing it: the rules in plain words, or what is wrong."""
+    program = _parsed(body.text)
+    if isinstance(program, JSONResponse):
+        return program
+    problem = _engine(request).custom.name_problem(program.name, replacing=body.replaceBotId)
+    if problem is not None:
+        return _handle(ConfigError([f"nama: {problem}"]))
+    return {
+        "name": program.name,
+        "note": program.note,
+        "definition": program.definition,
+        "summary": program.summary(),
+    }
+
+
+@router.post("/custom")
+async def import_custom_bot(request: Request, body: ImportBody) -> Any:
+    program = _parsed(body.text)
+    if isinstance(program, JSONResponse):
+        return program
+    try:
+        return _engine(request).import_bot(
+            program, replace_bot=body.replaceBotId, by=body.updatedBy
+        )
+    except Exception as exc:
+        return _handle(exc)
+
+
+@router.delete("/custom/{bot_id}")
+async def delete_custom_bot(request: Request, bot_id: str) -> Any:
+    try:
+        _engine(request).delete_bot(bot_id, by="user")
+        return {"deleted": bot_id}
     except Exception as exc:
         return _handle(exc)
 

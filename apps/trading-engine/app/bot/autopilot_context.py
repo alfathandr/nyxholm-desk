@@ -50,6 +50,7 @@ from app.risk.guard import (
     compute_daily_loss_usd,
     compute_remaining_daily_risk_budget_usd,
 )
+from app.risk.limits_version import limit_off
 from app.schemas.trading import (
     Timeframe,
     TradingAutopilotConfig,
@@ -798,7 +799,12 @@ async def build_context(
         },
         "safetyBelt": {
             "activeInstrument": profile.symbol,
-            "maxLotPerOrder": limits.max_lot_per_trade,
+            "maxLotPerOrder": (
+                f"{profile.volume_max:.2f}"
+                if limit_off(limits, "lotPerTrade")
+                else limits.max_lot_per_trade
+            ),
+            "disabledLimits": sorted(limits.disabled_limits),
             "maxOpenPositions": limits.max_open_positions,
             "maxDailyLossUsd": limits.max_daily_loss_usd,
             "dailyLossSoFarUsd": (
@@ -1455,7 +1461,13 @@ def build_prompts(
         f"${belt['maxDailyLossUsd']} ({day_loss_note}, committed risk "
         f"${belt['committedOpenAndPendingRiskUsd']}, remaining ${belt['dailyLossRemainingUsd']}), "
         f"spread <= {max_sp_str} (`<= ${max_sp_cost_str}` USD at {min_lot} lot). "
-        "When entryRiskAvailable is false, manage positions and existing orders only. "
+        + (
+            f"The owner switched these limits off, so the engine does not enforce them and their "
+            f"numbers are only a reference: {', '.join(belt['disabledLimits'])}. "
+            if belt.get("disabledLimits")
+            else ""
+        )
+        + "When entryRiskAvailable is false, manage positions and existing orders only. "
         "every position MUST have a Stop Loss. A SL may ONLY be tightened (never widened or "
         "removed). Fibonacci R:R is engine-enforced: mandatory minimum `1 : 1.618` when SL and TP "
         "are set (ideal `1 : 2.618`, runner `1 : 4.236+`). Always compute market-entry R:R from "

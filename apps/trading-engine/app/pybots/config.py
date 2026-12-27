@@ -22,8 +22,13 @@ from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.instruments import SUPPORTED_INSTRUMENTS, normalize_instrument
+from app.risk.limits_version import limit_off
 
-BOT_IDS: tuple[str, ...] = ("mm_hunter", "trend_runner")
+BUILT_IN_BOTS: tuple[str, ...] = ("mm_hunter", "trend_runner")
+# Every bot of this engine: the built-in ones, then the bots its user imported (app.pybots.custom).
+# An engine process serves one user, so these registries are the whole of what that user can run.
+# They are changed in place; import the object, never a copy of it.
+BOT_IDS: list[str] = list(BUILT_IN_BOTS)
 BOT_NAMES: dict[str, str] = {
     "ai_autopilot": "AI Autopilot",
     "mm_hunter": "MM Hunter",
@@ -50,7 +55,32 @@ class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
+def is_custom(bot_id: str) -> bool:
+    return bot_id.startswith("custom_")
+
+
 class RiskConfig(_Section):
+    capitalUsd: float | None = Field(
+        None,
+        gt=0,
+        le=1_000_000,
+        description="Modal yang dipilih pengguna untuk bot ini (USD). Hanya catatan preset.",
+    )
+    enableRiskCap: bool = Field(
+        True,
+        description=(
+            "Saklar batas riskPerTradeUsd. False: fixedLot, atau lot minimum broker, tetap dipakai "
+            "walau risikonya di atas riskPerTradeUsd. Tanpa fixedLot, riskPerTradeUsd tetap "
+            "menentukan ukuran lot."
+        ),
+    )
+    enableLossStreakCooldown: bool = Field(
+        True, description="Saklar jeda setelah maxConsecutiveLosses rugi beruntun."
+    )
+    enableTradesPerHour: bool = Field(True, description="Saklar batas maxTradesPerHour.")
+    enablePositionLimit: bool = Field(
+        True, description="Saklar batas maxOpenPositions dan maxPositionsPerInstrument."
+    )
     maxOpenPositions: int = Field(2, ge=1, le=5, description="Posisi terbuka maksimum bot ini.")
     maxPositionsPerInstrument: int = Field(
         1, ge=1, le=3, description="Posisi maksimum bot ini per instrumen (inventory cap)."
@@ -172,6 +202,15 @@ class FiltersConfig(_Section):
             'mis. ["04:55-05:10", "Mon-Fri 19:25-19:40"]. Default kosong (tidak aktif).'
         ),
     )
+    activeHoursWib: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description=(
+            "Jadwal bot: jam WIB saat bot boleh entry di semua instrumen, mis. "
+            '["Mon-Fri 14:00-23:00"]. Bila diisi, menggantikan allowedSessionsWib. Kosong = '
+            "tanpa jadwal. Posisi yang terbuka tetap dikelola di luar jadwal."
+        ),
+    )
     allowedSessionsWib: dict[str, list[str]] = Field(
         default_factory=dict,
         description='Jendela jam WIB per instrumen, mis. {"XAUUSD": ["13:00-23:30"]}.',
@@ -188,7 +227,7 @@ class FiltersConfig(_Section):
             out[canon] = list(wins)
         return out
 
-    @field_validator("blackoutWindowsWib")
+    @field_validator("blackoutWindowsWib", "activeHoursWib")
     @classmethod
     def _blackouts(cls, v: list[str]) -> list[str]:
         for w in v:
@@ -343,6 +382,21 @@ class TrendRunnerStrategy(_Section):
     pyramidSizeRatio: float = Field(0.5, gt=0, le=1, description="Ukuran layer-2 / layer-1.")
     pyramidPullbackAtr: float = Field(
         0.5, ge=0, le=5, description="Pullback minimal dari puncak sebelum continuation (x ATR M5)."
+    )
+
+
+class RuleStrategy(_Section):
+    """Tunable part of an imported bot. Its rules are the definition itself (app.pybots.rules)."""
+
+    reverseSignal: bool = Field(
+        False,
+        description="Balik arah sinyal entry (buy jadi sell); jarak SL/TP tetap sama.",
+    )
+    minSlSpreadMultiplier: float = Field(
+        1.5, ge=1, le=20, description="Jarak SL minimal (x spread). SL lebih dekat dilebarkan."
+    )
+    maxHoldBars: int | None = Field(
+        None, ge=1, le=2000, description="Posisi ditutup setelah sekian candle (null = mati)."
     )
 
 
@@ -832,13 +886,19 @@ def validate_config(bot_id: str, raw: Mapping[str, Any]) -> BotConfig:
                 msgs = _fmt_errors(exc) if isinstance(exc, ValidationError) else [str(exc)]
                 errors.extend(f"{scope}.{key}: {m}" for m in msgs)
                 continue
-            if eff.risk.maxPositionsPerInstrument > eff.risk.maxOpenPositions:
+            if (
+                eff.risk.enablePositionLimit
+                and eff.risk.maxPositionsPerInstrument > eff.risk.maxOpenPositions
+            ):
                 errors.append(
                     f"{scope}.{key}: maxPositionsPerInstrument "
                     f"{eff.risk.maxPositionsPerInstrument} tidak boleh > maxOpenPositions "
                     f"{eff.risk.maxOpenPositions}"
                 )
-    if cfg.risk.maxPositionsPerInstrument > cfg.risk.maxOpenPositions:
+    if (
+        cfg.risk.enablePositionLimit
+        and cfg.risk.maxPositionsPerInstrument > cfg.risk.maxOpenPositions
+    ):
         errors.append("risk.maxPositionsPerInstrument tidak boleh > risk.maxOpenPositions")
     strat = cfg.strategy
     if bot_id == "mm_hunter" and strat.get("minSweepAtr", 0) >= strat.get("maxSweepAtr", 1):
@@ -872,7 +932,8 @@ class EffectiveConfig(BaseModel):
     management: ManagementConfig = Field(default_factory=ManagementConfig)
 
     def sessions(self) -> list[str] | None:
-        return self.filters.allowedSessionsWib.get(self.instrument)
+        """WIB windows in which entries are allowed: the user's schedule, else the bot's own."""
+        return self.filters.activeHoursWib or self.filters.allowedSessionsWib.get(self.instrument)
 
 
 def _build_effective(
@@ -922,7 +983,12 @@ def check_against_global(cfg: BotConfig, limits: Any) -> list[str]:
             return None
 
     g_daily = dec(getattr(limits, "max_daily_loss_usd", None))
-    if g_daily and g_daily > 0 and cfg.risk.maxDailyLossUsd > g_daily:
+    if (
+        g_daily
+        and g_daily > 0
+        and cfg.risk.enableDailyLossHalt
+        and cfg.risk.maxDailyLossUsd > g_daily
+    ):
         errors.append(
             f"risk.maxDailyLossUsd {cfg.risk.maxDailyLossUsd} melebihi global maxDailyLossUsd "
             f"{g_daily}"
@@ -934,10 +1000,20 @@ def check_against_global(cfg: BotConfig, limits: Any) -> list[str]:
             f"maxRiskPerTradeUsd {g_trade}"
         )
     g_lot = dec(getattr(limits, "max_lot_per_trade", None))
-    if g_lot and cfg.risk.maxLot is not None and cfg.risk.maxLot > g_lot:
+    if (
+        g_lot
+        and not limit_off(limits, "lotPerTrade")
+        and cfg.risk.maxLot is not None
+        and cfg.risk.maxLot > g_lot
+    ):
         errors.append(f"risk.maxLot {cfg.risk.maxLot} melebihi global maxLotPerTrade {g_lot}")
     g_pos = getattr(limits, "max_open_positions", None)
-    if isinstance(g_pos, int) and cfg.risk.maxOpenPositions > g_pos:
+    if (
+        isinstance(g_pos, int)
+        and cfg.risk.enablePositionLimit
+        and not limit_off(limits, "openPositions")
+        and cfg.risk.maxOpenPositions > g_pos
+    ):
         errors.append(
             f"risk.maxOpenPositions {cfg.risk.maxOpenPositions} melebihi global "
             f"maxOpenPositions {g_pos}"
@@ -1030,8 +1106,8 @@ def config_schema(bot_id: str) -> dict[str, dict[str, Any]]:
 
 
 def schema_fingerprint() -> str:
-    """Short hash of every bot's config schema, so a GET shows which schema is really running."""
-    raw = json.dumps({b: config_schema(b) for b in BOT_IDS}, sort_keys=True, default=str)
+    """Short hash of every built-in config schema, so a GET shows which schema is really running."""
+    raw = json.dumps({b: config_schema(b) for b in BUILT_IN_BOTS}, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
@@ -1042,7 +1118,7 @@ def resolved_behaviour(cfg: BotConfig, eff: EffectiveConfig) -> dict[str, Any]:
     if m.useBuiltInManagement:
         if cfg.botId == "trend_runner":
             sources.append({"source": "strategy.partialTpR", "trigger": f"{s.partialTpR} R"})
-        else:
+        elif cfg.botId == "mm_hunter":
             sources.append(
                 {
                     "source": "strategy.abortAdxThreshold",
@@ -1057,8 +1133,8 @@ def resolved_behaviour(cfg: BotConfig, eff: EffectiveConfig) -> dict[str, Any]:
                 "note": "hanya bila aturan bawaan tidak menghasilkan aksi pada siklus itu",
             }
         )
-    # mm_hunter has no profit-target BE of its own: only the informed-flow abort.
-    always = m.beEnabled or (m.useBuiltInManagement and cfg.botId != "mm_hunter")
+    # Only trend_runner has a profit-target BE of its own.
+    always = m.beEnabled or (m.useBuiltInManagement and cfg.botId == "trend_runner")
     return {
         "breakEven": {"activeOnProfitTarget": always, "sources": sources},
         "scanning": {
@@ -1069,3 +1145,24 @@ def resolved_behaviour(cfg: BotConfig, eff: EffectiveConfig) -> dict[str, Any]:
             else "instruments=[]: bot tidak memindai entry; posisi terbuka tetap dikelola",
         },
     }
+
+
+def register_bot(bot_id: str, name: str, defaults: dict[str, Any], *, active: bool) -> None:
+    """Add an imported bot, or change it. ``active`` False: deleted, only its name is kept so that
+    old trades still say who made them."""
+    BOT_NAMES[bot_id] = name
+    BOT_SHORT[bot_id] = name[:10].strip()
+    STRATEGY_MODELS[bot_id] = RuleStrategy
+    DEFAULTS[bot_id] = defaults
+    if active and bot_id not in BOT_IDS:
+        BOT_IDS.append(bot_id)
+    elif not active and bot_id in BOT_IDS:
+        BOT_IDS.remove(bot_id)
+
+
+def forget_custom_bots() -> None:
+    """Back to the built-in bots only."""
+    for registry in (BOT_NAMES, BOT_SHORT, STRATEGY_MODELS, DEFAULTS):
+        for bot_id in [b for b in registry if is_custom(b)]:
+            del registry[bot_id]  # type: ignore[attr-defined]
+    BOT_IDS[:] = BUILT_IN_BOTS

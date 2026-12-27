@@ -22,7 +22,7 @@ from app.instruments import (
     normalize_instrument,
     pending_orders_allowed,
 )
-from app.risk.limits_version import describe_risk_limits, effective_max_total_lots
+from app.risk.limits_version import describe_risk_limits, effective_max_total_lots, limit_off
 from app.schemas.trading import TradingRiskLimits
 
 SEED_DIR = Path(__file__).resolve().parent / "seed"
@@ -302,7 +302,11 @@ def build_runtime_vars(
 
     raw_lot = pick("max_lot_per_trade") or limits.max_lot_per_trade
     max_lot = _opt_dec(raw_lot) or prof.default_max_lot
+    if limit_off(limits, "lotPerTrade"):
+        max_lot = prof.volume_max
     max_total = _opt_dec(effective_max_total_lots(limits, canon)) or max_lot
+    if limit_off(limits, "totalLots"):
+        max_total = prof.volume_max
 
     gold = is_gold_variant(symbol) or is_gold_variant(canon)
     allow_flag = bool(pick("allow_pending_orders")) and allow_pending_config

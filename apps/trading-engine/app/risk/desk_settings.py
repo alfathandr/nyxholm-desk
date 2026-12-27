@@ -39,6 +39,7 @@ DESK_FIELDS: dict[str, str] = {
     "min_sl_atr_timeframe": "minSlAtrTimeframe",
     "min_live_rr": "minLiveRr",
     "block_armed_on_llm_timeout": "blockArmedOnLlmTimeout",
+    "disabled_limits": "disabledLimits",
 }
 
 # desk_json key holding per-instrument SL gate overrides: {"XAUUSD": {"minLiveRr": 1.0}, ...}

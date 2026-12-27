@@ -82,6 +82,7 @@ class MarketDataHub:
         self._rt = runtime
         self._feeds: dict[str, _InstrumentFeed] = {}
         self._candles: dict[tuple[str, str], tuple[float, list[Bar]]] = {}
+        self._asked: dict[tuple[str, str], int] = {}  # how many candles the cached read asked for
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     # -- feed -----------------------------------------------------------------------------------
@@ -205,7 +206,7 @@ class MarketDataHub:
             if (
                 cached is not None
                 and now_m - cached[0] < _CANDLE_TTL[timeframe]
-                and len(cached[1]) >= min(count, 20)
+                and self._asked.get(key, 0) >= count
             ):
                 bars = cached[1]
                 # A new bar opened since the cache: refetch so closes are current.
@@ -218,6 +219,7 @@ class MarketDataHub:
                 bars = cached[1] if cached is not None else []
             if bars:
                 self._candles[key] = (now_m, bars)
+                self._asked[key] = count
             return bars[-count:]
 
     async def _fetch(self, canon: str, timeframe: str, count: int) -> list[Bar]:

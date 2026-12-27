@@ -52,6 +52,7 @@ from app.pybots.config import (
     default_config,
     effective_config,
     in_windows,
+    is_custom,
     resolved_behaviour,
     section_model,
     structured_errors,
@@ -64,11 +65,13 @@ from app.pybots.coordination import (
     loosened_for_live,
     priority_rank,
 )
+from app.pybots.custom import MAX_ACTIVE, MAX_BOTS, CustomBots
 from app.pybots.execution import ExecutionBridge, OwnershipViolation, pnl_usd
 from app.pybots.exit_plan import exit_plan
 from app.pybots.mandates import Mandates
 from app.pybots.market import MarketDataHub, Quote
 from app.pybots.regime import RegimeSnapshot, SharedRegimeEngine
+from app.pybots.rules import Program
 from app.pybots.store import PyBotStore
 from app.pybots.strategies import (
     ENTRY,
@@ -83,11 +86,13 @@ from app.pybots.strategies import (
     trend_runner_pyramid,
 )
 from app.risk.guard import account_units_per_usd
+from app.risk.limits_version import limit_off
 from app.timeutil import wib_date_str, wib_day_start, wib_now
 
 logger = logging.getLogger("nyxholm.pybots")
 
 INTERVALS = {"mm_hunter": 5.0, "trend_runner": 15.0}
+CUSTOM_INTERVAL_SECONDS = 5.0
 FAST_GUARD_SECONDS = 5.0
 # MM Hunter with an open position: its trailing stop needs a shorter step than the scan.
 MM_FAST_GUARD_SECONDS = 2.0
@@ -110,8 +115,15 @@ def risk_loosened(old: Any, new: Any) -> list[str]:
     out: list[str] = []
     if new.maxDailyLossUsd > old.maxDailyLossUsd:
         out.append(f"maxDailyLossUsd naik {old.maxDailyLossUsd} -> {new.maxDailyLossUsd}")
-    if old.enableDailyLossHalt and not new.enableDailyLossHalt:
-        out.append("enableDailyLossHalt dimatikan")
+    for switch in (
+        "enableDailyLossHalt",
+        "enableRiskCap",
+        "enableLossStreakCooldown",
+        "enableTradesPerHour",
+        "enablePositionLimit",
+    ):
+        if getattr(old, switch) and not getattr(new, switch):
+            out.append(f"{switch} dimatikan")
     if "live" in old.dailyHaltAppliesToExecutionModes and (
         "live" not in new.dailyHaltAppliesToExecutionModes
     ):
@@ -197,6 +209,7 @@ class PyBotsEngine:
     def __init__(self, runtime: Any) -> None:
         self._rt = runtime
         self.store = PyBotStore(runtime.store)
+        self.custom = CustomBots(runtime.store)
         self.hub = MarketDataHub(runtime)
         self.regime = SharedRegimeEngine(self.hub)
         self.bridge = ExecutionBridge(runtime, self.store)
@@ -786,7 +799,7 @@ class PyBotsEngine:
         except Exception as exc:  # never block engine start
             logger.warning("Python bots startup reconcile failed: %s", exc)
         for bot in BOT_IDS:
-            self._tasks[bot] = asyncio.create_task(self._loop(bot), name=f"pybot:{bot}")
+            self._start_loop(bot)
         # Its own task: a slow model never delays a bot's cycle.
         self._tasks["_autopilot_guard"] = asyncio.create_task(
             self.guard.run(), name="pybot:autopilot-guard"
@@ -795,6 +808,10 @@ class PyBotsEngine:
             self._reconcile_loop(), name="pybot:reconcile"
         )
         logger.info("Python bots orchestrator started")
+
+    def _start_loop(self, bot: str) -> None:
+        if self._running and not self.task_alive(bot):
+            self._tasks[bot] = asyncio.create_task(self._loop(bot), name=f"pybot:{bot}")
 
     async def stop(self) -> None:
         self._running = False
@@ -813,7 +830,7 @@ class PyBotsEngine:
         return self.store.get_state(bot)
 
     def cycle_interval(self, bot: str) -> float:
-        return INTERVALS[bot]
+        return INTERVALS.get(bot, CUSTOM_INTERVAL_SECONDS)
 
     def task_alive(self, bot: str) -> bool:
         t = self._tasks.get(bot)
@@ -848,7 +865,7 @@ class PyBotsEngine:
             )
         if self._rt.kill_switch.status().active:
             raise LifecycleError(409, "kill_switch_active", "kill switch aktif; reset dulu")
-        self._force_live_daily_halt(bot, by)
+        self._check_active_limit(bot)
         self.store.update_state(
             bot, enabled=True, execution_mode=target, paused=False, last_error=None
         )
@@ -872,27 +889,84 @@ class PyBotsEngine:
         self.store.audit(bot, "LIFECYCLE", f"{'pause' if paused else 'resume'} oleh {by}")
         return self.summary(bot)
 
-    def _force_live_daily_halt(self, bot: str, by: str) -> None:
-        """Pindah ke live selalu mengaktifkan halt harian lagi (penguatan, tanpa konfirmasi)."""
-        cfg, rev = self.config(bot)
-        if _live_halt_active(cfg.risk):
+    # -- imported bots ---------------------------------------------------------------------------
+
+    def _check_active_limit(self, bot: str) -> None:
+        if not is_custom(bot) or self._state(bot)["enabled"]:
             return
-        current = cfg.model_dump()
-        new_raw = cfg.model_dump()
-        new_raw["risk"]["enableDailyLossHalt"] = True
-        modes = list(new_raw["risk"]["dailyHaltAppliesToExecutionModes"])
-        if "live" not in modes:
-            modes.append("live")
-        new_raw["risk"]["dailyHaltAppliesToExecutionModes"] = modes
-        self._commit_config(
-            bot,
-            current,
-            new_raw,
-            rev,
-            by,
-            "otomatis: mode live mengaktifkan kembali halt rugi harian",
-            confirm_live=True,
-        )
+        on = self.active_custom()
+        if len(on) >= MAX_ACTIVE:
+            names = " dan ".join(BOT_NAMES[b] for b in on)
+            raise LifecycleError(
+                409,
+                "custom_active_limit",
+                f"Bot impor yang aktif bersamaan maksimal {MAX_ACTIVE}. Matikan dulu {names}.",
+            )
+
+    def active_custom(self) -> list[str]:
+        return [b for b in BOT_IDS if is_custom(b) and self._state(b)["enabled"]]
+
+    def custom_view(self) -> dict[str, Any]:
+        return {
+            "items": self.custom.items(),
+            "maxBots": MAX_BOTS,
+            "maxActive": MAX_ACTIVE,
+            "activeCount": len(self.active_custom()),
+        }
+
+    def _check_idle(self, bot: str, doing: str) -> None:
+        """Changing or deleting the rules under a running bot or an open trade is refused."""
+        self._check_bot(bot)
+        if not is_custom(bot):
+            raise LifecycleError(409, "built_in_bot", f"Bot bawaan tidak bisa {doing}.")
+        if self._state(bot)["enabled"]:
+            raise LifecycleError(409, "bot_running", f"Matikan bot ini dulu sebelum {doing}.")
+        if self.store.open_positions(bot_id=bot) or self.store.unknown_orders(bot):
+            raise LifecycleError(
+                409,
+                "bot_has_positions",
+                f"Bot ini masih punya posisi terbuka atau order yang belum pasti. "
+                f"Selesaikan dulu sebelum {doing}.",
+            )
+
+    def import_bot(self, program: Program, *, replace_bot: str | None, by: str) -> dict[str, Any]:
+        """Store a checked definition as a new bot, or as the new rules of ``replace_bot``."""
+        if replace_bot is not None:
+            self._check_idle(replace_bot, "diganti")
+        problem = self.custom.name_problem(program.name, replacing=replace_bot)
+        if problem is not None:
+            raise ConfigError([f"nama: {problem}"])
+        if replace_bot is None:
+            new = self.custom.add(program)
+            if new is None:
+                raise LifecycleError(
+                    409,
+                    "custom_bot_limit",
+                    f"Bot impor yang tersimpan maksimal {MAX_BOTS}. Hapus salah satu dulu.",
+                )
+            bot = new
+            self.ensure_defaults()
+            self._start_loop(bot)
+        else:
+            bot = replace_bot
+            self.custom.replace(bot, program)
+            cfg, rev = self.config(bot)
+            current = cfg.model_dump()
+            # The rules are new; lot, risk and limits stay what the user chose.
+            merged = {**current, **deep_merge(default_config(bot), {"risk": current["risk"]})}
+            merged |= {k: current[k] for k in ("enabled", "executionMode")}
+            merged |= {"instrumentOverrides": {}, "accountProfileOverrides": {}}
+            self._commit_config(
+                bot, current, merged, rev, by, "aturan bot diganti", confirm_live=True
+            )
+        self.store.audit(bot, "CONFIG_CHANGED", f"definisi {program.name} diimpor oleh {by}")
+        return self.summary(bot)
+
+    def delete_bot(self, bot: str, *, by: str) -> None:
+        self._check_idle(bot, "dihapus")
+        self.store.audit(bot, "LIFECYCLE", f"bot dihapus oleh {by}")
+        self.guard.set_enabled(bot, False)
+        self.custom.remove(bot)
 
     def reset_daily_state(
         self, bot: str, *, by: str, reason: str, confirm_live: bool
@@ -1068,8 +1142,9 @@ class PyBotsEngine:
     # ------------------------------------------------------------------------------------------
 
     async def _loop(self, bot: str) -> None:
-        while self._running:
-            interval = INTERVALS[bot]
+        # A deleted bot leaves the registry, which ends its loop between two cycles.
+        while self._running and bot in BOT_IDS:
+            interval = self.cycle_interval(bot)
             try:
                 has_open = await self.cycle(bot)
                 if bot == "mm_hunter" and has_open:
@@ -1456,7 +1531,10 @@ class PyBotsEngine:
                 return skip(
                     "BLOCKED_PENDING_UNKNOWN", "order sebelumnya UNKNOWN, menunggu rekonsiliasi"
                 )
-        if self._trades_last_hour(bot, st) >= eff.risk.maxTradesPerHour:
+        if (
+            eff.risk.enableTradesPerHour
+            and self._trades_last_hour(bot, st) >= eff.risk.maxTradesPerHour
+        ):
             return skip(
                 "BLOCKED_SUBLIMIT", f"maxTradesPerHour {eff.risk.maxTradesPerHour} tercapai"
             )
@@ -1478,6 +1556,8 @@ class PyBotsEngine:
             )
         windows = eff.sessions()
         if windows and not in_windows(regime.wibMinute, windows, regime.wibWeekday):
+            if eff.filters.activeHoursWib:
+                return skip("BLOCKED_SCHEDULE", f"di luar jadwal {', '.join(windows)} WIB", regime)
             return skip("BLOCKED_SESSION", f"di luar sesi WIB {windows}", regime)
         bo_windows = eff.filters.blackoutWindowsWib
         if bo_windows and in_windows(regime.wibMinute, bo_windows, regime.wibWeekday):
@@ -1550,11 +1630,12 @@ class PyBotsEngine:
         )
         if limit_hit is not None:
             return skip("BLOCKED_SUBLIMIT", limit_hit, regime)
-        if held >= eff.risk.maxPositionsPerInstrument or (bot == "trend_runner" and mine):
+        full = eff.risk.enablePositionLimit and held >= eff.risk.maxPositionsPerInstrument
+        if full or (bot == "trend_runner" and mine):
             if (
                 bot == "trend_runner"
                 and mine
-                and held < eff.risk.maxPositionsPerInstrument
+                and not full
                 and not getattr(eff.strategy, "reverseSignal", False)
             ):
                 signal = trend_runner_pyramid(ctx)
@@ -1695,6 +1776,8 @@ class PyBotsEngine:
         ``inst``, so positions elsewhere never eat this instrument's quota; ``all_instruments``
         keeps the old bot-wide count. The global Hard Risk Guard and coordination caps are
         checked separately and still apply."""
+        if not eff.risk.enablePositionLimit:
+            return None
         per_inst = eff.risk.positionLimitScope == "per_instrument"
         counted = [r for r in open_rows if r["instrument"] == inst] if per_inst else open_rows
         if len(counted) >= eff.risk.maxOpenPositions:
@@ -1818,7 +1901,7 @@ class PyBotsEngine:
         vol = by_risk
         if eff.risk.fixedLot and not eff.risk.adaptiveLot:
             fixed_risk = eff.risk.fixedLot * dist * cs
-            if fixed_risk > budget * 1.0001:
+            if fixed_risk > budget * 1.0001 and (eff.risk.enableRiskCap or equity_capped):
                 label = "anggaran equity" if equity_capped else "riskPerTradeUsd"
                 prefix = "anggaran equity: " if equity_capped else ""
                 return None, (
@@ -1832,8 +1915,9 @@ class PyBotsEngine:
         if eff.risk.maxLot:
             caps.append(eff.risk.maxLot)
         try:
-            g = float(str(self._rt.store.get_risk_limits(instrument=inst).max_lot_per_trade))
-            if g > 0:
+            limits = self._rt.store.get_risk_limits(instrument=inst)
+            g = float(str(limits.max_lot_per_trade))
+            if g > 0 and not limit_off(limits, "lotPerTrade"):
                 caps.append(g)
         except (TypeError, ValueError) as exc:
             logger.debug("global maxLot unreadable for %s: %s", inst, exc)
@@ -1842,6 +1926,9 @@ class PyBotsEngine:
         if vol < vmin - 1e-12:
             risk_min = vmin * dist * cs
             fits = risk_min <= budget * 1.0001
+            if sig.layer == 1 and not eff.risk.enableRiskCap and not equity_capped:
+                if min(caps) >= vmin:
+                    return vmin, ""
             if sig.layer > 1 and fits and min(caps) >= vmin:
                 if getattr(eff.strategy, "pyramidBelowMinLot", "skip") == "round_up_if_risk_ok":
                     return vmin, ""
@@ -2503,7 +2590,7 @@ class PyBotsEngine:
         cfg, _ = self.config(bot)
         if net < 0:
             streak = int(st["consecutive_losses"] or 0) + 1
-            if streak >= cfg.risk.maxConsecutiveLosses:
+            if cfg.risk.enableLossStreakCooldown and streak >= cfg.risk.maxConsecutiveLosses:
                 until = datetime.now(UTC) + timedelta(seconds=cfg.risk.cooldownSecondsAfterStreak)
                 self.store.update_state(bot, consecutive_losses=0, cooldown_until=until.isoformat())
                 msg = (
@@ -2729,6 +2816,9 @@ class PyBotsEngine:
             "botId": bot,
             "botName": BOT_NAMES[bot],
             "botEngine": "python",
+            "custom": is_custom(bot),
+            "activeHoursWib": list(cfg.filters.activeHoursWib),
+            "capitalUsd": cfg.risk.capitalUsd,
             "strategyVersion": STRATEGY_VERSION,
             "enabled": bool(st["enabled"]),
             "executionMode": mode if st["enabled"] else st["execution_mode"],
@@ -3361,7 +3451,7 @@ class PyBotsEngine:
                     "trailingAtrMultiplier",
                 ],
             },
-        }[bot]
+        }.get(bot, {"rules": ["time_stop", "exit_conditions"], "params": ["maxHoldBars"]})
         per_inst: dict[str, Any] = {}
         for inst in cfg.instruments:
             eff = effective_config(cfg, inst, self._account_profile())

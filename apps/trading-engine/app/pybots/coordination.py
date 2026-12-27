@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.pybots.config import BOT_IDS, _field_schema
+from app.pybots.config import BOT_IDS, BOT_NAMES, _field_schema
 
 OppositePolicy = Literal[
     "block_same_symbol", "allow_different_bot", "allow_independent", "priority_wins"
@@ -99,7 +99,7 @@ class CoordinationConfig(_Sec):
             '{"live": {"oppositeDirectionPolicy": "block_same_symbol"}}.'
         ),
     )
-    botPriority: list[Literal["mm_hunter", "trend_runner"]] = Field(
+    botPriority: list[str] = Field(
         default_factory=list,
         description=(
             "Urutan prioritas bot (pertama = tertinggi). Dipakai oppositeDirectionPolicy="
@@ -113,6 +113,8 @@ class CoordinationConfig(_Sec):
     def _no_dupes(cls, v: list[str]) -> list[str]:
         if len(set(v)) != len(v):
             raise ValueError("botPriority tidak boleh berisi bot ganda")
+        if unknown := [b for b in v if b not in BOT_NAMES]:
+            raise ValueError(f"botPriority berisi bot yang tidak dikenal: {', '.join(unknown)}")
         return v
 
 
