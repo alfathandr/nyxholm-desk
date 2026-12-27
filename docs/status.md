@@ -239,7 +239,7 @@ Permintaan pemilik, 27 Desember 2026.
 
 | Fitur Exness | Di aplikasi |
 |---|---|
-| Market, Limit, Stop, dengan atau tanpa Stop Loss dan Take Profit | Ya, di empat instrumen |
+| Market, Limit, Stop, dengan atau tanpa Stop Loss dan Take Profit | Ya, di semua instrumen |
 | Ubah dan batalkan pending order | Panel, atau digeser di chart |
 | Pasang, geser, dan hapus Stop Loss serta Take Profit | Label di chart, atau panel |
 | Tutup sebagian, Close By | Panel tutup posisi |
@@ -338,6 +338,25 @@ Yang perlu diketahui:
 - Peringatan margin bisa terlambat bila harga bergerak sangat cepat.
 
 Alur lengkapnya diuji di `apps/web/e2e/gateway/alat-bantu.spec.ts` dengan gateway, pengawas, dan engine asli di depan Exness tiruan.
+
+## XAGUSD, GBPUSD, dan USDJPY
+
+Permintaan pemilik, 27 Desember 2026 (D22). Ketiganya berlaku di chart, order, alarm, jurnal, batas lot, bot, bot impor, uji data lampau, layar pantau, dan halaman tamu.
+
+| Hal | Isi |
+|---|---|
+| Nilai USDJPY | Harganya bergerak dalam yen. Engine mengubahnya ke dolar dengan kurs terakhir di satu tempat (`InstrumentProfile.in_usd`), sehingga risiko, spread, margin, dan untung rugi memakai rumus yang sama dengan instrumen lain. Hasil trade yang sudah ditutup tetap angka dari Exness |
+| Bot bawaan | MM Hunter dan Trend Runner bisa dipakai di sana, tetapi belum dinyalakan. Pengguna menyalakannya per instrumen di pengaturan bot |
+| Ambang awal | Batas spread, jarak Stop Loss, dan ukuran zona diturunkan dari emas dan EURUSD menurut harga masing-masing. Belum disetel dari data pasar ketiganya |
+| Bilah atas | Harga di bilah instrumen hanya tampil mulai lebar 1900 px. Di bawah itu tampil nama dan perubahan hari ini |
+
+Yang perlu diketahui:
+
+- Sebuah instrumen hanya bisa dipakai bila akun Exness itu menyediakannya.
+- Jeda berita hanya memakai kalender Amerika Serikat. Keputusan Bank of England dan Bank of Japan tidak termasuk.
+- Komisi XAGUSD di akun Zero belum bisa dipastikan. Sebelum ada trade pertama, perkiraannya disamakan dengan emas.
+
+Diuji di `tests/test_new_instruments.py` (engine) dan `apps/web/e2e/gateway/instrumen.spec.ts` (order dari browser sampai engine asli).
 
 ## Belum diuji
 

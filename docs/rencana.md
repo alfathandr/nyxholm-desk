@@ -30,7 +30,8 @@ Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen da
 | D18 | Order manual tanpa batas jumlah, waktu, dan rugi harian, dan boleh tanpa Stop Loss. Aksi manual tidak memberi notifikasi, kecuali trigger yang kena |
 | D19 | Pengguna yang diizinkan admin bisa mengimpor bot dari JSON: 5 tersimpan, 2 aktif bersamaan. Boleh di akun real dengan peringatan, keputusannya di pengguna. Bot impor hanya terlihat oleh pembuatnya dan admin. Semua bot dan AI bisa dijadwalkan per hari dan jam, punya preset modal, dan setiap batas risikonya bisa diatur atau dimatikan |
 | D20 | Setiap akun Exness punya jurnal trading sendiri yang rinci dan mudah dibaca. Admin bisa membacanya |
-| D21 | Bagian lama yang tidak dipakai layar dihapus. Ditambah: alarm harga, peringatan margin, label margin tinggi, lot dari risiko, salin bot JSON, hapus akun pengguna, pengaturan jeda berita per bot, dan uji bot di data lampau. Instrumen tambahan (XAGUSD, GBPUSD, USDJPY) menunggu empat yang ada terbukti lancar di akun demo |
+| D21 | Bagian lama yang tidak dipakai layar dihapus. Ditambah: alarm harga, peringatan margin, label margin tinggi, lot dari risiko, salin bot JSON, hapus akun pengguna, pengaturan jeda berita per bot, dan uji bot di data lampau. |
+| D22 | XAGUSD, GBPUSD, dan USDJPY ditambahkan langsung, tidak menunggu uji akun demo |
 
 Anggapan yang belum dibantah pemilik: admin hanya melihat akun pengguna dan tidak bisa mengirim order di sana, halaman pengguna memberi tahu bahwa admin bisa melihat datanya, chart tamu mengambil data dari engine admin, dan riwayat dari Nyxholm lama tidak dipindahkan.
 

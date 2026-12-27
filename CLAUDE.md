@@ -43,6 +43,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 
 ## Aturan trading
 
+- `contract_size` di engine selalu berarti nilai USD per 1,00 gerak harga per lot. Angka mentah dari Exness ada di `lot_size` dan `rest._instrument_spec`. Ubah hanya lewat `in_usd()`, dan jangan mengubahnya dua kali.
 - Instrumen aktif hanya satu per pengguna. *Melihat* instrumen lain tidak boleh mengubahnya. *Menjadikan aktif* adalah aksi terpisah dengan konfirmasi.
 - Mode `demo_sim` dan `shadow` sudah dihapus dan tidak dikembalikan. Mode engine hanya `none` (belum ada akun) dan `real`, mode bot hanya `off` dan `live`. Tanpa akun, order, chat, dan bot terkunci, sedangkan chart dan Rekomendasi Entry tetap jalan. Label Demo atau Real mengikuti jenis akun Exness dan selalu terlihat.
 - `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
