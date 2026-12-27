@@ -25,423 +25,205 @@ func (f *fakeRouterRuntime) Call(ctx context.Context, call AIRouterCall) (AIRout
 	if f.fn != nil {
 		return f.fn(ctx, call)
 	}
-	return AIRouterRuntimeResult{Content: "OK", EngineType: call.Transport, ModelName: call.Model}, nil
+	return AIRouterRuntimeResult{Content: "OK", EngineType: call.Transport, ModelName: "hermes-profile-model"}, nil
 }
 
-func (f *fakeRouterRuntime) models() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.calls))
-	for i, c := range f.calls {
-		out[i] = c.Model + "/" + c.Effort
-	}
-	return out
-}
-
-func failModels(errs map[string]error) func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
-	return func(_ context.Context, call AIRouterCall) (AIRouterRuntimeResult, error) {
-		if err, ok := errs[call.Model]; ok {
-			return AIRouterRuntimeResult{}, err
-		}
-		return AIRouterRuntimeResult{Content: "OK", EngineType: call.Transport, ModelName: call.Model}, nil
-	}
-}
-
-func newTestRouter(t *testing.T, rt AIRouterRuntime, preset string) (*AIRouter, *time.Time) {
-	t.Helper()
+func newTestRouter(rt AIRouterRuntime) (*AIRouter, *time.Time) {
 	now := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
 	r := NewAIRouter(nil, rt)
 	r.Now = func() time.Time { return now }
-	if preset != "" {
-		cfg, err := RouterConfigFromPreset(preset)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.SaveConfig(context.Background(), cfg); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return r, &now
 }
 
-var hermesBase = AIConfig{Mode: AIModeHermes}
+type failHookRecorder struct {
+	mu    sync.Mutex
+	fails []*AllModelsFailedError
+}
 
-func TestRouterPresetContents(t *testing.T) {
-	p, ok := LookupRouterPreset(PresetOptimalAntigravity)
-	if !ok {
-		t.Fatal("missing optimal preset")
+func (h *failHookRecorder) OnFallback(context.Context, AIRouterEvent) {}
+func (h *failHookRecorder) OnAllFailed(_ context.Context, err *AllModelsFailedError) {
+	h.mu.Lock()
+	h.fails = append(h.fails, err)
+	h.mu.Unlock()
+}
+
+func TestSingleRouterCatalogAndPresets(t *testing.T) {
+	if len(AIRouterCatalog()) != 1 || len(AIRouterPresets()) != 1 || len(AIRouterRoles()) != 6 {
+		t.Fatalf("expected single catalog/preset and 6 roles")
 	}
-	want := map[string]AIRoleRoute{
-		RoleFastScannerAndGuard:     route(ModelGemini4Hydrogen, "low", ModelGemini4Neon, "low", ModelGemini4Carbon, "low", 45),
-		RoleSessionGameplanAndFlip:  route(ModelGemini4Neon, "high", ModelClaudeSonnet55Thinking, "thinking", ModelGemini4Carbon, "high", 90),
-		RoleDeepAuditAndReeval:      route(ModelClaudeSonnet55Thinking, "thinking", ModelGemini4Neon, "xhigh", ModelGemini4Carbon, "high", 180),
-		RoleDailyResearchJournal:    route(ModelClaudeSonnet55Thinking, "thinking", ModelGemini4Neon, "xhigh", ModelGemini4Carbon, "high", 240),
-		RoleBacktradeReplayAgent:    route(ModelGemini4Hydrogen, "low", ModelGemini4Neon, "low", ModelGemini4Carbon, "low", 45),
-		RoleWhatsAppMessageComposer: route(ModelGemini4Hydrogen, "low", "", "", "", "", 4),
-	}
-	if len(p.Roles) != 6 {
-		t.Fatalf("expected 6 roles, got %d", len(p.Roles))
-	}
-	for id, w := range want {
-		if p.Roles[id] != w {
-			t.Fatalf("%s: got %+v want %+v", id, p.Roles[id], w)
+	cfg := LegacyRouterConfig()
+	for _, r := range AIRouterRoles() {
+		rr := cfg.Roles[r.ID]
+		if rr.PrimaryModel != ModelHermesDefault || rr.PrimaryEffort != EffortDefault || rr.TimeoutSeconds <= 0 {
+			t.Fatalf("role %s: %+v", r.ID, rr)
 		}
 	}
-	for _, id := range []string{PresetOptimalAntigravity, PresetSingleNeonAutoEffort, PresetFullHydrogen} {
-		cfg, err := RouterConfigFromPreset(id)
-		if err != nil {
-			t.Fatalf("preset %s invalid: %v", id, err)
-		}
-		if !cfg.Configured || cfg.Preset != id {
-			t.Fatalf("preset %s: %+v", id, cfg)
-		}
-	}
-	neon, _ := LookupRouterPreset(PresetSingleNeonAutoEffort)
-	for id, eff := range map[string]string{RoleFastScannerAndGuard: "low", RoleSessionGameplanAndFlip: "high", RoleDeepAuditAndReeval: "xhigh", RoleDailyResearchJournal: "xhigh", RoleBacktradeReplayAgent: "low", RoleWhatsAppMessageComposer: "low"} {
-		rr := neon.Roles[id]
-		if rr.PrimaryModel != ModelGemini4Neon || rr.PrimaryEffort != eff || rr.Fallback1Model != ModelGemini4Carbon {
-			t.Fatalf("single neon %s: %+v", id, rr)
-		}
-	}
-	hy, _ := LookupRouterPreset(PresetFullHydrogen)
-	if rr := hy.Roles[RoleDeepAuditAndReeval]; rr.PrimaryModel != ModelGemini4Hydrogen || rr.PrimaryEffort != "xhigh" || rr.Fallback1Model != ModelGemini4Neon {
-		t.Fatalf("full hydrogen deep audit: %+v", rr)
-	}
-	argon, _ := LookupRouterModel(ModelGemini4Argon)
-	if !argon.Deprecated || argon.Badge != "Leaving Soon" || argon.MigrateTo != ModelGemini4Neon {
-		t.Fatalf("argon catalog: %+v", argon)
-	}
-	cl, _ := LookupRouterModel(ModelClaudeSonnet55Thinking)
-	if cl.QuotaFamily != QuotaFamilyPartnerClaude {
-		t.Fatalf("claude family: %+v", cl)
+	if cfg.Roles[RoleWhatsAppMessageComposer].TimeoutSeconds != 4 || cfg.Roles[RoleDailyResearchJournal].TimeoutSeconds != 240 {
+		t.Fatalf("role timeouts: %+v", cfg.Roles)
 	}
 }
 
-func TestRouterValidation(t *testing.T) {
-	base, _ := LookupRouterPreset(PresetOptimalAntigravity)
-	mutate := func(fn func(rr *AIRoleRoute)) AIRouterConfig {
-		roles := map[string]AIRoleRoute{}
-		for k, v := range base.Roles {
-			roles[k] = v
-		}
-		rr := roles[RoleDeepAuditAndReeval]
-		fn(&rr)
-		roles[RoleDeepAuditAndReeval] = rr
-		return AIRouterConfig{Roles: roles}
-	}
-	cases := map[string]AIRouterConfig{
-		"carbon xhigh":    mutate(func(rr *AIRoleRoute) { rr.Fallback2Effort = "xhigh" }),
-		"claude low":      mutate(func(rr *AIRoleRoute) { rr.PrimaryEffort = "low" }),
-		"unknown model":   mutate(func(rr *AIRoleRoute) { rr.Fallback1Model = "gpt-9" }),
-		"fb2 without fb1": mutate(func(rr *AIRoleRoute) { rr.Fallback1Model, rr.Fallback1Effort = "", "" }),
-		"timeout zero":    mutate(func(rr *AIRoleRoute) { rr.TimeoutSeconds = 0 }),
-		"bad transport":   mutate(func(rr *AIRoleRoute) { rr.Transport = "ssh" }),
-		"bad custom id": mutate(func(rr *AIRoleRoute) {
-			rr.PrimaryModel, rr.PrimaryEffort, rr.CustomModelID = ModelCustom, "default", "x;rm"
-		}),
-		"custom xhigh":      mutate(func(rr *AIRoleRoute) { rr.PrimaryModel, rr.PrimaryEffort = ModelCustom, "xhigh" }),
-		"effort sans model": mutate(func(rr *AIRoleRoute) { rr.Fallback2Model = "" }),
-	}
-	for name, cfg := range cases {
-		if _, err := ValidateRouterConfig(cfg); !errors.Is(err, ErrInvalidRouterConfig) {
-			t.Fatalf("%s: expected ErrInvalidRouterConfig, got %v", name, err)
+func TestSingleRouterValidationRejectsMultiModel(t *testing.T) {
+	for _, bad := range []AIRoleRoute{
+		{PrimaryModel: "gemini-4-neon", TimeoutSeconds: 30},
+		{PrimaryModel: ModelHermesDefault, PrimaryEffort: EffortHigh, TimeoutSeconds: 30},
+		{PrimaryModel: ModelHermesDefault, TimeoutSeconds: 0},
+		{PrimaryModel: ModelHermesDefault, TimeoutSeconds: 9999},
+	} {
+		if _, err := ValidateRoleRoute(bad); err == nil {
+			t.Fatalf("expected error for %+v", bad)
 		}
 	}
-	missing := AIRouterConfig{Roles: map[string]AIRoleRoute{RoleFastScannerAndGuard: base.Roles[RoleFastScannerAndGuard]}}
-	if _, err := ValidateRouterConfig(missing); !errors.Is(err, ErrInvalidRouterConfig) {
-		t.Fatalf("missing roles must fail: %v", err)
+	if _, err := ValidateRouterConfig(AIRouterConfig{Preset: "optimal_antigravity"}); err == nil {
+		t.Fatal("unknown preset must be rejected")
 	}
-	ok := mutate(func(rr *AIRoleRoute) {
-		rr.PrimaryModel, rr.PrimaryEffort, rr.CustomModelID = ModelCustom, "", "my-model"
-	})
-	cfg, err := ValidateRouterConfig(ok)
-	if err != nil || cfg.Roles[RoleDeepAuditAndReeval].PrimaryEffort != EffortDefault {
-		t.Fatalf("custom default effort: %+v %v", cfg.Roles[RoleDeepAuditAndReeval], err)
+	cfg, err := ValidateRouterConfig(AIRouterConfig{Roles: map[string]AIRoleRoute{
+		RoleFastScannerAndGuard: {PrimaryModel: ModelHermesDefault, TimeoutSeconds: 20},
+		"position_guardian":     {},
+	}})
+	if err != nil || cfg.Roles[RoleFastScannerAndGuard].TimeoutSeconds != 20 {
+		t.Fatalf("timeout override: %v %+v", err, cfg)
 	}
-	if _, err := RouterConfigFromPreset("nope"); !errors.Is(err, ErrInvalidRouterConfig) {
-		t.Fatalf("unknown preset: %v", err)
-	}
-}
-
-func TestRouterFallbackOn429PausesPrimaryAndSkipsIt(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: failModels(map[string]error{
-		ModelGemini4Hydrogen: &AIRuntimeError{Status: 429, Message: "Too Many Requests"},
-	})}
-	r, now := newTestRouter(t, rt, PresetOptimalAntigravity)
-	var hooked []AIRouterEvent
-	r.AddHook(AIRouterHookFunc(func(_ context.Context, ev AIRouterEvent) { hooked = append(hooked, ev) }))
-	ctx := context.Background()
-
-	res, err := r.Invoke(ctx, "", AIRouterRequest{Base: hermesBase, UserPayload: "{}"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Role != RoleFastScannerAndGuard || res.Model != ModelGemini4Neon || res.Effort != "low" || !res.FallbackUsed || res.Transport != AIModeHermes {
-		t.Fatalf("unexpected result: %+v", res)
-	}
-	if len(res.Attempts) != 2 || res.Attempts[0].Outcome != AttemptFailed || res.Attempts[0].Reason != RouterReasonQuota || res.Attempts[1].Outcome != AttemptOK {
-		t.Fatalf("attempts: %+v", res.Attempts)
-	}
-	st := r.statusOf(ModelGemini4Hydrogen, *now)
-	if st.Status != ModelStatusQuotaPaused || st.PausedUntil != now.Add(30*time.Minute).Unix() || st.FailuresTotal != 1 {
-		t.Fatalf("hydrogen status: %+v", st)
-	}
-	want := "Router AI mengalihkan Fast Scanner & Guard dari Gemini 4 Hydrogen ke Gemini 4 Neon (low) karena batas kuota 5-jam tercapai."
-	if len(hooked) != 1 || hooked[0].Message != want || r.Events()[0].Message != want {
-		t.Fatalf("events: %+v", hooked)
-	}
-
-	// Next call skips the paused primary entirely.
-	rt.calls = nil
-	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := rt.models(); len(got) != 1 || got[0] != "gemini-4-neon/low" {
-		t.Fatalf("paused primary must be skipped, calls=%v", got)
-	}
-	if res.Attempts[0].Outcome != AttemptSkipped || res.Attempts[0].Model != ModelGemini4Hydrogen || !res.FallbackUsed {
-		t.Fatalf("attempts: %+v", res.Attempts)
-	}
-	if len(r.Events()) != 2 || r.Events()[0].Reason != RouterReasonPaused {
-		t.Fatalf("expected one skip notice, got %+v", r.Events())
-	}
-	// Skip notice is not repeated for the same pause window.
-	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
-	if len(r.Events()) != 2 {
-		t.Fatalf("skip notice repeated: %+v", r.Events())
-	}
-
-	// After the pause expires the primary is retried.
-	*now = now.Add(31 * time.Minute)
-	rt.calls = nil
-	rt.fn = nil
-	res, err = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
-	if err != nil || res.Model != ModelGemini4Hydrogen || res.FallbackUsed {
-		t.Fatalf("expected hydrogen after pause, got %+v %v", res, err)
-	}
-
-	// reset-quota clears a pause immediately.
-	rt.fn = failModels(map[string]error{ModelGemini4Hydrogen: errors.New("You have reached the 5-hour limit for this model")})
-	_, _ = r.Invoke(ctx, RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
-	if r.statusOf(ModelGemini4Hydrogen, *now).Status != ModelStatusQuotaPaused {
-		t.Fatal("antigravity 5-hour text must pause")
-	}
-	if n := r.ResetQuota(ctx, ModelGemini4Hydrogen); n != 1 || r.statusOf(ModelGemini4Hydrogen, *now).Status != ModelStatusReady {
-		t.Fatalf("reset quota n=%d", n)
+	if _, ok := cfg.Roles["position_guardian"]; ok {
+		t.Fatal("retired role must be dropped")
 	}
 }
 
-func TestRouterDeepAuditQuotaMessage(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: failModels(map[string]error{
-		ModelClaudeSonnet55Thinking: errors.New("RESOURCE_EXHAUSTED: quota exceeded"),
-	})}
-	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	res, err := r.Invoke(context.Background(), RoleDeepAuditAndReeval, AIRouterRequest{Base: hermesBase})
-	if err != nil || res.Model != ModelGemini4Neon || res.Effort != "xhigh" {
-		t.Fatalf("%+v %v", res, err)
-	}
-	want := "Router AI mengalihkan Deep Audit dari Claude Sonnet 5.5 ke Gemini 4 Neon (xhigh) karena batas kuota 5-jam tercapai."
-	if got := r.Events()[0].Message; got != want {
-		t.Fatalf("message %q", got)
-	}
-	if got := rt.models(); got[0] != "claude-sonnet-5-5-thinking/thinking" {
-		t.Fatalf("effort not passed: %v", got)
-	}
-}
-
-func TestRouterArgonMigratesToNeon(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: failModels(map[string]error{
-		ModelGemini4Argon: errors.New("model gemini-4-argon is deprecated and no longer available"),
-	})}
-	r, now := newTestRouter(t, rt, "")
-	preset, _ := LookupRouterPreset(PresetOptimalAntigravity)
-	roles := preset.Roles
-	roles[RoleSessionGameplanAndFlip] = route(ModelGemini4Argon, "medium", ModelGemini4Carbon, "medium", "", "", 90)
-	if _, err := r.SaveConfig(context.Background(), AIRouterConfig{Roles: roles}); err != nil {
-		t.Fatal(err)
-	}
-	res, err := r.Invoke(context.Background(), RoleSessionGameplanAndFlip, AIRouterRequest{Base: hermesBase})
-	if err != nil || res.Model != ModelGemini4Neon || res.Effort != "medium" {
-		t.Fatalf("%+v %v", res, err)
-	}
-	if got := rt.models(); len(got) != 2 || got[1] != "gemini-4-neon/medium" {
-		t.Fatalf("calls %v", got)
-	}
-	if r.statusOf(ModelGemini4Argon, *now).Status != ModelStatusUnavailable {
-		t.Fatal("argon must be UNAVAILABLE")
-	}
-	cfg, _ := r.Config(context.Background())
-	if cfg.Roles[RoleSessionGameplanAndFlip].PrimaryModel != ModelGemini4Neon || cfg.Roles[RoleSessionGameplanAndFlip].PrimaryEffort != "medium" {
-		t.Fatalf("config not migrated: %+v", cfg.Roles[RoleSessionGameplanAndFlip])
-	}
-	if ev := r.Events()[0]; ev.Reason != RouterReasonDeprecated || !strings.Contains(ev.Message, "Gemini 4 Argon ke Gemini 4 Neon (medium)") {
-		t.Fatalf("event %+v", ev)
-	}
-}
-
-func TestRouterAllModelsFailed(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
-		return AIRouterRuntimeResult{}, errors.New("cli exited with status 2: boom")
-	}}
-	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	_, err := r.Invoke(context.Background(), RoleDailyResearchJournal, AIRouterRequest{Base: hermesBase})
-	var all *AllModelsFailedError
-	if !errors.Is(err, ErrAllModelsFailed) || !errors.As(err, &all) || len(all.Attempts) != 3 {
-		t.Fatalf("expected ErrAllModelsFailed with 3 attempts, got %v", err)
-	}
-	if _, err := r.Invoke(context.Background(), "bogus", AIRouterRequest{}); !errors.Is(err, ErrUnknownRouterRole) {
-		t.Fatalf("unknown role: %v", err)
-	}
-}
-
-func TestRouterTimeoutTriesNext(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: func(ctx context.Context, call AIRouterCall) (AIRouterRuntimeResult, error) {
-		if call.Model == ModelGemini4Hydrogen {
-			<-ctx.Done()
-			return AIRouterRuntimeResult{}, ctx.Err()
-		}
-		return AIRouterRuntimeResult{Content: "OK"}, nil
-	}}
-	r, now := newTestRouter(t, rt, "")
-	preset, _ := LookupRouterPreset(PresetOptimalAntigravity)
-	roles := preset.Roles
-	rr := roles[RoleFastScannerAndGuard]
-	rr.TimeoutSeconds = 1
-	roles[RoleFastScannerAndGuard] = rr
-	if _, err := r.SaveConfig(context.Background(), AIRouterConfig{Roles: roles}); err != nil {
-		t.Fatal(err)
-	}
-	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: hermesBase})
-	if err != nil || res.Model != ModelGemini4Neon || res.Attempts[0].Reason != RouterReasonTimeout {
-		t.Fatalf("%+v %v", res, err)
-	}
-	if r.statusOf(ModelGemini4Hydrogen, *now).Status != ModelStatusReady {
-		t.Fatal("timeout must not pause the model")
-	}
-}
-
-func TestRouterLegacyBackwardCompat(t *testing.T) {
+func TestSingleRouterUsesHermesProfileDefaultModel(t *testing.T) {
 	rt := &fakeRouterRuntime{}
-	r, _ := newTestRouter(t, rt, "")
-	cfg, _ := r.Config(context.Background())
-	if cfg.Configured || len(cfg.Roles) != 6 {
-		t.Fatalf("legacy config: %+v", cfg)
+	r, _ := newTestRouter(rt)
+	res, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{Base: AIConfig{Mode: AIModeHermes, HermesProfileID: "p1"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	base := AIConfig{Mode: AIModeHermes, HermesModel: "hermes-trading"}
-	res, err := r.Invoke(context.Background(), RoleDeepAuditAndReeval, AIRouterRequest{Base: base, UserPayload: "x"})
-	if err != nil || res.FallbackUsed || res.Model != ModelCustom || res.Effort != EffortDefault {
-		t.Fatalf("%+v %v", res, err)
+	if len(rt.calls) != 1 {
+		t.Fatalf("calls=%d", len(rt.calls))
 	}
 	c := rt.calls[0]
-	if c.Model != "" || c.Effort != "" || c.Transport != AIModeHermes || c.Base.HermesModel != "hermes-trading" {
-		t.Fatalf("legacy call must use the single AIConfig untouched: %+v", c)
+	if c.Model != "" || c.Provider != "" || c.Effort != "" || c.ProfileID != "" {
+		t.Fatalf("runtime must get no model override: %+v", c)
 	}
-	// Legacy single attempt failure still yields ErrAllModelsFailed.
-	rt.fn = func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
-		return AIRouterRuntimeResult{}, errors.New("down")
-	}
-	if _, err := r.Invoke(context.Background(), "", AIRouterRequest{Base: base}); !errors.Is(err, ErrAllModelsFailed) {
-		t.Fatalf("expected all failed: %v", err)
+	if res.Model != ModelHermesDefault || res.FallbackUsed || len(res.Attempts) != 1 || res.ModelName != "hermes-profile-model" {
+		t.Fatalf("result: %+v", res)
 	}
 }
 
-func TestRouterPersistenceSQLite(t *testing.T) {
+func TestSingleRouterQuotaPausesAndHolds(t *testing.T) {
+	rt := &fakeRouterRuntime{fn: func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
+		return AIRouterRuntimeResult{}, &AIRuntimeError{Status: 429, Message: "Too Many Requests"}
+	}}
+	r, now := newTestRouter(rt)
+	hook := &failHookRecorder{}
+	r.AddHook(hook)
+	_, err := r.Invoke(context.Background(), RoleDeepAuditAndReeval, AIRouterRequest{})
+	var all *AllModelsFailedError
+	if !errors.As(err, &all) || !errors.Is(err, ErrAllModelsFailed) || len(all.Attempts) != 1 || all.Attempts[0].ErrorKind != ErrKindQuota {
+		t.Fatalf("err=%v", err)
+	}
+	if st := r.statusOf(ModelHermesDefault, *now); st.Status != ModelStatusQuotaPaused || st.Health != HealthLimit {
+		t.Fatalf("status: %+v", st)
+	}
+	// Paused: no new runtime call, still a hold.
+	if _, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{}); err == nil || len(rt.calls) != 1 {
+		t.Fatalf("paused router must not call runtime: err=%v calls=%d", err, len(rt.calls))
+	}
+	if len(hook.fails) != 2 {
+		t.Fatalf("fail hook count=%d", len(hook.fails))
+	}
+	// Test Call probes ignore the pause.
+	_, _ = r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{IgnorePause: true})
+	if len(rt.calls) != 2 {
+		t.Fatalf("IgnorePause must call runtime, calls=%d", len(rt.calls))
+	}
+	// Pause expires.
+	*now = now.Add(RouterPauseDuration + time.Second)
+	if r.Paused(context.Background()) {
+		t.Fatal("pause should expire")
+	}
+	rt.fn = nil
+	if _, err := r.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.statusOf(ModelHermesDefault, *now); st.Health != HealthOK {
+		t.Fatalf("health: %+v", st)
+	}
+}
+
+func TestSingleRouterResetQuotaAndExternalFailure(t *testing.T) {
+	r, now := newTestRouter(&fakeRouterRuntime{})
+	r.RecordFailure(context.Background(), RoleFastScannerAndGuard, &AIRuntimeError{Status: 429, Message: "quota"})
+	if !r.Paused(context.Background()) {
+		t.Fatal("quota failure from live chat must pause")
+	}
+	if n := r.ResetQuota(context.Background(), ""); n != 1 || r.statusOf(ModelHermesDefault, *now).Status != ModelStatusReady {
+		t.Fatalf("reset=%d", n)
+	}
+}
+
+func TestSingleRouterTimeoutAndQuotaNotice(t *testing.T) {
+	rt := &fakeRouterRuntime{fn: func(ctx context.Context, _ AIRouterCall) (AIRouterRuntimeResult, error) {
+		<-ctx.Done()
+		return AIRouterRuntimeResult{}, ctx.Err()
+	}}
+	r := NewAIRouter(nil, rt)
+	cfg := LegacyRouterConfig()
+	rr := cfg.Roles[RoleWhatsAppMessageComposer]
+	rr.TimeoutSeconds = 1
+	cfg.Roles[RoleWhatsAppMessageComposer] = rr
+	if _, err := r.SaveConfig(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.Invoke(context.Background(), RoleWhatsAppMessageComposer, AIRouterRequest{})
+	var all *AllModelsFailedError
+	if !errors.As(err, &all) || all.Attempts[0].ErrorKind != ErrKindTimeout || !strings.Contains(all.Attempts[0].Error, "timeout after 1s") {
+		t.Fatalf("err=%v", err)
+	}
+
+	rt2 := &fakeRouterRuntime{fn: func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
+		return AIRouterRuntimeResult{Content: "Error: quota exceeded for this account"}, nil
+	}}
+	r2, _ := newTestRouter(rt2)
+	if _, err := r2.Invoke(context.Background(), RoleFastScannerAndGuard, AIRouterRequest{}); err == nil || !r2.Paused(context.Background()) {
+		t.Fatalf("quota notice reply must pause: %v", err)
+	}
+}
+
+func TestSingleRouterUnknownRole(t *testing.T) {
+	r, _ := newTestRouter(&fakeRouterRuntime{})
+	if _, err := r.Invoke(context.Background(), "nope", AIRouterRequest{}); !errors.Is(err, ErrUnknownRouterRole) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestSingleRouterPersistence(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, pgtest.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	if cfg, _ := LoadRouterConfig(ctx, st.DB); cfg.Configured {
-		t.Fatal("expected legacy config on empty table")
-	}
-	rt := &fakeRouterRuntime{fn: failModels(map[string]error{ModelGemini4Hydrogen: &AIRuntimeError{Status: 429, Message: "quota"}})}
+	rt := &fakeRouterRuntime{fn: func(context.Context, AIRouterCall) (AIRouterRuntimeResult, error) {
+		return AIRouterRuntimeResult{}, &AIRuntimeError{Status: 429, Message: "quota"}
+	}}
 	r := NewAIRouter(st.DB, rt)
-	cfg, _ := RouterConfigFromPreset(PresetOptimalAntigravity)
-	saved, err := r.SaveConfig(ctx, cfg)
-	if err != nil || saved.Revision != 1 {
-		t.Fatalf("save: %+v %v", saved, err)
-	}
-	if saved, err = r.SaveConfig(ctx, cfg); err != nil || saved.Revision != 2 {
-		t.Fatalf("revision bump: %+v %v", saved, err)
-	}
-	if _, err := r.Invoke(ctx, "", AIRouterRequest{Base: hermesBase}); err != nil {
+	cfg := LegacyRouterConfig()
+	rr := cfg.Roles[RoleDeepAuditAndReeval]
+	rr.TimeoutSeconds = 77
+	cfg.Roles[RoleDeepAuditAndReeval] = rr
+	if _, err := r.SaveConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	r2 := NewAIRouter(st.DB, rt)
-	loaded, err := r2.Config(ctx)
-	if err != nil || loaded.Preset != PresetOptimalAntigravity || loaded.Revision != 2 {
-		t.Fatalf("reload: %+v %v", loaded, err)
+	_, _ = r.Invoke(ctx, RoleDeepAuditAndReeval, AIRouterRequest{})
+
+	r2 := NewAIRouter(st.DB, &fakeRouterRuntime{})
+	got, err := r2.Config(ctx)
+	if err != nil || got.Roles[RoleDeepAuditAndReeval].TimeoutSeconds != 77 || got.Roles[RoleDeepAuditAndReeval].PrimaryModel != ModelHermesDefault {
+		t.Fatalf("config: %v %+v", err, got)
 	}
-	var hy AIModelStatus
-	for _, s := range r2.Statuses(ctx) {
-		if s.Model == ModelGemini4Hydrogen {
-			hy = s
-		}
-	}
-	if hy.Status != ModelStatusQuotaPaused || hy.RoleCounters[RoleFastScannerAndGuard].Failures != 1 {
-		t.Fatalf("persisted status: %+v", hy)
+	if !r2.Paused(ctx) {
+		t.Fatal("quota pause must persist across router instances")
 	}
 	if err := r2.ClearConfig(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if cfg, _ := r2.Config(ctx); cfg.Configured {
-		t.Fatal("clear must restore legacy")
-	}
-}
-
-func TestRouterCustomSlotCarriesOwnModelID(t *testing.T) {
-	base, _ := LookupRouterPreset(PresetOptimalAntigravity)
-	roles := map[string]AIRoleRoute{}
-	for k, v := range base.Roles {
-		roles[k] = v
-	}
-	rr := roles[RoleDeepAuditAndReeval]
-	rr.PrimaryModel, rr.PrimaryEffort = "custom:Anthropic/Claude-Opus.4", ""
-	rr.Fallback1Model, rr.Fallback1Effort = ModelGemini4Neon, ""
-	rr.Fallback2Model, rr.Fallback2Effort = "custom:qwen3-coder", "high"
-	roles[RoleDeepAuditAndReeval] = rr
-	cfg, err := ValidateRouterConfig(AIRouterConfig{Roles: roles})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := cfg.Roles[RoleDeepAuditAndReeval]
-	if got.PrimaryModel != "custom:Anthropic/Claude-Opus.4" || got.PrimaryEffort != EffortDefault {
-		t.Fatalf("custom slot must keep id case and default effort: %+v", got)
-	}
-	chain := routeChain(got)
-	if len(chain) != 3 || chain[0].runtimeModel() != "Anthropic/Claude-Opus.4" || chain[2].runtimeModel() != "qwen3-coder" || chain[1].runtimeModel() != ModelGemini4Neon {
-		t.Fatalf("chain: %+v", chain)
-	}
-	rr.PrimaryModel = "custom:bad;id"
-	roles[RoleDeepAuditAndReeval] = rr
-	if _, err := ValidateRouterConfig(AIRouterConfig{Roles: roles}); !errors.Is(err, ErrInvalidRouterConfig) {
-		t.Fatalf("unsafe id must fail: %v", err)
-	}
-	rr.PrimaryModel, rr.PrimaryEffort = "custom:ok", "xhigh"
-	roles[RoleDeepAuditAndReeval] = rr
-	if _, err := ValidateRouterConfig(AIRouterConfig{Roles: roles}); !errors.Is(err, ErrInvalidRouterConfig) {
-		t.Fatalf("custom xhigh must fail: %v", err)
-	}
-}
-
-func TestRouterQuotaNoticeAsSuccessFallsBack(t *testing.T) {
-	rt := &fakeRouterRuntime{fn: func(_ context.Context, c AIRouterCall) (AIRouterRuntimeResult, error) {
-		if c.Model == ModelGemini4Hydrogen {
-			return AIRouterRuntimeResult{Content: "Individual quota reached. Resets in 124h."}, nil
-		}
-		return AIRouterRuntimeResult{Content: `{"actions":[]}`}, nil
-	}}
-	r, _ := newTestRouter(t, rt, PresetOptimalAntigravity)
-	res, err := r.Invoke(context.Background(), "", AIRouterRequest{Base: hermesBase, UserPayload: "{}"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.FallbackUsed || res.Attempts[0].Outcome != AttemptFailed || res.Attempts[0].Reason != RouterReasonQuota {
-		t.Fatalf("attempts: %+v", res.Attempts)
-	}
-	if isQuotaReply("Market looks exhausted after 5h of selling.") || isQuotaReply(`{"analysis":"quota reached"}`) {
-		t.Fatal("normal analysis must not be read as a quota notice")
 	}
 }

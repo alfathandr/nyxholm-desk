@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -36,14 +35,6 @@ func (f *Features) TradingAIRouter() *tradingx.AIRouter { return f.tradingAIRout
 // OpenAI-compatible chat.
 type tradingRouterRuntime struct{ f *Features }
 
-// hermesReasoningEffort maps router efforts onto OpenAI-compatible reasoning_effort values.
-func hermesReasoningEffort(effort string) string {
-	if effort == tradingx.EffortThinking {
-		return tradingx.EffortHigh
-	}
-	return effort
-}
-
 func (rt *tradingRouterRuntime) Call(ctx context.Context, call tradingx.AIRouterCall) (tradingx.AIRouterRuntimeResult, error) {
 	return rt.callHermes(ctx, call)
 }
@@ -51,18 +42,9 @@ func (rt *tradingRouterRuntime) Call(ctx context.Context, call tradingx.AIRouter
 func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AIRouterCall) (tradingx.AIRouterRuntimeResult, error) {
 	f := rt.f
 	cfg := call.Base
-	// A slot may name its own Hermes profile (for example one where Anthropic is logged in); the
-	// Trading profile stays the default.
-	profileID := cfg.HermesProfileID
-	explicitProfile := strings.TrimSpace(call.ProfileID) != ""
-	if explicitProfile {
-		profileID = strings.TrimSpace(call.ProfileID)
-	}
-	prof, ok := f.resolveTradingHermesProfile(ctx, profileID)
+	// Single-model routing: always the selected Hermes profile and its built-in default model.
+	prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID)
 	if !ok {
-		if explicitProfile {
-			return tradingx.AIRouterRuntimeResult{}, fmt.Errorf("hermes profile %q not found (profile not found)", profileID)
-		}
 		return tradingx.AIRouterRuntimeResult{}, errors.New("no hermes profile configured")
 	}
 	userMsg, _ := json.Marshal(map[string]string{"role": "user", "content": call.UserPayload})
@@ -71,26 +53,18 @@ func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AI
 		sysPrompt = ps + "\n\n--- NYXHOLM TRADING ENGINE AUTHORITATIVE MANDATE & RUNTIME PROTOCOL (TAKES PRECEDENCE) ---\n" + call.SystemPrompt
 	}
 	opts := map[string]any{}
-	if call.Effort != "" {
-		opts["reasoning_effort"] = hermesReasoningEffort(call.Effort)
-	} else {
-		switch strings.ToLower(strings.TrimSpace(prof.ReasoningEffort)) {
-		case "off":
-			opts["reasoning"] = map[string]any{"enabled": false}
-		case "minimal", "low":
-			opts["reasoning_effort"] = strings.ToLower(strings.TrimSpace(prof.ReasoningEffort))
-		default:
-			// Cap realtime trading cycle reasoning effort at "low" so Autopilot responds in seconds.
-			opts["reasoning_effort"] = "low"
-		}
-	}
-	model, provider := strings.TrimSpace(call.Model), strings.TrimSpace(call.Provider)
-	if model == "" {
-		model, provider = cfg.HermesModel, cfg.HermesProvider
+	switch strings.ToLower(strings.TrimSpace(prof.ReasoningEffort)) {
+	case "off":
+		opts["reasoning"] = map[string]any{"enabled": false}
+	case "minimal", "low":
+		opts["reasoning_effort"] = strings.ToLower(strings.TrimSpace(prof.ReasoningEffort))
+	default:
+		// Cap realtime trading cycle reasoning effort at "low" so Autopilot responds in seconds.
+		opts["reasoning_effort"] = "low"
 	}
 	comp, err := f.Hermes.CompleteChat(ctx, prof.ID, hermesx.ChatStreamRequest{
-		Model:        model,
-		Provider:     provider,
+		Model:        "",
+		Provider:     "",
 		ModelOptions: opts,
 		System:       sysPrompt,
 		Messages:     []json.RawMessage{userMsg},
@@ -107,7 +81,7 @@ func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AI
 	}
 	_ = json.Unmarshal(comp.Message, &msg)
 	active := strings.TrimSpace(comp.Model)
-	for _, cand := range []string{model, prof.DefaultModel} {
+	for _, cand := range []string{prof.DefaultModel} {
 		if active == "" {
 			active = strings.TrimSpace(cand)
 		}
@@ -122,7 +96,6 @@ func (rt *tradingRouterRuntime) callHermes(ctx context.Context, call tradingx.AI
 		ModelName:     active,
 		ProviderLabel: label,
 		Usage:         comp.Usage,
-		Provider:      provider,
 		ProfileID:     prof.ID,
 		ProfileName:   prof.Name,
 	}, nil
@@ -137,34 +110,14 @@ type tradingAIRoutePrecheck struct {
 
 // precheckTradingAIRoute validates the transport of role before any model attempt, keeping the
 // legacy status codes (204 no Hermes profile).
-func (f *Features) precheckTradingAIRoute(ctx context.Context, router *tradingx.AIRouter, role string, cfg tradingx.AIConfig) tradingAIRoutePrecheck {
-	rcfg, err := router.Config(ctx)
-	if err != nil {
-		rcfg = tradingx.LegacyRouterConfig()
-	}
-	rr := rcfg.Roles[role]
+func (f *Features) precheckTradingAIRoute(ctx context.Context, _ *tradingx.AIRouter, _ string, cfg tradingx.AIConfig) tradingAIRoutePrecheck {
 	out := tradingAIRoutePrecheck{transport: tradingx.AIModeHermes}
-	legacyPrimary := rr.PrimaryModel == tradingx.ModelCustom && rr.CustomModelID == ""
-	slotID, slotCustom := tradingx.SplitCustomSlot(rr.PrimaryModel)
-	switch {
-	case slotCustom:
-		out.primaryModel = slotID
-	case !legacyPrimary && rr.PrimaryModel == tradingx.ModelCustom:
-		out.primaryModel = rr.CustomModelID
-	case !legacyPrimary:
-		out.primaryModel = rr.PrimaryModel
-	}
 	prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID)
 	if !ok {
 		out.status = http.StatusNoContent
 		return out
 	}
-	if legacyPrimary {
-		out.primaryModel = strings.TrimSpace(cfg.HermesModel)
-		if out.primaryModel == "" {
-			out.primaryModel = strings.TrimSpace(prof.DefaultModel)
-		}
-	}
+	out.primaryModel = strings.TrimSpace(prof.DefaultModel)
 	return out
 }
 
@@ -289,17 +242,6 @@ func (f *Features) serveTradingAIRouterConfigPut(w http.ResponseWriter, r *http.
 			problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, err.Error())
 			return
 		}
-		legacy, err := tradingx.LoadAIConfig(ctx, f.St.DB)
-		if err != nil {
-			problem.Write(w, r, http.StatusInternalServerError, "internal", "Failed to load Trading AI configuration")
-			return
-		}
-		// Send custom models to Hermes with their provider (and profile): the catalog fills what the
-		// user picked or typed as "provider/model".
-		f.resolveRouterSlots(ctx, &next, legacy.HermesProfileID)
-		if checked, err := tradingx.ValidateRouterConfig(next); err == nil {
-			next = checked
-		}
 		if _, err := router.SaveConfig(ctx, next); err != nil {
 			problem.Write(w, r, http.StatusInternalServerError, "internal", "Failed to save Trading AI router configuration")
 			return
@@ -317,7 +259,7 @@ func (f *Features) serveTradingAIRouterConfigPut(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// TradingAIRouterHandler serves /v1/trading/ai-router/* (session-gated multi-role model router).
+// TradingAIRouterHandler serves /v1/trading/ai-router/* (session-gated single-model Hermes router).
 func (f *Features) TradingAIRouterHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/trading/ai-router/")
@@ -347,13 +289,7 @@ func (f *Features) TradingAIRouterHandler() http.Handler {
 				problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, err.Error())
 				return
 			}
-			switch in.Slot {
-			case "", "primary", "fallback1", "fallback2":
-			default:
-				problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Unknown slot")
-				return
-			}
-			writeJSON(w, http.StatusOK, f.testTradingAIRouterRole(ctx, router, role, in.Slot))
+			writeJSON(w, http.StatusOK, f.testTradingAIRouterRole(ctx, router, role, ""))
 
 		case rest == "validate-model" && r.Method == http.MethodPost:
 			f.serveTradingValidateModel(w, r)
@@ -380,46 +316,28 @@ func (f *Features) TradingAIRouterHandler() http.Handler {
 	})
 }
 
-// resolveRouterPut turns a PUT body ({preset} or full {roles}) into a validated config.
+// resolveRouterPut turns a PUT body into a validated single-model config. Only timeouts are
+// editable; any model, effort or unknown preset is rejected by ValidateRouterConfig.
 func resolveRouterPut(in tradingAIRouterPutRequest, current tradingx.AIRouterConfig) (tradingx.AIRouterConfig, error) {
 	preset := strings.TrimSpace(in.Preset)
 	if len(in.Roles) == 0 {
-		if preset == "" || preset == tradingx.PresetCustom {
+		if preset == "" {
 			return tradingx.AIRouterConfig{}, fmt.Errorf("%w: provide a preset or roles", tradingx.ErrInvalidRouterConfig)
 		}
 		return tradingx.RouterConfigFromPreset(preset)
 	}
-	// Optional fields: roles that are left out, and an empty primaryModel / zero timeoutSeconds inside a
-	// role, keep the current (or default) value. Values that are sent are still validated strictly.
+	// Roles that are left out, and a zero timeoutSeconds inside a role, keep the current value.
 	roles := make(map[string]tradingx.AIRoleRoute, len(current.Roles)+len(in.Roles))
 	for id, rr := range current.Roles {
 		roles[id] = rr
 	}
 	for id, rr := range in.Roles {
-		cur, has := current.Roles[id]
-		if has {
-			if strings.TrimSpace(rr.PrimaryModel) == "" {
-				rr.PrimaryModel, rr.PrimaryEffort = cur.PrimaryModel, cur.PrimaryEffort
-				if rr.CustomModelID == "" {
-					rr.CustomModelID = cur.CustomModelID
-				}
-			}
-			if rr.TimeoutSeconds == 0 {
-				rr.TimeoutSeconds = cur.TimeoutSeconds
-			}
+		if cur, has := current.Roles[id]; has && rr.TimeoutSeconds == 0 {
+			rr.TimeoutSeconds = cur.TimeoutSeconds
 		}
 		roles[id] = rr
 	}
-	cfg, err := tradingx.ValidateRouterConfig(tradingx.AIRouterConfig{Preset: tradingx.PresetCustom, Roles: roles})
-	if err != nil {
-		return tradingx.AIRouterConfig{}, err
-	}
-	if preset != "" && preset != tradingx.PresetCustom {
-		if p, err := tradingx.RouterConfigFromPreset(preset); err == nil && reflect.DeepEqual(p.Roles, cfg.Roles) {
-			cfg.Preset = preset
-		}
-	}
-	return cfg, nil
+	return tradingx.ValidateRouterConfig(tradingx.AIRouterConfig{Preset: preset, Roles: roles})
 }
 
 func (f *Features) testTradingAIRouterRole(ctx context.Context, router *tradingx.AIRouter, role, slot string) tradingAIRouterTestResponse {
@@ -454,7 +372,6 @@ func (f *Features) testTradingAIRouterRole(ctx context.Context, router *tradingx
 		Base:         cfg,
 		SystemPrompt: "Ini adalah tes koneksi Router AI. Jawab singkat.",
 		UserPayload:  "Balas OK",
-		OnlySlot:     slot,
 		IgnorePause:  true,
 	})
 	if err != nil {

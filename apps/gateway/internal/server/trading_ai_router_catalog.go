@@ -187,47 +187,6 @@ func (f *Features) serveTradingValidateModel(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "catalogAvailable": len(models) > 0, "resolved": res})
 }
 
-// resolveRouterSlots fills provider and profile of custom slots from the Hermes catalog so a model
-// picked or typed as "provider/model" is sent to Hermes with its provider. Best effort: with no
-// catalog the slots stay as typed.
-func (f *Features) resolveRouterSlots(ctx context.Context, cfg *tradingx.AIRouterConfig, tradingProfileID string) {
-	if f.Hermes == nil {
-		return
-	}
-	prof, ok := f.resolveTradingHermesProfile(ctx, tradingProfileID)
-	if !ok {
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	models, providers, ok := f.routerCatalog(cctx, f.routerProfileIDs(cctx, prof.ID), false)
-	if !ok {
-		return
-	}
-	cm, cp := toCatalog(models, providers)
-	fix := func(model, provider, profile *string) {
-		id, isCustom := tradingx.SplitCustomSlot(*model)
-		if !isCustom {
-			return
-		}
-		res, err := tradingx.ResolveModelRef(id, *provider, cm, cp)
-		if err != nil {
-			return
-		}
-		*model = tradingx.CustomSlotPrefix + res.Model
-		*provider = res.Provider
-		if *profile == "" && res.ProfileID != "" && res.ProfileID != prof.ID {
-			*profile = res.ProfileID
-		}
-	}
-	for id, rr := range cfg.Roles {
-		fix(&rr.PrimaryModel, &rr.PrimaryProvider, &rr.PrimaryProfileID)
-		fix(&rr.Fallback1Model, &rr.Fallback1Provider, &rr.Fallback1ProfileID)
-		fix(&rr.Fallback2Model, &rr.Fallback2Provider, &rr.Fallback2ProfileID)
-		cfg.Roles[id] = rr
-	}
-}
-
 // probeRouterTarget answers "is the Hermes agent alive, and is this provider/model served?" with
 // evidence, not a guess: a model-less health call plus a catalog lookup.
 func (f *Features) probeRouterTarget(ctx context.Context, base tradingx.AIConfig, profileID, provider, model string) *tradingAIRouterProbe {

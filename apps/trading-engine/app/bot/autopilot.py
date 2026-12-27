@@ -1754,7 +1754,7 @@ class AIAutopilotRunner:
                             self._rt.market_data.instrument
                         ).display_name
                         self._current_activity = (
-                            f"⚠️ Feed harga {display_name} terhenti "
+                            f"Feed harga {display_name} terhenti "
                             f"({quote.age_ms() // 1000}d lalu) "
                             f"saat {len(positions)} posisi terbuka!"
                         )
@@ -3174,7 +3174,7 @@ class AIAutopilotRunner:
         sized.pop("lot", None)
         sized["volume"] = sizing.volume
         notes = [f"- 📐 {sizing.reason}"]
-        notes.extend(f"- ⚠️ {w}" for w in sizing.warnings)
+        notes.extend(f"- {w}" for w in sizing.warnings)
         plan = sizing.exit_plan
         if plan is not None and plan.kind == "SPLIT" and sizing.is_l2:
             # minLot L1 + new L2: L1 keeps its structural TP, the new ticket is the runner.
@@ -3319,7 +3319,7 @@ class AIAutopilotRunner:
                             return (
                                 stripped,
                                 (
-                                    f"- ℹ️ SL `{raw_sl}` dilewati (SL aktif `{pos.stop_loss}` "
+                                    f"- SL `{raw_sl}` dilewati (SL aktif `{pos.stop_loss}` "
                                     "sudah lebih ketat); update TP tetap dijalankan."
                                 ),
                                 None,
@@ -3366,12 +3366,12 @@ class AIAutopilotRunner:
                                 return (
                                     stripped,
                                     (
-                                        f"- ⚠️ SL `{raw_sl}` ditahan ({fb_msg}); "
+                                        f"- SL `{raw_sl}` ditahan ({fb_msg}); "
                                         "update TP tetap dijalankan."
                                     ),
                                     fb_msg,
                                 )
-                            return None, f"- ⚠️ **Update SL/TP ditahan:** {fb_msg}", fb_msg
+                            return None, f"- **Update SL/TP ditahan:** {fb_msg}", fb_msg
 
             return raw_act, None, None
 
@@ -3705,7 +3705,7 @@ class AIAutopilotRunner:
                 )
                 if open_before and not open_mid:
                     receipts.append(
-                        "- ℹ️ Posisi aktif sudah tertutup selama proses analisa AI berlangsung."
+                        "- Posisi aktif sudah tertutup selama proses analisa AI berlangsung."
                     )
                 next_feedback: list[str] = []
                 log_id = f"ap-{uuid.uuid4().hex[:12]}"
@@ -3762,7 +3762,7 @@ class AIAutopilotRunner:
                         )
                     except Exception as exc:
                         logger.warning("Autopilot action %s failed: %s", act_name, exc)
-                        line = f"- ⚠️ Gagal `{act_name}`: {exc}"
+                        line = f"- Gagal `{act_name}`: {exc}"
                     finally:
                         active_cycle_log_id.reset(token)
                     receipts.append(line)

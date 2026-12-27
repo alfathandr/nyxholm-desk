@@ -86,16 +86,28 @@ def equity_pct_reason(
     return None
 
 
+def _positive_price(raw: str | None) -> Decimal | None:
+    try:
+        val = parse_decimal(raw) if raw else None
+    except ValueError:
+        return None
+    return val if val is not None and val > ZERO else None
+
+
 def _resolve_item_contract_size(
     item_instrument: str | None,
     *,
     active_instrument: str | None,
     default_contract_size: Decimal,
     account_type: str = "standard",
+    at_price: Decimal | None = None,
 ) -> Decimal:
     if active_instrument and item_instrument:
         if normalize_instrument(item_instrument) != normalize_instrument(active_instrument):
-            return get_instrument_profile(item_instrument).effective_contract_size(account_type)
+            # Convert a non-USD quote (e.g. USDJPY) at the item's own price, so the risk is right
+            # even before a live quote for that instrument has arrived after startup.
+            prof = get_instrument_profile(item_instrument)
+            return prof.in_usd(prof.effective_lot_size(account_type), at=at_price)
     return default_contract_size
 
 
@@ -132,6 +144,7 @@ def compute_committed_risk_usd(
                     active_instrument=active_instrument,
                     default_contract_size=contract_size,
                     account_type=account_type,
+                    at_price=_positive_price(getattr(pos, "current_price", None)) or entry,
                 )
                 sl_pnl = (
                     (sl - entry) * vol * pos_cs
@@ -165,6 +178,7 @@ def compute_committed_risk_usd(
                     active_instrument=active_instrument,
                     default_contract_size=contract_size,
                     account_type=account_type,
+                    at_price=entry,
                 )
                 total += abs(entry - sl) * vol * ord_cs
             except ValueError:

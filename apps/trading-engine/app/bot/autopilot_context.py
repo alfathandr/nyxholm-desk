@@ -134,7 +134,7 @@ def market_session_label(now: datetime) -> str:
     return f"Asia (typically quieter, {wib_hour_label(22, 8)})"
 
 
-_CANDLE_CACHE: dict[tuple[str, str, str], tuple[float, list[TradingCandle]]] = {}
+_CANDLE_CACHE: dict[tuple[str, str, str, str], tuple[float, list[TradingCandle]]] = {}
 _CANDLE_CACHE_TTL_SECONDS: dict[str, float] = {
     "M1": 180.0,
     "M5": 600.0,
@@ -156,7 +156,10 @@ def _merge_candles(
 
 async def _candles(rt: TradingRuntime, tf: str, count: int) -> list[Any]:
     adapter = rt.active_adapter()
-    cache_key = (adapter.mode, rt.market_data.instrument, tf)
+    # Scoped by account so switching Exness accounts never inherits another account's candles.
+    acct_fn = getattr(rt, "_origin_account_key", None)
+    acct_key = str(acct_fn()) if callable(acct_fn) else adapter.mode
+    cache_key = (acct_key, adapter.mode, rt.market_data.instrument, tf)
     now_ts = utc_now().timestamp()
     try:
         res = await adapter.get_candles(tf, count=count)  # type: ignore[arg-type]

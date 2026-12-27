@@ -40,7 +40,7 @@ ROLE_CLIENT_TIMEOUT_DEFAULTS: dict[str, float] = {
 }
 LEGACY_CLIENT_TIMEOUT = 110.0
 ROLE_TIMEOUT_MARGIN_SECONDS = 15.0
-ROUTER_CONFIG_PATH = "/internal/trading/ai/router"
+ROUTER_CONFIG_PATH = "/internal/trading/ai-router/config"
 ROUTER_CONFIG_TTL_SECONDS = 300.0
 _router_timeouts: dict[str, float] = {}
 # Per-model ``timeoutSeconds`` and attempt count from the router config, per role.
@@ -169,8 +169,8 @@ def role_client_timeout(task_role: str | None) -> float:
 def set_router_timeouts(roles: dict[str, object]) -> dict[str, float]:
     """Derive client timeouts from a gateway router ``roles`` map and cache them.
 
-    Each role's chain runs up to three models with ``timeoutSeconds`` each, so the client waits
-    for every attempt plus a margin.
+    The router is single-model (the Hermes profile default model): one attempt of
+    ``timeoutSeconds`` per role, so the client waits for that attempt plus a margin.
     """
     out: dict[str, float] = {}
     per_model: dict[str, tuple[float, int]] = {}
@@ -180,9 +180,7 @@ def set_router_timeouts(roles: dict[str, object]) -> dict[str, float]:
         per = raw.get("timeoutSeconds")
         if not isinstance(per, (int, float)) or isinstance(per, bool) or per <= 0:
             continue
-        attempts = 1 + sum(
-            1 for key in ("fallback1Model", "fallback2Model") if str(raw.get(key) or "").strip()
-        )
+        attempts = 1
         out[str(role)] = float(per) * attempts + ROLE_TIMEOUT_MARGIN_SECONDS
         per_model[str(role)] = (float(per), attempts)
     _router_timeouts.clear()
@@ -241,7 +239,11 @@ async def refresh_router_timeouts(settings: Settings, *, force: bool = False) ->
         data = resp.json()
     except (httpx.HTTPError, ValueError):
         return
-    roles = data.get("roles") if isinstance(data, dict) else None
+    # The gateway nests the router config: {"config": {"roles": {...}}, "catalog": [...], ...}.
+    cfg = data.get("config") if isinstance(data, dict) else None
+    roles = cfg.get("roles") if isinstance(cfg, dict) else None
+    if roles is None and isinstance(data, dict):
+        roles = data.get("roles")
     if isinstance(roles, dict):
         set_router_timeouts(roles)
 
@@ -412,8 +414,7 @@ async def invoke_ai_detailed(
         )
 
     raise RuntimeError(
-        "AI Engine belum dikonfigurasi. Pilih Profil Hermes (dengan modul Trading aktif) "
-        "atau Mode CLI di sidebar kanan."
+        "AI belum dikonfigurasi. Hubungkan dan pilih profil Hermes di halaman Koneksi."
     )
 
 

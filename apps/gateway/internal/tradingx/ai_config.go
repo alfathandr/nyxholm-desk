@@ -19,8 +19,8 @@ const (
 type AIConfig struct {
 	Mode            string `json:"mode"`            // "hermes"
 	HermesProfileID string `json:"hermesProfileId"` // stored Hermes profile ID ("" = default profile)
-	HermesModel     string `json:"hermesModel"`     // optional model override
-	HermesProvider  string `json:"hermesProvider"`  // optional provider paired with HermesModel ("" = profile default)
+	HermesModel     string `json:"hermesModel"`     // deprecated: ignored, Hermes uses the profile default model
+	HermesProvider  string `json:"hermesProvider"`  // deprecated: ignored
 	UpdatedAt       int64  `json:"updatedAt"`       // unix seconds
 }
 
@@ -62,15 +62,9 @@ func ValidateAIConfig(in AIConfig) (AIConfig, error) {
 	if len(cfg.HermesProfileID) > 120 {
 		return AIConfig{}, fmt.Errorf("%w: hermesProfileId too long", ErrInvalidAIConfig)
 	}
-	if cfg.HermesModel != "" && !safeModelRe.MatchString(cfg.HermesModel) {
-		return AIConfig{}, fmt.Errorf("%w: invalid hermesModel", ErrInvalidAIConfig)
-	}
-	if cfg.HermesProvider != "" && !safeModelRe.MatchString(cfg.HermesProvider) {
-		return AIConfig{}, fmt.Errorf("%w: invalid hermesProvider", ErrInvalidAIConfig)
-	}
-	if cfg.HermesModel == "" {
-		cfg.HermesProvider = ""
-	}
+	// Single-model routing: Hermes always serves its profile's built-in default model, so any
+	// stored model or provider override is dropped.
+	cfg.HermesModel, cfg.HermesProvider = "", ""
 	return cfg, nil
 }
 

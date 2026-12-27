@@ -1,4 +1,4 @@
-"""Trading AI Live Chat streamer (Hermes Profile or SSH CLI via Gateway Bridge).
+"""Trading AI Live Chat streamer (Hermes profile via Gateway Bridge).
 
 Shares the exact same context builder, action parser and action executor with AI Autopilot.
 """
@@ -337,11 +337,11 @@ class HermesTradingChat:
             comment = _str_or_none(raw.get("comment")) or "AI Agent"
             if side not in ("buy", "sell") or not vol:
                 return (
-                    "- ⚠️ **open_position gagal:** `side` (`buy`/`sell`) dan `volume` wajib diisi."
+                    "- **open_position gagal:** `side` (`buy`/`sell`) dan `volume` wajib diisi."
                 )
             if not sl:
                 return (
-                    f"- ⚠️ **Eksekusi {side.upper()} {vol} lot diblokir Safety Belt:** "
+                    f"- **Eksekusi {side.upper()} {vol} lot diblokir Safety Belt:** "
                     "STOP_LOSS_REQUIRED (Stop Loss wajib diisi)."
                 )
             req = TradingOpenPositionRequest(
@@ -425,16 +425,16 @@ class HermesTradingChat:
                             )
                             if lim_dec.allowed and lim_ack is not None:
                                 return (
-                                    f"- ✅ **Auto Limit Fallback:** Harga lari `{adverse_fmt}` "
+                                    f"- **Auto Limit Fallback:** Harga lari `{adverse_fmt}` "
                                     f"saat AI analisa, dikonversi otomatis ke "
                                     f"**{side.upper()} LIMIT {vol} lot** di `{expected_entry}` "
                                     f"| SL: `{sl}` | TP: `{tp or '-'}` "
                                     f"| Order: `{lim_ack.order_id or lim_ack.operation_id}`"
                                 )
                 reasons = ", ".join(decision.reasons) or "Safety Belt"
-                return f"- ⚠️ **Eksekusi {side.upper()} {vol} lot diblokir:** {reasons}"
+                return f"- **Eksekusi {side.upper()} {vol} lot diblokir:** {reasons}"
             return (
-                f"- ✅ **Eksekusi Berhasil:** **{side.upper()} {vol} lot** "
+                f"- **Eksekusi Berhasil:** **{side.upper()} {vol} lot** "
                 f"{rt.market_data.instrument} | SL: `{sl}` | TP: `{tp or '-'}` "
                 f"| Position: `{ack.position_id or ack.operation_id}` (`{ack.status}`)"
             )
@@ -444,11 +444,11 @@ class HermesTradingChat:
             vol_str = _str_or_none(raw.get("volume") or raw.get("lot"))
             quote = rt.market_data.latest_tick
             if not pos_id:
-                return "- ⚠️ **close_position gagal:** `positionId` wajib diisi."
+                return "- **close_position gagal:** `positionId` wajib diisi."
             if pos_id.lower() == "all":
                 positions = await rt.active_adapter().list_positions(quote)
                 if not positions:
-                    return "- ℹ️ Tidak ada posisi terbuka yang perlu ditutup."
+                    return "- Tidak ada posisi terbuka yang perlu ditutup."
                 closed_ids: list[str] = []
                 for pos in positions:
                     await rt.close_position_guarded(
@@ -461,7 +461,7 @@ class HermesTradingChat:
                     )
                     closed_ids.append(pos.id)
                 return (
-                    f"- ✅ **Semua Posisi Ditutup ({len(closed_ids)}):** `{', '.join(closed_ids)}`"
+                    f"- **Semua Posisi Ditutup ({len(closed_ids)}):** `{', '.join(closed_ids)}`"
                 )
             vol_dec = parse_decimal(vol_str, name="volume") if vol_str else None
             ack = await rt.close_position_guarded(
@@ -473,14 +473,14 @@ class HermesTradingChat:
                 reason=reason_note,
             )
             return (
-                f"- ✅ **Posisi Ditutup:** `{pos_id}` "
+                f"- **Posisi Ditutup:** `{pos_id}` "
                 f"{f'(partial {vol_str} lot) ' if vol_str else ''}(`{ack.status}`)"
             )
 
         if act in ("place_order", "trading_place_order"):
             otype = str(raw.get("orderType") or raw.get("order_type") or "limit").strip().lower()
             if otype not in ("limit", "stop", "sltp"):
-                return f"- ⚠️ **place_order gagal:** `orderType` tidak valid (`{otype}`)."
+                return f"- **place_order gagal:** `orderType` tidak valid (`{otype}`)."
             side_raw = _str_or_none(raw.get("side"))
             side_val = side_raw.lower() if side_raw else None
             vol = _str_or_none(raw.get("volume") or raw.get("lot"))
@@ -503,9 +503,9 @@ class HermesTradingChat:
             )
             if not decision.allowed or ack is None:
                 reasons = ", ".join(decision.reasons) or "Safety Belt"
-                return f"- ⚠️ **Order {otype.upper()} diblokir:** {reasons}"
+                return f"- **Order {otype.upper()} diblokir:** {reasons}"
             return (
-                f"- ✅ **Order {otype.upper()} Dipasang:** "
+                f"- **Order {otype.upper()} Dipasang:** "
                 f"{(side_val or '').upper()} {vol or ''} @ `{price or '-'}` | "
                 f"SL: `{sl or '-'}` | TP: `{tp or '-'}` | ID: `{ack.order_id or ack.operation_id}`"
             )
@@ -517,11 +517,11 @@ class HermesTradingChat:
                 positions = await rt.active_adapter().list_positions(rt.market_data.latest_tick)
                 target_pos = next((p for p in positions if p.id == pos_id), None)
                 if target_pos is None:
-                    return f"- ⚠️ **remove_tp gagal:** Posisi `{pos_id}` tidak ditemukan."
+                    return f"- **remove_tp gagal:** Posisi `{pos_id}` tidak ditemukan."
                 ord_id = target_pos.sltp_order_id
             if not ord_id:
                 return (
-                    f"- ⚠️ **remove_tp gagal:** Posisi `{pos_id or '-'}` belum memiliki order SL/TP."
+                    f"- **remove_tp gagal:** Posisi `{pos_id or '-'}` belum memiliki order SL/TP."
                 )
             # Passing takeProfit=None explicitly marks take_profit in model_fields_set -> clears TP.
             mod_req = TradingModifyOrderRequest(takeProfit=None)
@@ -530,13 +530,13 @@ class HermesTradingChat:
             )
             if not decision.allowed or ack is None:
                 reasons = ", ".join(decision.reasons) or "Safety Belt"
-                return f"- ⚠️ **Cabut TP diblokir:** {reasons}"
+                return f"- **Cabut TP diblokir:** {reasons}"
             if pos_id:
                 rt.autopilot.record_position_sltp_change(
                     pos_id, stop_loss=None, take_profit="REMOVED", reason=reason_note
                 )
             return (
-                f"- ✅ **TP Dicabut:** Order `{ord_id}` "
+                f"- **TP Dicabut:** Order `{ord_id}` "
                 "(profit dibiarkan berjalan dengan SL)."
             )
 
@@ -556,7 +556,7 @@ class HermesTradingChat:
                 if pos_id:
                     target_pos = next((p for p in positions if p.id == pos_id), None)
                     if target_pos is None and not ord_id:
-                        return f"- ⚠️ **modify_sltp gagal:** Posisi `{pos_id}` tidak ditemukan."
+                        return f"- **modify_sltp gagal:** Posisi `{pos_id}` tidak ditemukan."
                     if target_pos is not None and not ord_id:
                         ord_id = target_pos.sltp_order_id
                 elif ord_id:
@@ -613,13 +613,13 @@ class HermesTradingChat:
 
                     if wants_be and not can_bump:
                         return (
-                            "- ⚠️ **modify_sltp ditunda:** Jarak harga ke SL BE+ "
+                            "- **modify_sltp ditunda:** Jarak harga ke SL BE+ "
                             f"`{fmt_price(true_be, quote.point_digits)}` belum cukup."
                         )
                     if wants_be:
                         orig_sl = sl
                         sl = fmt_price(true_be, quote.point_digits)
-                        be_auto_note = f" [auto BE+ fee buffer: {orig_sl} → {sl}]"
+                        be_auto_note = f" [auto BE+ fee buffer: {orig_sl} -> {sl}]"
                         reason_note = (
                             f"{reason_note} (BE+ buffer fee ~${fee_buf:.2f})"
                             if reason_note and reason_note != act
@@ -644,7 +644,7 @@ class HermesTradingChat:
                 )
                 if not decision.allowed or ack is None:
                     reasons = ", ".join(decision.reasons) or "Safety Belt"
-                    return f"- ⚠️ **Update SL/TP diblokir:** {reasons}"
+                    return f"- **Update SL/TP diblokir:** {reasons}"
                 if pos_id:
                     rt.autopilot.record_position_sltp_change(
                         pos_id,
@@ -653,7 +653,7 @@ class HermesTradingChat:
                         reason=reason_note,
                     )
                 return (
-                    f"- ✅ **SL/TP Diperbarui:** Order `{ord_id}` | "
+                    f"- **SL/TP Diperbarui:** Order `{ord_id}` | "
                     f"SL: `{sl or '(tetap)'}` | "
                     f"TP: `{tp or ('REMOVED' if tp_explicit_clear else '(tetap)')}`{be_auto_note}"
                 )
@@ -681,7 +681,7 @@ class HermesTradingChat:
                 )
                 if not decision.allowed or ack is None:
                     reasons = ", ".join(decision.reasons) or "Safety Belt"
-                    return f"- ⚠️ **Pasang SL/TP diblokir:** {reasons}"
+                    return f"- **Pasang SL/TP diblokir:** {reasons}"
                 rt.autopilot.record_position_sltp_change(
                     pos_id,
                     stop_loss=preserved_sl,
@@ -689,28 +689,28 @@ class HermesTradingChat:
                     reason=reason_note,
                 )
                 return (
-                    f"- ✅ **SL/TP Dipasang:** Posisi `{pos_id}` | "
+                    f"- **SL/TP Dipasang:** Posisi `{pos_id}` | "
                     f"SL: `{preserved_sl or '-'}` | TP: `{preserved_tp or '-'}`{be_auto_note}"
                 )
-            return "- ⚠️ **modify_sltp gagal:** Sertakan `positionId` atau `orderId`."
+            return "- **modify_sltp gagal:** Sertakan `positionId` atau `orderId`."
 
         if act in ("cancel_order", "trading_cancel_order"):
             ord_id = _str_or_none(raw.get("orderId") or raw.get("order_id") or raw.get("id"))
             if not ord_id:
-                return "- ⚠️ **cancel_order gagal:** `orderId` wajib diisi."
+                return "- **cancel_order gagal:** `orderId` wajib diisi."
             decision, ack = await rt.cancel_order_guarded(
                 ord_id, source="ai_agent", client_request_id=cid, reason=reason_note
             )
             if not decision.allowed or ack is None:
                 reasons = ", ".join(decision.reasons) or "Safety Belt"
-                return f"- ⚠️ **Batal order diblokir:** {reasons}"
-            return f"- ✅ **Order Dibatalkan:** `{ord_id}`"
+                return f"- **Batal order diblokir:** {reasons}"
+            return f"- **Order Dibatalkan:** `{ord_id}`"
 
         if act == "kill_switch":
             reason = _str_or_none(raw.get("reason")) or "ai_agent_kill_switch"
             res = await rt.trigger_kill_switch(by="ai_agent", reason=reason)
             return (
-                f"- 🛑 **Kill Switch Aktif:** {res.closed_positions} posisi ditutup, "
+                f"- **Kill Switch Aktif:** {res.closed_positions} posisi ditutup, "
                 f"{res.cancelled_orders} order dibatalkan."
             )
 
@@ -734,16 +734,16 @@ class HermesTradingChat:
             if sub == "stop_autopilot":
                 ap = await rt.autopilot.stop(reason="ai_agent_stop")
                 return (
-                    f"- ✅ **AI Autopilot Dimatikan:** phase=`{ap.phase}`, "
+                    f"- **AI Autopilot Dimatikan:** phase=`{ap.phase}`, "
                     f"enabled=`{ap.config.enabled}`"
                 )
 
             if sub == "run_autopilot_now":
                 log = await rt.autopilot.run_cycle_once(force=True)
                 if log is None:
-                    return "- ⚠️ **AI Autopilot siklus dilewati** (Kill Switch aktif)."
+                    return "- **AI Autopilot siklus dilewati** (Kill Switch aktif)."
                 return (
-                    f"- ✅ **Siklus AI Autopilot #{log.cycle_number} Selesai:** "
+                    f"- **Siklus AI Autopilot #{log.cycle_number} Selesai:** "
                     f"status=`{log.status}`, aksi={len(log.actions)} | {log.analysis[:160]}"
                 )
 
@@ -773,16 +773,16 @@ class HermesTradingChat:
             if sub == "start_autopilot":
                 ap = await rt.autopilot.start(ap_req)
                 return (
-                    f"- ✅ **AI Autopilot (Always-On) Diaktifkan:** "
+                    f"- **AI Autopilot (Always-On) Diaktifkan:** "
                     f"phase=`{ap.phase}`, interval=`{ap.config.interval_seconds}s`"
                 )
             ap = await rt.autopilot.update_config(ap_req)
             return (
-                f"- ✅ **Konfigurasi AI Autopilot Diperbarui:** "
+                f"- **Konfigurasi AI Autopilot Diperbarui:** "
                 f"phase=`{ap.phase}`, interval=`{ap.config.interval_seconds}s`"
             )
 
-        return f"- ⚠️ Aksi tidak dikenal: `{act}`"
+        return f"- Aksi tidak dikenal: `{act}`"
 
     async def _maybe_execute_chat_actions(
         self,
@@ -799,7 +799,7 @@ class HermesTradingChat:
                 line = await self._run_single_trade_action(raw, decision_quote=decision_quote)
             except Exception as exc:
                 logger.warning("AI chat trade action %s failed: %s", raw.get("action"), exc)
-                line = f"- ⚠️ **Gagal menjalankan `{raw.get('action')}`:** {exc}"
+                line = f"- **Gagal menjalankan `{raw.get('action')}`:** {exc}"
             receipts.append(line)
 
         try:
@@ -879,26 +879,26 @@ class HermesTradingChat:
                     if resp.status_code != 204:
                         err_body = (await resp.aread()).decode("utf-8", errors="ignore").strip()
                         yield _sse_delta(
-                            f"⚠️ **AI Engine (CLI / Hermes) gagal merespons "
+                            f"**AI Hermes gagal merespons "
                             f"(HTTP {resp.status_code}):** "
-                            f"{err_body or 'Periksa konfigurasi AI Engine di panel Trading.'}"
+                            f"{err_body or 'Periksa profil Hermes di halaman Koneksi.'}"
                         )
                         yield "data: [DONE]\n\n"
                         return
             except httpx.TimeoutException as exc:
                 logger.warning("Gateway AI bridge stream timed out: %s", exc)
                 yield _sse_delta(
-                    "⚠️ **AI Engine (CLI / Hermes) timeout:** Permintaan melebihi batas waktu. "
-                    "Periksa koneksi SSH CLI / model Hermes di panel AI Engine lalu coba lagi."
+                    "**AI Hermes timeout:** Permintaan melebihi batas waktu. "
+                    "Periksa koneksi profil Hermes di halaman Koneksi lalu coba lagi."
                 )
                 yield "data: [DONE]\n\n"
                 return
             except Exception as exc:
                 logger.warning("Gateway AI bridge stream failed: %s", exc)
                 yield _sse_delta(
-                    f"⚠️ **Gagal terhubung ke AI Engine (CLI / Hermes):** "
+                    f"**Gagal terhubung ke AI Hermes:** "
                     f"{exc or type(exc).__name__}. "
-                    "Periksa status Gateway AI Bridge / SSH CLI di panel AI Engine."
+                    "Periksa status Gateway AI Bridge dan profil Hermes di halaman Koneksi."
                 )
                 yield "data: [DONE]\n\n"
                 return
@@ -915,13 +915,13 @@ class HermesTradingChat:
                 else "Quote belum tersedia"
             )
             summary = (
-                f"[AI Engine belum dikonfigurasi, ringkasan live {ctx['instrument']}]\n"
+                f"[AI belum dikonfigurasi, ringkasan live {ctx['instrument']}]\n"
                 f"- Autopilot: {ap['phase']}\n"
                 f"- Harga: {price_line}\n"
                 f"- Balance: {acct['balance']} {acct['currency']} | "
                 f"Equity: {acct['equity']} {acct['currency']} | "
                 f"Posisi Aktif: {len(ctx['openPositions'])}\n"
-                "Pilih Profil Hermes atau Mode CLI (SSH) di panel AI Engine."
+                "Hubungkan dan pilih profil Hermes di halaman Koneksi."
             )
             yield _sse_delta(summary)
             yield "data: [DONE]\n\n"

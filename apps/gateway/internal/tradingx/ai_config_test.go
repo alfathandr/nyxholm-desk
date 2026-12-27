@@ -44,7 +44,7 @@ func TestLoadAndSaveAIConfigSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.Mode != AIModeHermes || reloaded.HermesProfileID != "profile-1" || reloaded.HermesModel != "gemini-4-neon" || reloaded.HermesProvider != "antigravity" {
+	if reloaded.Mode != AIModeHermes || reloaded.HermesProfileID != "profile-1" || reloaded.HermesModel != "" || reloaded.HermesProvider != "" {
 		t.Fatalf("unexpected reloaded config: %+v", reloaded)
 	}
 }
@@ -75,19 +75,12 @@ func TestConnectProxyInternalAIHandlerPeerGated(t *testing.T) {
 	}
 }
 
-func TestValidateAIConfigHermesProvider(t *testing.T) {
+func TestValidateAIConfigDropsModelOverrides(t *testing.T) {
 	cfg, err := ValidateAIConfig(AIConfig{Mode: AIModeHermes, HermesModel: "gemini-4-neon", HermesProvider: " openrouter "})
-	if err != nil || cfg.HermesProvider != "openrouter" {
-		t.Fatalf("provider kept: %v %q", err, cfg.HermesProvider)
-	}
-	cfg, _ = ValidateAIConfig(AIConfig{Mode: AIModeHermes, HermesProvider: "openrouter"})
-	if cfg.HermesProvider != "" {
-		t.Fatalf("provider must reset with empty model, got %q", cfg.HermesProvider)
+	if err != nil || cfg.HermesModel != "" || cfg.HermesProvider != "" {
+		t.Fatalf("overrides must be dropped (Hermes uses the profile default model): %v %+v", err, cfg)
 	}
 	if _, err := ValidateAIConfig(AIConfig{Mode: "cli"}); err == nil {
 		t.Fatal("only the hermes mode exists")
-	}
-	if _, err := ValidateAIConfig(AIConfig{Mode: AIModeHermes, HermesModel: "m", HermesProvider: "bad provider!"}); err == nil {
-		t.Fatal("expected invalid provider error")
 	}
 }

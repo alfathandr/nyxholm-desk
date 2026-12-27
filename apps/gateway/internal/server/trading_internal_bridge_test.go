@@ -50,7 +50,7 @@ func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
 	if rr := internalBridgeCall(t, h, http.MethodGet, path, "wrong", nil, ""); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong token GET: %d", rr.Code)
 	}
-	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", nil, `{"preset":"optimal_antigravity"}`); rr.Code != http.StatusMethodNotAllowed {
+	if rr := internalBridgeCall(t, h, http.MethodPut, path, "tok-123", nil, `{"preset":"hermes_default"}`); rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("the engine only reads the router: %d", rr.Code)
 	}
 
@@ -59,7 +59,7 @@ func TestInternalAIRouterConfigRequiresTokenAndShape(t *testing.T) {
 	if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &cfg) != nil {
 		t.Fatalf("GET config %d %s", rr.Code, rr.Body.String())
 	}
-	if len(cfg.Catalog) != 6 || len(cfg.Presets) != 4 || len(cfg.Roles) != 6 {
+	if len(cfg.Catalog) != 1 || len(cfg.Presets) != 1 || len(cfg.Roles) != 6 {
 		t.Fatalf("GET config shape: catalog=%d presets=%d roles=%d", len(cfg.Catalog), len(cfg.Presets), len(cfg.Roles))
 	}
 }

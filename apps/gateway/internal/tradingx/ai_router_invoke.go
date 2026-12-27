@@ -50,9 +50,6 @@ const (
 	HealthPaused  = "paused"
 )
 
-// providerKeyPrefix marks status rows that pause a whole Hermes provider.
-const providerKeyPrefix = "provider:"
-
 // Attempt outcomes reported to callers.
 const (
 	AttemptOK      = "ok"
@@ -134,15 +131,13 @@ type AIRouterRequest struct {
 	Base         AIConfig
 	SystemPrompt string
 	UserPayload  string
-	// OnlySlot limits the chain to one slot ("primary", "fallback1", "fallback2"); used by Test Call.
-	OnlySlot string
-	// IgnorePause makes a real call even when the model or provider is paused (Test Call probes).
+	// IgnorePause makes a real call even when the model is paused (Test Call probes).
 	IgnorePause bool
 }
 
-// AIRouterAttempt reports one step of the chain.
+// AIRouterAttempt reports the single model attempt.
 type AIRouterAttempt struct {
-	Slot      string `json:"slot"` // primary | fallback1 | fallback2 | migrated | retry
+	Slot      string `json:"slot"` // always "primary"
 	Model     string `json:"model"`
 	Label     string `json:"label"`
 	Effort    string `json:"effort"`
@@ -241,19 +236,18 @@ type AIModelStatus struct {
 	RoleCounters  map[string]AIRoleCounter `json:"roleCounters"`
 }
 
-// AIRouter routes a task role to its model chain with quota-aware fallback.
+// AIRouter routes every task role to the single Hermes profile default model with quota pause.
 type AIRouter struct {
 	DB      *sql.DB
 	Runtime AIRouterRuntime
 	Now     func() time.Time
 
-	mu         sync.Mutex
-	loaded     bool
-	statuses   map[string]*AIModelStatus
-	events     []AIRouterEvent
-	hooks      []AIRouterHook
-	skipNotice map[string]int64
-	memCfg     *AIRouterConfig // used when DB == nil
+	mu       sync.Mutex
+	loaded   bool
+	statuses map[string]*AIModelStatus
+	events   []AIRouterEvent
+	hooks    []AIRouterHook
+	memCfg   *AIRouterConfig // used when DB == nil
 }
 
 // NewAIRouter builds a router persisting to db (nil = in-memory only).
@@ -340,89 +334,6 @@ func (r *AIRouter) Events() []AIRouterEvent {
 	return out
 }
 
-type routerSpec struct {
-	slot      string
-	model     string // catalog id
-	effort    string
-	custom    string // custom model id for "custom"
-	provider  string // Hermes provider for a custom model ("" = profile default)
-	profileID string // Hermes profile for a custom model ("" = Trading profile)
-}
-
-func (s routerSpec) key() string {
-	if s.model == ModelCustom && s.custom != "" {
-		if s.provider != "" {
-			return ModelCustom + ":" + s.provider + "/" + s.custom
-		}
-		return ModelCustom + ":" + s.custom
-	}
-	return s.model
-}
-
-// providerKey is the status row that pauses every model served by the same Hermes provider.
-func (s routerSpec) providerKey() string {
-	if s.model == ModelCustom && s.provider != "" {
-		return providerKeyPrefix + strings.ToLower(s.provider)
-	}
-	return ""
-}
-
-func (s routerSpec) same(o routerSpec) bool {
-	return s.key() == o.key() && s.effort == o.effort
-}
-
-func (s routerSpec) runtimeModel() string {
-	if s.model == ModelCustom {
-		return s.custom
-	}
-	return s.model
-}
-
-func (s routerSpec) runtimeEffort() string {
-	if s.effort == EffortDefault {
-		return ""
-	}
-	return s.effort
-}
-
-func modelKeyLabel(key string) (label, short, family string) {
-	if id, ok := strings.CutPrefix(key, ModelCustom+":"); ok {
-		return id, id, QuotaFamilyCustom
-	}
-	if m, ok := LookupRouterModel(key); ok {
-		return m.Label, m.ShortLabel, m.QuotaFamily
-	}
-	return key, key, QuotaFamilyCustom
-}
-
-// newRouterSpec resolves a slot value; "custom:<id>" carries its own model id, other values
-// fall back to the role-level customModelId for the plain "custom" entry.
-func newRouterSpec(slot, m, e, roleCustom, provider, profileID string) routerSpec {
-	if id, ok := SplitCustomSlot(m); ok {
-		return routerSpec{slot: slot, model: ModelCustom, effort: e, custom: id, provider: provider, profileID: profileID}
-	}
-	return routerSpec{slot: slot, model: m, effort: e, custom: roleCustom}
-}
-
-func routeChain(rr AIRoleRoute) []routerSpec {
-	chain := []routerSpec{newRouterSpec("primary", rr.PrimaryModel, rr.PrimaryEffort, rr.CustomModelID, rr.PrimaryProvider, rr.PrimaryProfileID)}
-	add := func(slot, m, e, provider, profileID string) {
-		if m == "" {
-			return
-		}
-		s := newRouterSpec(slot, m, e, rr.CustomModelID, provider, profileID)
-		for _, c := range chain {
-			if c.same(s) {
-				return
-			}
-		}
-		chain = append(chain, s)
-	}
-	add("fallback1", rr.Fallback1Model, rr.Fallback1Effort, rr.Fallback1Provider, rr.Fallback1ProfileID)
-	add("fallback2", rr.Fallback2Model, rr.Fallback2Effort, rr.Fallback2Provider, rr.Fallback2ProfileID)
-	return chain
-}
-
 // NormalizeRouterRole returns the canonical role id ("" => fast_scanner_and_guard).
 func NormalizeRouterRole(role string) (string, error) {
 	role = strings.ToLower(strings.TrimSpace(role))
@@ -435,7 +346,18 @@ func NormalizeRouterRole(role string) (string, error) {
 	return role, nil
 }
 
-// Invoke runs role's chain primary -> fallback1 -> fallback2 with per-attempt timeouts.
+func modelKeyLabel(key string) (label, short, family string) {
+	if m, ok := LookupRouterModel(key); ok {
+		return m.Label, m.ShortLabel, m.QuotaFamily
+	}
+	return key, key, QuotaFamilyHermes
+}
+
+// routerKey is the single status row: the selected Hermes profile's built-in default model.
+const routerKey = ModelHermesDefault
+
+// Invoke runs the single Hermes call for role with the role timeout. The model is always the
+// selected Hermes profile's own default (the runtime is called with an empty model).
 func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest) (AIRouterResult, error) {
 	role, err := NormalizeRouterRole(role)
 	if err != nil {
@@ -456,147 +378,90 @@ func (r *AIRouter) Invoke(ctx context.Context, role string, req AIRouterRequest)
 	if timeout <= 0 {
 		timeout = routerLegacyTimeoutSeconds * time.Second
 	}
+	base := AIRouterAttempt{Slot: "primary", Model: routerKey, Label: labelOf(routerKey), Effort: EffortDefault}
 
-	chain := routeChain(rr)
-	if req.OnlySlot != "" {
-		only := chain[:0:0]
-		for _, c := range chain {
-			if c.slot == req.OnlySlot {
-				only = append(only, c)
-			}
-		}
-		if len(only) == 0 {
-			return AIRouterResult{}, fmt.Errorf("%w: role %s has no %s slot", ErrInvalidRouterConfig, role, req.OnlySlot)
-		}
-		chain = only
-	}
-	primary := chain[0]
-	attempts := make([]AIRouterAttempt, 0, len(chain)+1)
-
-	// Argon already known unavailable: substitute Neon (same effort) up front.
-	for i, s := range chain {
-		if s.model == ModelGemini4Argon && r.statusOf(s.key(), started).Status == ModelStatusUnavailable {
-			chain[i] = routerSpec{slot: s.slot, model: ModelGemini4Neon, effort: s.effort}
-		}
-	}
-	chain = dedupeSpecs(chain)
-
-	// A paused model, or a model on a paused provider, is never tried: the chain only falls back to
-	// healthy providers. Test Call (IgnorePause) still makes the real call.
-	var ready, paused []routerSpec
-	for _, s := range chain {
-		if !req.IgnorePause && r.pausedAt(s, started) {
-			paused = append(paused, s)
-			continue
-		}
-		ready = append(ready, s)
-	}
-	order := ready
-	for _, s := range paused {
-		attempts = append(attempts, AIRouterAttempt{Slot: s.slot, Model: s.key(), Label: labelOf(s.key()), Effort: s.effort, Outcome: AttemptSkipped, Reason: RouterReasonPaused, ErrorKind: r.pausedKind(s, started), Provider: s.provider, ProfileID: s.profileID})
-	}
-	if len(order) == 0 {
-		failed := &AllModelsFailedError{Role: role, Attempts: attempts}
+	// A quota-paused model is not called: the engine holds new entries until the pause ends.
+	if !req.IgnorePause && r.pausedAt(started) {
+		a := base
+		a.Outcome, a.Reason, a.ErrorKind = AttemptSkipped, RouterReasonPaused, r.pausedKind(started)
+		failed := &AllModelsFailedError{Role: role, Attempts: []AIRouterAttempt{a}}
 		r.notifyAllFailed(ctx, failed)
 		return AIRouterResult{}, failed
 	}
 
-	from := primary
-	fromReason := ""
-	if !order[0].same(primary) {
-		fromReason = RouterReasonPaused
-		if primary.model == ModelGemini4Argon && order[0].model == ModelGemini4Neon {
-			fromReason = RouterReasonDeprecated
-		}
-		st := r.statusOf(primary.key(), started)
-		if r.markSkipNotice(role, primary.key(), st.PausedUntil) {
-			r.emit(ctx, role, from, order[0], fromReason, st.PausedUntil, 0)
-		}
+	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	t0 := r.now()
+	res, callErr := r.Runtime.Call(attemptCtx, AIRouterCall{
+		Role: role, Base: req.Base, Transport: AIModeHermes,
+		SystemPrompt: req.SystemPrompt, UserPayload: req.UserPayload,
+	})
+	timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+	cancel()
+	if callErr == nil && isQuotaReply(res.Content) {
+		// Some runtimes return the provider's quota notice as a successful reply.
+		callErr = &AIRuntimeError{Status: 429, Message: truncateRunes(res.Content, 300)}
 	}
-
-	tried := make([]routerSpec, 0, len(order))
-	for i := 0; i < len(order); i++ {
-		spec := order[i]
-		if err := ctx.Err(); err != nil {
-			return AIRouterResult{}, err
-		}
-		// A failure earlier in this chain may have paused this spec's provider (quota): never fall
-		// back onto a provider that is limited.
-		if !req.IgnorePause && i > 0 && r.pausedAt(spec, r.now()) {
-			attempts = append(attempts, AIRouterAttempt{Slot: spec.slot, Model: spec.key(), Label: labelOf(spec.key()), Effort: spec.effort, Outcome: AttemptSkipped, Reason: RouterReasonPaused, ErrorKind: r.pausedKind(spec, r.now()), Provider: spec.provider, ProfileID: spec.profileID})
-			continue
-		}
-		if fromReason != "" && i > 0 {
-			r.emit(ctx, role, from, spec, fromReason, 0, int(timeout/time.Second))
-			r.bumpFallback(ctx, role, from.key())
-		}
-		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
-		t0 := r.now()
-		res, callErr := r.Runtime.Call(attemptCtx, AIRouterCall{
-			Role: role, Base: req.Base, Transport: AIModeHermes,
-			Model: spec.runtimeModel(), Provider: spec.provider, ProfileID: spec.profileID, Effort: spec.runtimeEffort(),
-			SystemPrompt: req.SystemPrompt, UserPayload: req.UserPayload,
-		})
-		timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
-		cancel()
-		if callErr == nil && isQuotaReply(res.Content) {
-			// Some runtimes return the provider's quota notice as a successful reply.
-			callErr = &AIRuntimeError{Status: 429, Message: truncateRunes(res.Content, 300)}
-		}
-		lat := r.now().Sub(t0).Milliseconds()
-		tried = append(tried, spec)
-		if callErr == nil {
-			r.recordSuccess(ctx, role, spec.key(), lat)
-			if pk := spec.providerKey(); pk != "" {
-				r.recordSuccess(ctx, role, pk, lat)
-			}
-			attempts = append(attempts, AIRouterAttempt{Slot: spec.slot, Model: spec.key(), Label: labelOf(spec.key()), Effort: spec.effort, Outcome: AttemptOK, LatencyMs: lat, Provider: spec.provider, ProfileID: spec.profileID})
-			modelName := res.ModelName
-			if modelName == "" {
-				modelName = spec.runtimeModel()
-			}
-			res.ModelName = modelName
-			return AIRouterResult{
-				AIRouterRuntimeResult: res,
-				Role:                  role,
-				Model:                 spec.key(),
-				ModelLabel:            labelOf(spec.key()),
-				Effort:                spec.effort,
-				Transport:             AIModeHermes,
-				FallbackUsed:          !spec.same(primary),
-				Attempts:              attempts,
-				LatencyMs:             r.now().Sub(started).Milliseconds(),
-			}, nil
-		}
-		if ctx.Err() != nil && !timedOut {
-			return AIRouterResult{}, ctx.Err()
-		}
-		reason := ClassifyRouterError(callErr, timedOut)
-		kind := ClassifyErrorKind(callErr, timedOut)
-		errText := truncateRunes(callErr.Error(), 300)
-		if timedOut {
-			errText = fmt.Sprintf("timeout after %ds: %s", int(timeout/time.Second), errText)
-		}
-		r.recordFailure(ctx, role, spec.key(), reason, kind, errText, lat)
-		if pk := spec.providerKey(); pk != "" && reason == RouterReasonQuota {
-			// A quota limit belongs to the provider: every model on it pauses, other providers keep serving.
-			r.recordFailure(ctx, role, pk, reason, kind, errText, lat)
-		}
-		attempts = append(attempts, AIRouterAttempt{Slot: spec.slot, Model: spec.key(), Label: labelOf(spec.key()), Effort: spec.effort, Outcome: AttemptFailed, Reason: reason, ErrorKind: kind, Error: errText, LatencyMs: lat, Provider: spec.provider, ProfileID: spec.profileID})
-
-		if reason == RouterReasonUnavailable && spec.model == ModelGemini4Argon {
-			r.migrateArgon(ctx)
-			neon := routerSpec{slot: "migrated", model: ModelGemini4Neon, effort: spec.effort}
-			if !containsSpec(tried, neon) && !containsSpec(order[i+1:], neon) {
-				order = append(order[:i+1], append([]routerSpec{neon}, order[i+1:]...)...)
-			}
-			reason = RouterReasonDeprecated
-		}
-		from, fromReason = spec, reason
+	lat := r.now().Sub(t0).Milliseconds()
+	if callErr == nil {
+		r.recordSuccess(ctx, role, routerKey, lat)
+		a := base
+		a.Outcome, a.LatencyMs, a.Provider, a.ProfileID = AttemptOK, lat, res.Provider, res.ProfileID
+		return AIRouterResult{
+			AIRouterRuntimeResult: res,
+			Role:                  role,
+			Model:                 routerKey,
+			ModelLabel:            labelOf(routerKey),
+			Effort:                EffortDefault,
+			Transport:             AIModeHermes,
+			FallbackUsed:          false,
+			Attempts:              []AIRouterAttempt{a},
+			LatencyMs:             r.now().Sub(started).Milliseconds(),
+		}, nil
 	}
-	failed := &AllModelsFailedError{Role: role, Attempts: attempts}
+	if ctx.Err() != nil && !timedOut {
+		return AIRouterResult{}, ctx.Err()
+	}
+	reason := ClassifyRouterError(callErr, timedOut)
+	kind := ClassifyErrorKind(callErr, timedOut)
+	errText := truncateRunes(callErr.Error(), 300)
+	if timedOut {
+		errText = fmt.Sprintf("timeout after %ds: %s", int(timeout/time.Second), errText)
+	}
+	r.recordFailure(ctx, role, routerKey, reason, kind, errText, lat)
+	a := base
+	a.Outcome, a.Reason, a.ErrorKind, a.Error, a.LatencyMs = AttemptFailed, reason, kind, errText, lat
+	failed := &AllModelsFailedError{Role: role, Attempts: []AIRouterAttempt{a}}
 	r.notifyAllFailed(ctx, failed)
 	return AIRouterResult{}, failed
+}
+
+// RecordFailure lets other Hermes consumers (Live Chat stream) report an upstream failure so a
+// quota limit pauses the shared model for every role.
+func (r *AIRouter) RecordFailure(ctx context.Context, role string, err error) {
+	if err == nil {
+		return
+	}
+	r.ensureLoaded(ctx)
+	reason := ClassifyRouterError(err, false)
+	r.recordFailure(ctx, role, routerKey, reason, ClassifyErrorKind(err, false), truncateRunes(err.Error(), 300), 0)
+}
+
+// Paused reports whether the shared model is currently paused (quota or unavailable).
+func (r *AIRouter) Paused(ctx context.Context) bool {
+	r.ensureLoaded(ctx)
+	return r.pausedAt(r.now())
+}
+
+func (r *AIRouter) pausedAt(now time.Time) bool {
+	st := r.statusOf(routerKey, now)
+	return st.Status != ModelStatusReady && st.PausedUntil > now.Unix()
+}
+
+func (r *AIRouter) pausedKind(now time.Time) string {
+	if st := r.statusOf(routerKey, now); st.Status == ModelStatusQuotaPaused && st.PausedUntil > now.Unix() {
+		return ErrKindQuota
+	}
+	return ErrKindUnavailable
 }
 
 // AIRouterFailHook is an optional extension of AIRouterHook: hooks implementing it are told when
@@ -614,25 +479,6 @@ func (r *AIRouter) notifyAllFailed(ctx context.Context, err *AllModelsFailedErro
 			fh.OnAllFailed(ctx, err)
 		}
 	}
-}
-
-func dedupeSpecs(in []routerSpec) []routerSpec {
-	out := make([]routerSpec, 0, len(in))
-	for _, s := range in {
-		if !containsSpec(out, s) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func containsSpec(list []routerSpec, s routerSpec) bool {
-	for _, c := range list {
-		if c.same(s) {
-			return true
-		}
-	}
-	return false
 }
 
 func labelOf(key string) string {
@@ -697,127 +543,6 @@ func ClassifyErrorKind(err error, timedOut bool) string {
 		return ErrKindNetwork
 	default:
 		return ErrKindError
-	}
-}
-
-// pausedAt reports whether the spec's model or provider is paused at now.
-func (r *AIRouter) pausedAt(s routerSpec, now time.Time) bool {
-	for _, key := range []string{s.key(), s.providerKey()} {
-		if key == "" {
-			continue
-		}
-		st := r.statusOf(key, now)
-		if st.Status != ModelStatusReady && st.PausedUntil > now.Unix() {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *AIRouter) pausedKind(s routerSpec, now time.Time) string {
-	for _, key := range []string{s.key(), s.providerKey()} {
-		if key == "" {
-			continue
-		}
-		if st := r.statusOf(key, now); st.Status == ModelStatusQuotaPaused && st.PausedUntil > now.Unix() {
-			return ErrKindQuota
-		}
-	}
-	return ErrKindUnavailable
-}
-
-func routerReasonText(reason string, pausedUntil int64, timeoutSec int) string {
-	switch reason {
-	case RouterReasonQuota:
-		return "batas kuota 5-jam tercapai"
-	case RouterReasonUnavailable:
-		return "model tidak tersedia di penyedia"
-	case RouterReasonDeprecated:
-		return "model dihentikan penyedia dan dimigrasikan otomatis"
-	case RouterReasonTimeout:
-		return fmt.Sprintf("batas waktu %d detik terlampaui", timeoutSec)
-	case RouterReasonPaused:
-		if pausedUntil > 0 {
-			return "model masih dijeda hingga " + time.Unix(pausedUntil, 0).UTC().Format("15:04") + " UTC"
-		}
-		return "model masih dijeda"
-	default:
-		return "penyedia mengembalikan galat"
-	}
-}
-
-// RouterSwitchMessage renders the Indonesian active-voice switch message.
-func RouterSwitchMessage(role, fromKey, toKey, toEffort, reason string, pausedUntil int64, timeoutSec int) string {
-	roleLabel := role
-	if def, ok := LookupRouterRole(role); ok {
-		roleLabel = def.Label
-	}
-	_, fromShort, _ := modelKeyLabel(fromKey)
-	_, toShort, _ := modelKeyLabel(toKey)
-	to := toShort
-	if toEffort != "" && toEffort != EffortDefault {
-		to = fmt.Sprintf("%s (%s)", toShort, toEffort)
-	}
-	return fmt.Sprintf("Router AI mengalihkan %s dari %s ke %s karena %s.", roleLabel, fromShort, to, routerReasonText(reason, pausedUntil, timeoutSec))
-}
-
-func (r *AIRouter) emit(ctx context.Context, role string, from, to routerSpec, reason string, pausedUntil int64, timeoutSec int) {
-	roleLabel := role
-	if def, ok := LookupRouterRole(role); ok {
-		roleLabel = def.Label
-	}
-	ev := AIRouterEvent{
-		At: r.now().Unix(), Role: role, RoleLabel: roleLabel,
-		FromModel: from.key(), FromEffort: from.effort, ToModel: to.key(), ToEffort: to.effort,
-		Reason:  reason,
-		Message: RouterSwitchMessage(role, from.key(), to.key(), to.effort, reason, pausedUntil, timeoutSec),
-	}
-	r.mu.Lock()
-	r.events = append(r.events, ev)
-	if len(r.events) > routerEventCapacity {
-		r.events = r.events[len(r.events)-routerEventCapacity:]
-	}
-	hooks := append([]AIRouterHook(nil), r.hooks...)
-	r.mu.Unlock()
-	for _, h := range hooks {
-		h.OnFallback(ctx, ev)
-	}
-}
-
-func (r *AIRouter) markSkipNotice(role, key string, pausedUntil int64) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.skipNotice == nil {
-		r.skipNotice = map[string]int64{}
-	}
-	k := role + "|" + key
-	if r.skipNotice[k] == pausedUntil {
-		return false
-	}
-	r.skipNotice[k] = pausedUntil
-	return true
-}
-
-func (r *AIRouter) migrateArgon(ctx context.Context) {
-	cfg, err := r.Config(ctx)
-	if err != nil || !cfg.Configured {
-		return
-	}
-	changed := false
-	for id, rr := range cfg.Roles {
-		swap := func(m *string) {
-			if *m == ModelGemini4Argon {
-				*m = ModelGemini4Neon
-				changed = true
-			}
-		}
-		swap(&rr.PrimaryModel)
-		swap(&rr.Fallback1Model)
-		swap(&rr.Fallback2Model)
-		cfg.Roles[id] = rr
-	}
-	if changed {
-		_, _ = r.SaveConfig(ctx, cfg)
 	}
 }
 
@@ -977,14 +702,6 @@ func (r *AIRouter) recordFailure(ctx context.Context, role, key, reason, kind, e
 	})
 }
 
-func (r *AIRouter) bumpFallback(ctx context.Context, role, key string) {
-	r.mutate(ctx, key, func(s *AIModelStatus) {
-		c := s.RoleCounters[role]
-		c.Fallbacks++
-		s.RoleCounters[role] = c
-	})
-}
-
 // Statuses returns the effective status for every catalog model plus any stored custom keys.
 func (r *AIRouter) Statuses(ctx context.Context) []AIModelStatus {
 	r.ensureLoaded(ctx)
@@ -1027,12 +744,5 @@ func (r *AIRouter) ResetQuota(ctx context.Context, model string) int {
 			s.Status, s.PausedUntil = ModelStatusReady, 0
 		})
 	}
-	r.mu.Lock()
-	for k := range r.skipNotice {
-		if model == "" || strings.HasSuffix(k, "|"+model) {
-			delete(r.skipNotice, k)
-		}
-	}
-	r.mu.Unlock()
 	return len(keys)
 }

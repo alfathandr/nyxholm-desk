@@ -123,22 +123,8 @@ func (f *Features) buildTradingAIConfigResponse(ctx context.Context, cfg trading
 	summary := "Hermes (no profile selected)"
 	if prof, ok := f.resolveTradingHermesProfile(ctx, cfg.HermesProfileID); ok {
 		ready = true
-		model := cfg.HermesModel
-		if model == "" {
-			model = prof.DefaultModel
-		}
-		if rc, err := f.tradingAIRouter().Config(ctx); err == nil && rc.Configured {
-			// An active router preset decides the model per role. The legacy
-			// hermesProvider/hermesModel block is not the active model, so it is not shown.
-			label := rc.Preset
-			if p, ok := tradingx.LookupRouterPreset(rc.Preset); ok {
-				label = p.Label
-			} else if rc.Preset == tradingx.PresetCustom {
-				label = "Custom"
-			}
-			summary = fmt.Sprintf("Router AI: %s (%s)", label, prof.Name)
-		} else if model != "" {
-			summary = fmt.Sprintf("Hermes: %s (%s)", prof.Name, model)
+		if prof.DefaultModel != "" {
+			summary = fmt.Sprintf("Hermes: %s (%s)", prof.Name, prof.DefaultModel)
 		} else {
 			summary = fmt.Sprintf("Hermes: %s", prof.Name)
 		}
@@ -260,10 +246,7 @@ func (f *Features) testTradingAIConfig(ctx context.Context, cfg tradingx.AIConfi
 			Detail:    fmt.Sprintf("Profile %q failed: %s", prof.Name, msg),
 		}
 	}
-	model := cfg.HermesModel
-	if model == "" {
-		model = res.Model
-	}
+	model := res.Model
 	if model == "" {
 		model = prof.DefaultModel
 	}
@@ -359,6 +342,7 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	router := f.tradingAIRouter()
 	rawMsgs := make([]json.RawMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		role := m.Role
@@ -378,8 +362,8 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 		sysPrompt = ps + "\n\n--- NYXHOLM TRADING ENGINE AUTHORITATIVE MANDATE & RUNTIME PROTOCOL (TAKES PRECEDENCE) ---\n" + req.SystemPrompt
 	}
 	chatReq := hermesx.ChatStreamRequest{
-		Model:    cfg.HermesModel,
-		Provider: cfg.HermesProvider,
+		Model:    "",
+		Provider: "",
 		System:   sysPrompt,
 		Messages: rawMsgs,
 	}
@@ -395,6 +379,7 @@ func (f *Features) handleInternalTradingChatStream(ctx context.Context, w http.R
 	if err := f.Hermes.StreamTextDeltas(ctx, prof.ID, chatReq, func(delta string) {
 		writeSSE(rc, delta)
 	}); err != nil {
+		router.RecordFailure(ctx, tradingx.RoleFastScannerAndGuard, err)
 		writeSSE(rc, fmt.Sprintf("\n\n[Hermes profile %q error: %v]", prof.Name, err))
 	}
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
