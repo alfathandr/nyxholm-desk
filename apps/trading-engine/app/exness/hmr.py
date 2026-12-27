@@ -58,3 +58,15 @@ class HmrPeriods:
             and period_active(p, now)
             for p in self._periods.values()
         )
+
+    def of(self, instrument: str) -> list[dict[str, Any]]:
+        canon = normalize_instrument(instrument)
+        return [
+            {
+                "eventType": p.get("event_type"),
+                "startTime": p.get("start_time"),
+                "endTime": p.get("end_time"),
+            }
+            for p in self._periods.values()
+            if canon in {normalize_instrument(str(s)) for s in p.get("instruments") or []}
+        ]

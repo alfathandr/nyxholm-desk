@@ -42,6 +42,7 @@ from app.schemas.trading import (
 
 MIN_FIB_RR_RATIO = Decimal("1.618")
 RISK_ROUNDING_EPSILON_USD = Decimal("0.0001")
+MANUAL_SOURCE = "manual"
 AI_ORDER_SOURCES: tuple[str, ...] = ("ai_agent", "autopilot", "bot", "mcp")
 # Entries that belong to the AI_AUTOPILOT origin and obey the desk state machine.
 AUTOPILOT_ENTRY_SOURCES: tuple[str, ...] = ("ai_agent", "autopilot", "bot")
@@ -307,8 +308,10 @@ class HardRiskGuard:
         existing_stop_loss: str | None = None,
         tighten_only: bool = False,
         record_audit: bool = True,
+        require_stop_loss: bool = True,
     ) -> RiskDecision:
-        """Validate Stop Loss (mandatory, correct side, optional tighten-only) and Take Profit."""
+        """Validate Stop Loss (correct side, optional tighten-only) and Take Profit. Only a manual
+        position may go without a Stop Loss (``require_stop_loss=False``)."""
         reasons: list[str] = []
         checked = ["kill_switch", "mandatory_stop_loss", "take_profit_direction"]
 
@@ -317,7 +320,8 @@ class HardRiskGuard:
             reasons.append(f"HALT_ACTIVE:{halt.reason or 'kill_switch'}")
 
         if stop_loss is None or not str(stop_loss).strip():
-            reasons.append("STOP_LOSS_REQUIRED")
+            if require_stop_loss:
+                reasons.append("STOP_LOSS_REQUIRED")
         else:
             try:
                 sl = parse_decimal(stop_loss, name="stopLoss")
@@ -390,6 +394,10 @@ class HardRiskGuard:
         spec = instrument_spec or self._spec
         inst_profile = get_instrument_profile(spec.instrument)
         lim = limits or self._store.get_risk_limits(instrument=inst_profile.symbol)
+        # The user's own orders: no cap on how many or when, a Stop Loss is their choice. What
+        # stays is the kill switch, the quote, the broker's volume rules, the lot and risk per
+        # trade, and the margin.
+        manual = req.source == MANUAL_SOURCE
         reasons: list[str] = []
         checked: list[str] = []
 
@@ -405,8 +413,8 @@ class HardRiskGuard:
             if not mh.is_open:
                 reasons.append(f"MARKET_CLOSED:{mh.status}:{mh.instrument}")
 
-        if req.order_type in ("limit", "stop"):
-            # Gold variants are market-only for every source; other instruments follow the
+        if req.order_type in ("limit", "stop") and not manual:
+            # Gold variants are market-only for bots and AI; other instruments follow the
             # owner's per-instrument allowPendingOrders switch.
             checked.append("pending_orders_allowed")
             symbol_label = (req.instrument or spec.instrument or inst_profile.symbol).strip()
@@ -444,8 +452,9 @@ class HardRiskGuard:
                 except ValueError:
                     pass
             # Optional engine-enforced actual USD spread cost cap
-            # (`spreadPrice * lot * contractSize`)
-            if lim.max_spread_cost_usd and str(lim.max_spread_cost_usd).strip():
+            # (`spreadPrice * lot * contractSize`). It grows with the lot, so for an order by hand
+            # it would be a second lot limit, one that no screen shows.
+            if not manual and lim.max_spread_cost_usd and str(lim.max_spread_cost_usd).strip():
                 checked.append("max_spread_cost")
                 try:
                     max_sp_cost = parse_decimal(
@@ -555,8 +564,8 @@ class HardRiskGuard:
                     pass
 
         # 3b. Aggregate lot cap: open positions + resting entry orders of this instrument plus
-        # this order (AI and manual alike). A second 0.01 order cannot slip past a 0.01 cap.
-        if vol is not None and vol > ZERO:
+        # this order. A second 0.01 order cannot slip past a 0.01 cap.
+        if vol is not None and vol > ZERO and not manual:
             checked.append("total_lot_limit")
             try:
                 max_total = parse_decimal(
@@ -577,10 +586,11 @@ class HardRiskGuard:
 
         stop_distance: Decimal | None = None
         valid_sl = False
-        # 4. Mandatory Stop Loss + directional check
+        # 4. Mandatory Stop Loss (bots and AI) + directional check
         checked.append("mandatory_stop_loss")
         if req.stop_loss is None or not str(req.stop_loss).strip():
-            reasons.append("STOP_LOSS_REQUIRED")
+            if not manual:
+                reasons.append("STOP_LOSS_REQUIRED")
         else:
             try:
                 sl = parse_decimal(req.stop_loss, name="stopLoss")
@@ -680,11 +690,10 @@ class HardRiskGuard:
                 reasons.append(f"INSUFFICIENT_RISK_REWARD_RATIO:rr={rr:.2f}<1.618")
 
         # 7. Slots: risk positions (SL not yet at true BE) vs all open positions. AI entries use
-        # the slot rule instead of maxOpenPositions; manual entries pass the total slot cap and
-        # maxOpenPositions.
+        # the slot rule instead of maxOpenPositions; manual entries have no cap.
         is_python_bot = req.source in PYTHON_BOT_SOURCES
         is_ai_entry = req.source in AI_ORDER_SOURCES or is_python_bot
-        if open_positions is not None:
+        if open_positions is not None and not manual:
             checked.append("risk_slots")
             spread_cost = float(quote.spread_price) if quote is not None else 0.0
             slot_items = [
@@ -711,7 +720,6 @@ class HardRiskGuard:
                 and o.side in ("buy", "sell")
                 and o.price
             )
-            # Risk slots discipline AI entries; manual entries are held to the total slot cap.
             slots = check_slots(
                 slot_items,
                 max_risk_positions=(
@@ -721,7 +729,7 @@ class HardRiskGuard:
             )
             if not slots.allowed:
                 reasons.append(f"SLOT_LIMIT_REACHED:{slots.reason_id}:{slots.reason}")
-        if not is_ai_entry or is_python_bot or open_positions is None:
+        if not manual and (not is_ai_entry or is_python_bot or open_positions is None):
             checked.append("max_open_positions")
             if account.open_positions_count >= lim.max_open_positions:
                 reasons.append(
@@ -736,13 +744,15 @@ class HardRiskGuard:
             if block:
                 reasons.append(f"AUTOPILOT_ENTRY_BLOCKED:{block}")
 
-        # 8. Daily USD loss cap & per-trade SL risk cap (blocks NEW entries only)
+        # 8. Daily USD loss cap (bots and AI) & per-trade SL risk cap (blocks NEW entries only)
         checked.append("max_daily_loss")
         max_loss = parse_decimal(lim.max_daily_loss_usd, name="maxDailyLossUsd")
         day_loss = compute_daily_loss_usd(account)
         rate = account_units_per_usd(account)
         if rate is None:
             reasons.append(f"ACCOUNT_CURRENCY_CONVERSION_UNAVAILABLE:{account.currency}")
+        elif manual:
+            pass
         elif max_loss > ZERO and account.realized_pnl_today is None:
             reasons.append("DAILY_PNL_UNAVAILABLE")
         elif max_loss > ZERO and day_loss >= max_loss:

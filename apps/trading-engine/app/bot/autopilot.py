@@ -1468,7 +1468,11 @@ class AIAutopilotRunner:
             logger.debug("Could not list orders during stop/wind-down: %s", exc)
             return 0
         for order in orders:
-            if order.order_type in ("limit", "stop") and order.state in ("placed", "pending_new"):
+            if (
+                order.order_type in ("limit", "stop")
+                and order.state in ("placed", "pending_new")
+                and not self._rt.is_manual_order(order.id)
+            ):
                 try:
                     dec, ack = await self._rt.cancel_order_guarded(
                         order.id, source="autopilot", reason="autopilot_stopped"
@@ -1728,7 +1732,10 @@ class AIAutopilotRunner:
                     if (
                         self._active_open_positions > prev_count
                         and self._pending_urgent_reason is None
-                        and any(not p.stop_loss for p in positions)
+                        and any(
+                            not p.stop_loss and not self._rt.is_manual_position(p)
+                            for p in positions
+                        )
                     ):
                         self._pending_urgent_reason = (
                             f"Posisi baru tanpa SL ({self._active_open_positions} posisi aktif)"
@@ -1845,7 +1852,9 @@ class AIAutopilotRunner:
         pending = [
             o
             for o in orders
-            if o.order_type in ("limit", "stop") and o.state in ("placed", "pending_new")
+            if o.order_type in ("limit", "stop")
+            and o.state in ("placed", "pending_new")
+            and not self._rt.is_manual_order(o.id)
         ]
         if not pending:
             return []
@@ -2111,7 +2120,9 @@ class AIAutopilotRunner:
         adapter = self._rt.active_adapter()
         orders = await adapter.list_orders()
         has_pending = any(
-            o.order_type in ("limit", "stop") and o.state in ("placed", "pending_new")
+            o.order_type in ("limit", "stop")
+            and o.state in ("placed", "pending_new")
+            and not self._rt.is_manual_order(o.id)
             for o in orders
         )
         if has_pending:
@@ -2857,7 +2868,10 @@ class AIAutopilotRunner:
             if (
                 self._active_open_positions > prev_count
                 and self._pending_urgent_reason is None
-                and any(not p.stop_loss for p in positions)
+                and any(
+                            not p.stop_loss and not self._rt.is_manual_position(p)
+                            for p in positions
+                        )
             ):
                 self._pending_urgent_reason = (
                     f"Posisi baru terbuka tanpa SL ({self._active_open_positions} posisi aktif)"

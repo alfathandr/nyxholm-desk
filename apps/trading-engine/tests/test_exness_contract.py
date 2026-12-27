@@ -231,7 +231,12 @@ async def test_runtime_reads_a_filled_pending_order_and_its_stop_loss(tmp_path: 
             }
         )  # fmt: skip
         assert rt.origins.get_origin("77") == ORIGIN_PYTHON_BOT
-        assert not captured
+        await rt.notifier.drain()
+        [filled] = captured  # a filled pending order is a trigger: reported
+        assert [filled[k] for k in ("event", "source", "positionId", "volume", "entryPrice")] == [
+            "position_opened", "pending", "77", "0.10", "2650.00",
+        ]  # fmt: skip
+        captured.clear()
 
         await rt._on_exness_event(
             {

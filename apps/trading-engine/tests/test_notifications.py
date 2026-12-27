@@ -79,12 +79,7 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
     assert decision.allowed and ack is not None
     await rt.notifier.drain()
 
-    assert len(captured) == 1
-    assert captured[0]["event"] == "position_opened"
-    assert captured[0]["side"] == "buy"
-    assert captured[0]["volume"] == "0.01"
-    assert captured[0]["entryPrice"] == "2640.20"
-    assert captured[0]["source"] == "manual"
+    assert captured == []  # the user opened it: nothing to tell them
     positions = await rt.active_adapter().list_positions(rt.market_data.latest_tick)
     public = rt.chart_activity.snapshot("real", "XAUUSD", positions)
     assert not public.autopilot_active
@@ -95,7 +90,13 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
         if k not in ("autopilot_active", "autopilot_phase")
     )
 
-    # 2. Close manually -> emits position_closed with netPnl and balance
+    # 2. Move the SL and close manually -> still silent
+    await rt.place_order_guarded(
+        TradingPlaceOrderRequest(
+            orderType="sltp", positionId=ack.position_id, stopLoss="2636.00", takeProfit="2650.00"
+        ),
+        source="manual",
+    )
     await rt.market_data.publish_tick(_tick("2644.20", "2644.40"))
     assert ack.position_id is not None
     await rt.close_position_guarded(
@@ -105,12 +106,24 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
     )
     await rt.notifier.drain()
 
-    assert len(captured) == 2
-    assert captured[1]["event"] == "position_closed"
-    assert captured[1]["exitPrice"] == "2644.20"
-    assert captured[1]["source"] == "manual"
-    assert captured[1]["netPnl"] != ""
-    assert captured[1]["balance"] != ""
+    assert captured == []
+
+    # 2b. A trigger on a manual position is reported
+    _, hit = await rt.open_position_guarded(
+        TradingOpenPositionRequest(
+            instrument="XAUUSD", side="buy", volume="0.01", takeProfit="2646.00"
+        ),
+        source="manual",
+    )
+    assert hit is not None
+    await rt.market_data.publish_tick(_tick("2646.10", "2646.30"))
+    await rt.notifier.drain()
+    [told] = captured
+    assert (told["event"], told["closeTrigger"]) == ("position_closed", "tp")
+    assert told["positionId"] == hit.position_id
+    assert told["netPnl"] != "" and told["balance"] != ""
+    captured.clear()
+    await rt.market_data.publish_tick(_tick("2644.20", "2644.40"))
 
     # 3. Open second position via AI and hit Take Profit on live tick -> emits open + tp close
     _, ack2 = await rt.open_position_guarded(
@@ -125,18 +138,18 @@ async def test_emits_whatsapp_notifications_on_open_close_and_tp_hit(tmp_path: P
     )
     assert ack2 is not None
     await rt.notifier.drain()
-    assert len(captured) == 3
-    assert captured[2]["event"] == "position_opened"
-    assert captured[2]["source"] == "ai_agent"
+    assert len(captured) == 1
+    assert captured[0]["event"] == "position_opened"
+    assert captured[0]["source"] == "ai_agent"
 
     await rt.market_data.publish_tick(_tick("2652.50", "2652.70"))
     await rt.notifier.drain()
 
-    assert len(captured) == 4
-    assert captured[3]["event"] == "position_closed"
-    assert captured[3]["source"] == "tp"
-    assert captured[3]["closeTrigger"] == "tp"
-    assert captured[3]["exitPrice"] == "2652.50"
+    assert len(captured) == 2
+    assert captured[1]["event"] == "position_closed"
+    assert captured[1]["source"] == "tp"
+    assert captured[1]["closeTrigger"] == "tp"
+    assert captured[1]["exitPrice"] == "2652.50"
 
 
 def test_compute_true_breakeven_covers_platform_fees() -> None:

@@ -606,8 +606,8 @@ async def test_allow_pending_orders_gate_and_market_hours(tmp_path: Path) -> Non
     rt = SimRuntime(_settings(tmp_path))
     await rt.market_data.publish_tick(_tick("XAUUSD", "3601.00", "3601.20", digits=2))
 
-    # Gold is market-only: pending orders are rejected for AI and manual sources alike, even
-    # when the owner tries to enable allowPendingOrders on XAUUSD.
+    # Gold is market-only for the AI, even when the owner tries to enable allowPendingOrders on
+    # XAUUSD. The user's own limit order passes.
     limits = rt.store.update_risk_limits(
         rt.store.get_risk_limits().model_copy(update={"allow_pending_orders": True})
     )
@@ -624,6 +624,9 @@ async def test_allow_pending_orders_gate_and_market_hours(tmp_path: Path) -> Non
             ),
             source=source,
         )
+        if source == "manual":
+            assert decision.allowed and ack is not None, decision.reasons
+            continue
         assert not decision.allowed and ack is None
         assert any(r.startswith("PENDING_NOT_ALLOWED:") for r in decision.reasons)
 

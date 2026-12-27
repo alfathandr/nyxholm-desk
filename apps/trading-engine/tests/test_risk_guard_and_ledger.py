@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -146,7 +147,8 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
     )
 
     valid_req = RiskEvaluationInput(
-        instrument="XAUUSD", side="buy", volume="0.05", stop_loss="2645.00", take_profit="2660.00"
+        instrument="XAUUSD", side="buy", volume="0.05", stop_loss="2645.00", take_profit="2660.00",
+        source="proposal",
     )
     ok = guard.evaluate(valid_req, account=_account(), quote=_fresh_tick(), limits=limits)
     assert ok.allowed is True
@@ -164,7 +166,9 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
 
     # 3. Missing Stop Loss -> DENY
     d = guard.evaluate(
-        RiskEvaluationInput(instrument="XAUUSD", side="buy", volume="0.05", stop_loss=None),
+        RiskEvaluationInput(
+            instrument="XAUUSD", side="buy", volume="0.05", stop_loss=None, source="mcp"
+        ),
         account=_account(),
         quote=_fresh_tick(),
         limits=limits,
@@ -201,6 +205,21 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
     )
     d = guard.evaluate(valid_req, account=acct_loss, quote=_fresh_tick(), limits=limits)
     assert not d.allowed and any(r.startswith("DAILY_LOSS_LIMIT_REACHED") for r in d.reasons)
+
+    # 7b. The user's own order: no cap on positions or on the day, a Stop Loss is optional
+    manual = replace(valid_req, source="manual", stop_loss=None)
+    d = guard.evaluate(
+        manual,
+        account=acct_loss.model_copy(update={"open_positions_count": 40}),
+        quote=_fresh_tick(),
+        limits=limits.model_copy(update={"max_total_lots": "0.05"}),
+        open_positions=[],
+    )
+    assert d.allowed, d.reasons
+    d = guard.evaluate(
+        replace(manual, volume="0.25"), account=_account(), quote=_fresh_tick(), limits=limits
+    )
+    assert [r.split(":")[0] for r in d.reasons] == ["LOT_LIMIT_EXCEEDED"]
 
     # 8. Insufficient free margin -> DENY
     d = guard.evaluate(
@@ -517,7 +536,9 @@ def test_hard_risk_guard_enforces_fibonacci_rr_for_ai_entries_only(tmp_path: Pat
 def test_guard_uses_converted_idr_daily_loss_and_margin(tmp_path: Path) -> None:
     store = TradingStore(db_url(tmp_path / "trading.db"))
     guard = HardRiskGuard(store, DualKillSwitch(tmp_path / "HALT", store))
-    req = RiskEvaluationInput(instrument="XAUUSD", side="buy", volume="0.01", stop_loss="2640.00")
+    req = RiskEvaluationInput(
+        instrument="XAUUSD", side="buy", volume="0.01", stop_loss="2640.00", source="python_bot"
+    )
     quote = _fresh_tick()
     account = _account(free_margin="16000.00").model_copy(
         update={

@@ -80,6 +80,8 @@ from app.schemas.trading import (
     TradingOpenPositionRequest,
     TradingOperationAck,
     TradingOrder,
+    TradingOrderHistoryItem,
+    TradingOrdersHistoryResponse,
     TradingPlaceOrderRequest,
     TradingPosition,
 )
@@ -830,6 +832,7 @@ class ExnessRestClient:
         volume: str | None = None,
         price: str | None = None,
         deviation: int | None = None,
+        close_by_position_id: str | None = None,
         idempotency_key: str,
     ) -> dict[str, Any]:
         safe_pid = validate_resource_id(position_id, name="position_id")
@@ -840,6 +843,10 @@ class ExnessRestClient:
             query["price"] = price
         if deviation is not None:
             query["deviation"] = str(deviation)
+        if close_by_position_id is not None:
+            query["close_by_position_id"] = validate_resource_id(
+                close_by_position_id, name="close_by_position_id"
+            )
         return await self._request(
             "DELETE",
             f"/v1/trading/accounts/{self.account_id}/positions/{safe_pid}",
@@ -927,6 +934,31 @@ class ExnessRestClient:
             api_operation_id="cancelPendingOrder",
             idempotency_key=idempotency_key,
         )
+
+    async def _account_setting(
+        self, method: str, setting: str, body: dict[str, Any], idempotency_key: str
+    ) -> None:
+        """Exness Account API. It answers at the API host of the DNS widget, the one discovery is
+        asked at, and not at the access point. 200 or 202: done, or accepted for a deposit."""
+        await self._request(
+            method,
+            f"/v1/accounts/{self.account_id}/{setting}",
+            api_operation_id=setting,
+            json_body=body,
+            idempotency_key=idempotency_key,
+            use_discovery_host=True,
+        )
+
+    async def set_leverage(self, leverage: int, *, idempotency_key: str) -> None:
+        body = {"leverage_desired": leverage}
+        await self._account_setting("PATCH", "leverage_desired", body, idempotency_key)
+
+    async def set_execution_type(self, kind: str, *, idempotency_key: str) -> None:
+        body = {"execution_type": kind}
+        await self._account_setting("PATCH", "execution_type", body, idempotency_key)
+
+    async def deposit_trial(self, amount: str, *, idempotency_key: str) -> None:
+        await self._account_setting("POST", "deposit", {"amount": amount}, idempotency_key)
 
     async def get_operation_status(self, operation_id: str) -> dict[str, Any]:
         safe_op = validate_resource_id(operation_id, name="operation_id")
@@ -1504,6 +1536,8 @@ class ExnessRealAdapter:
         self._deals_synced = False
         self._reason_known: dict[str, str | None] = {}  # closing deal id -> sl, tp, stop_out
         self._history_lock = asyncio.Lock()
+        self._past_orders: dict[str, TradingOrderHistoryItem] = {}
+        self._past_orders_read = 0.0
         # Set by the runtime: returns per-position close hints (actor, last SL/TP, known side)
         self.history_hint_provider: Callable[[], Mapping[str, CloseHint]] | None = None
         # Set by the runtime: Pro instant-execution deviation (points) for a broker symbol
@@ -2271,8 +2305,6 @@ class ExnessRealAdapter:
             # broker spec before anything is sent (never the active symbol's).
             self._check_quote_symbol(spec, quote)
             self.check_volume(spec, req.volume)
-            if not req.stop_loss:
-                raise ValueError(f"STOP_LOSS_REQUIRED:{spec.instrument}")
         price = None
         if spec.exec_mode == "instant":
             price = fmt_price(quote.ask if req.side == "buy" else quote.bid, spec.point_digits)
@@ -2486,6 +2518,82 @@ class ExnessRealAdapter:
             positionId=position_id,
         )
 
+    async def close_by(
+        self, position_id: str, other_id: str, client_request_id: str
+    ) -> TradingOperationAck:
+        """Docs (close-position): ``close_by_position_id`` closes against an opposite position."""
+        ack = await self._rest.close_position(
+            position_id, close_by_position_id=other_id, idempotency_key=client_request_id
+        )
+        ack = await self._finish(ack, client_request_id)
+        self.invalidate_cache()
+        final_status = str(ack.get("status") or "accepted").lower()
+        if final_status in ("success", "completed"):
+            final_status = "confirmed"
+        return TradingOperationAck(
+            operationId=str(ack.get("operation_id") or client_request_id),
+            clientRequestId=client_request_id,
+            status=final_status,  # type: ignore[arg-type]
+            mode="real",
+            message=_ack_message(ack),
+            positionId=position_id,
+        )
+
+    async def list_orders_history(
+        self, limit: int = 50, cursor: str | None = None
+    ) -> TradingOrdersHistoryResponse:
+        """Filled, cancelled and rejected orders, newest first (Exness sends oldest first)."""
+        async with self._history_lock:
+            if cursor is None and time.monotonic() - self._past_orders_read > 15.0:
+                await self._read_past_orders()
+        rows = sorted(
+            self._past_orders.values(), key=lambda o: (o.finished_at, o.id), reverse=True
+        )
+        start = 0
+        if cursor:
+            start = next((i + 1 for i, o in enumerate(rows) if o.id == cursor), len(rows))
+        page = rows[start : start + limit]
+        more = len(rows) > start + limit
+        return TradingOrdersHistoryResponse(items=page, nextCursor=page[-1].id if more else None)
+
+    async def _read_past_orders(self) -> None:
+        now = utc_now()
+        oldest = now - self._rest.history_window("getOrdersHistory")
+        since = oldest
+        if self._past_orders:
+            newest = max(o.finished_at for o in self._past_orders.values())
+            since = min(max(oldest, newest - DEAL_OVERLAP), now - DEAL_OVERLAP)
+        cursor: str | None = None
+        seen: set[str] = set()
+        while True:
+            page = await self._rest.get_orders_history(from_ts=since, cursor=cursor, limit=200)
+            for row in page.get("items") or []:
+                o = row.get("order") or {}
+                if not o.get("order_id"):
+                    continue
+                item = TradingOrderHistoryItem(
+                    id=str(o["order_id"]),
+                    positionId=_opt_text(o.get("position_id")),
+                    orderType=str(o.get("order_type") or ""),
+                    state=str(o.get("state") or ""),
+                    side=o.get("direction"),
+                    instrument=_opt_text(o.get("instrument")),
+                    volume=_opt_text(o.get("volume")),
+                    price=_opt_text(o.get("price")),
+                    stopLoss=_opt_text(o.get("stop_loss_price")),
+                    takeProfit=_opt_text(o.get("take_profit_price")),
+                    reason=_opt_text(o.get("reason")),
+                    createdAt=_parse_timestamp(o.get("create_time")),
+                    finishedAt=_parse_timestamp(row.get("event_time") or o.get("update_time")),
+                )
+                self._past_orders[item.id] = item
+            cursor = page.get("next_cursor")
+            if not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+        self._past_orders = {k: o for k, o in self._past_orders.items() if o.finished_at >= oldest}
+        self._past_orders_read = time.monotonic()
+
     async def list_orders(self) -> list[TradingOrder]:
         snap = await self._get_snapshot_cached()
         symbols = {
@@ -2571,6 +2679,7 @@ class ExnessRealAdapter:
         req: TradingModifyOrderRequest,
         client_request_id: str,
     ) -> TradingOperationAck:
+        clear_sl = "stop_loss" in req.model_fields_set and req.stop_loss is None
         clear_tp = "take_profit" in req.model_fields_set and req.take_profit is None
         order_symbol = await self._order_symbol(order_id)
         spec = self._known_spec(order_symbol) if order_symbol else self._rest.instrument_spec
@@ -2581,6 +2690,7 @@ class ExnessRealAdapter:
             price=quantize_request_price(req.price, spec.point_digits),
             stop_loss_price=quantize_request_price(req.stop_loss, spec.point_digits),
             take_profit_price=quantize_request_price(req.take_profit, spec.point_digits),
+            clear_sl=clear_sl,
             clear_tp=clear_tp,
             idempotency_key=client_request_id,
         )
@@ -2787,6 +2897,10 @@ class ExnessRealAdapter:
             reason=raw_reason,
             timestamp=timestamp,
         )
+
+
+def _opt_text(value: Any) -> str | None:
+    return str(value) if value not in (None, "") else None
 
 
 def _parse_history_cursor(cursor: str) -> tuple[float, int]:

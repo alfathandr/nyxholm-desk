@@ -717,7 +717,10 @@ async def test_notifications_resolve_owner_outside_bot_calls(tmp_path: Path) -> 
     )
     assert ack2 and ack2.position_id
     await asyncio.sleep(0)
-    man = next(p for p in sent if p.get("positionId") == ack2.position_id)
+    assert not [p for p in sent if p.get("positionId") == ack2.position_id]
+    man = rt._notification_bot_fields(  # noqa: SLF001
+        {"event": "position_closed", "positionId": ack2.position_id, "source": "sl"}
+    )
     assert "botId" not in man and man["positionOrigin"] == "MANUAL"
 
 

@@ -282,6 +282,7 @@ async def list_positions(request: Request) -> TradingPositionsResponse:
                 "origin": (info := rt.origins.describe(p.id, p.comment))["origin"],
                 "manual_ratchet_allowed": info["manualRatchetAllowed"],
                 **_bot_fields(rt, str(p.id), info["origin"]),
+                "trailing_distance": rt.manual.trailing_distance(p.id),
             }
         )
         for p in items

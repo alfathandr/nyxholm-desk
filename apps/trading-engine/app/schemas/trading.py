@@ -393,6 +393,8 @@ class TradingPosition(StrictModel):
     # Owning bot (app.pybots): ai_autopilot | mm_hunter | trend_runner | manual.
     bot_id: str | None = Field(default=None, alias="botId")
     bot_name: str | None = Field(default=None, alias="botName")
+    # Distance in price of the trailing stop this app runs for the position (app.manual).
+    trailing_distance: str | None = Field(default=None, alias="trailingDistance")
 
 
 class TradingPositionsResponse(StrictModel):
@@ -404,7 +406,8 @@ class TradingOpenPositionRequest(StrictModel):
     instrument: str | None = Field(default=None, max_length=16)
     side: TradingSide
     volume: str
-    stop_loss: str = Field(alias="stopLoss")
+    # Only a manual order may leave it out; the risk guard rejects a bot or AI order without it.
+    stop_loss: str | None = Field(default=None, alias="stopLoss")
     take_profit: str | None = Field(default=None, alias="takeProfit")
     deviation_points: int | None = Field(default=None, alias="deviationPoints", ge=0, le=500)
     comment: str | None = Field(default=None, max_length=64)
@@ -495,6 +498,28 @@ class TradingHistoryItem(StrictModel):
     bot_id: str | None = Field(default=None, alias="botId")
     bot_name: str | None = Field(default=None, alias="botName")
 
+
+class TradingOrderHistoryItem(StrictModel):
+    """An order that is no longer active: filled, cancelled or rejected."""
+
+    id: str
+    position_id: str | None = Field(default=None, alias="positionId")
+    order_type: str = Field(alias="orderType")
+    state: str
+    side: TradingSide | None = None
+    instrument: str | None = None
+    volume: str | None = None
+    price: str | None = None
+    stop_loss: str | None = Field(default=None, alias="stopLoss")
+    take_profit: str | None = Field(default=None, alias="takeProfit")
+    reason: str | None = None
+    created_at: datetime = Field(alias="createdAt")
+    finished_at: datetime = Field(alias="finishedAt")
+
+
+class TradingOrdersHistoryResponse(StrictModel):
+    items: list[TradingOrderHistoryItem]
+    next_cursor: str | None = Field(default=None, alias="nextCursor")
 
 
 class TradingHistoryResponse(StrictModel):

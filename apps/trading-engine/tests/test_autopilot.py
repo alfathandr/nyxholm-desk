@@ -501,22 +501,28 @@ async def test_stop_and_daily_loss_wind_down_cancel_resting_pending_orders(tmp_p
 
     # 2. Restart, open 1 position + 1 resting limit, then hit daily_loss_limit -> cancels limit
     await rt.autopilot.start()
-    d_pos, ack_pos = await rt.open_position_guarded(
-        TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="3495.00"),
-    )
-    assert d_pos.allowed and ack_pos is not None
     d_ord2, ack_ord2 = await rt.place_order_guarded(
         TradingPlaceOrderRequest(
             orderType="limit",
             side="buy",
             volume="0.01",
             price="3496.00",
-            stopLoss="3495.50",
+            stopLoss="3494.80",
             comment="[AutoLimit]",
         ),
-        source="manual",
+        source="ai_agent",
     )
     assert d_ord2.allowed and ack_ord2 is not None
+    d_pos, ack_pos = await rt.open_position_guarded(
+        TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="3495.00"),
+    )
+    assert d_pos.allowed and ack_pos is not None
+    # The user's own limit order is not the Autopilot's to cancel.
+    d_man, ack_man = await rt.place_order_guarded(
+        TradingPlaceOrderRequest(orderType="limit", side="buy", volume="0.01", price="3490.00"),
+        source="manual",
+    )
+    assert d_man.allowed and ack_man is not None
 
     # Drop price -$2.50 -> triggers daily_loss_limit wind-down and cancels resting limit
     await rt.market_data.publish_tick(_tick("3497.50"))
@@ -524,10 +530,11 @@ async def test_stop_and_daily_loss_wind_down_cancel_resting_pending_orders(tmp_p
     assert st.phase == "winding_down"
     assert st.wind_down_reason == "daily_loss_limit"
     orders_after_dl = await rt.active_adapter().list_orders()
-    assert not any(
-        o.order_type in ("limit", "stop") and o.state in ("placed", "pending_new")
+    assert [
+        o.id
         for o in orders_after_dl
-    )
+        if o.order_type in ("limit", "stop") and o.state in ("placed", "pending_new")
+    ] == [ack_man.order_id]
 
 
 def test_autopilot_config_accepts_long_preset_strategy_prompt(tmp_path: Path):

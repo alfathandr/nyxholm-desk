@@ -50,7 +50,7 @@ def _ed25519_pem() -> str:
 
 
 def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> None:
-    """[C-01 & M-01] /orders enforces HardRiskGuard, protects SL, and allows hedged margin."""
+    """[C-01 & M-01] /orders enforces HardRiskGuard, a manual SL is optional, hedged margin."""
     cfg = engine_settings(tmp_path)
     app = sim_app(cfg, auto_connect_exness=False)
     rt = app.state.runtime
@@ -58,7 +58,7 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
     with TestClient(app) as client:
         asyncio.run(rt.market_data.publish_tick(_tick("2650.00", "2650.20")))
 
-        # 1. Pending limit order WITHOUT Stop Loss MUST be blocked by HardRiskGuard
+        # 1. A manual limit order needs no Stop Loss, but keeps to the lot per trade
         no_sl = client.post(
             "/v1/trading/orders",
             json={
@@ -70,7 +70,8 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
         )
         assert no_sl.status_code == 422
         assert no_sl.json()["code"] == "risk_guard_blocked"
-        assert "STOP_LOSS_REQUIRED" in no_sl.json()["detail"]
+        assert "LOT_LIMIT_EXCEEDED" in no_sl.json()["detail"]
+        assert "STOP_LOSS_REQUIRED" not in no_sl.json()["detail"]
 
         # 2. Pending limit order exceeding max lot (0.50 > 0.10) MUST be blocked
         big_lot = client.post(
@@ -100,7 +101,10 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
         sltp_order_id = opened.json()["orderId"]
         assert sltp_order_id
 
-        # 4. PATCH /orders/{sltp} attempting to clear stopLoss (null) MUST be blocked
+        # 4. A bot's position keeps its Stop Loss, whoever asks
+        position_id = opened.json()["positionId"]
+        with rt.store.transaction() as conn:
+            conn.execute("UPDATE position_origins SET origin = 'PYTHON_BOT'")
         clear_sl = client.patch(
             f"/v1/trading/orders/{sltp_order_id}",
             json={"stopLoss": None},
@@ -109,11 +113,14 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
         assert clear_sl.json()["code"] == "risk_guard_blocked"
         assert "cannot_remove_stop_loss" in clear_sl.json()["detail"]
 
-        # 5. DELETE /orders/{sltp} while parent position is still open MUST be blocked
+        # 5. DELETE /orders/{sltp} while the bot's position is still open MUST be blocked
         cancel_sl = client.delete(f"/v1/trading/orders/{sltp_order_id}")
         assert cancel_sl.status_code == 422
         assert cancel_sl.json()["code"] == "risk_guard_blocked"
         assert "cannot_cancel_sltp_on_open_position" in cancel_sl.json()["detail"]
+
+        with rt.store.transaction() as conn:
+            conn.execute("UPDATE position_origins SET origin = 'MANUAL'")
 
         # 6. Clearing optional takeProfit while keeping valid stopLoss IS allowed
         clear_tp = client.patch(
@@ -121,6 +128,17 @@ def test_c01_orders_guarded_sl_protection_and_hedged_margin(tmp_path: Path) -> N
             json={"takeProfit": None},
         )
         assert clear_tp.status_code == 202
+
+        # 6b. The user may take the Stop Loss off their own position, and put it back
+        cleared = client.patch(f"/v1/trading/orders/{sltp_order_id}", json={"stopLoss": None})
+        assert cleared.status_code == 202, cleared.text
+        [pos] = client.get("/v1/trading/positions").json()["items"]
+        assert (pos["stopLoss"], pos["takeProfit"]) == (None, None)
+        again = client.post(
+            "/v1/trading/orders",
+            json={"orderType": "sltp", "positionId": position_id, "stopLoss": "2640.00"},
+        )
+        assert again.status_code == 202, again.text
 
         # 7. Hedged opposite position on tight margin ($80, 1:500) succeeds ($0 incremental)
         rt.store.update_risk_limits(
@@ -241,6 +259,7 @@ async def test_c02_and_c03_real_daily_drawdown_and_ws_snapshot_cache(tmp_path: P
             side="buy",
             volume="0.01",
             stop_loss="2640.00",
+            source="python_bot",
         ),
         account=last_acct,
         quote=_tick("2646.00", "2646.20"),
@@ -584,8 +603,8 @@ async def test_ws2_real_kill_switch_no_quote_reconciler_matched_mode_switch_and_
     rt.demo.list_positions = slow_list_positions  # type: ignore[method-assign]
     req = TradingOpenPositionRequest(side="buy", volume="0.01", stopLoss="2645.00")
     (d1, ack1), (d2, ack2) = await asyncio.gather(
-        rt.open_position_guarded(req, source="manual", client_request_id="race-1"),
-        rt.open_position_guarded(req, source="manual", client_request_id="race-2"),
+        rt.open_position_guarded(req, source="python_bot", client_request_id="race-1"),
+        rt.open_position_guarded(req, source="python_bot", client_request_id="race-2"),
     )
     allowed_count = int(d1.allowed) + int(d2.allowed)
     assert allowed_count == 1

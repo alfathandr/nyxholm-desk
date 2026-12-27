@@ -196,6 +196,10 @@ class TradeNotifier:
             old = self._delivered_keys.pop(0)
             self._delivered_set.discard(old)
 
+    def mark_handled(self, key: str | None) -> None:
+        """Count ``key`` as reported without sending anything (the user did it themselves)."""
+        self._mark_delivered(key)
+
     def emit(self, payload: dict[str, Any], *, dedupe_key: str | None = None) -> None:
         """Schedule a non-blocking notification dispatch. Never raises."""
         if not self._settings.gateway_ai_bridge_url:

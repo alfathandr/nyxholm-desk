@@ -305,7 +305,7 @@ async def test_simulator_daily_loss_restarts_from_season_baseline(tmp_path: Path
         TradingOpenPositionRequest(
             instrument="XAUUSD", side="buy", volume="0.01", stopLoss="3495.00"
         ),
-        source="manual",
+        source="proposal",
     )
     assert ack is None
     assert any(r.startswith("DAILY_LOSS_LIMIT_REACHED") for r in blocked.reasons)
@@ -320,7 +320,7 @@ async def test_simulator_daily_loss_restarts_from_season_baseline(tmp_path: Path
         TradingOpenPositionRequest(
             instrument="XAUUSD", side="buy", volume="0.01", stopLoss="3495.00"
         ),
-        source="manual",
+        source="proposal",
     )
     assert allowed.allowed and ack is not None, allowed.reasons
 
@@ -341,7 +341,7 @@ async def test_halt_reset_restarts_daily_loss_window_and_lifts_desk_halt(tmp_pat
     req = TradingOpenPositionRequest(
         instrument="XAUUSD", side="buy", volume="0.01", stopLoss="3495.00"
     )
-    blocked, ack = await rt.open_position_guarded(req, source="manual")
+    blocked, ack = await rt.open_position_guarded(req, source="proposal")
     assert ack is None and any(r.startswith("DAILY_LOSS_LIMIT_REACHED") for r in blocked.reasons)
 
     state = await rt.autopilot.halt_reset()
@@ -350,7 +350,7 @@ async def test_halt_reset_restarts_daily_loss_window_and_lifts_desk_halt(tmp_pat
     assert rt.store.get_loss_reset_at() is not None
     acct = await rt.demo.get_account(rt.market_data.latest_tick)
     assert Decimal(acct.realized_pnl_today or "1") == Decimal("0")
-    allowed, ack = await rt.open_position_guarded(req, source="manual")
+    allowed, ack = await rt.open_position_guarded(req, source="proposal")
     assert allowed.allowed and ack is not None, allowed.reasons
 
     # A new loss after the reset counts again and halts again.

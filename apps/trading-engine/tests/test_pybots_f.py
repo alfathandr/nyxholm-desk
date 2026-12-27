@@ -263,12 +263,6 @@ async def test_btc_live_order_is_sent_as_btc_symbol_never_xau() -> None:
             _q("BTCUSD", "90000.00", "90010.00"),
             "TRADING_RULE_VOLUME_TOO_LARGE",
         ),
-        # SL is mandatory for a live order on a non-active symbol
-        (
-            dict(instrument="BTCUSD", volume="0.01"),
-            _q("BTCUSD", "90000.00", "90010.00"),
-            "STOP_LOSS_REQUIRED",
-        ),
     ],
 )
 async def test_cross_symbol_order_refused_before_any_broker_call(
@@ -822,7 +816,7 @@ async def test_position_off_the_active_instrument_uses_its_own_quote(
     finally:
         await rt.real.rest.aclose()
     closed = [e for e in events if e["event"] == "position_closed"]
-    assert [e["exitPrice"] for e in closed] == ["90000.00"]
+    assert [e["exitPrice"] for e in closed] == ([] if source == "manual" else ["90000.00"])
 
 
 @pytest.mark.asyncio

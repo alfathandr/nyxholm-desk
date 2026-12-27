@@ -54,6 +54,7 @@ class Account:
         self.closed_orders: list[dict[str, Any]] = []
         self.operations: dict[str, dict[str, Any]] = {}
         self.streams: set[asyncio.Queue[dict[str, Any]]] = set()
+        self.leverage, self.execution = "500", "market"
         self.refuse_next: tuple[int, str] | None = None  # accepted, then rejected
 
     def state(self) -> dict[str, str]:
@@ -129,7 +130,7 @@ def finished(acc: Account, payload: dict[str, Any], request: Request | None = No
         "event_type": "transaction_event",
         "status": "success",
         "event_time": iso(time.time()),
-        "payload": {**payload, "account_state": {**acc.state(), "leverage": "500"}},
+        "payload": {**payload, "account_state": {**acc.state(), "leverage": acc.leverage}},
     }
     if request is None:  # the broker's own transaction
         acc.publish(event)
@@ -216,10 +217,60 @@ def close(acc: Account, pid: str, volume: str | None, reason: str = "undefined")
     return {"orders": [order], "deals": [row], "positions": [dict(p)]}
 
 
+def close_by(acc: Account, pid: str, other: str) -> dict[str, Any]:
+    volume = min((acc.positions[x]["volume"] for x in (pid, other)), key=float)
+    a, b = close(acc, pid, volume, "close_by"), close(acc, other, volume, "close_by")
+    return {k: a[k] + b[k] for k in a}
+
+
+async def account_api(request: Request) -> JSONResponse:
+    """The Exness Account API: https://www.exness-api.com/accounts/guides/account-settings"""
+    number, setting = (request.path_params[k] for k in ("number", "setting"))
+    acc = account_of(request, number)
+    if acc is None:
+        return error(401, 1001, "AUTH_INVALID_SIGNATURE")
+    body = json.loads(await request.body())
+    if setting == "deposit" and request.method == "POST" and isinstance(body["amount"], str):
+        key = request.headers["EXN-IDEMPOTENCY-KEY"]
+        if key not in acc.operations:
+            acc.operations[key] = body
+            acc.balance += float(body["amount"])
+        return JSONResponse({}, status_code=202)
+    if setting == "leverage_desired" and request.method == "PATCH":
+        acc.leverage = str(int(body["leverage_desired"]))
+        return JSONResponse({})
+    if setting == "execution_type" and body["execution_type"] in ("INSTANT", "MARKET"):
+        acc.execution = body["execution_type"].lower()
+        return JSONResponse({})
+    return error(400, 3001, "REQUEST_INVALID_PARAMETERS")
+
+
 async def broker_close(request: Request) -> JSONResponse:
     number, pid, reason = (request.path_params[k] for k in ("number", "pid", "reason"))
     acc = ACCOUNTS[number]
     return finished(acc, close(acc, pid, None, reason))
+
+
+def place(acc: Account, body: dict[str, Any], request: Request) -> JSONResponse:
+    """A limit or stop order, or the SL/TP of an open position."""
+    oid, kind = str(next(_ids)), body["type"]
+    order = {
+        "order_id": oid,
+        "order_type": kind,
+        "state": "placed",
+        "stop_loss_price": body.get("stop_loss_price"),
+        "take_profit_price": body.get("take_profit_price"),
+        "create_time": iso(time.time()),
+    }
+    if kind == "sltp":
+        if body["position_id"] not in acc.positions:
+            return error(404, 3013, "REQUEST_POSITION_NOT_FOUND")
+        order["position_id"] = body["position_id"]
+    else:
+        order |= {k: body[k] for k in ("instrument", "volume", "price")}
+        order["direction"] = body["side"]
+    acc.orders[oid] = order
+    return finished(acc, {"orders": [dict(order)]}, request)
 
 
 def history(rows: list[dict[str, Any]], q: Any) -> JSONResponse:
@@ -253,10 +304,10 @@ async def api(request: Request) -> JSONResponse:
                 "is_demo": True,
                 "settings": {
                     "currency": acc.currency,
-                    "leverage": "500",
+                    "leverage": acc.leverage,
                     "account_status": "active",
                     "trade_mode": "enabled",
-                    "execution_mode": "market",
+                    "execution_mode": acc.execution,
                     "margin_call_level": "60",
                     "stopout_level": "0",
                 },
@@ -274,6 +325,11 @@ async def api(request: Request) -> JSONResponse:
                 "volume_min": "0.10" if base == "ETHUSD" else "0.01",
                 "volume_max": "100",
                 "volume_step": "0.01",
+                "exec_mode": acc.execution,
+                "swap_long": "-6.35",
+                "swap_short": "2.14",
+                "swap_multipliers": [{"day": "WED", "multiplier": 3}],
+                "order_types": ["market", "limit", "stop"],
             }
         )
     if rest == "candles":
@@ -350,9 +406,25 @@ async def api(request: Request) -> JSONResponse:
     if parts[0] == "positions" and request.method == "DELETE":
         if parts[1] not in acc.positions:
             return error(404, 3013, "REQUEST_POSITION_NOT_FOUND")
+        other = request.query_params.get("close_by_position_id")
+        if other is not None:
+            if other not in acc.positions:
+                return error(404, 3013, "REQUEST_POSITION_NOT_FOUND")
+            return finished(acc, close_by(acc, parts[1], other), request)
         return finished(acc, close(acc, parts[1], request.query_params.get("volume")), request)
+    if rest == "orders" and request.method == "POST":
+        return place(acc, body, request)
+    if parts[0] == "orders" and request.method == "DELETE" and parts[1] in acc.orders:
+        order = {**acc.orders.pop(parts[1]), "state": "cancelled"}
+        acc.closed_orders.append({"event_time": now, "order": order})
+        return finished(acc, {"orders": [order]}, request)
     if parts[0] == "orders" and request.method == "PATCH" and parts[1] in acc.orders:
-        acc.orders[parts[1]].update(body)
+        order = acc.orders[parts[1]]
+        order.update(body)
+        if order["order_type"] == "sltp" and not (
+            order.get("stop_loss_price") or order.get("take_profit_price")
+        ):
+            return refused(acc, 3001, "REQUEST_INVALID_PARAMETERS", request)
         return finished(acc, {"orders": [dict(acc.orders[parts[1]])]}, request)
     return error(404, 2000, f"NOT_FOUND {request.method} {rest}")
 
@@ -415,6 +487,7 @@ app = Starlette(
         Route("/__uji/orders", lambda _r: JSONResponse(ORDERS)),
         Route("/__uji/close/{number}/{pid}/{reason}", broker_close, methods=["POST"]),
         Route("/v1/trading/access-point", access_point),
+        Route("/v1/accounts/{number}/{setting}", account_api, methods=["POST", "PATCH"]),
         Route(
             "/v1/{area}/accounts/{number}/{rest:path}",
             api,

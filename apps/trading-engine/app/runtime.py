@@ -66,6 +66,10 @@ from app.instruments import (
 )
 from app.ledger import lifecycle
 from app.ledger.origins import (
+    MANUAL_POSITION_PROTECTED,
+    ORIGIN_AI,
+    ORIGIN_MANUAL,
+    ORIGIN_PYTHON_BOT,
     PositionOriginRegistry,
     ai_autopilot_only,
     consecutive_ai_losses,
@@ -78,6 +82,7 @@ from app.ledger.performance import build_performance_summary, ensure_baseline
 from app.ledger.reconciler import DeltaKind, reconcile_broker_state
 from app.ledger.season import build_origin_kpis, current_baseline_timestamp, current_season_id
 from app.ledger.store import TradingStore
+from app.manual import ManualDesk
 from app.market_data.gateway import MarketDataGateway
 from app.no_account import NoAccountAdapter
 from app.notifications import TradeNotifier
@@ -96,6 +101,7 @@ from app.pybots.market import parse_bar_ts
 from app.pybots.orchestrator import PyBotsEngine
 from app.risk.guard import (
     AI_ORDER_SOURCES,
+    MANUAL_SOURCE,
     PYTHON_BOT_SOURCES,
     HardRiskGuard,
     RiskDecision,
@@ -370,6 +376,7 @@ class TradingRuntime:
         )
         # WhatsApp/desk events name the bot that owns the position or acted (botId/botName).
         self.notifier.bot_fields_fn = self._notification_bot_fields
+        self.manual = ManualDesk(self)
         # Autopilot LLM calls run one at a time.
         self.llm_gate = asyncio.Semaphore(1)
 
@@ -488,6 +495,9 @@ class TradingRuntime:
 
     def is_hmr_active(self, instrument: str | None = None) -> bool:
         return self._hmr_periods.active(instrument or self.active_instrument, utc_now())
+
+    def hmr_periods(self, instrument: str) -> list[dict[str, Any]]:
+        return self._hmr_periods.of(instrument)
 
     def contract_size(self) -> Decimal:
         """Contract size of the active instrument on the connected account."""
@@ -748,6 +758,27 @@ class TradingRuntime:
                 return "sl"
             return "sl"
 
+    def _notify_position(
+        self, payload: dict[str, Any], *, source: str, dedupe_key: str | None = None
+    ) -> None:
+        """Report an open, close or SL/TP change. What the user did by hand is not reported, only
+        remembered, so that the broker's own event about it stays silent as well."""
+        if source == MANUAL_SOURCE:
+            self.notifier.mark_handled(dedupe_key)
+            return
+        self.notifier.emit(payload, dedupe_key=dedupe_key)
+
+    def is_manual_position(self, pos: TradingPosition) -> bool:
+        return self.origins.get_origin(pos.id, pos.comment) == ORIGIN_MANUAL
+
+    def is_manual_order(self, order_id: str) -> bool:
+        """A resting entry order that the user placed."""
+        return self.origins.get_origin(f"order:{order_id}") == ORIGIN_MANUAL
+
+    def _stop_loss_optional(self, source: str, origin: str) -> bool:
+        """The user may leave their own position or order without a Stop Loss, not a bot's."""
+        return source == MANUAL_SOURCE and origin not in (ORIGIN_AI, ORIGIN_PYTHON_BOT)
+
     def _emit_sltp_notification(
         self,
         *,
@@ -807,7 +838,7 @@ class TradingRuntime:
         elif getattr(pos, "current_price", None):
             cur_px = str(pos.current_price)
 
-        self.notifier.emit(
+        self._notify_position(
             {
                 "event": "sltp_modified",
                 "mode": mode,
@@ -829,6 +860,7 @@ class TradingRuntime:
                 "source": source,
                 "reason": reason or "",
             },
+            source=source,
             dedupe_key=f"sltp:{pos.id}:{cid}",
         )
 
@@ -1339,6 +1371,7 @@ class TradingRuntime:
         await self._resolve_startup_account()
         self.autopilot.start_background_loop()
         await self.pybots.start()
+        self.manual.start()
         if self.real is None:
             logger.info("No Exness account connected yet")
             return
@@ -1366,6 +1399,7 @@ class TradingRuntime:
             except asyncio.CancelledError:
                 pass
             self._exness_connect_task = None
+        await self.manual.stop()
         await self.autopilot.stop_background_loop()
         await self.pybots.stop()
         await self.notifier.drain()
@@ -1976,7 +2010,7 @@ class TradingRuntime:
         lifecycle.record(self.store, mode, kind, status, **details)
 
     def _trace_error(
-        self, mode: TradingMode, kind: str, exc: Exception, **details: Any,
+        self, mode: TradingMode, kind: str, exc: Exception, *, source: str = "", **details: Any,
     ) -> None:
         status = "rejected" if isinstance(exc, (ValueError, ExnessTradingRuleError)) else "failed"
         self._trace(mode, kind, status, reason=str(exc), **details)
@@ -1987,10 +2021,11 @@ class TradingRuntime:
             requote=is_requote_error(exc),
             broker_code=getattr(exc, "code", None),
             position_id=details.get("position_id"),
+            source=source,
         )
 
     def _trace_ack(
-        self, kind: str, cid: str, ack: TradingOperationAck, **details: Any,
+        self, kind: str, cid: str, ack: TradingOperationAck, *, source: str = "", **details: Any,
     ) -> None:
         details["order_id"] = ack.order_id or details.get("order_id")
         details["position_id"] = ack.position_id or details.get("position_id")
@@ -2007,6 +2042,7 @@ class TradingRuntime:
                 requote=(ack.reason_code or "").upper() == REQUOTE_REASON_CODE,
                 broker_code=ack.reason_code,
                 position_id=details.get("position_id"),
+                source=source,
             )
 
     def _notify_order_issue(
@@ -2018,12 +2054,16 @@ class TradingRuntime:
         requote: bool,
         broker_code: Any = None,
         position_id: Any = None,
+        source: str = "",
     ) -> None:
         """``order_rejected`` / ``requote`` desk events, at most once a minute per kind+reason.
+        None for the user's own order: the answer to it is on their screen.
 
         A rejected SL modify is retried by the ratchet every 1.5 s on real accounts; the throttle
         keeps that from flooding WhatsApp.
         """
+        if source == MANUAL_SOURCE:
+            return
         event = "requote" if requote else "order_rejected"
         clean = " ".join(str(reason or "").split())[:240] or "tanpa alasan dari broker"
         key = f"{event}:{mode}:{kind}:{clean[:80]}"
@@ -2523,7 +2563,7 @@ class TradingRuntime:
             ai_only=True,
             price=exit_price,
         )
-        self.notifier.emit(
+        self._notify_position(
             {
                 "event": "position_closed",
                 "mode": "real",
@@ -2541,6 +2581,7 @@ class TradingRuntime:
                 "reason": raw_reason,
                 **({"actor": actor} if actor else {}),
             },
+            source=src,
             dedupe_key=f"close:{pos_id}",
         )
         try:
@@ -2605,6 +2646,9 @@ class TradingRuntime:
             intent = None
         key = f"close:{now.id}:{intent.cid if intent is not None else fmt_lot(left)}"
         if self.notifier.is_delivered_or_pending(key):
+            return
+        if intent is not None and intent.source == MANUAL_SOURCE:
+            self.notifier.mark_handled(key)
             return
         deals = await self._recent_close_deals(now.id, closed)
         try:
@@ -3050,6 +3094,21 @@ class TradingRuntime:
             self.autopilot.bind_position_context(
                 position_id=pos_id, order_id=order_id, entry_price=price or None,
                 stop_loss=sl or None, take_profit=tp or None, side=side or None,
+            )
+            self.notifier.emit(
+                {
+                    "event": "position_opened",
+                    "mode": "real",
+                    "instrument": str(pos.get("instrument") or deal.get("instrument") or ""),
+                    "side": side,
+                    "volume": str(deal.get("volume") or pos.get("volume") or ""),
+                    "positionId": pos_id,
+                    "entryPrice": price,
+                    "stopLoss": sl,
+                    "takeProfit": tp,
+                    "source": "pending",
+                },
+                dedupe_key=f"open:{pos_id}",
             )
             if pos_id not in self._known_real_positions:
                 self._last_real_position_poll_at = 0.0
@@ -4025,11 +4084,11 @@ class TradingRuntime:
             try:
                 ack = await adapter.open_position(eff_req, quote, cid)
             except (ValueError, ExnessError) as exc:
-                self._trace_error(adapter.mode, "market", exc, request_id=cid)
+                self._trace_error(adapter.mode, "market", exc, source=source, request_id=cid)
                 self._resolve_refused(cid, exc)
                 raise
             ack = self._stamp_limits_receipt(ack, cid, decision)
-            self._trace_ack("market", cid, ack)
+            self._trace_ack("market", cid, ack, source=source)
             if adapter.mode == "real":
                 self._record_or_resolve_real_ack(cid, ack)
                 self.chart_activity.settle(cid, ack.status, ack.position_id or "")
@@ -4051,7 +4110,7 @@ class TradingRuntime:
                     entry_source=source,
                     opened_at=utc_now().isoformat(),
                 )
-                self.notifier.emit(
+                self._notify_position(
                     {
                         "event": "position_opened",
                         "mode": adapter.mode,
@@ -4064,6 +4123,7 @@ class TradingRuntime:
                         "takeProfit": req.take_profit or "",
                         "source": source,
                     },
+                    source=source,
                     dedupe_key=f"open:{pos_id}" if pos_id else None,
                 )
                 if adapter.mode == "real":
@@ -4243,7 +4303,9 @@ class TradingRuntime:
             raise
         if ack.status in ("rejected", "failed"):
             self._close_intents.pop(position_id, None)
-        self._trace_ack("close", cid, ack, position_id=position_id, reason=reason or source)
+        self._trace_ack(
+            "close", cid, ack, source=source, position_id=position_id, reason=reason or source
+        )
         if adapter.mode == "real":
             self._record_or_resolve_real_ack(cid, ack)
         if ack.status == "confirmed" and target_pos is not None:
@@ -4366,7 +4428,7 @@ class TradingRuntime:
                 )
             elif not outside_ai_cycle and not partial and position_id:
                 self.autopilot._recorded_close_event_pos_ids.add(position_id)
-            self.notifier.emit(
+            self._notify_position(
                 {
                     "event": "position_closed",
                     "mode": adapter.mode,
@@ -4389,6 +4451,7 @@ class TradingRuntime:
                     ),
                     "reason": reason or "",
                 },
+                source=source,
                 dedupe_key=(
                     f"close:{position_id}:{cid}" if partial else f"close:{position_id}"
                 ),
@@ -4409,6 +4472,48 @@ class TradingRuntime:
             if outside_ai_cycle and ack.status == "confirmed":
                 await self.autopilot._broadcast_state()
         return ack
+
+    async def close_by_guarded(
+        self, a: TradingPosition, b: TradingPosition, *, client_request_id: str
+    ) -> TradingOperationAck:
+        """Close two opposite positions of the user against each other. The broker's own events
+        tell what was closed; the intents say who asked."""
+        assert self.real is not None  # noqa: S101 - ManualDesk checked it
+        cid = client_request_id
+        volume = min(positive_lot(a.volume), positive_lot(b.volume))
+        self.store.record_pending_action(
+            client_request_id=cid, mode="real", action_type="close_by",
+            instrument=a.instrument, side=None, volume=fmt_lot(volume),
+        )  # fmt: skip
+        trace = {"position_id": a.id, "reason": f"close_by:{b.id}"}
+        self._trace("real", "close", "submitted", request_id=cid, **trace)
+        for pos in (a, b):
+            self._close_intents[pos.id] = CloseIntent(
+                source=MANUAL_SOURCE, trigger="manual_close", reason="close_by",
+                partial=positive_lot(pos.volume) > volume, volume=volume, cid=cid, actor="",
+                at=monotonic(),
+            )  # fmt: skip
+        try:
+            ack = await self.real.close_by(a.id, b.id, cid)
+        except Exception as exc:
+            status = exc.http_status if isinstance(exc, ExnessError) else None
+            if isinstance(exc, ValueError) or (status is not None and 400 <= status < 500):
+                self._forget_intents(a.id, b.id)
+            self._trace_error("real", "close", exc, source=MANUAL_SOURCE, request_id=cid, **trace)
+            self._resolve_refused(cid, exc)
+            raise
+        if ack.status in ("rejected", "failed"):
+            self._forget_intents(a.id, b.id)
+        self._trace_ack("close", cid, ack, source=MANUAL_SOURCE, **trace)
+        self._record_or_resolve_real_ack(cid, ack)
+        await self._poll_real_positions_for_closes(
+            self.market_data.latest_tick, force_refresh=True
+        )
+        return ack
+
+    def _forget_intents(self, *position_ids: str) -> None:
+        for pid in position_ids:
+            self._close_intents.pop(pid, None)
 
     def _remainder_fields(
         self, before: TradingPosition, remaining: Decimal, currency: str
@@ -4571,6 +4676,8 @@ class TradingRuntime:
                 )
                 if not protected.allowed:
                     return self._reject_protected(adapter.mode, kind, cid, protected, trace_entry)
+                if not (req.stop_loss or req.take_profit):
+                    raise ValueError("Isi Stop Loss atau Take Profit.")
                 decision = self.guard.validate_sl_tp(
                     side=target_pos.side,
                     ref_price=ref_price,
@@ -4580,6 +4687,9 @@ class TradingRuntime:
                     ref_label="current_price",
                     existing_stop_loss=target_pos.stop_loss,
                     tighten_only=source in AI_SOURCES,
+                    require_stop_loss=not self._stop_loss_optional(
+                        source, self.origins.get_origin(target_pos.id, target_pos.comment)
+                    ),
                 )
                 lim_version, lim_snapshot = describe_risk_limits(limits, eff_instrument)
                 decision = dataclasses.replace(
@@ -4652,14 +4762,14 @@ class TradingRuntime:
             try:
                 ack = await adapter.place_order(eff_req, quote, cid)
             except (ValueError, ExnessError) as exc:
-                self._trace_error(adapter.mode, kind, exc, request_id=cid)
+                self._trace_error(adapter.mode, kind, exc, source=source, request_id=cid)
                 self._resolve_refused(cid, exc)
                 raise
             ack = self._stamp_limits_receipt(ack, cid, decision)
             if req.order_type != "sltp" and ack.status not in ("rejected", "failed"):
                 self._register_origin(source, cid, eff_req.comment, order_id=ack.order_id)
             self._trace_ack(
-                kind, cid, ack, position_id=req.position_id, price=req.price,
+                kind, cid, ack, source=source, position_id=req.position_id, price=req.price,
                 reason=reason, stop_loss=req.stop_loss,
                 previous_stop_loss=target_pos.stop_loss if target_pos else None,
             )
@@ -4719,6 +4829,16 @@ class TradingRuntime:
                 )
             return decision, ack
 
+    def _manual_order_protected(self, source: str, order: TradingOrder) -> str | None:
+        """The Autopilot leaves the user's own entry orders alone. A chat order does not."""
+        if order.position_id or source not in AI_SOURCES:
+            return None
+        if source != "autopilot" and active_cycle_log_id.get() is None:
+            return None
+        if not self.is_manual_order(order.id):
+            return None
+        return f"{MANUAL_POSITION_PROTECTED}:order {order.id} dipasang manual"
+
     async def modify_order_guarded(
         self,
         order_id: str,
@@ -4752,15 +4872,6 @@ class TradingRuntime:
             "request_id": cid, "order_id": order_id, "position_id": target.position_id,
             "previous_stop_loss": target.stop_loss, "stop_loss": new_sl, "price": new_price,
         }
-        if limits.require_stop_loss and (new_sl is None or str(new_sl).strip() == ""):
-            reasons = ["STOP_LOSS_REQUIRED:cannot_remove_stop_loss"]
-            self.store.append_audit(
-                "risk.guard.blocked",
-                {"source": source, "orderId": order_id, "reasons": reasons},
-            )
-            self._trace(adapter.mode, kind, "rejected", reason=", ".join(reasons), **trace_order)
-            return RiskDecision(allowed=False, reasons=reasons), None
-
         side = target.side
         parent = None
         open_positions = await adapter.list_positions(quote)
@@ -4768,6 +4879,23 @@ class TradingRuntime:
             parent = next((p for p in open_positions if p.id == target.position_id), None)
             if side is None and parent is not None:
                 side = parent.side
+        sl_optional = self._stop_loss_optional(
+            source,
+            self.origins.get_origin(target.position_id, parent.comment if parent else None)
+            if target.position_id
+            else self.origins.get_origin(f"order:{order_id}"),
+        )
+        if not sl_optional and (new_sl is None or str(new_sl).strip() == ""):
+            reasons = ["STOP_LOSS_REQUIRED:cannot_remove_stop_loss"]
+            self.store.append_audit(
+                "risk.guard.blocked",
+                {"source": source, "orderId": order_id, "reasons": reasons},
+            )
+            self._trace(adapter.mode, kind, "rejected", reason=", ".join(reasons), **trace_order)
+            return RiskDecision(allowed=False, reasons=reasons), None
+        if blocked := self._manual_order_protected(source, target):
+            self._trace(adapter.mode, kind, "rejected", reason=blocked, **trace_order)
+            return RiskDecision(allowed=False, reasons=[blocked]), None
 
         if target.position_id:
             protected = self.guard.check_position_protection(
@@ -4850,6 +4978,7 @@ class TradingRuntime:
                 ref_label="current_price",
                 existing_stop_loss=target.stop_loss,
                 tighten_only=source in AI_SOURCES,
+                require_stop_loss=not sl_optional,
             )
         else:
             if not new_price:
@@ -4862,6 +4991,7 @@ class TradingRuntime:
                 take_profit=new_tp,
                 source=source,
                 ref_label="entry",
+                require_stop_loss=not sl_optional,
             )
             if decision.allowed and quote is not None:
                 extra_reasons: list[str] = []
@@ -4958,13 +5088,16 @@ class TradingRuntime:
                 volume=target.volume,
             )
         try:
-            ack = await adapter.modify_order(order_id, req, cid)
+            if target.order_type == "sltp" and not new_sl and not new_tp:
+                ack = await adapter.cancel_order(order_id, cid)  # nothing left to hold
+            else:
+                ack = await adapter.modify_order(order_id, req, cid)
         except (ValueError, KeyError, ExnessError) as exc:
-            self._trace_error(adapter.mode, kind, exc, **trace_order)
+            self._trace_error(adapter.mode, kind, exc, source=source, **trace_order)
             self._resolve_refused(cid, exc)
             raise
         self._trace_ack(
-            kind, cid, ack, order_id=order_id, position_id=target.position_id,
+            kind, cid, ack, source=source, order_id=order_id, position_id=target.position_id,
             previous_stop_loss=target.stop_loss, stop_loss=new_sl, price=new_price, reason=reason,
         )
         if adapter.mode == "real":
@@ -5020,7 +5153,6 @@ class TradingRuntime:
     ) -> tuple[RiskDecision, TradingOperationAck | None]:
         adapter = self.active_adapter()
         quote = self.market_data.latest_tick
-        limits = self.store.get_risk_limits()
         orders = await adapter.list_orders()
         target = next((o for o in orders if o.id == order_id), None)
         cid = client_request_id or str(uuid.uuid4())
@@ -5034,9 +5166,23 @@ class TradingRuntime:
         trace_order = {
             "request_id": cid, "order_id": order_id, "position_id": target.position_id,
         }
-        if target.order_type == "sltp" and limits.require_stop_loss and target.position_id:
+        if blocked := self._manual_order_protected(source, target):
+            self._trace(adapter.mode, "cancel", "rejected", reason=blocked, **trace_order)
+            return RiskDecision(allowed=False, reasons=[blocked]), None
+        if target.order_type == "sltp" and target.position_id:
             positions = await adapter.list_positions(quote)
-            if any(p.id == target.position_id for p in positions):
+            parent = next((p for p in positions if p.id == target.position_id), None)
+            if parent is not None:
+                if self._stop_loss_optional(
+                    source, self.origins.get_origin(parent.id, parent.comment)
+                ):
+                    return await self.modify_order_guarded(
+                        order_id,
+                        TradingModifyOrderRequest(stopLoss=None, takeProfit=None),
+                        source=source,
+                        client_request_id=cid,
+                        reason=reason,
+                    )
                 reasons = ["STOP_LOSS_REQUIRED:cannot_cancel_sltp_on_open_position"]
                 self.store.append_audit(
                     "risk.guard.blocked",
@@ -5065,11 +5211,11 @@ class TradingRuntime:
         try:
             ack = await adapter.cancel_order(order_id, cid)
         except (ValueError, KeyError, ExnessError) as exc:
-            self._trace_error(adapter.mode, "cancel", exc, **trace_order)
+            self._trace_error(adapter.mode, "cancel", exc, source=source, **trace_order)
             self._resolve_refused(cid, exc)
             raise
         self._trace_ack(
-            "cancel", cid, ack, order_id=order_id, position_id=target.position_id,
+            "cancel", cid, ack, source=source, order_id=order_id, position_id=target.position_id,
             reason=reason or source,
         )
         if adapter.mode == "real":

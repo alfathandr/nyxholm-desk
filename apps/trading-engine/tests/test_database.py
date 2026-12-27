@@ -215,17 +215,18 @@ def test_same_key_together_is_one_position(desk: tuple[TestClient, IdempotentBro
         assert conn.execute("SELECT COUNT(*) FROM pending_actions").fetchone()[0] == 1
 
 
-def test_different_keys_together_stay_within_the_position_limit(
+def test_different_keys_together_all_go_through(
     desk: tuple[TestClient, IdempotentBroker, Any],
 ) -> None:
     client, broker, rt = desk
     limits = rt.store.get_risk_limits()
-    roomy = {"max_daily_loss_usd": "50.00", "max_lot_per_trade": "0.10"}
+    # They go one after the other, and here no new quote comes meanwhile.
+    roomy = {"max_daily_loss_usd": "50.00", "max_quote_age_ms": 60000}
     rt.store.update_risk_limits(limits.model_copy(update=roomy))
-    limit = limits.max_open_positions
+    assert limits.max_open_positions < WORKERS  # a limit for bots, not for the user's own orders
     answers = _together(WORKERS, lambda i: _buy(client, f"intent-{i}"))
-    assert len(broker.positions) == limit < WORKERS, [r.text for r in answers]
-    assert sorted(r.status_code for r in answers) == [202] * limit + [422] * (WORKERS - limit)
+    assert [r.status_code for r in answers] == [202] * WORKERS, [r.text for r in answers]
+    assert len(broker.positions) == WORKERS
 
 
 # -- database away -----------------------------------------------------------------------------

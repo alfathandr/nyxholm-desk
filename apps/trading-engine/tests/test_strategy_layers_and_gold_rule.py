@@ -175,7 +175,7 @@ def test_guard_rejects_pending_for_gold_and_disabled_instruments(tmp_path: Path)
     gold_lim = store.get_risk_limits(instrument="XAUUSD").model_copy(
         update={"allow_pending_orders": True}
     )
-    for source in ("manual", "autopilot"):
+    for source in ("python_bot", "autopilot"):
         d = guard.evaluate(
             RiskEvaluationInput(
                 instrument="XAUUSDm",
@@ -203,7 +203,7 @@ def test_guard_rejects_pending_for_gold_and_disabled_instruments(tmp_path: Path)
         volume="0.01",
         stop_loss="94000.00",
         entry_price="94500.00",
-        source="manual",
+        source="python_bot",
         order_type="limit",
     )
     off = guard.evaluate(
@@ -286,7 +286,7 @@ def test_pending_actions_record_limits_version(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_api_rejects_manual_gold_limit_order(tmp_path: Path) -> None:
+async def test_manual_gold_limit_order_is_placed(tmp_path: Path) -> None:
     rt = sim_app(_settings(tmp_path), auto_connect_exness=False).state.runtime
     await rt.market_data.publish_tick(_tick("3500.00"))
     decision, ack = await rt.place_order_guarded(
@@ -295,8 +295,7 @@ async def test_api_rejects_manual_gold_limit_order(tmp_path: Path) -> None:
         ),
         source="manual",
     )
-    assert ack is None
-    assert any(r.startswith("PENDING_NOT_ALLOWED:") for r in decision.reasons)
+    assert decision.allowed and ack is not None and ack.order_id
 
 
 # -- strategy store + API -------------------------------------------------------

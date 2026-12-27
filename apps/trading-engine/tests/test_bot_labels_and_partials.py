@@ -237,7 +237,7 @@ async def test_demo_partial_close_reports_the_remainder(tmp_path: Path) -> None:
     [before] = await rt.demo.list_positions(rt.market_data.latest_tick)
     assert isinstance(before, TradingPosition)
     ack = await rt.close_position_guarded(
-        pid, volume=Decimal("0.01"), quote=rt.market_data.latest_tick, source="manual"
+        pid, volume=Decimal("0.01"), quote=rt.market_data.latest_tick, source="python_bot"
     )
     assert ack.status == "confirmed"
     [ev] = [p for p in sent if p["event"] == "position_closed"]
