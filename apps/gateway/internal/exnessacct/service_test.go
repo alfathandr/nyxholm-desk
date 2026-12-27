@@ -166,6 +166,35 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+func TestRestrictDiscoveryHost(t *testing.T) {
+	s, ctx := newSvc(t)
+	s.RestrictDiscoveryHost = true
+	bad := []string{
+		"http://127.0.0.1:8101",
+		"http://desk-gateway:8080",
+		"http://api.exness.com",
+		"https://evil.example.com",
+		"https://exness.com.evil.com",
+		"https://api.exness.com:8443",
+		"https://user:pass@api.exness.com",
+	}
+	for _, u := range bad {
+		i := in("bad")
+		i.DiscoveryBaseURL = u
+		if _, err := s.Create(ctx, i); !errors.Is(err, ErrValidation) {
+			t.Errorf("expected ErrValidation for %q, got %v", u, err)
+		}
+	}
+	for idx, u := range []string{"", "https://api.exness.com", "https://ap-eu1.exness-api.com"} {
+		i := in("ok-" + string(rune('a'+idx)))
+		i.AccountID = "50000" + string(rune('1'+idx))
+		i.DiscoveryBaseURL = u
+		if _, err := s.Create(ctx, i); err != nil {
+			t.Errorf("expected ok for %q, got %v", u, err)
+		}
+	}
+}
+
 func TestOnlyOneActive(t *testing.T) {
 	s, ctx := newSvc(t)
 	a, _ := s.Create(ctx, in("A"))

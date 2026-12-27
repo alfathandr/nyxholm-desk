@@ -80,9 +80,9 @@ SELECT * FROM sessions WHERE refresh_hash = $1;
 SELECT * FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2 ORDER BY last_seen_at DESC;
 
 -- name: RotateSessionRefresh :execrows
--- Zero rows: another request rotated this token first.
+-- Zero rows: another request rotated this token first or the session was revoked.
 UPDATE sessions SET refresh_hash = sqlc.arg(refresh_hash), last_seen_at = sqlc.arg(last_seen_at), expires_at = sqlc.arg(expires_at), ip = sqlc.arg(ip)
-WHERE id = sqlc.arg(id) AND refresh_hash = sqlc.arg(old_hash);
+WHERE id = sqlc.arg(id) AND refresh_hash = sqlc.arg(old_hash) AND revoked_at IS NULL;
 
 -- name: TouchSession :exec
 UPDATE sessions SET last_seen_at = $1 WHERE id = $2;

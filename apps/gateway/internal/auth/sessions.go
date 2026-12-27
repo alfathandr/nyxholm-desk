@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,14 +39,44 @@ var (
 
 // Sessions manages device sessions, rotating refresh tokens and theft detection (blueprint §4.5).
 type Sessions struct {
-	st     *store.Store
-	tokens *Tokens
-	now    func() time.Time
+	st         *store.Store
+	tokens     *Tokens
+	now        func() time.Time
+	touchSlots chan struct{}
+	touching   sync.Map
 }
 
 // NewSessions returns a session manager.
 func NewSessions(st *store.Store, tokens *Tokens) *Sessions {
-	return &Sessions{st: st, tokens: tokens, now: time.Now}
+	return &Sessions{
+		st:         st,
+		tokens:     tokens,
+		now:        time.Now,
+		touchSlots: make(chan struct{}, 4),
+	}
+}
+
+func (s *Sessions) touchAsync(sid string, ts int64) {
+	if s.touchSlots == nil {
+		return
+	}
+	if _, loaded := s.touching.LoadOrStore(sid, struct{}{}); loaded {
+		return
+	}
+	select {
+	case s.touchSlots <- struct{}{}:
+		go func() {
+			defer func() {
+				<-s.touchSlots
+				s.touching.Delete(sid)
+			}()
+			tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = s.st.TouchSession(tctx, db.TouchSessionParams{LastSeenAt: ts, ID: sid})
+		}()
+	default:
+		s.touching.Delete(sid)
+	}
 }
 
 // Issued is the result of creating or refreshing a session.
@@ -128,53 +159,73 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken, ip string) (*Issue
 	h := hashRefresh(refreshToken)
 	now := s.now()
 
-	sess, err := s.st.GetSessionByRefreshHash(ctx, h)
-	if errors.Is(err, sql.ErrNoRows) {
-		used, uerr := s.st.GetUsedRefresh(ctx, h)
-		if uerr != nil {
-			return nil, ErrInvalidRefresh
-		}
-		if now.Sub(time.Unix(used.UsedAt, 0)) <= refreshGrace {
-			return nil, ErrRefreshRace
-		}
-		if rerr := s.st.RevokeFamily(ctx, db.RevokeFamilyParams{RevokedAt: sql.NullInt64{Int64: now.Unix(), Valid: true}, FamilyID: used.FamilyID}); rerr != nil {
-			return nil, rerr
-		}
-		return nil, ErrReuseDetected
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.st.GetLiveSession(ctx, db.GetLiveSessionParams{ID: sess.ID, Now: now.Unix()}); errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrInvalidRefresh
-	} else if err != nil {
-		return nil, err
-	}
-
 	next, nh, err := newRefreshToken()
 	if err != nil {
 		return nil, err
 	}
-	exp := now.Add(RefreshTTL)
-	var remembered int64
-	if err := s.st.DB.QueryRowContext(ctx, "SELECT COALESCE((SELECT expires_at FROM remembered_sessions WHERE session_id = $1), 0)", sess.ID).Scan(&remembered); err != nil {
-		return nil, err
-	}
-	if remembered != 0 {
-		exp = time.Unix(remembered, 0)
-	}
-	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertUsedRefresh(ctx, db.InsertUsedRefreshParams{Hash: h, SessionID: sess.ID, FamilyID: sess.FamilyID, UsedAt: now.Unix()}); err != nil {
-			return err
-		}
-		n, err := q.RotateSessionRefresh(ctx, db.RotateSessionRefreshParams{RefreshHash: nh, LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(), Ip: ip, ID: sess.ID, OldHash: h})
-		if err == nil && n == 0 {
-			return ErrRefreshRace // another request rotated this token between the read above and here
-		}
-		return err
-	})
+
+	var (
+		sess     db.Session
+		exp      time.Time
+		reuseErr error
+	)
+	tx, err := store.BeginWrite(ctx, s.st.DB)
 	if err != nil {
 		return nil, err
+	}
+	q := s.st.Queries.WithTx(tx)
+	err = func() error {
+		var qerr error
+		sess, qerr = q.GetSessionByRefreshHash(ctx, h)
+		if errors.Is(qerr, sql.ErrNoRows) {
+			used, uerr := q.GetUsedRefresh(ctx, h)
+			if uerr != nil {
+				return ErrInvalidRefresh
+			}
+			if now.Sub(time.Unix(used.UsedAt, 0)) <= refreshGrace {
+				return ErrRefreshRace
+			}
+			if rerr := q.RevokeFamily(ctx, db.RevokeFamilyParams{RevokedAt: sql.NullInt64{Int64: now.Unix(), Valid: true}, FamilyID: used.FamilyID}); rerr != nil {
+				return rerr
+			}
+			// Commit the family revocation before returning ErrReuseDetected.
+			reuseErr = ErrReuseDetected
+			return nil
+		}
+		if qerr != nil {
+			return qerr
+		}
+		if _, qerr := q.GetLiveSession(ctx, db.GetLiveSessionParams{ID: sess.ID, Now: now.Unix()}); errors.Is(qerr, sql.ErrNoRows) {
+			return ErrInvalidRefresh
+		} else if qerr != nil {
+			return qerr
+		}
+		exp = now.Add(RefreshTTL)
+		var remembered int64
+		if qerr := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT expires_at FROM remembered_sessions WHERE session_id = $1), 0)", sess.ID).Scan(&remembered); qerr != nil {
+			return qerr
+		}
+		if remembered != 0 {
+			exp = time.Unix(remembered, 0)
+		}
+		if qerr := q.InsertUsedRefresh(ctx, db.InsertUsedRefreshParams{Hash: h, SessionID: sess.ID, FamilyID: sess.FamilyID, UsedAt: now.Unix()}); qerr != nil {
+			return qerr
+		}
+		n, qerr := q.RotateSessionRefresh(ctx, db.RotateSessionRefreshParams{RefreshHash: nh, LastSeenAt: now.Unix(), ExpiresAt: exp.Unix(), Ip: ip, ID: sess.ID, OldHash: h})
+		if qerr == nil && n == 0 {
+			return ErrRefreshRace
+		}
+		return qerr
+	}()
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if reuseErr != nil {
+		return nil, reuseErr
 	}
 	at, atExp, err := s.tokens.IssueAccess(sess.ID)
 	if err != nil {
@@ -204,7 +255,7 @@ func (s *Sessions) Authenticate(ctx context.Context, accessToken string) (Princi
 		}
 	}
 	if now.Unix()-row.Session.LastSeenAt >= int64(touchEvery.Seconds()) {
-		_ = s.st.TouchSession(ctx, db.TouchSessionParams{LastSeenAt: now.Unix(), ID: sid})
+		s.touchAsync(sid, now.Unix())
 	}
 	return Principal{Email: row.User.Email, User: &row.User, Session: &row.Session, Bots: bots}, nil
 }

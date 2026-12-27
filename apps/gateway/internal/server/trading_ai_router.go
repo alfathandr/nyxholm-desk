@@ -332,6 +332,7 @@ func (f *Features) TradingAIRouterHandler() http.Handler {
 			f.serveTradingAIRouterConfigPut(w, r, "")
 
 		case rest == "test" && r.Method == http.MethodPost:
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			var in struct {
 				Role string `json:"role"`
 				Slot string `json:"slot"`

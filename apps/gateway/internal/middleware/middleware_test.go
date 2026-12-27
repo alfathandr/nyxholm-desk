@@ -219,4 +219,8 @@ func TestClientIP(t *testing.T) {
 	if ClientIP(r) != "198.51.100.7" {
 		t.Fatal(ClientIP(r))
 	}
+	r.Header.Set("CF-Connecting-IP", "not-an-ip\r\nforged")
+	if ClientIP(r) != "::1" {
+		t.Fatalf("malformed CF-Connecting-IP must fall back to RemoteAddr, got %q", ClientIP(r))
+	}
 }

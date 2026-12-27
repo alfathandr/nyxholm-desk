@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/egress"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 )
 
@@ -138,11 +139,11 @@ func NewRoutedService(target func(ctx context.Context) (Target, error), httpClie
 		longTimeout = hc.Timeout
 	}
 	lc := &http.Client{
-		Transport: hc.Transport,
+		Transport: egress.WithResponseHeaderTimeout(hc.Transport, longTimeout),
 		Timeout:   longTimeout,
 	}
 	sse := &http.Client{
-		Transport: hc.Transport,
+		Transport: egress.WithResponseHeaderTimeout(hc.Transport, 0),
 		Timeout:   0, // SSE stream must not time out mid-conversation
 	}
 	return &Service{

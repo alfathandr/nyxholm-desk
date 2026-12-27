@@ -651,7 +651,7 @@ func (q *Queries) RevokeUserSessions(ctx context.Context, arg RevokeUserSessions
 
 const rotateSessionRefresh = `-- name: RotateSessionRefresh :execrows
 UPDATE sessions SET refresh_hash = $1, last_seen_at = $2, expires_at = $3, ip = $4
-WHERE id = $5 AND refresh_hash = $6
+WHERE id = $5 AND refresh_hash = $6 AND revoked_at IS NULL
 `
 
 type RotateSessionRefreshParams struct {

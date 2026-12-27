@@ -128,12 +128,15 @@ func (f *Features) RunBotAccess(ctx context.Context) {
 			if err != nil {
 				f.Log.Error("bot access: list engines failed", "err", err)
 			}
+			sem := make(chan struct{}, 6)
 			for _, id := range owners {
-				go func() {
-					if err := f.stopRevokedBots(ctx, id); err != nil && ctx.Err() == nil {
-						f.Log.Debug("bot access check failed", "user", id, "err", err)
+				sem <- struct{}{}
+				go func(uid string) {
+					defer func() { <-sem }()
+					if err := f.stopRevokedBots(ctx, uid); err != nil && ctx.Err() == nil {
+						f.Log.Debug("bot access check failed", "user", uid, "err", err)
 					}
-				}()
+				}(id)
 			}
 		}
 	}

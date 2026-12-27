@@ -216,6 +216,28 @@ func TestTheHistoryOfADeletedUserGoes(t *testing.T) {
 	if body := call(""); !strings.Contains(body, `"removed":[]`) {
 		t.Fatalf("only once: %s", body)
 	}
+	// Delete the highest-port user, wait for deprovision to remove its removed_engines row,
+	// and verify the next user still gets a strictly higher port (never reused).
+	var forgotten []string
+	r.OnRemoved = func(id string) { forgotten = append(forgotten, id) }
+	highPort := specs2[1].Port
+	if err := st.Tx(t.Context(), func(q *db.Queries) error {
+		return errors.Join(q.RetireEngine(t.Context(), next), q.DeleteUser(t.Context(), next))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if body := call(""); !strings.Contains(body, `"removed":["`+next+`"]`) {
+		t.Fatalf("deprovision highest: %s", body)
+	}
+	if len(forgotten) != 1 || forgotten[0] != next {
+		t.Fatalf("OnRemoved not called: %v", forgotten)
+	}
+	third := addUser(t, st, "user")
+	addAccount(t, st, third, "1003")
+	specs3, _ := r.Sync(t.Context(), Report{})
+	if len(specs3) != 2 || specs3[1].Port <= highPort {
+		t.Fatalf("port reused after deprovision: old=%d new=%+v", highPort, specs3)
+	}
 }
 
 func TestTokensAndSupervisor(t *testing.T) {

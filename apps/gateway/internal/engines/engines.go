@@ -80,8 +80,11 @@ type Registry struct {
 	log             *slog.Logger
 	now             func() time.Time
 
+	OnRemoved func(userID string) // optional cleanup hook called after a deleted user's engine is deprovisioned
+
 	mu          sync.Mutex
 	provisioned map[string]bool
+	ports       map[string]int
 	report      Report
 	reportedAt  time.Time
 }
@@ -101,7 +104,7 @@ func New(db *sql.DB, cfg Config, log *slog.Logger) (*Registry, error) {
 	}
 	return &Registry{
 		db: db, secret: mac(cfg.KEK, "nyxholm engines v1"), host: cfg.Host, provisionURL: cfg.ProvisionURL,
-		supervisorToken: cfg.SupervisorToken, log: log, now: time.Now, provisioned: map[string]bool{},
+		supervisorToken: cfg.SupervisorToken, log: log, now: time.Now, provisioned: map[string]bool{}, ports: map[string]int{},
 	}, nil
 }
 
@@ -135,6 +138,13 @@ func (r *Registry) Has(ctx context.Context, userID string) (bool, error) {
 	return ok, err
 }
 
+// HasAccount reports whether a non-admin user has at least one stored Exness account.
+func (r *Registry) HasAccount(ctx context.Context, userID string) (bool, error) {
+	var ok bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM exness_accounts WHERE user_id = $1)`, userID).Scan(&ok)
+	return ok, err
+}
+
 // Owners lists the users with an engine.
 func (r *Registry) Owners(ctx context.Context) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, wanted+` ORDER BY u.id`)
@@ -159,13 +169,20 @@ func (r *Registry) Target(ctx context.Context) (tradingx.Target, error) {
 	if id == "" {
 		return tradingx.Target{}, ErrNone
 	}
-	var port int
-	err := r.db.QueryRowContext(ctx, `SELECT port FROM engines WHERE user_id = $1`, id).Scan(&port)
-	if errors.Is(err, sql.ErrNoRows) {
-		return tradingx.Target{}, ErrNone
-	}
-	if err != nil {
-		return tradingx.Target{}, err
+	r.mu.Lock()
+	port, cached := r.ports[id]
+	r.mu.Unlock()
+	if !cached {
+		err := r.db.QueryRowContext(ctx, `SELECT port FROM engines WHERE user_id = $1`, id).Scan(&port)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tradingx.Target{}, ErrNone
+		}
+		if err != nil {
+			return tradingx.Target{}, err
+		}
+		r.mu.Lock()
+		r.ports[id] = port
+		r.mu.Unlock()
 	}
 	if s, _ := r.Status(id); s.State == StateNoMemory {
 		return tradingx.Target{}, ErrNoMemory
@@ -301,10 +318,19 @@ func (r *Registry) dropRemoved(ctx context.Context, rep Report) ([]string, error
 		if _, err := r.db.ExecContext(ctx, `DELETE FROM removed_engines WHERE user_id = $1`, id); err != nil {
 			return dropped, err
 		}
+		r.mu.Lock()
+		delete(r.provisioned, id)
+		delete(r.ports, id)
+		r.mu.Unlock()
+		if r.OnRemoved != nil {
+			r.OnRemoved(id)
+		}
 		dropped = append(dropped, id)
 	}
 	return dropped, nil
 }
+
+const portHighWaterKey = "engine_port_highwater"
 
 // assignPorts gives every engine a fixed port. A port is never reused, so an old address cannot reach a new user.
 func (r *Registry) assignPorts(ctx context.Context) (map[string]int, error) {
@@ -318,9 +344,35 @@ func (r *Registry) assignPorts(ctx context.Context) (map[string]int, error) {
 			return nil, err
 		}
 		defer func() { _ = tx.Rollback() }()
+		highWater := firstPort - 1
+		var rawKV []byte
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM kv WHERE key = $1`, portHighWaterKey).Scan(&rawKV); err == nil {
+			if n, perr := strconv.Atoi(strings.TrimSpace(string(rawKV))); perr == nil && n > highWater {
+				highWater = n
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		var maxExisting int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(port), $1) FROM (SELECT port FROM engines UNION ALL SELECT port FROM removed_engines) p`, highWater).Scan(&maxExisting); err != nil {
+			return nil, err
+		}
+		if maxExisting > highWater {
+			highWater = maxExisting
+		}
+		now := r.now().Unix()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO engines (user_id, port, created_at)
- SELECT w.id, (SELECT COALESCE(MAX(port), $1) FROM (SELECT port FROM engines UNION ALL SELECT port FROM removed_engines) p) + ROW_NUMBER() OVER (ORDER BY w.role, w.id), $2
- FROM (`+wanted+`) w WHERE w.id NOT IN (SELECT user_id FROM engines)`, firstPort-1, r.now().Unix()); err != nil {
+ SELECT w.id, $1 + ROW_NUMBER() OVER (ORDER BY w.role, w.id), $2
+ FROM (`+wanted+`) w WHERE w.id NOT IN (SELECT user_id FROM engines)`, highWater, now); err != nil {
+			return nil, err
+		}
+		var newMax int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(port), $1) FROM (SELECT port FROM engines UNION ALL SELECT port FROM removed_engines) p`, highWater).Scan(&newMax); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO kv (key, value, updated_at) VALUES ($1, $2, $3)
+ ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			portHighWaterKey, []byte(strconv.Itoa(newMax)), now); err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -341,7 +393,16 @@ func (r *Registry) assignPorts(ctx context.Context) (map[string]int, error) {
 		}
 		ports[id] = port
 	}
-	return ports, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.ports = make(map[string]int, len(ports))
+	for id, port := range ports {
+		r.ports[id] = port
+	}
+	r.mu.Unlock()
+	return ports, nil
 }
 
 // schema makes sure the engine's schema exists (once per gateway run) and returns its URL.

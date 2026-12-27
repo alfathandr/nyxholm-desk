@@ -861,3 +861,45 @@ func TestPublicTradingChartCacheSeparatesInstruments(t *testing.T) {
 		t.Fatalf("expected 2 upstream candle fetches (one per instrument), got %d", got)
 	}
 }
+
+func TestPublicTradingChartRateLimitsWithoutInstrument(t *testing.T) {
+	resetPublicChartCache()
+	var upstreamCalls atomic.Int32
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/trading/autopilot/public-chart":
+			_, _ = w.Write([]byte(`{"enabled":true}`))
+		case "/v1/trading/status":
+			_, _ = w.Write([]byte(`{"instrument":"XAUUSD"}`))
+		case "/v1/trading/candles":
+			_, _ = w.Write([]byte(`{"instrument":"XAUUSD","items":[]}`))
+		case "/v1/trading/public-chart/activity":
+			_, _ = w.Write([]byte(`{"autopilotActive":false,"autopilotPhase":"off","positions":[],"markers":[],"decisions":[],"actions":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer engine.Close()
+
+	svc, err := tradingx.NewService(engine.URL, engine.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Features{Trading: svc}).PublicTradingChartHandler()
+	got429 := false
+	for range publicGuestBurst + 5 {
+		req := httptest.NewRequest(http.MethodGet, "/v1/public/trading/chart", nil)
+		req.Header.Set("CF-Connecting-IP", "203.0.113.77")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code == http.StatusTooManyRequests {
+			got429 = true
+			break
+		}
+	}
+	if !got429 {
+		t.Fatal("expected 429 Too Many Requests when flooding /v1/public/trading/chart without ?instrument=")
+	}
+}

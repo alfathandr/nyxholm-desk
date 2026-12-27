@@ -625,7 +625,7 @@ components:
         password: { type: string, maxLength: 256, description: Minimal 12 karakter. }
         bots:
           type: array
-          maxItems: 2
+          maxItems: 3
           items: { $ref: "#/components/schemas/BotId" }
     UpdateUserRequest:
       type: object
@@ -636,7 +636,7 @@ components:
         active: { type: boolean }
         bots:
           type: array
-          maxItems: 2
+          maxItems: 3
           items: { $ref: "#/components/schemas/BotId" }
     ResetPasswordRequest:
       type: object
@@ -859,8 +859,10 @@ components:
         origin:
           type: string
           nullable: true
-          enum: [AI_AUTOPILOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
+          enum: [AI_AUTOPILOT, PYTHON_BOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
           description: Who opened the position (origin registry). MANUAL and EXTERNAL are protected from AI changes.
+        botId: { type: string, nullable: true }
+        botName: { type: string, nullable: true }
         manualRatchetAllowed:
           type: boolean
           nullable: true
@@ -986,8 +988,10 @@ components:
         positionOrigin:
           type: string
           nullable: true
-          enum: [AI_AUTOPILOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
+          enum: [AI_AUTOPILOT, PYTHON_BOT, MANUAL, EXTERNAL_MCP, EXTERNAL]
           description: Who opened the position (origin registry).
+        botId: { type: string, nullable: true }
+        botName: { type: string, nullable: true }
     TradingExitReason:
       type: string
       enum: [SL_HIT, SL_PLUS_HIT, BE_HIT, TP_PARTIAL, TP_HIT, AI_CLOSE, MANUAL_CLOSE, BOT_CLOSE, STOP_OUT, KILL_SWITCH, UNKNOWN]

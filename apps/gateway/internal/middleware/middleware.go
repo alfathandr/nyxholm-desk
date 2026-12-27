@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -169,10 +170,12 @@ func CrossOrigin(appOrigin *url.URL, extraOrigins []string) Middleware {
 }
 
 // ClientIP returns the client address. Behind Cloudflare it uses CF-Connecting-IP; the gateway is only
-// reachable through the tunnel, so the header cannot be supplied by an arbitrary client.
+// reachable through the tunnel, so the header cannot be supplied by an arbitrary client. Malformed values are ignored.
 func ClientIP(r *http.Request) string {
 	if v := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); v != "" {
-		return v
+		if addr, err := netip.ParseAddr(v); err == nil {
+			return addr.Unmap().String()
+		}
 	}
 	host := r.RemoteAddr
 	if i := strings.LastIndex(host, ":"); i > 0 {

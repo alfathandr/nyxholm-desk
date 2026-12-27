@@ -57,11 +57,14 @@ func NewRouter(d Deps) http.Handler {
 	}
 	mux.HandleFunc("/", problem.NotFound)
 
+	baseLim := middleware.NewLimiter(60, 2000)
 	return middleware.Chain(mux,
 		middleware.RequestID(),
 		middleware.Recover(d.Log),
 		middleware.AccessLog(d.Log),
 		middleware.SecurityHeaders(),
+		middleware.RateLimit(baseLim, 2000),
+		middleware.Compress(),
 		middleware.MaxBody(2<<20),
 		middleware.CrossOrigin(d.Config.AppOrigin, d.Config.ExtraOrigins),
 	)

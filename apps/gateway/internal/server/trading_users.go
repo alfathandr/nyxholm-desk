@@ -60,9 +60,14 @@ func (f *Features) UsersTradingHandler() http.Handler {
 			return
 		}
 		items := make([]userTradingSummary, len(ids))
+		sem := make(chan struct{}, 6)
 		var wg sync.WaitGroup
 		for i, id := range ids {
-			wg.Go(func() { items[i] = f.userTradingSummary(owner.With(r.Context(), id), id) })
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				items[i] = f.userTradingSummary(owner.With(r.Context(), id), id)
+			})
 		}
 		wg.Wait()
 		_, free := f.Engines.Status("")

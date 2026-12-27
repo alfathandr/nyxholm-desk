@@ -606,8 +606,19 @@ func (s *Service) probe(ctx context.Context, baseURL, slug, apiKey, expected str
 		}
 		return object
 	}
-	res.Health = getObject("/health", "")
-	if details := getObject("/health/detailed", apiKey); details != nil {
+	var (
+		baseHealth map[string]any
+		details    map[string]any
+		caps       map[string]any
+		wg         sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); baseHealth = getObject("/health", "") }()
+	go func() { defer wg.Done(); details = getObject("/health/detailed", apiKey) }()
+	go func() { defer wg.Done(); caps = getObject("/v1/capabilities", apiKey) }()
+	wg.Wait()
+	res.Health = baseHealth
+	if details != nil {
 		if res.Health == nil {
 			res.Health = details
 		} else {
@@ -616,7 +627,7 @@ func (s *Service) probe(ctx context.Context, baseURL, slug, apiKey, expected str
 			}
 		}
 	}
-	res.Capabilities = getObject("/v1/capabilities", apiKey)
+	res.Capabilities = caps
 	return res
 }
 
@@ -633,9 +644,24 @@ func (s *Service) Models(ctx context.Context, id string, refresh bool) (int, []b
 	if refresh {
 		q = "refresh=1"
 	}
-	code, body, _, err := s.doJSON(mctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, http.MethodGet, "/api/model/options", q, nil)
-	if err != nil {
-		return 0, nil, err
+	var (
+		code, code2 int
+		body, body2 []byte
+		err1, err2  error
+		wg          sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		code, body, _, err1 = s.doJSON(mctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, http.MethodGet, "/api/model/options", q, nil)
+	}()
+	go func() {
+		defer wg.Done()
+		code2, body2, _, err2 = s.doJSON(mctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, http.MethodGet, "/v1/models", "", nil)
+	}()
+	wg.Wait()
+	if err1 != nil {
+		return 0, nil, err1
 	}
 	if code == http.StatusUnauthorized || code == http.StatusForbidden {
 		return 0, nil, ErrRejected
@@ -644,17 +670,14 @@ func (s *Service) Models(ctx context.Context, id string, refresh bool) (int, []b
 		return 0, nil, upstreamHTTPError(code, body, rec.key)
 	}
 	if code == http.StatusOK && json.Valid(body) {
-		// The rich inventory can be a curated subset; add whatever /v1/models advertises as well.
-		// A failure here is not fatal: the rich inventory alone is still returned.
-		if c2, b2, _, e2 := s.doJSON(mctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, http.MethodGet, "/v1/models", "", nil); e2 == nil && c2 == http.StatusOK {
-			body = mergeV1Models(body, b2)
+		if err2 == nil && code2 == http.StatusOK {
+			body = mergeV1Models(body, body2)
 		}
 		return code, body, nil
 	}
 	// Fallback to /v1/models
-	code2, body2, _, err := s.doJSON(mctx, rec.BaseURL, rec.Slug, rec.key, rec.AllowPrivate, http.MethodGet, "/v1/models", "", nil)
-	if err != nil {
-		return 0, nil, err
+	if err2 != nil {
+		return 0, nil, err2
 	}
 	if code2 == http.StatusUnauthorized || code2 == http.StatusForbidden {
 		return 0, nil, ErrRejected
@@ -668,7 +691,7 @@ func (s *Service) Models(ctx context.Context, id string, refresh bool) (int, []b
 	return code2, body2, nil
 }
 
-// HealthSummary probes configured Hermes profiles with a short timeout and returns (total, healthy).
+// HealthSummary probes configured Hermes profiles concurrently with a short timeout and returns (total, healthy).
 func (s *Service) HealthSummary(ctx context.Context) (total int, healthy int, err error) {
 	profiles, err := s.List(ctx)
 	if err != nil {
@@ -680,9 +703,21 @@ func (s *Service) HealthSummary(ctx context.Context) (total int, healthy int, er
 	}
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	for _, p := range profiles {
-		res, terr := s.Test(pctx, p.ID)
-		if terr == nil && res.OK {
+	results := make([]bool, total)
+	var wg sync.WaitGroup
+	for i, p := range profiles {
+		wg.Add(1)
+		go func(idx int, pid string) {
+			defer wg.Done()
+			res, terr := s.Test(pctx, pid)
+			if terr == nil && res.OK {
+				results[idx] = true
+			}
+		}(i, p.ID)
+	}
+	wg.Wait()
+	for _, ok := range results {
+		if ok {
 			healthy++
 		}
 	}

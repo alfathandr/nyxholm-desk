@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/url"
@@ -436,8 +437,8 @@ type publicChartResponse struct {
 }
 
 type publicChartCacheEntry struct {
-	at   time.Time
-	body publicChartResponse
+	at  time.Time
+	raw []byte
 }
 
 var (
@@ -471,10 +472,36 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if !allowGuest(w, r, lim) {
+			return
+		}
+		tf := "M15"
+		count := 300
+		wanted := ""
+		named := false
+		if r.Method != http.MethodHead {
+			tf = strings.ToUpper(r.URL.Query().Get("timeframe"))
+			switch tf {
+			case "M1", "M5", "M15", "H1", "H4":
+			case "":
+				tf = "M15"
+			default:
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad timeframe"})
+				return
+			}
+			count = bucketPublicChartCount(r.URL.Query().Get("count"))
+			var ok bool
+			wanted, named, ok = publicInstrumentParam(r)
+			if !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad instrument"})
+				return
+			}
+		}
+		ctx := f.asDeskOwner(r.Context())
 		var visibility struct {
 			Enabled *bool `json:"enabled"`
 		}
-		_, err := f.Trading.ForwardJSON(f.asDeskOwner(r.Context()), http.MethodGet,
+		_, err := f.Trading.ForwardJSON(ctx, http.MethodGet,
 			"/v1/trading/autopilot/public-chart", nil, "", &visibility)
 		if err != nil || visibility.Enabled == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
@@ -488,26 +515,7 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		tf := strings.ToUpper(r.URL.Query().Get("timeframe"))
-		switch tf {
-		case "M1", "M5", "M15", "H1", "H4":
-		case "":
-			tf = "M15"
-		default:
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad timeframe"})
-			return
-		}
-		count := bucketPublicChartCount(r.URL.Query().Get("count"))
-		wanted, named, ok := publicInstrumentParam(r)
-		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad instrument"})
-			return
-		}
-		if named && !allowGuest(w, r, lim) {
-			return
-		}
 
-		ctx := f.asDeskOwner(r.Context())
 		var st api.TradingStatus
 		stOK := false
 		if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/status", nil, "", &st); err == nil {
@@ -525,8 +533,11 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 
 		publicChartMu.Lock()
 		if e, ok := publicChartCache[key]; ok && time.Since(e.at) < publicChartCacheTTL {
+			raw := e.raw
 			publicChartMu.Unlock()
-			writeJSON(w, http.StatusOK, e.body)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(raw)
 			return
 		}
 		publicChartMu.Unlock()
@@ -543,12 +554,32 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 		if named {
 			activityPath += "?instrument=" + wanted
 		}
-		var candles struct {
-			api.TradingCandlesResponse
-			Structures *publicChartStructures `json:"structures,omitempty"`
-			Quote      *api.TradingQuote      `json:"quote,omitempty"`
-		}
-		if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, candlesPath+q.Encode(), nil, "", &candles); err != nil {
+		var (
+			candles struct {
+				api.TradingCandlesResponse
+				Structures *publicChartStructures `json:"structures,omitempty"`
+				Quote      *api.TradingQuote      `json:"quote,omitempty"`
+			}
+			candlesErr  error
+			activity    publicChartActivity
+			activityOK  bool
+			wg          sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, candlesErr = f.Trading.ForwardJSON(ctx, http.MethodGet, candlesPath+q.Encode(), nil, "", &candles)
+		}()
+		go func() {
+			defer wg.Done()
+			activityCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if _, aerr := f.Trading.ForwardJSON(activityCtx, http.MethodGet, activityPath, nil, "", &activity); aerr == nil {
+				activityOK = true
+			}
+		}()
+		wg.Wait()
+		if candlesErr != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "upstream"})
 			return
 		}
@@ -577,14 +608,15 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 			quote.SpreadCostUsd, quote.SpreadCostLot = nil, nil
 			out.Quote = &quote
 		}
-		activityCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		var activity publicChartActivity
-		if _, err := f.Trading.ForwardJSON(activityCtx, http.MethodGet,
-			activityPath, nil, "", &activity); err == nil {
+		if activityOK {
 			activity.omitUnknownEntries(out.Instrument)
 			out.Activity = &activity
 		}
-		cancel()
+		raw, merr := json.Marshal(out)
+		if merr != nil {
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
 		now := time.Now()
 		publicChartMu.Lock()
 		for k, v := range publicChartCache {
@@ -595,8 +627,10 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 		if len(publicChartCache) >= publicChartCacheMaxEntries {
 			clear(publicChartCache)
 		}
-		publicChartCache[key] = publicChartCacheEntry{at: now, body: out}
+		publicChartCache[key] = publicChartCacheEntry{at: now, raw: raw}
 		publicChartMu.Unlock()
-		writeJSON(w, http.StatusOK, out)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
 	})
 }

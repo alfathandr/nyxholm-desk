@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
@@ -178,6 +179,7 @@ func (f *Features) TradingAutopilotHandler() http.Handler {
 			writeJSON(w, http.StatusOK, out)
 
 		case rest == "audit/export" && r.Method == http.MethodGet:
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			q := buildAutopilotAuditQuery(r.URL.Query(), true)
 			path := "/v1/trading/autopilot/audit/export"
 			if qs := q.Encode(); qs != "" {
@@ -200,6 +202,9 @@ func (f *Features) TradingAutopilotHandler() http.Handler {
 
 		case (rest == "config" && r.Method == http.MethodPut) ||
 			((rest == "start" || rest == "stop" || rest == "run-now") && r.Method == http.MethodPost):
+			if rest == "run-now" {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			}
 			var body any
 			raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 			if len(strings.TrimSpace(string(raw))) > 0 {

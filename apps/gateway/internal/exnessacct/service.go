@@ -40,9 +40,10 @@ var (
 // Service stores accounts. Every method works on the accounts of the owner in its context (package owner), so an
 // id of somebody else is ErrNotFound.
 type Service struct {
-	DB  *sql.DB
-	Env *crypto.Envelope
-	Now func() time.Time
+	DB                    *sql.DB
+	Env                   *crypto.Envelope
+	Now                   func() time.Time
+	RestrictDiscoveryHost bool // when true (prod), discoveryBaseUrl must be an official Exness https host
 }
 
 // New returns a Service.
@@ -172,7 +173,7 @@ func stripSpace(s string) string {
 
 func verr(msg string) error { return errors.Join(ErrValidation, errors.New(msg)) }
 
-func validate(in *Input, creating bool) error {
+func validate(in *Input, creating, restrictDiscovery bool) error {
 	in.Alias = strings.TrimSpace(in.Alias)
 	if n := utf8.RuneCountInString(in.Alias); n < 1 || n > 60 {
 		return verr("alias must be 1 to 60 characters")
@@ -218,8 +219,17 @@ func validate(in *Input, creating bool) error {
 	in.DiscoveryBaseURL = strings.TrimSpace(in.DiscoveryBaseURL)
 	if in.DiscoveryBaseURL != "" {
 		u, err := url.Parse(in.DiscoveryBaseURL)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
 			return verr("discovery base url must be an http(s) url")
+		}
+		if restrictDiscovery {
+			host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+			port := u.Port()
+			allowedHost := host == "exness.com" || strings.HasSuffix(host, ".exness.com") ||
+				host == "exness-api.com" || strings.HasSuffix(host, ".exness-api.com")
+			if u.Scheme != "https" || !allowedHost || (port != "" && port != "443") {
+				return verr("discovery base url must use https on an official Exness domain")
+			}
 		}
 	}
 	return nil
@@ -260,7 +270,7 @@ func scan(r scanner) (Account, error) {
 
 // Create stores a new account (never active; call SetActive).
 func (s *Service) Create(ctx context.Context, in Input) (Account, error) {
-	if err := validate(&in, true); err != nil {
+	if err := validate(&in, true, s.RestrictDiscoveryHost); err != nil {
 		return Account{}, err
 	}
 	id := accountUUID(owner.From(ctx), in.AccountID)
@@ -288,14 +298,20 @@ func (s *Service) Create(ctx context.Context, in Input) (Account, error) {
 
 // Update changes an account. Empty APIKey, APISecret or AccountID keep the stored value.
 func (s *Service) Update(ctx context.Context, id string, in Input) (Account, error) {
-	cur, err := s.Get(ctx, id)
+	uid := owner.From(ctx)
+	tx, err := store.BeginWrite(ctx, s.DB)
+	if err != nil {
+		return Account{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=$1 AND user_id=$2`, id, uid))
 	if err != nil {
 		return Account{}, err
 	}
 	if strings.TrimSpace(in.AccountID) == "" {
 		in.AccountID = cur.AccountID
 	}
-	if err := validate(&in, false); err != nil {
+	if err := validate(&in, false, s.RestrictDiscoveryHost); err != nil {
 		return Account{}, err
 	}
 	if in.AccountID != cur.AccountID {
@@ -305,19 +321,14 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	tx, err := store.BeginWrite(ctx, s.DB)
-	if err != nil {
-		return Account{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	en := 0
 	if enabled {
 		en = 1
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET alias=$1, platform=$2, account_id=$3, server_label=$4, mode=$5, account_type=$6,
- currency=CASE WHEN $7<>'' THEN $8 ELSE currency END, leverage=CASE WHEN $9>0 THEN $10 ELSE leverage END, discovery_base_url=$11, enabled=$12, updated_at=$13 WHERE id=$14`,
+ currency=CASE WHEN $7<>'' THEN $8 ELSE currency END, leverage=CASE WHEN $9>0 THEN $10 ELSE leverage END, discovery_base_url=$11, enabled=$12, updated_at=$13 WHERE id=$14 AND user_id=$15`,
 		in.Alias, in.Platform, in.AccountID, in.ServerLabel, in.Mode, in.AccountType, in.Currency, in.Currency, in.Leverage, in.Leverage,
-		in.DiscoveryBaseURL, en, s.Now().Unix(), id); err != nil {
+		in.DiscoveryBaseURL, en, s.Now().Unix(), id, uid); err != nil {
 		return Account{}, taken(err)
 	}
 	if in.APIKey != "" {
@@ -325,7 +336,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 		if err != nil {
 			return Account{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2`, k, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_key=$1 WHERE id=$2 AND user_id=$3`, k, id, uid); err != nil {
 			return Account{}, err
 		}
 	}
@@ -334,12 +345,12 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 		if err != nil {
 			return Account{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_secret=$1 WHERE id=$2`, sec, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET sealed_api_secret=$1 WHERE id=$2 AND user_id=$3`, sec, id, uid); err != nil {
 			return Account{}, err
 		}
 	}
 	if !enabled && cur.IsActive {
-		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE id=$1`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE id=$1 AND user_id=$2`, id, uid); err != nil {
 			return Account{}, err
 		}
 	}
@@ -351,18 +362,28 @@ func (s *Service) Update(ctx context.Context, id string, in Input) (Account, err
 
 // Enable toggles the enabled flag. Disabling the active account deactivates it.
 func (s *Service) Enable(ctx context.Context, id string, enabled bool) (Account, error) {
-	if _, err := s.Get(ctx, id); err != nil {
+	uid := owner.From(ctx)
+	tx, err := store.BeginWrite(ctx, s.DB)
+	if err != nil {
 		return Account{}, err
 	}
+	defer func() { _ = tx.Rollback() }()
 	en := 0
 	if enabled {
 		en = 1
 	}
-	q := `UPDATE exness_accounts SET enabled=$1, updated_at=$2 WHERE id=$3`
+	q := `UPDATE exness_accounts SET enabled=$1, updated_at=$2 WHERE id=$3 AND user_id=$4`
 	if !enabled {
-		q = `UPDATE exness_accounts SET enabled=$1, is_active=0, updated_at=$2 WHERE id=$3`
+		q = `UPDATE exness_accounts SET enabled=$1, is_active=0, updated_at=$2 WHERE id=$3 AND user_id=$4`
 	}
-	if _, err := s.DB.ExecContext(ctx, q, en, s.Now().Unix(), id); err != nil {
+	res, err := tx.ExecContext(ctx, q, en, s.Now().Unix(), id, uid)
+	if err != nil {
+		return Account{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Account{}, ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
 		return Account{}, err
 	}
 	return s.Get(ctx, id)
@@ -410,23 +431,28 @@ func (s *Service) List(ctx context.Context) ([]Account, error) {
 
 // SetActive makes id the single active account.
 func (s *Service) SetActive(ctx context.Context, id string) (Account, error) {
-	a, err := s.Get(ctx, id)
+	uid := owner.From(ctx)
+	tx, err := store.BeginWrite(ctx, s.DB)
+	if err != nil {
+		return Account{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	a, err := scan(tx.QueryRowContext(ctx, `SELECT `+cols+` FROM exness_accounts WHERE id=$1 AND user_id=$2`, id, uid))
 	if err != nil {
 		return Account{}, err
 	}
 	if !a.Enabled {
 		return Account{}, ErrDisabled
 	}
-	tx, err := store.BeginWrite(ctx, s.DB)
+	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>$1 AND user_id=$2`, id, uid); err != nil {
+		return Account{}, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=1, updated_at=$1 WHERE id=$2 AND user_id=$3 AND enabled=1`, s.Now().Unix(), id, uid)
 	if err != nil {
 		return Account{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=0 WHERE is_active=1 AND id<>$1 AND user_id=$2`, id, owner.From(ctx)); err != nil {
-		return Account{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exness_accounts SET is_active=1, updated_at=$1 WHERE id=$2`, s.Now().Unix(), id); err != nil {
-		return Account{}, err
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Account{}, ErrDisabled
 	}
 	if err := tx.Commit(); err != nil {
 		return Account{}, err

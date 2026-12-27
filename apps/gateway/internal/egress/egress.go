@@ -119,8 +119,9 @@ func (p *Policy) Client(timeout time.Duration) *http.Client {
 		DialContext:           func(ctx context.Context, n, a string) (net.Conn, error) { return dialer.DialContext(ctx, n, a) },
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: timeout,
-		MaxIdleConns:          20,
-		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   32,
+		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}
 	return &http.Client{
@@ -133,6 +134,20 @@ func (p *Policy) Client(timeout time.Duration) *http.Client {
 			return p.check(req)
 		},
 	}
+}
+
+// WithResponseHeaderTimeout clones rt with a different ResponseHeaderTimeout while preserving
+// any egress policy guard wrapper and connection pooling settings.
+func WithResponseHeaderTimeout(rt http.RoundTripper, timeout time.Duration) http.RoundTripper {
+	if g, ok := rt.(*guard); ok {
+		return &guard{p: g.p, next: WithResponseHeaderTimeout(g.next, timeout)}
+	}
+	if tr, ok := rt.(*http.Transport); ok {
+		cloned := tr.Clone()
+		cloned.ResponseHeaderTimeout = timeout
+		return cloned
+	}
+	return rt
 }
 
 type guard struct {

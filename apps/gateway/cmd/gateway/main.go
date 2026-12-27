@@ -102,7 +102,19 @@ func run() error {
 	if egressSrv != nil {
 		_ = egressSrv.Shutdown(shutdownCtx)
 	}
-	return srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
+	if wired.Auth != nil {
+		done := make(chan struct{})
+		go func() {
+			wired.Auth.WaitSent()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-shutdownCtx.Done():
+		}
+	}
+	return err
 }
 
 // healthcheck GETs /healthz on the local listener and returns a process exit code.

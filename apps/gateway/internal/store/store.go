@@ -41,8 +41,10 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	cfg.ConnectTimeout = 5 * time.Second
 	cfg.RuntimeParams["lock_timeout"] = "10000"
 	conn := stdlib.OpenDB(*cfg)
-	conn.SetMaxOpenConns(8)
-	conn.SetMaxIdleConns(4)
+	conn.SetMaxOpenConns(25)
+	conn.SetMaxIdleConns(10)
+	conn.SetConnMaxLifetime(30 * time.Minute)
+	conn.SetConnMaxIdleTime(5 * time.Minute)
 	s := &Store{DB: conn, Queries: db.New(conn)}
 	if err := s.check(ctx); err != nil {
 		_ = conn.Close()
@@ -116,6 +118,24 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version BIGINT PRIMARY KEY, applied_at BIGINT NOT NULL)`); err != nil {
 		return fmt.Errorf("store: migrations table: %w", err)
 	}
+	applied := map[int]bool{}
+	mrows, err := tx.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	if err != nil {
+		return err
+	}
+	for mrows.Next() {
+		var v int
+		if err := mrows.Scan(&v); err != nil {
+			_ = mrows.Close()
+			return err
+		}
+		applied[v] = true
+	}
+	if err := mrows.Err(); err != nil {
+		_ = mrows.Close()
+		return err
+	}
+	_ = mrows.Close()
 	entries, err := fs.ReadDir(migrationFS, "migrations")
 	if err != nil {
 		return err
@@ -130,11 +150,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		if _, err := fmt.Sscanf(name, "%d_", &version); err != nil {
 			return fmt.Errorf("store: bad migration name %q", name)
 		}
-		var done int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&done); err != nil {
-			return err
-		}
-		if done > 0 {
+		if applied[version] {
 			continue
 		}
 		body, err := migrationFS.ReadFile("migrations/" + name)

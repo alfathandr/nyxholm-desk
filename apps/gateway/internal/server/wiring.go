@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
@@ -77,6 +78,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 
 	feat := &Features{Auth: svc, Audit: rec, St: st, Status: stat, Log: log, AppOrigin: cfg.AppOrigin}
 	feat.ExnessAcct = exnessacct.New(st.DB, env)
+	feat.ExnessAcct.RestrictDiscoveryHost = cfg.Env == config.EnvProd
 	waPub := egress.NewPolicy("*").Client(60 * time.Second)
 	waPriv := egress.NewPolicy("*").AllowPrivateDestinations().Client(60 * time.Second)
 	if opt.PublicHTTP != nil {
@@ -169,7 +171,13 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		}
 		tradingEgress.SetIdentify(reg.Identify)
 		tradingEgress.SetSupervisorHandler(reg)
-		svc.HasEngine = func(ctx context.Context, u *db.User) (bool, error) { return reg.Has(ctx, u.ID) }
+		reg.OnRemoved = tradingEgress.Forget
+		svc.HasEngine = func(ctx context.Context, u *db.User) (bool, error) {
+			if u != nil && u.Role == string(api.Admin) && !u.DisabledAt.Valid {
+				return true, nil
+			}
+			return reg.HasAccount(ctx, u.ID)
+		}
 		feat.Engines = reg
 		tradingSvc = tradingx.NewRoutedService(reg.Target, tClient)
 	}

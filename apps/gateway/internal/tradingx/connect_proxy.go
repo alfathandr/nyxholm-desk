@@ -190,6 +190,13 @@ func (p *ConnectProxy) tunnels(id string) chan struct{} {
 	return sem
 }
 
+// Forget removes a deleted user's tunnel semaphore so the map stays bounded.
+func (p *ConnectProxy) Forget(id string) {
+	p.semMu.Lock()
+	delete(p.sems, id)
+	p.semMu.Unlock()
+}
+
 func (p *ConnectProxy) peerAllowed(ctx context.Context, remoteAddr string) bool {
 	p.peerMu.Lock()
 	peerHost := p.allowedPeerHost
