@@ -215,6 +215,24 @@ Bukti sejauh ini:
 | `cocokkan` cocok saat catatan sama, dan menunjuk selisih saat hasilnya diubah | `tests/test_cocokkan.py`, dan sekali secara manual dengan engine asli di depan Exness tiruan |
 | Memori tanpa akun Exness aktif | Engine 84 MB, gateway 143 MB, PostgreSQL 61 MB, web 48 MB. Bukan ukuran pemakaian sungguhan |
 
+## Audit terhadap dokumentasi Exness
+
+Kode dibandingkan dengan dokumentasi resmi di `https://www.exness-api.com` (panduan dan `openapi/trading.public.yaml`). Tiruan Exness di test dulu menyimpang dari kontrak itu, jadi kesalahan di bawah tidak tertangkap. Sekarang tiruannya mengikuti kontrak, dan tiap perbaikan punya test di `tests/test_exness_contract.py` atau `tests/test_cocokkan.py`.
+
+| Masalah | Perbaikan |
+|---|---|
+| Riwayat Exness urut dari yang terlama, engine menganggapnya terbaru dulu. Setelah 50 deal dalam 7 hari, deal terbaru tidak terlihat | Engine membaca seluruh rentang, menyimpannya, lalu mengurutkan dan memberi halaman sendiri |
+| Hasil order datang sebagai daftar `orders`, `positions`, `deals`. Engine mencari satu `position`, jadi pemilik posisi dan harga isi tidak terikat | Daftar itu dibaca, termasuk pending order yang terisi sendiri |
+| Penutupan, perubahan, dan pembatalan yang ditolak setelah diterima tetap dilaporkan berhasil | Engine menunggu hasil akhirnya, dan alasan penolakan sampai ke layar |
+| Stop Loss pada posisi di instrumen lain dibulatkan dengan digit instrumen aktif | Instrumen diambil dari posisinya |
+| Alasan penutupan (Stop Loss, Take Profit, stop out) tidak pernah dikirim di deal | Dibaca dari order di balik deal itu |
+| Jadwal margin tinggi (HMR) tidak pernah terbaca karena nama event berbeda | `hmr_snapshot` dan `hmr_update` dibaca, dan berlaku menurut jam UTC |
+| Swap terhitung dua kali di ekuitas | Dihitung sekali, karena Exness langsung memotong saldo |
+| Daftar posisi bisa lama tidak dimuat ulang bila satu event terlewat | Dibaca ulang paling lama tiap 30 detik, dan setiap kali tersambung lagi |
+| Rentang riwayat 7 hari ditulis tetap | Mengikuti batas dari `GET /limits` bila lebih pendek |
+| `cocokkan` menganggap biaya swap sebagai selisih hasil | Dihitung sebagai biaya |
+| Host alternatif resmi `*.exness-api.com` ditolak gateway | Diizinkan |
+
 ## Belum diuji
 
 - OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal.

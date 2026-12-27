@@ -22,6 +22,7 @@ func TestConnectProxyAllowlistPolicy(t *testing.T) {
 	allowed := []string{
 		"api.exness.com:443",
 		"ap-4decef67.exness.com:443",
+		"api.exness-api.com:443",
 		"hermes-api.alfathandr.tech:443",
 	}
 	for _, target := range allowed {
@@ -33,6 +34,7 @@ func TestConnectProxyAllowlistPolicy(t *testing.T) {
 	denied := []string{
 		"exness.com:443",      // apex not matched by *.exness.com
 		"evil-exness.com:443", // suffix spoof
+		"evil-exness-api.com:443",
 		"google.com:443",      // unlisted public domain
 		"api.exness.com:80",   // non-443 port blocked
 		"127.0.0.1:443",       // raw loopback IP blocked

@@ -60,8 +60,9 @@ func NewConnectProxy(log *slog.Logger, extraHosts ...string) *ConnectProxy {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	hosts := make([]string, 0, 4+len(extraHosts))
-	hosts = append(hosts, "*.exness.com", "fapi.binance.com", "www.okx.com", "api.kraken.com")
+	hosts := make([]string, 0, 5+len(extraHosts))
+	// *.exness-api.com is the alternative host that Exness documents for the same API.
+	hosts = append(hosts, "*.exness.com", "*.exness-api.com", "fapi.binance.com", "www.okx.com", "api.kraken.com")
 	for _, h := range extraHosts {
 		h = strings.TrimSpace(h)
 		if h == "" {
