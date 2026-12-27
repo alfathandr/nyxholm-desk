@@ -214,6 +214,10 @@ func TestForwardedRequestsArriveUnchanged(t *testing.T) {
 		{"PUT", "/v1/trading/positions/9001/trailing", `{"distance":"5"}`},
 		{"DELETE", "/v1/trading/positions/9001/trailing", ""},
 		{"GET", "/v1/trading/history/orders?limit=20", ""},
+		{"GET", "/v1/trading/journal?from=2026-01-01&limit=50", ""},
+		{"GET", "/v1/trading/journal/9001", ""},
+		{"PUT", "/v1/trading/journal/9001", `{"note":"` + strings.Repeat("é", 2000) + `","rating":4,"tags":["FOMO"]}`},
+		{"PUT", "/v1/trading/journal/days/2026-01-05", `{"note":"tenang"}`},
 	} {
 		var body any
 		if c.body != "" {

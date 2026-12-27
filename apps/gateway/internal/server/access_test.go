@@ -126,6 +126,10 @@ var routeAccess = map[string]map[string]who{
 	"PUT /v1/trading/positions/{id}/trailing":             {"PUT /v1/trading/positions/1/trailing": onEngine},
 	"DELETE /v1/trading/positions/{id}/trailing":          {"DELETE /v1/trading/positions/1/trailing": onEngine},
 	"GET /v1/trading/history/orders":                      {"GET /v1/trading/history/orders": onEngine},
+	"GET /v1/trading/journal":                             {"GET /v1/trading/journal": onEngine},
+	"GET /v1/trading/journal/{id}":                        {"GET /v1/trading/journal/1": onEngine},
+	"PUT /v1/trading/journal/{id}":                        {"PUT /v1/trading/journal/1": onEngine},
+	"PUT /v1/trading/journal/days/{day}":                  {"PUT /v1/trading/journal/days/2026-01-05": onEngine},
 	"GET /v1/trading/instruments/{instrument}/conditions": {"GET /v1/trading/instruments/XAUUSD/conditions": onEngine},
 	"GET /v1/trading/exness-account":                      {"GET /v1/trading/exness-account": onEngine},
 	"PUT /v1/trading/exness-account/leverage":             {"PUT /v1/trading/exness-account/leverage": onEngine},
@@ -455,6 +459,22 @@ func TestImportedBotsNeedTheirOwnRight(t *testing.T) {
 	}
 	if r := h.do("DELETE", "/v1/users/"+id+"/trading/python-bots/custom/"+bot, nil, bearer(admin)); r.status != 405 {
 		t.Errorf("admin write: %d", r.status)
+	}
+	for _, path := range []string{"journal", "journal?from=2026-01-01&bot=manual", "journal/9001"} {
+		if r := h.do("GET", "/v1/users/"+id+"/trading/"+path, nil, bearer(admin)); r.status != 200 {
+			t.Errorf("admin reads %s: %d %s", path, r.status, r.body)
+		}
+		if r := h.do("GET", "/v1/users/"+id+"/trading/"+path, nil, bearer(access)); r.status != 403 {
+			t.Errorf("a user reads the %s of somebody: %d", path, r.status)
+		}
+	}
+	for path, want := range map[string]int{"journal/9001": 405, "journal/days/2026-01-05": 405} {
+		if r := h.do("PUT", "/v1/users/"+id+"/trading/"+path, map[string]any{"note": "x"}, bearer(admin)); r.status != want {
+			t.Errorf("admin writes %s: %d", path, r.status)
+		}
+	}
+	if r := h.do("GET", "/v1/users/"+id+"/trading/journal/days/2026-01-05", nil, bearer(admin)); r.status != 404 {
+		t.Errorf("a journal path that does not exist: %d", r.status)
 	}
 }
 

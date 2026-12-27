@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +25,11 @@ var userTradingReads = map[string]bool{
 	"python-bots/chart-activity": true, "python-bots/trades": true,
 	// The rules of the bots the user imported.
 	"python-bots/custom": true,
+	"journal":            true,
 }
+
+// journalTradeRe is one trade in the journal, which carries its price path and the notes of the user.
+var journalTradeRe = regexp.MustCompile(`^journal/[A-Za-z0-9_-]{1,64}$`)
 
 // userTradingSummary is one row of the admin's user list. Values the engine did not send are null.
 type userTradingSummary struct {
@@ -109,7 +114,7 @@ func (f *Features) UserTradingHandler() http.Handler {
 			return
 		}
 		u, err := f.St.GetUser(r.Context(), id)
-		if err != nil || !userTradingReads[read] {
+		if err != nil || (!userTradingReads[read] && !journalTradeRe.MatchString(read)) {
 			problem.NotFound(w, r)
 			return
 		}

@@ -12,13 +12,17 @@ import (
 )
 
 // forwarded are the engine routes that need nothing from the gateway but its access rule. The value is the action
-// written to the audit, empty for a read.
+// written to the audit, empty for a read and for the private notes of the journal.
 var forwarded = map[string]string{
 	"POST /v1/trading/positions/close-many":               "trading.positions.close_many",
 	"POST /v1/trading/positions/{id}/close-by":            "trading.position.close_by",
 	"PUT /v1/trading/positions/{id}/trailing":             "trading.position.trailing.set",
 	"DELETE /v1/trading/positions/{id}/trailing":          "trading.position.trailing.clear",
 	"GET /v1/trading/history/orders":                      "",
+	"GET /v1/trading/journal":                             "",
+	"GET /v1/trading/journal/{id}":                        "",
+	"PUT /v1/trading/journal/{id}":                        "",
+	"PUT /v1/trading/journal/days/{day}":                  "",
 	"GET /v1/trading/instruments/{instrument}/conditions": "",
 	"GET /v1/trading/exness-account":                      "",
 	"PUT /v1/trading/exness-account/leverage":             "trading.exness.leverage",
@@ -33,7 +37,7 @@ func (f *Features) forwardHandler(action string) http.Handler {
 			problem.Respond(f.Log)(w, r, errTradingUnavailable)
 			return
 		}
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 		if err != nil || (len(raw) > 0 && !json.Valid(raw)) {
 			problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Invalid JSON payload")
 			return
