@@ -81,7 +81,7 @@ nyalakan a 15441; pakai a 15441
 for s in app penyedia; do "$akar/deploy/scripts/buat-skema.sh" "$s"; done
 "$akar/deploy/scripts/buat-skema.sh" app 2>&1 | grep -q "tidak diubah" || gagal "buat-skema tidak aman diulang"
 gateway "$RAHASIA_DIR/app_database_url"
-[[ "$(cat "$kerja/engines.json")" = '{"engines":[]}' ]] || gagal "engine ada sebelum ada pengguna"
+[[ "$(cat "$kerja/engines.json")" = '{"engines":[],"removed":[]}' ]] || gagal "engine ada sebelum ada pengguna"
 psql -X -q "$(cat "$RAHASIA_DIR/app_database_url")" <<'SQL'
 INSERT INTO users (id, email, name, role, password_hash, created_at) VALUES
   ('0000-a', 'pemilik@example.com', '', 'admin', '', 1), ('0000-b', 'teman@example.com', '', 'user', '', 2);
