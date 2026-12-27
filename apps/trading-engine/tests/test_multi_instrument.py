@@ -83,7 +83,7 @@ def _tick(instrument: str, bid: str, ask: str, *, digits: int) -> TickSnapshot:
 
 
 def test_instruments_normalization_and_profiles() -> None:
-    assert SUPPORTED_INSTRUMENTS == ("XAUUSD", "BTCUSD", "ETHUSD", "EURUSD")
+    assert SUPPORTED_INSTRUMENTS[:4] == ("XAUUSD", "BTCUSD", "ETHUSD", "EURUSD")
 
     assert normalize_instrument("XAUUSDm") == "XAUUSD"
     assert normalize_instrument("btc/usd") == "BTCUSD"

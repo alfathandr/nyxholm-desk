@@ -30,9 +30,11 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-DIGITS = {"XAUUSD": 2, "BTCUSD": 2, "ETHUSD": 2, "EURUSD": 5}
-BASE = {"XAUUSD": 2650.0, "BTCUSD": 95000.0, "ETHUSD": 3400.0, "EURUSD": 1.08}
-CONTRACT = {"XAUUSD": 100, "BTCUSD": 1, "ETHUSD": 1, "EURUSD": 100000}
+DIGITS = {"XAUUSD": 2, "BTCUSD": 2, "ETHUSD": 2, "EURUSD": 5, "XAGUSD": 3, "GBPUSD": 5, "USDJPY": 3}
+BASE = {"XAUUSD": 2650.0, "BTCUSD": 95000.0, "ETHUSD": 3400.0, "EURUSD": 1.08,
+        "XAGUSD": 42.6, "GBPUSD": 1.27, "USDJPY": 157.0}
+CONTRACT = {"XAUUSD": 100, "BTCUSD": 1, "ETHUSD": 1, "EURUSD": 100000,
+            "XAGUSD": 5000, "GBPUSD": 100000, "USDJPY": 100000}
 STEP = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}
 
 
@@ -92,7 +94,8 @@ class Account:
             else float(p["open_price"]) - ask
         )
         # On a cent account a lot is a hundredth, and the amounts are in cents: the same number.
-        return move * volume * CONTRACT[self.base(p["instrument"])]
+        value = move * volume * CONTRACT[self.base(p["instrument"])]
+        return value / bid if p["instrument"].startswith("USDJPY") else value
 
 
 ACCOUNTS = {
@@ -106,6 +109,7 @@ ACCOUNTS = {
         Account("10010006", "USD", 800),
         Account("10010007", "USD", 1000),
         Account("10010008", "USD", 1200),
+        Account("10010009", "USD", 3000),
     )
 }
 ORDERS: list[dict[str, Any]] = []

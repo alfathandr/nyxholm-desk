@@ -1,4 +1,4 @@
-"""Account isolation, deactivation and the four-instrument boundary.
+"""Account isolation, deactivation and the instrument boundary.
 
 Every Exness call goes to an in-process httpx.MockTransport. The tests assert that no order
 endpoint is touched and that no secret appears in any response.
@@ -57,14 +57,16 @@ def _journal(rt: Any, entry_id: str, position_id: str, pnl: float) -> None:
     )
 
 
-# -- batas empat instrumen ---------------------------------------------------------------
+# -- batas instrumen ---------------------------------------------------------------
 
 
-def test_only_four_instruments_are_official() -> None:
-    assert SUPPORTED_INSTRUMENTS == ("XAUUSD", "BTCUSD", "ETHUSD", "EURUSD")
-    for ok in ("XAUUSD", "BTCUSDc", "eurusdm", "EUR/USD"):
+def test_only_the_listed_instruments_are_official() -> None:
+    assert SUPPORTED_INSTRUMENTS == (
+        "XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"
+    )
+    for ok in ("XAUUSD", "BTCUSDc", "eurusdm", "EUR/USD", "XAGUSDm", "GBP/USD", "usdjpyz"):
         assert is_supported_instrument(ok)
-    for bad in ("USDJPY", "GBPUSD", "DOGEUSD", "XAGUSD", ""):
+    for bad in ("AUDUSD", "USDCHF", "DOGEUSD", "XAUEUR", ""):
         assert not is_supported_instrument(bad)
 
 
@@ -73,7 +75,7 @@ def test_unsupported_symbol_rejected_with_indonesian_message(tmp_path: Path) -> 
         engine_settings(tmp_path), auto_connect_exness=False
     )
     with TestClient(app) as client:
-        resp = client.put("/v1/trading/instrument", json={"instrument": "USDJPY"})
+        resp = client.put("/v1/trading/instrument", json={"instrument": "AUDUSD"})
         assert resp.status_code == 400
         detail = resp.json()["detail"]
         assert "tidak didukung" in detail
@@ -85,7 +87,7 @@ def test_unsupported_symbol_rejected_with_indonesian_message(tmp_path: Path) -> 
 @pytest.mark.asyncio
 async def test_account_without_supported_symbols_is_rejected(tmp_path: Path) -> None:
     rt, broker, _ = _switch_runtime(tmp_path)
-    broker.accounts["222"].instruments = ["USDJPY", "GBPUSD"]
+    broker.accounts["222"].instruments = ["AUDUSD", "USDCHF"]
     try:
         await rt.start()
         await asyncio.sleep(0.05)

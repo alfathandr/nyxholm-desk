@@ -64,6 +64,7 @@ from app.instruments import (
     get_instrument_profile,
     is_supported_instrument,
     normalize_instrument,
+    note_price,
 )
 from app.journal import Journal
 from app.ledger import lifecycle
@@ -1065,7 +1066,7 @@ class TradingRuntime:
                 return active
         spec = self._symbol_specs.get(canon)
         if spec is not None and normalize_instrument(spec.instrument) == canon:
-            return spec
+            return spec.in_usd()
         return None
 
     def lot_rules(self, instrument: str) -> dict[str, Decimal]:
@@ -1724,7 +1725,7 @@ class TradingRuntime:
                 spec = InstrumentSpec(
                     instrument=symbol,
                     point_digits=profile.point_digits,
-                    contract_size=profile.effective_contract_size(account_type),
+                    contract_size=profile.effective_lot_size(account_type),
                     volume_min=profile.volume_min,
                     volume_max=profile.volume_max,
                     volume_step=profile.volume_step,
@@ -1865,6 +1866,7 @@ class TradingRuntime:
         prev = self._instrument_quotes.get(canon)
         if prev is not None and not self._quote_supersedes(prev, tick):
             return
+        note_price(canon, tick.bid)
         self._instrument_quotes[canon] = tick
         self.alerts.on_quote(tick)
         if streamed:
@@ -3157,7 +3159,7 @@ class TradingRuntime:
                     and self.real.rest.instrument_spec.trade_mode != new_mode
                 ):
                     self.real.rest._instrument_spec = dataclasses.replace(
-                        self.real.rest.instrument_spec, trade_mode=new_mode
+                        self.real.rest._instrument_spec, trade_mode=new_mode
                     )
         elif ev_type == "transaction_event":
             cid = _pick("client_request_id")
@@ -3816,7 +3818,7 @@ class TradingRuntime:
             self.real.rest._instrument_spec = InstrumentSpec(
                 instrument=canonical,
                 point_digits=profile.point_digits,
-                contract_size=profile.effective_contract_size(
+                contract_size=profile.effective_lot_size(
                     "standard_cent" if is_real_cent else "standard"
                 ),
                 volume_min=profile.volume_min,

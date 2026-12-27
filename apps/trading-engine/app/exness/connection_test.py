@@ -249,7 +249,7 @@ async def _run_probe(
     if not tradable:
         message = (
             "Terhubung, tetapi akun ini tidak memiliki simbol yang didukung "
-            "(XAUUSD, BTCUSD, ETHUSD, EURUSD)."
+            f"({', '.join(SUPPORTED_INSTRUMENTS)})."
         )
     else:
         message = f"Terhubung ke Exness ({len(specs)} spesifikasi simbol dimuat"

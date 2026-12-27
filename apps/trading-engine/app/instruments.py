@@ -5,6 +5,9 @@ Supports single-active switching across:
 - BTCUSD (Bitcoin vs US Dollar)
 - ETHUSD (Ethereum vs US Dollar)
 - EURUSD (Euro vs US Dollar)
+- XAGUSD (Silver vs US Dollar)
+- GBPUSD (British Pound vs US Dollar)
+- USDJPY (US Dollar vs Japanese Yen)
 
 Every instrument defines its broker contract specs, Exness symbol-suffix candidates,
 price-digit precision, valid price bounds, and price-scale thresholds so quant
@@ -15,20 +18,25 @@ prompts all adapt automatically without hardcoded XAUUSD price assumptions.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 InstrumentCategory = Literal["metal", "crypto", "forex"]
-CanonicalInstrument = Literal["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"]
+CanonicalInstrument = Literal[
+    "XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"
+]
 
 SUPPORTED_INSTRUMENTS: tuple[CanonicalInstrument, ...] = (
     "XAUUSD",
     "BTCUSD",
     "ETHUSD",
     "EURUSD",
+    "XAGUSD",
+    "GBPUSD",
+    "USDJPY",
 )
 
 DEFAULT_INSTRUMENT: CanonicalInstrument = "XAUUSD"
@@ -51,9 +59,19 @@ _EXNESS_SUFFIXES: tuple[str, ...] = (
 )
 
 _KNOWN_PREFIX_RE = re.compile(
-    r"^(XAUUSD|BTCUSD|ETHUSD|EURUSD)(?:[._-]?[A-Za-z0-9]{0,4})?$",
+    r"^(XAUUSD|BTCUSD|ETHUSD|EURUSD|XAGUSD|GBPUSD|USDJPY)(?:[._-]?[A-Za-z0-9]{0,4})?$",
     re.IGNORECASE,
 )
+
+# Latest price of the instruments that are not quoted in USD, from the live quotes.
+_QUOTED_AT: dict[str, Decimal] = {}
+
+
+def note_price(symbol: str | None, price: Decimal) -> None:
+    """Remember the price that turns the quote currency of ``symbol`` into USD."""
+    profile = get_instrument_profile(symbol)
+    if profile.quote_currency != "USD" and price > 0 and is_supported_instrument(symbol):
+        _QUOTED_AT[profile.symbol] = price
 
 
 @dataclass(frozen=True)
@@ -71,8 +89,8 @@ class InstrumentProfile:
     point_digits: int
     allowed_digits: tuple[int, ...]
     pip_size: Decimal
-    contract_size: Decimal
-    cent_contract_size: Decimal
+    lot_size: Decimal  # units of the base asset in one lot
+    cent_lot_size: Decimal
     supports_cent: bool
     volume_min: Decimal
     volume_max: Decimal
@@ -128,15 +146,42 @@ class InstrumentProfile:
     pin_min_body: Decimal
     macd_eps: Decimal
 
+    # USD/JPY moves in yen. ``reference_price`` only counts until the first live quote.
+    quote_currency: str = "USD"
+    reference_price: Decimal | None = None
+
+    def in_usd(self, lot_size: Decimal, at: Decimal | None = None) -> Decimal:
+        """USD per 1.00 price move of ``lot_size`` units, at price ``at`` (default: the latest).
+
+        For a USD quote that is the lot size itself. Everything that multiplies a price move by
+        a contract size uses this figure, so risk, PnL, spread and margin are always in USD."""
+        if self.quote_currency == "USD":
+            return lot_size
+        price = at or _QUOTED_AT.get(self.symbol) or self.reference_price
+        assert price, self.symbol
+        return (lot_size / price).quantize(Decimal("0.000001"))
+
+    @property
+    def contract_size(self) -> Decimal:
+        return self.in_usd(self.lot_size)
+
+    @property
+    def cent_contract_size(self) -> Decimal:
+        return self.in_usd(self.cent_lot_size)
+
     def broker_candidates(self) -> tuple[str, ...]:
         """Return Exness symbol candidates in preference order."""
         return tuple(f"{self.symbol}{suffix}" for suffix in _EXNESS_SUFFIXES)
 
-    def effective_contract_size(self, account_type: str = "standard") -> Decimal:
-        """Return standard or cent contract size of an account type."""
+    def effective_lot_size(self, account_type: str = "standard") -> Decimal:
+        """Units in one lot of an account type, as the broker states them."""
         if account_type == "standard_cent" and self.supports_cent:
-            return self.cent_contract_size
-        return self.contract_size
+            return self.cent_lot_size
+        return self.lot_size
+
+    def effective_contract_size(self, account_type: str = "standard") -> Decimal:
+        """USD per 1.00 price move of one lot of an account type."""
+        return self.in_usd(self.effective_lot_size(account_type))
 
     def roundtrip_commission_per_lot(self, account_type: str = "standard") -> Decimal:
         if account_type == "raw_spread":
@@ -230,8 +275,8 @@ INSTRUMENT_PROFILES: dict[CanonicalInstrument, InstrumentProfile] = {
         point_digits=2,
         allowed_digits=(2, 3),
         pip_size=Decimal("0.01"),
-        contract_size=Decimal("100"),
-        cent_contract_size=Decimal("1"),
+        lot_size=Decimal("100"),
+        cent_lot_size=Decimal("1"),
         supports_cent=True,
         volume_min=Decimal("0.01"),
         volume_max=Decimal("200.00"),
@@ -295,8 +340,8 @@ INSTRUMENT_PROFILES: dict[CanonicalInstrument, InstrumentProfile] = {
         point_digits=2,
         allowed_digits=(2,),
         pip_size=Decimal("0.1"),
-        contract_size=Decimal("1"),
-        cent_contract_size=Decimal("0.01"),
+        lot_size=Decimal("1"),
+        cent_lot_size=Decimal("0.01"),
         supports_cent=True,
         volume_min=Decimal("0.01"),
         volume_max=Decimal("200.00"),
@@ -360,8 +405,8 @@ INSTRUMENT_PROFILES: dict[CanonicalInstrument, InstrumentProfile] = {
         point_digits=2,
         allowed_digits=(2,),
         pip_size=Decimal("0.1"),
-        contract_size=Decimal("1"),
-        cent_contract_size=Decimal("0.01"),
+        lot_size=Decimal("1"),
+        cent_lot_size=Decimal("0.01"),
         supports_cent=True,
         volume_min=Decimal("0.10"),
         volume_max=Decimal("2000.00"),
@@ -425,8 +470,8 @@ INSTRUMENT_PROFILES: dict[CanonicalInstrument, InstrumentProfile] = {
         point_digits=5,
         allowed_digits=(4, 5),
         pip_size=Decimal("0.0001"),
-        contract_size=Decimal("100000"),
-        cent_contract_size=Decimal("1000"),
+        lot_size=Decimal("100000"),
+        cent_lot_size=Decimal("1000"),
         supports_cent=True,
         volume_min=Decimal("0.01"),
         volume_max=Decimal("200.00"),
@@ -481,6 +526,82 @@ INSTRUMENT_PROFILES: dict[CanonicalInstrument, InstrumentProfile] = {
         macd_eps=Decimal("0.00001"),
     ),
 }
+
+
+def _scaled(base: CanonicalInstrument, factor: str, step: str) -> dict[str, Any]:
+    """The price-scale thresholds of ``base`` at another price level."""
+    src, k, q = INSTRUMENT_PROFILES[base], Decimal(factor), Decimal(step)
+
+    def at(value: Decimal) -> Decimal:
+        return max(q, (value * k).quantize(q, rounding=ROUND_HALF_UP))
+
+    out: dict[str, Any] = {name: at(getattr(src, name)) for name in _PRICE_SCALE_FIELDS}
+    out["fvg_min_size"] = {tf: at(v) for tf, v in src.fvg_min_size.items()}
+    out["max_zone_width"] = float(Decimal(str(src.max_zone_width)) * k)
+    return out
+
+
+_PRICE_SCALE_FIELDS = (
+    "default_min_room_to_target", "typical_sl_price_min", "typical_sl_price_max", "fib_unit",
+    "be_adverse_fill_allowance", "sl_plus_buffer", "min_sl_floor", "default_max_spread",
+    "default_max_entry_drift", "wide_spread_warn", "urgent_price_move", "urgent_sl_tp_proximity",
+    "fast_guard_min_step", "armed_max_chase", "armed_stale_distance", "plan_lock_tolerance",
+    "min_sl_distance", "default_sl_dist", "default_tp_dist", "auto_limit_risk_cap",
+    "volume_profile_bin", "zone_pad", "zone_eps", "fallback_atr", "liquidity_tol_floor",
+    "tweezer_floor", "pin_min_body", "macd_eps",
+)
+
+# Silver moves about twice as much as gold in percent, and its spread is wider for its price.
+INSTRUMENT_PROFILES["XAGUSD"] = replace(
+    INSTRUMENT_PROFILES["XAUUSD"],
+    symbol="XAGUSD",
+    display_name="XAG/USD",
+    short_label="XAG",
+    description="Silver vs US Dollar",
+    point_digits=3,
+    allowed_digits=(2, 3, 4),
+    pip_size=Decimal("0.001"),
+    lot_size=Decimal("5000"),
+    cent_lot_size=Decimal("50"),
+    default_swap_long=Decimal("0"),
+    default_swap_short=Decimal("0"),
+    price_min=5.0,
+    price_max=1000.0,
+    **{
+        **_scaled("XAUUSD", "0.04", "0.001"),
+        "default_max_spread": Decimal("0.040"),
+        "wide_spread_warn": Decimal("0.040"),
+    },
+    default_max_spread_cost_usd=Decimal("2.00"),
+)
+INSTRUMENT_PROFILES["GBPUSD"] = replace(
+    INSTRUMENT_PROFILES["EURUSD"],
+    symbol="GBPUSD",
+    display_name="GBP/USD",
+    short_label="GBP",
+    description="British Pound vs US Dollar",
+    default_swap_long=Decimal("0"),
+    default_swap_short=Decimal("0"),
+    default_max_spread_cost_usd=Decimal("0.30"),
+    **_scaled("EURUSD", "1.2", "0.00001"),
+)
+INSTRUMENT_PROFILES["USDJPY"] = replace(
+    INSTRUMENT_PROFILES["EURUSD"],
+    symbol="USDJPY",
+    display_name="USD/JPY",
+    short_label="JPY",
+    description="US Dollar vs Japanese Yen",
+    quote_currency="JPY",
+    reference_price=Decimal("150"),
+    point_digits=3,
+    allowed_digits=(2, 3),
+    pip_size=Decimal("0.01"),
+    default_swap_long=Decimal("0"),
+    default_swap_short=Decimal("0"),
+    price_min=50.0,
+    price_max=400.0,
+    **_scaled("EURUSD", "140", "0.001"),
+)
 
 
 def normalize_instrument(symbol: str | None) -> CanonicalInstrument:
@@ -599,14 +720,14 @@ def evaluate_market_hours(
     hr = ny_now.hour
     ny_date = ny_now.date()
 
-    if canon == "XAUUSD":
+    if profile.category == "metal":
         if wd == 5:
             return MarketHoursStatus(
                 instrument=canon,
                 is_open=False,
                 is_24x7=False,
                 status="closed_weekend",
-                reason="XAU/USD market closed for weekend (reopens Sun 18:00 NY).",
+                reason=f"{profile.display_name} market closed for weekend (reopens Sun 18:00 NY).",
                 next_transition_utc=_ny_to_utc(ny_date + timedelta(days=1), 18),
             )
         if wd == 6 and hr < 18:
@@ -615,7 +736,7 @@ def evaluate_market_hours(
                 is_open=False,
                 is_24x7=False,
                 status="closed_weekend",
-                reason="XAU/USD market closed for weekend (reopens Sun 18:00 NY).",
+                reason=f"{profile.display_name} market closed for weekend (reopens Sun 18:00 NY).",
                 next_transition_utc=_ny_to_utc(ny_date, 18),
             )
         if wd == 4 and hr >= 17:
@@ -624,7 +745,7 @@ def evaluate_market_hours(
                 is_open=False,
                 is_24x7=False,
                 status="closed_weekend",
-                reason="XAU/USD market closed for weekend (reopens Sun 18:00 NY).",
+                reason=f"{profile.display_name} market closed for weekend (reopens Sun 18:00 NY).",
                 next_transition_utc=_ny_to_utc(ny_date + timedelta(days=2), 18),
             )
         if wd in (0, 1, 2, 3) and hr == 17:
@@ -633,7 +754,7 @@ def evaluate_market_hours(
                 is_open=False,
                 is_24x7=False,
                 status="closed_daily_break",
-                reason="XAU/USD daily market break (17:00-18:00 NY).",
+                reason=f"{profile.display_name} daily market break (17:00-18:00 NY).",
                 next_transition_utc=_ny_to_utc(ny_date, 18),
             )
         close_date = ny_date if hr < 17 else (ny_date + timedelta(days=1))
@@ -642,11 +763,11 @@ def evaluate_market_hours(
             is_open=True,
             is_24x7=False,
             status="open",
-            reason="XAU/USD metals session open.",
+            reason=f"{profile.display_name} metals session open.",
             next_transition_utc=_ny_to_utc(close_date, 17),
         )
 
-    # Forex (EURUSD): closed Fri 17:00 NY through Sun 17:00 NY
+    # Forex: closed Fri 17:00 NY through Sun 17:00 NY
     closed_msg = f"{profile.display_name} forex market closed for weekend (reopens Sun 17:00 NY)."
     if wd == 5:
         return MarketHoursStatus(

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from app.domain import TickSnapshot, fmt_price
-from app.instruments import get_instrument_profile
+from app.instruments import get_instrument_profile, note_price
 from app.schemas.trading import Timeframe, TradingCandle, TradingCandlesResponse
 
 TIMEFRAME_SECONDS: dict[Timeframe, int] = {
@@ -88,6 +88,7 @@ class MarketDataGateway:
 
     async def publish_tick(self, tick: TickSnapshot) -> None:
         """Ingest one live tick, update OHLC buckets, and fan out to subscribers."""
+        note_price(tick.instrument, tick.bid)
         self._latest = tick
         self._update_bars(tick)
 

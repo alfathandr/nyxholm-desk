@@ -305,11 +305,11 @@ def _pnl(
     std: Decimal | None, entry: Decimal | None, exit_: Decimal | None, side: str,
     prof: InstrumentProfile,
 ) -> Decimal | None:
-    """Price result in USD. Every supported instrument is quoted in USD."""
+    """Price result in USD, converted at the exit price for a quote in another currency."""
     if std is None or entry is None or exit_ is None:
         return None
     move = exit_ - entry if side == "buy" else entry - exit_
-    return std * move * prof.contract_size
+    return std * move * prof.in_usd(prof.lot_size, exit_)
 
 
 def _canon(raw: str | None) -> CanonicalInstrument | None:

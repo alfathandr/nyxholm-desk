@@ -237,8 +237,8 @@ async def test_btc_live_order_is_sent_as_btc_symbol_never_xau() -> None:
         ),
         # unsupported symbol is refused, never mapped to the default instrument (XAU)
         (
-            dict(instrument="USDJPY", volume="0.01", stopLoss="150.000"),
-            _q("USDJPY", "150.100", "150.120", 3),
+            dict(instrument="AUDUSD", volume="0.01", stopLoss="0.65000"),
+            _q("AUDUSD", "0.66000", "0.66010", 5),
             "SYMBOL_NOT_SUPPORTED",
         ),
         # supported, but no broker spec on this account

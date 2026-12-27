@@ -548,6 +548,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
             "allowedSessionsWib": {
                 "XAUUSD": ["07:00-23:30"],
                 "EURUSD": ["07:00-23:30"],
+                "XAGUSD": ["07:00-23:30"],
+                "GBPUSD": ["07:00-23:30"],
+                "USDJPY": ["07:00-23:30"],
                 "BTCUSD": _ALL_WEEK,
                 "ETHUSD": _ALL_WEEK,
             },

@@ -7,7 +7,7 @@ TradingAdapter so bot, risk guard and UI logic do not depend on which one is act
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import (
     ROUND_CEILING,
@@ -294,6 +294,11 @@ class InstrumentSpec:
     tick_value: Decimal | None = None
     commission_roundtrip: Decimal | None = None
     profit_currency: str = ""
+
+    def in_usd(self) -> InstrumentSpec:
+        """The spec the engine calculates with: ``contract_size`` as USD per 1.00 price move."""
+        value = get_instrument_profile(self.instrument).in_usd(self.contract_size)
+        return self if value == self.contract_size else replace(self, contract_size=value)
 
 
 @runtime_checkable

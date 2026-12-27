@@ -181,7 +181,7 @@ _COMMENTARY_KEYS = {
     "keputusan": "decision",
 }
 _XAU_SUFFIX_RE = re.compile(
-    r"\b(XAUUSD|BTCUSD|ETHUSD|EURUSD)[._-]?[mczr]\b",
+    r"\b(XAUUSD|BTCUSD|ETHUSD|EURUSD|XAGUSD|GBPUSD|USDJPY)[._-]?[mczr]\b",
     re.IGNORECASE,
 )
 

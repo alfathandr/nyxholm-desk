@@ -422,7 +422,8 @@ class ExnessRestClient:
 
     @property
     def instrument_spec(self) -> InstrumentSpec:
-        return self._instrument_spec
+        """The active spec, with ``contract_size`` in USD (the broker states it in units)."""
+        return self._instrument_spec.in_usd()
 
     def _raise_api_error(self, resp: httpx.Response) -> None:
         status = resp.status_code
@@ -636,7 +637,7 @@ class ExnessRestClient:
             instrument=symbol,
             point_digits=digits,
             contract_size=parse_decimal(
-                data.get("contract_size") or str(profile.contract_size), name="contract_size"
+                data.get("contract_size") or str(profile.lot_size), name="contract_size"
             ),
             volume_min=max(
                 parse_decimal(
@@ -2293,7 +2294,7 @@ class ExnessRealAdapter:
         client_request_id: str,
     ) -> TradingOperationAck:
         spec = self.order_spec(req.instrument)
-        cross = spec is not self._rest.instrument_spec
+        cross = not self._is_active_symbol(req.instrument)
         if cross:
             # Non-active symbol: the quote, volume and SL are checked against THIS symbol's
             # broker spec before anything is sent (never the active symbol's).

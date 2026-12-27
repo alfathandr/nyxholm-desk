@@ -21,6 +21,7 @@ from app.api.public import router as public_router
 from app.api.router import router as trading_router
 from app.domain import InstrumentSpec, TickSnapshot
 from app.exness.client import ExnessRealAdapter, ExnessRestClient
+from app.instruments import SUPPORTED_INSTRUMENTS
 from app.public_board import PublicBoard, public_text
 from app.public_ids import KEY_FILE_NAME, PublicIds, load_or_create_key
 from app.pybots.indicators import Bar
@@ -178,8 +179,8 @@ async def test_board_shape_and_values(tmp_path: Path) -> None:
         "updatedAt", "activeInstrument", "chat", "autopilot", "instruments", "positions",
         "trades", "decisions",
     }
-    assert [i["symbol"] for i in out["instruments"]] == ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"]
-    gold, _, _, euro = out["instruments"]
+    assert [i["symbol"] for i in out["instruments"]] == list(SUPPORTED_INSTRUMENTS)
+    gold, _, _, euro, *_ = out["instruments"]
     assert gold["price"] == "4482.06" and gold["digits"] == 2 and gold["isStale"] is False
     assert len(gold["spark"]) == 48 and gold["spark"] == sorted(gold["spark"])
     # Unknown is null, never zero.

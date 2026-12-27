@@ -50,6 +50,7 @@
         "XAUUSD": { "perSide": 5.5, "roundTrip": 11.0 },
         "XAUUSDz": { "perSide": 5.5, "roundTrip": 11.0 },
         "BTCUSD": { "perSide": 4.375, "roundTrip": 8.75 },
+        "XAGUSD": { "perSide": 5.5, "roundTrip": 11.0, "note": "belum dipastikan, disamakan dengan emas" },
         "BTCUSDz": { "perSide": 4.375, "roundTrip": 8.75 },
         "ETHUSD": { "perSide": 0.5, "roundTrip": 1.0 },
         "ETHUSDz": { "perSide": 0.5, "roundTrip": 1.0 },

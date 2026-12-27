@@ -146,7 +146,7 @@ EUR_COND = {"point_digits": 5, "contract_size": "100000", "volume_min": "0.01",
 def _cent_account() -> FakeAccount:
     return FakeAccount(
         "111",
-        ["XAUUSDc", "BTCUSDc", "USDJPYc"],
+        ["XAUUSDc", "BTCUSDc", "AUDUSDc"],
         {"currency": "USC", "leverage": "1:2000"},
         {"XAUUSDc": XAU_COND, "BTCUSDc": BTC_COND},
     )
