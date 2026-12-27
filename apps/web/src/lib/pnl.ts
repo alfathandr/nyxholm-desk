@@ -40,6 +40,27 @@ export function moneyAt(p: MoneyAt): number | null {
   return (p.side === "buy" ? price - entry : entry - price) * volume * p.contract * units;
 }
 
+export interface MarginAt {
+  entry: Numeric;
+  volume: Numeric;
+  contract: number | null;
+  leverage: Numeric;
+  /** Nilai satu USD dalam mata uang akun. */
+  unitsPerUsd: Numeric;
+}
+/** Perkiraan margin yang dibutuhkan dalam mata uang akun. Null bila leverage atau spesifikasi tidak tersedia. */
+export function marginFor(p: MarginAt): number | null {
+  const [entry, volume, leverage, units] = [
+    toNumber(p.entry),
+    toNumber(p.volume),
+    toNumber(p.leverage),
+    toNumber(p.unitsPerUsd),
+  ];
+  if (entry === null || volume === null || p.contract === null || leverage === null || !units) return null;
+  if (!(entry > 0) || !(volume > 0) || !(p.contract > 0) || !(leverage > 0) || !(units > 0)) return null;
+  return (volume * p.contract * entry * units) / leverage;
+}
+
 /** Rasio jarak TP terhadap jarak SL. Null bila SL atau TP berada di sisi yang salah. */
 export function riskReward(side: "buy" | "sell", entry: Numeric, sl: Numeric, tp: Numeric): number | null {
   const [e, s, t] = [toNumber(entry), toNumber(sl), toNumber(tp)];

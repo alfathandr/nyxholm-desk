@@ -18,6 +18,8 @@ var forwarded = map[string]string{
 	"POST /v1/trading/positions/{id}/close-by":            "trading.position.close_by",
 	"PUT /v1/trading/positions/{id}/trailing":             "trading.position.trailing.set",
 	"DELETE /v1/trading/positions/{id}/trailing":          "trading.position.trailing.clear",
+	"PUT /v1/trading/positions/{id}/scale-out":            "trading.position.scale_out.set",
+	"DELETE /v1/trading/positions/{id}/scale-out":         "trading.position.scale_out.clear",
 	"GET /v1/trading/history/orders":                      "",
 	"GET /v1/trading/journal":                             "",
 	"GET /v1/trading/journal/{id}":                        "",

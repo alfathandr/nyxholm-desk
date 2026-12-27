@@ -1078,6 +1078,13 @@ class TradingRuntime:
             return spec.in_usd()
         return None
 
+    def median_spread_for(self, instrument: str, *, min_samples: int = 5) -> float | None:
+        """Rolling median spread from MarketDataHub once enough ticks have arrived."""
+        hub = getattr(getattr(self, "pybots", None), "hub", None)
+        if hub is None:
+            return None
+        return hub.median_spread(instrument, min_samples=min_samples)
+
     def lot_rules(self, instrument: str) -> dict[str, Decimal]:
         """volume min / step / max for sizing: the broker spec in live (stricter of broker and
         profile), the instrument profile while no account is connected."""
@@ -3952,6 +3959,7 @@ class TradingRuntime:
                     max_age_ms=limits.max_quote_age_ms,
                     contract_size=eff_cs,
                     ref_lot=ref_lot,
+                    median_spread=self.median_spread_for(quote.instrument),
                 )
                 if quote
                 else None

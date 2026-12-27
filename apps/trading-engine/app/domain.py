@@ -253,6 +253,7 @@ class TickSnapshot:
         *,
         contract_size: Decimal | None = None,
         ref_lot: Decimal | None = None,
+        median_spread: float | None = None,
     ) -> TradingQuote:
         age = self.age_ms(now)
         profile = get_instrument_profile(self.instrument)
@@ -260,6 +261,11 @@ class TickSnapshot:
         sp = self.spread_price
         sp_str = fmt_price(sp, self.point_digits)
         cost = self.spread_cost_usd(contract_size=contract_size, lot=lot)
+        med_str: str | None = None
+        ratio: float | None = None
+        if median_spread is not None and median_spread > 0:
+            med_str = fmt_price(Decimal(str(median_spread)), self.point_digits)
+            ratio = round(float(sp) / median_spread, 2)
         return TradingQuote(
             instrument=self.instrument,
             bid=fmt_price(self.bid, self.point_digits),
@@ -269,6 +275,8 @@ class TickSnapshot:
             spreadPoints=fmt_money(self.spread_points),
             spreadCostUsd=fmt_spread_cost_usd(cost),
             spreadCostLot=fmt_lot(lot),
+            medianSpreadPrice=med_str,
+            spreadRatio=ratio,
             sourceTimestamp=self.source_timestamp,
             observedAt=self.observed_at,
             ageMs=age,

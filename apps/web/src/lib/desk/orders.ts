@@ -67,6 +67,11 @@ export function positionView(
     age: duration(Math.max(0, now - Date.parse(p.openedAt)) / 1000),
     aiGuard: guarded.has(bot),
     ...(p.trailingDistance ? { trailing: `Trailing ${price(p.trailingDistance, digits)}` } : {}),
+    ...(p.scaleOut
+      ? {
+          scaleOut: `TP1 ${lot(p.scaleOut.closeVolume)} lot @ ${price(p.scaleOut.targetPrice, digits)}${p.scaleOut.moveSlToBe ? " · SL ke BE" : ""}`,
+        }
+      : {}),
     ...(along(current) === undefined ? {} : { progress: along(current)!, entryAt: along(entry)! }),
   };
 }
@@ -119,6 +124,19 @@ export function chartOrders(
     const [sl, tp] = [toNumber(p.stopLoss), toNumber(p.takeProfit)];
     const worth = (v: number) => cash(d, valueAt(d, { symbol, side: p.side, entry: p.openPrice, price: v, volume: p.volume }));
     const levels = active?.exitPlan ?? activity?.exitPlans?.[p.id] ?? [];
+    const plan = planOf(d, p, levels);
+    if (p.scaleOut && !plan.some((l) => l.kind === "partial")) {
+      const target = toNumber(p.scaleOut.targetPrice);
+      const part = target === null ? null : valueAt(d, { symbol, side: p.side, entry: p.openPrice, price: target, volume: p.scaleOut.closeVolume });
+      if (target !== null) {
+        plan.push({
+          kind: "partial",
+          price: target,
+          estimated: false,
+          ...(part === null ? {} : { money: cash(d, part) }),
+        });
+      }
+    }
     return {
       id: p.id,
       bot: ownerOf(p),
@@ -130,7 +148,7 @@ export function chartOrders(
       pnl: cash(d, p.floatingPnl),
       tone: tone(p.floatingPnl),
       slKind: stopKind(p, active),
-      plan: planOf(d, p, levels),
+      plan,
       ...(active?.rMultiple == null ? {} : { r: rMultiple(active.rMultiple) }),
       ...(sl === null ? {} : { sl, slMoney: worth(sl) }),
       ...(tp === null ? {} : { tp, tpMoney: worth(tp) }),

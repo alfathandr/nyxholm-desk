@@ -5,7 +5,7 @@ import type { InstrumentSpec } from "@/lib/api/types/market";
 import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
 import type { TradingAccount, TradingQuote } from "@/lib/api/types/trading";
 import { EMPTY, money, price, shortSymbol, toNumber, type Numeric } from "@/lib/format";
-import { contractSize, moneyAt } from "@/lib/pnl";
+import { contractSize, marginFor, moneyAt } from "@/lib/pnl";
 
 export const SYMBOLS: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"];
 /** Pilihan instrumen dengan nama pendek, supaya ketujuhnya muat di ponsel. */
@@ -85,6 +85,23 @@ export function valueAt(
   const spec = specOf(d, p.symbol);
   if (!spec || !d.account) return null;
   return moneyAt({ ...p, contract: contractSize(spec, d.account, p.price), unitsPerUsd: d.account.accountUnitsPerUsd });
+}
+export function marginAt(
+  d: Desk,
+  p: { symbol: string; entry: Numeric; volume: Numeric; maxLeverage?: Numeric },
+): number | null {
+  const spec = specOf(d, p.symbol);
+  if (!spec || !d.account) return null;
+  const acctLev = toNumber(d.account.leverage);
+  const capLev = toNumber(p.maxLeverage);
+  const leverage = acctLev && capLev ? Math.min(acctLev, capLev) : (acctLev ?? capLev);
+  return marginFor({
+    entry: p.entry,
+    volume: p.volume,
+    contract: contractSize(spec, d.account, p.entry),
+    leverage,
+    unitsPerUsd: d.account.accountUnitsPerUsd ?? 1,
+  });
 }
 export const cash = (d: Pick<Desk, "account">, v: Numeric, signed = true) => money(v, currencyOf(d), signed);
 export const usd = (v: Numeric, signed = true) => money(v, "USD", signed);

@@ -213,6 +213,8 @@ func TestForwardedRequestsArriveUnchanged(t *testing.T) {
 		{"POST", "/v1/trading/positions/9001/close-by", `{"positionId":"9002"}`},
 		{"PUT", "/v1/trading/positions/9001/trailing", `{"distance":"5"}`},
 		{"DELETE", "/v1/trading/positions/9001/trailing", ""},
+		{"PUT", "/v1/trading/positions/9001/scale-out", `{"targetPrice":"2670.00","closeVolume":"0.05","moveSlToBe":true}`},
+		{"DELETE", "/v1/trading/positions/9001/scale-out", ""},
 		{"GET", "/v1/trading/history/orders?limit=20", ""},
 		{"GET", "/v1/trading/journal?from=2026-01-01&limit=50", ""},
 		{"GET", "/v1/trading/journal/9001", ""},

@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.domain import TickSnapshot
 from app.exness.client import ExnessRestClient
 from app.ledger.origins import ORIGIN_AI
-from app.manual import ManualDesk, child_key, trailed_stop
+from app.manual import ManualDesk, child_key, scale_out_due, trailed_stop
 from app.runtime import TradingRuntime
 from app.schemas.trading import TradingPosition
 from tests import fake_exness as fake
@@ -258,6 +258,98 @@ async def test_trailing_is_not_for_a_position_of_a_bot(desk: Desk) -> None:
     assert res.status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("side", "bid", "ask", "target", "want"),
+    [
+        ("buy", "2659.99", "2660.19", "2660.00", False),
+        ("buy", "2660.00", "2660.20", "2660.00", True),
+        ("sell", "2639.90", "2640.01", "2640.00", False),
+        ("sell", "2639.80", "2640.00", "2640.00", True),
+    ],
+)
+def test_scale_out_due_checks_executable_exit_side(
+    side: str, bid: str, ask: str, target: str, want: bool
+) -> None:
+    pos = TradingPosition(
+        id="1", mode="real", instrument="XAUUSD", side=side, volume="0.04", openPrice="2650.00",
+        currentPrice=bid, stopLoss=None, takeProfit=None, floatingPnl="0", commission="0",
+        swap="0", usedMargin="0", openedAt=datetime.now(UTC),
+    )  # fmt: skip
+    assert scale_out_due(pos, _tick(bid, ask), Decimal(target)) is want
+
+
+@pytest.mark.asyncio
+async def test_scale_out_closes_partial_moves_sl_to_be_once_and_survives_restart(
+    desk: Desk,
+) -> None:
+    pid = await desk.open("buy", volume="0.04", stopLoss="2640.00")
+    url = f"/v1/trading/positions/{pid}/scale-out"
+    # Rejects target <= current price, full volume, and invalid remainder.
+    assert (
+        await desk.http.put(
+            url, json={"targetPrice": "2649.00", "closeVolume": "0.02", "moveSlToBe": True}
+        )
+    ).status_code == 422
+    assert (
+        await desk.http.put(
+            url, json={"targetPrice": "2660.00", "closeVolume": "0.04", "moveSlToBe": True}
+        )
+    ).status_code == 422
+    res = await desk.http.put(
+        url, json={"targetPrice": "2660.00", "closeVolume": "0.02", "moveSlToBe": True}
+    )
+    assert res.status_code == 200, res.text
+    assert (await desk.positions())[pid]["scaleOut"] == {
+        "targetPrice": "2660.00",
+        "closeVolume": "0.02",
+        "moveSlToBe": True,
+    }
+    # Survives restart
+    desk.rt.manual = ManualDesk(desk.rt)
+
+    async def step_at(bid: str, ask: str) -> dict[str, Any]:
+        await desk.quote(bid, ask)
+        await desk.positions()
+        await desk.rt._poll_real_positions_for_closes(None, force_refresh=True)
+        await desk.rt.manual.step()
+        return (await desk.positions())[pid]
+
+    before = await step_at("2658.00", "2658.20")
+    assert before["volume"] == "0.04"
+    assert before["stopLoss"] == "2640.00"
+    assert before["scaleOut"] is not None
+
+    hit = await step_at("2660.00", "2660.20")
+    assert hit["volume"] == "0.02"
+    assert hit["stopLoss"] == hit["openPrice"]
+    assert hit["scaleOut"] is None
+
+    # Must not fire a second time on subsequent ticks above TP1
+    again = await step_at("2665.00", "2665.20")
+    assert again["volume"] == "0.02"
+
+
+@pytest.mark.asyncio
+async def test_scale_out_can_be_cleared_and_refuses_bot_positions(desk: Desk) -> None:
+    pid = await desk.open("buy", volume="0.04", stopLoss="2640.00")
+    url = f"/v1/trading/positions/{pid}/scale-out"
+    assert (
+        await desk.http.put(
+            url, json={"targetPrice": "2660.00", "closeVolume": "0.02", "moveSlToBe": False}
+        )
+    ).status_code == 200
+    assert (await desk.http.delete(url)).json()["scaleOut"] is None
+    assert (await desk.positions())[pid]["scaleOut"] is None
+
+    bot_pid = await desk.open("buy", volume="0.04", stopLoss="2640.00")
+    desk.rt.origins.register(bot_pid, ORIGIN_AI)
+    res = await desk.http.put(
+        f"/v1/trading/positions/{bot_pid}/scale-out",
+        json={"targetPrice": "2660.00", "closeVolume": "0.02", "moveSlToBe": True},
+    )
+    assert res.status_code == 422
+
+
 @pytest.mark.asyncio
 async def test_the_account_at_exness(desk: Desk) -> None:
     base = "/v1/trading/exness-account"
@@ -294,3 +386,15 @@ async def test_the_conditions_of_an_instrument(desk: Desk) -> None:
     assert (info["higherMarginNow"], info["higherMarginPeriods"]) == (False, [])
     assert desk.rt.active_instrument == "XAUUSD"
     assert (await desk.http.get("/v1/trading/instruments/ABC/conditions")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_status_quote_reports_median_spread_and_spike_ratio(desk: Desk) -> None:
+    # Seed 5 normal ticks (spread 0.20) in MarketDataHub so rolling median is established.
+    for _ in range(5):
+        desk.rt.pybots.hub.on_tick(_tick("2650.00", "2650.20"))
+    await desk.quote("2650.00", "2650.60")  # 3x median spread
+    desk.rt.pybots.hub.on_tick(_tick("2650.00", "2650.60"))
+    quote = (await desk.http.get("/v1/trading/status")).json()["quote"]
+    assert quote["medianSpreadPrice"] == "0.20"
+    assert quote["spreadRatio"] == 3.0

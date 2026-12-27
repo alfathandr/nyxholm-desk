@@ -12,8 +12,12 @@ export interface Link {
   online: boolean;
   /** Data REST sudah dimuat ulang sejak sambungan terakhir terbuka. */
   synced: boolean;
+  /** Usia tick terakhir (ms) dari server saat diterima WS. Null bila belum ada tick. */
+  feedAgeMs: number | null;
+  /** Timestamp lokal (ms) saat tick terakhir diterima WS. 0 bila belum ada. */
+  lastTickAt: number;
 }
-const START: Link = { socket: "connecting", online: true, synced: false };
+const START: Link = { socket: "connecting", online: true, synced: false, feedAgeMs: null, lastTickAt: 0 };
 let state = START;
 const listeners = new Set<() => void>();
 function set(next: Partial<Link>): void {
@@ -23,6 +27,8 @@ function set(next: Partial<Link>): void {
 /** Pindah tab sebentar tidak perlu menyambung ulang. */
 const AWAY = 30_000;
 const CRITICAL_KEYS = [keys.status, keys.account, keys.positions, keys.orders] as const;
+/** Batas frekuensi pembaruan indikator latensi agar tick cepat tidak memicu render ulang beruntun. */
+const TELEMETRY_MS = 1_000;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
@@ -37,10 +43,42 @@ export const useLink = (): Link =>
     () => START,
   );
 
+export interface FeedHealth {
+  tone: "up" | "warn" | "down" | "muted";
+  label: string;
+  detail: string;
+}
+
+/** Ringkasan kondisi feed harga langsung dari status WS dan usia tick asli (tanpa angka rekaan). */
+export function feedHealth(
+  link: Pick<Link, "online" | "socket" | "feedAgeMs" | "lastTickAt">,
+  quote: { ageMs?: number | null; isStale?: boolean } | null | undefined,
+  now: number,
+): FeedHealth {
+  if (!link.online) return { tone: "down", label: "Offline", detail: "Perangkat sedang tidak terhubung ke internet." };
+  if (link.socket === "stopped") return { tone: "down", label: "Terputus", detail: "Sambungan harga langsung terputus." };
+  if (link.socket === "connecting" || link.socket === "retrying") {
+    return { tone: "warn", label: "Menyambung", detail: "Menyambung ke feed harga langsung." };
+  }
+  const baseAge = link.feedAgeMs ?? (typeof quote?.ageMs === "number" ? quote.ageMs : null);
+  if (baseAge === null) return { tone: "up", label: "Live", detail: "Sambungan harga langsung aktif." };
+  const drift = link.lastTickAt > 0 ? Math.max(0, now - link.lastTickAt) : 0;
+  const age = Math.max(0, Math.round(baseAge + drift));
+  const label = age < 1000 ? `${age} ms` : `${(age / 1000).toFixed(1).replace(".", ",")} dtk`;
+  if (quote?.isStale || age >= 5000) {
+    return { tone: "down", label, detail: `Harga terakhir berumur ${label}. Tunggu pembaruan sebelum eksekusi.` };
+  }
+  if (age >= 1500) {
+    return { tone: "warn", label, detail: `Feed harga langsung agak lambat (${label}).` };
+  }
+  return { tone: "up", label, detail: `Feed harga langsung segar (${label}).` };
+}
+
 export function startLink(qc: QueryClient): () => void {
   let waiting: TradingWsMessage = { type: "tick" };
   let frame = 0;
   let run = 0;
+  let reportedAt = 0;
 
   /* Tick bisa datang lebih cepat daripada layar. Hanya nilai terakhir per frame yang ditulis. */
   const flush = () => {
@@ -61,13 +99,21 @@ export function startLink(qc: QueryClient): () => void {
   };
   const onMessage = (m: TradingWsMessage) => {
     const quote = m.quote ?? m.status?.quote;
-    if (quote && !quote.isStale) priceAt = Date.now();
+    if (quote) {
+      const now = Date.now();
+      if (!quote.isStale) priceAt = now;
+      if (now - reportedAt >= TELEMETRY_MS || state.feedAgeMs === null) {
+        reportedAt = now;
+        set({ feedAgeMs: Math.max(0, Math.round(quote.ageMs)), lastTickAt: now });
+      }
+    }
     waiting = { ...waiting, ...m };
     if (!frame) frame = requestAnimationFrame(flush);
   };
   const onState = (socket: SocketState) => {
-    set({ socket, synced: false });
+    set({ socket, synced: false, ...(socket === "open" ? {} : { feedAgeMs: null, lastTickAt: 0 }) });
     if (socket !== "open") return;
+    reportedAt = 0;
     const mine = ++run;
     /* Selama terputus, posisi dan order bisa berubah. Tombol dibuka segera setelah snapshot kritis selesai, sementara riwayat diperbarui di latar. */
     void Promise.all(CRITICAL_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })))

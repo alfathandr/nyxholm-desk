@@ -31,6 +31,10 @@ export interface TradingQuote {
   spreadCostUsd?: string | null;
   /** Reference lot size untuk spreadCostUsd */
   spreadCostLot?: string | null;
+  /** Median spread 30 menit terakhir dalam satuan harga instrumen */
+  medianSpreadPrice?: string | null;
+  /** Rasio spread saat ini terhadap median spread */
+  spreadRatio?: number | null;
   /** Legacy spread dalam points (ask - bid) / 10^-point_digits */
   spreadPoints: string;
   sourceTimestamp: string;
@@ -126,6 +130,12 @@ export interface TradingCandlesResponse {
   items: TradingCandle[];
 }
 
+export interface TradingScaleOut {
+  targetPrice: string;
+  closeVolume: string;
+  moveSlToBe: boolean;
+}
+
 export interface TradingPosition {
   id: string;
   mode: TradingMode;
@@ -149,6 +159,8 @@ export interface TradingPosition {
   origin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | "PYTHON_BOT" | null;
   /** Jarak Trailing Stop yang dijalankan engine. Null bila tidak dipasang. */
   trailingDistance?: string | null;
+  /** Target ambil profit parsial (TP1) yang dijalankan engine. Null bila tidak dipasang. */
+  scaleOut?: TradingScaleOut | null;
   /** Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position. */
   manualRatchetAllowed?: boolean | null;
   /** Pemilik posisi menurut engine. Gateway membuangnya, lihat lib/desk/owners.ts. */

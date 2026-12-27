@@ -455,6 +455,12 @@ export interface QuickOrderProps {
   onSell?: () => void;
   disabled?: boolean;
   note?: string;
+  /** Peringatan kondisi pasar (misal HMR aktif atau spread melebar) tepat di dekat tombol order. */
+  warn?: ReactNode;
+  /** Sorot label spread saat sedang melebar jauh di atas normal. */
+  spreadWarn?: boolean;
+  /** Baris preset ukuran lot cepat di bawah stepper lot. */
+  presets?: ReactNode;
   /** Menggantikan catatan, misalnya untuk mengaktifkan instrumen yang sedang dilihat. */
   action?: ReactNode;
 }
@@ -483,6 +489,8 @@ export interface OrderTicketProps {
   risk: string;
   target: string;
   rr: string;
+  /** Perkiraan margin terpakai bila spesifikasi dan leverage tersedia. */
+  margin?: string;
   blockedReason?: string;
   action?: ReactNode;
   busy?: boolean;
@@ -508,6 +516,8 @@ export interface PositionCardProps {
   slLabel?: string;
   /** Trailing Stop yang sedang berjalan, misalnya "Trailing 5,00". */
   trailing?: string;
+  /** Ambil profit parsial (TP1) yang sedang aktif di server. */
+  scaleOut?: string;
   tp: string;
   pnl: string;
   tone: Tone;

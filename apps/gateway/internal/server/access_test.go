@@ -125,6 +125,8 @@ var routeAccess = map[string]map[string]who{
 	"POST /v1/trading/positions/{id}/close-by":            {"POST /v1/trading/positions/1/close-by": onEngine},
 	"PUT /v1/trading/positions/{id}/trailing":             {"PUT /v1/trading/positions/1/trailing": onEngine},
 	"DELETE /v1/trading/positions/{id}/trailing":          {"DELETE /v1/trading/positions/1/trailing": onEngine},
+	"PUT /v1/trading/positions/{id}/scale-out":            {"PUT /v1/trading/positions/1/scale-out": onEngine},
+	"DELETE /v1/trading/positions/{id}/scale-out":         {"DELETE /v1/trading/positions/1/scale-out": onEngine},
 	"GET /v1/trading/history/orders":                      {"GET /v1/trading/history/orders": onEngine},
 	"GET /v1/trading/journal":                             {"GET /v1/trading/journal": onEngine},
 	"GET /v1/trading/journal/{id}":                        {"GET /v1/trading/journal/1": onEngine},

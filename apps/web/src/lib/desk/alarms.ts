@@ -38,3 +38,51 @@ export function lotFor(risk: number, perLot: number | null, o: { min: Numeric; m
   const lot = Math.min(max, Number((steps * step).toFixed(6)));
   return { lot: lot + 1e-9 < min ? 0 : lot, least: min * perLot };
 }
+
+/** Nominal risiko dari persentase ekuitas, dalam mata uang akun. */
+export function riskFromPct(pct: number, equity: Numeric): number | null {
+  const eq = toNumber(equity);
+  if (eq === null || !(eq > 0) || !(pct > 0)) return null;
+  return Number(((pct / 100) * eq).toFixed(2));
+}
+
+/** Lot parsial untuk persentase tutup cepat (misal 25/50/75/100%), dibulatkan ke kelipatan broker. */
+export function partialLot(full: number, pct: number, o: { min: Numeric; step: Numeric }): number {
+  const [min, step] = [toNumber(o.min) ?? 0.01, toNumber(o.step) || 0.01];
+  if (!(full > 0)) return 0;
+  const max = Number(full.toFixed(6));
+  if (pct >= 100 || max < min * 2 - 1e-9) return max;
+  const cap = Number((Math.floor((max - min + 1e-9) / step) * step).toFixed(6));
+  const raw = (max * pct) / 100;
+  const steps = Math.max(1, Math.round(raw / step));
+  const snapped = Number((steps * step).toFixed(6));
+  return Math.min(Math.max(min, cap), Math.max(min, snapped));
+}
+
+export interface SpreadSpike {
+  ratio: number;
+  text: string;
+}
+
+/** Peringatan spread melebar bila spread sekarang >= 2x median 30 menit terakhir dari engine. */
+export function spreadWarning(
+  q: { spreadPrice?: string | null; spreadUsd?: string | null; medianSpreadPrice?: string | null; spreadRatio?: number | null } | null | undefined,
+  digits = 2,
+): SpreadSpike | null {
+  if (!q) return null;
+  const cur = toNumber(q.spreadPrice ?? q.spreadUsd);
+  const med = toNumber(q.medianSpreadPrice);
+  const ratio =
+    typeof q.spreadRatio === "number" && Number.isFinite(q.spreadRatio)
+      ? q.spreadRatio
+      : cur !== null && med !== null && med > 0
+        ? cur / med
+        : null;
+  if (ratio === null || ratio < 2) return null;
+  const x = ratio.toFixed(1).replace(".", ",");
+  const detail =
+    cur !== null && med !== null
+      ? ` (${cur.toFixed(digits).replace(".", ",")} vs normal ${med.toFixed(digits).replace(".", ",")})`
+      : "";
+  return { ratio, text: `Spread melebar ${x}x normal${detail}` };
+}

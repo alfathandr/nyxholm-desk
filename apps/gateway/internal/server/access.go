@@ -56,6 +56,8 @@ var routeRules = map[string]auth.Rule{
 	"POST /v1/trading/positions/{id}/close-by":            trader,
 	"PUT /v1/trading/positions/{id}/trailing":             trader,
 	"DELETE /v1/trading/positions/{id}/trailing":          trader,
+	"PUT /v1/trading/positions/{id}/scale-out":            trader,
+	"DELETE /v1/trading/positions/{id}/scale-out":         trader,
 	"GET /v1/trading/history/orders":                      trader,
 	"GET /v1/trading/journal":                             trader,
 	"GET /v1/trading/journal/{id}":                        trader,

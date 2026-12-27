@@ -32,6 +32,7 @@ import type {
   TradingPositionsResponse,
   TradingRiskLimits,
   TradingRiskLimitsUpdate,
+  TradingScaleOut,
   TradingStatus,
   TradingTimeframe,
   TradingWsTicket,
@@ -93,6 +94,10 @@ export const tradingApi = {
     request<unknown>(`${T}/positions/${id(position)}/trailing`, { method: "PUT", body: { distance }, idempotencyKey: key }),
   clearTrailing: (position: string, key: string) =>
     request<unknown>(`${T}/positions/${id(position)}/trailing`, { method: "DELETE", idempotencyKey: key }),
+  setScaleOut: (position: string, body: TradingScaleOut, key: string) =>
+    request<unknown>(`${T}/positions/${id(position)}/scale-out`, { method: "PUT", body, idempotencyKey: key }),
+  clearScaleOut: (position: string, key: string) =>
+    request<unknown>(`${T}/positions/${id(position)}/scale-out`, { method: "DELETE", idempotencyKey: key }),
   setLeverage: (leverage: number, key: string) =>
     request<ExnessAccountInfo>(`${T}/exness-account/leverage`, { method: "PUT", body: { leverage }, idempotencyKey: key }),
   setExecutionType: (executionType: "INSTANT" | "MARKET", key: string) =>

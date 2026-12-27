@@ -37,6 +37,12 @@ class TrailingRequest(_Body):
     distance: str = Field(max_length=32)
 
 
+class ScaleOutRequest(_Body):
+    target_price: str = Field(alias="targetPrice", max_length=32)
+    close_volume: str = Field(alias="closeVolume", max_length=32)
+    move_sl_to_be: bool = Field(default=False, alias="moveSlToBe")
+
+
 class LeverageRequest(_Body):
     leverage: int = Field(ge=1, le=2_100_000_000)
 
@@ -89,6 +95,26 @@ async def set_trailing(request: Request, position_id: str, body: TrailingRequest
 @router.delete("/positions/{position_id}/trailing")
 async def clear_trailing(request: Request, position_id: str) -> Any:
     return _rt(request).manual.clear_trailing(position_id)
+
+
+@router.put("/positions/{position_id}/scale-out")
+async def set_scale_out(request: Request, position_id: str, body: ScaleOutRequest) -> Any:
+    try:
+        return await _rt(request).manual.set_scale_out(
+            position_id,
+            body.target_price,
+            body.close_volume,
+            move_sl_to_be=body.move_sl_to_be,
+        )
+    except KeyError:
+        return _problem(404, "position_not_found", "Open position not found")
+    except ValueError as exc:
+        return _problem(422, "trading_rule_rejected", "Scale-out TP1 not set", str(exc))
+
+
+@router.delete("/positions/{position_id}/scale-out")
+async def clear_scale_out(request: Request, position_id: str) -> Any:
+    return _rt(request).manual.clear_scale_out(position_id)
 
 
 @router.get(

@@ -8,9 +8,9 @@ import { Button, Icon, IconButton, InstrumentTabs, ModeTag, ProfileSwitcher, Wor
 import { cx } from "@/components/ui/base";
 import { BASE_PATH } from "@/lib/config";
 import { makeClient, useInstruments, useStatus } from "@/lib/desk/data";
-import { startLink, useLink } from "@/lib/desk/link";
+import { feedHealth, startLink, useLink } from "@/lib/desk/link";
 import { resetActs, useBusy } from "@/lib/desk/act";
-import { useCondition, useOffline, useMode, useProfiles } from "@/lib/desk/views";
+import { useCondition, useMode, useNow, useOffline, useProfiles } from "@/lib/desk/views";
 import { applyUpdate, install, postponeUpdate, usePwa } from "@/lib/pwa";
 import { logout, useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
@@ -214,6 +214,7 @@ function Topbar() {
         <TopbarInstruments at={at} />
       )}
       <span className="nx-grow" />
+      <FeedBadge />
       <Profile />
       {screen.layout === "desktop" ? (
         <>
@@ -279,6 +280,20 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Indikator ringkas sambungan feed harga langsung dan usia tick terakhir. */
+export function FeedBadge() {
+  const link = useLink();
+  const quote = useStatus().data?.quote;
+  const now = useNow(1_000);
+  const f = feedHealth(link, quote, now);
+  return (
+    <span className={cx("nx-feed nx-num", `is-${f.tone}`)} title={f.detail} aria-label={f.detail}>
+      <i aria-hidden />
+      {f.label}
+    </span>
   );
 }
 

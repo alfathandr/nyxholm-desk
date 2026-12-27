@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PriceAlarm } from "@/lib/api/types/trading";
-import { highMargin, lotFor, rung, waiting } from "@/lib/desk/alarms";
+import { highMargin, lotFor, partialLot, riskFromPct, rung, spreadWarning, waiting } from "@/lib/desk/alarms";
 
 describe("lot dari risiko", () => {
   const spec = { min: "0.01", max: "200", step: "0.01" };
@@ -20,6 +20,27 @@ describe("lot dari risiko", () => {
   });
   it("tanpa jarak yang benar tidak ada lot", () => {
     for (const per of [null, 0, -5]) expect(lotFor(5, per, spec)).toBeNull();
+  });
+});
+
+describe("risiko persen dan preset tutup parsial", () => {
+  it("menghitung nominal risiko dari persen ekuitas", () => {
+    expect(riskFromPct(1, "1000")).toBe(10);
+    expect(riskFromPct(0.5, 2500)).toBe(12.5);
+    expect(riskFromPct(0, 1000)).toBeNull();
+    expect(riskFromPct(1, null)).toBeNull();
+  });
+  it("membulatkan preset tutup parsial ke kelipatan lot broker", () => {
+    const rule = { min: 0.01, step: 0.01 };
+    expect(partialLot(0.1, 25, rule)).toBe(0.03);
+    expect(partialLot(0.1, 50, rule)).toBe(0.05);
+    expect(partialLot(0.1, 75, rule)).toBe(0.08);
+    expect(partialLot(0.1, 100, rule)).toBe(0.1);
+    /* Posisi 0.02 lot: preset < 100% menyisakan minimal minLot (0.01). */
+    expect(partialLot(0.02, 25, rule)).toBe(0.01);
+    expect(partialLot(0.02, 75, rule)).toBe(0.01);
+    expect(partialLot(0.02, 100, rule)).toBe(0.02);
+    expect(partialLot(0.01, 50, rule)).toBe(0.01);
   });
 });
 
@@ -50,4 +71,16 @@ it("alarm yang sudah berbunyi dipisah, terbaru dulu", () => {
   expect(waiting(list).map((x) => x.id)).toEqual(["b"]);
   expect(rung(list).map((x) => x.id)).toEqual(["c", "a"]);
   expect(waiting(undefined)).toEqual([]);
+});
+
+describe("peringatan spread melebar", () => {
+  it("hanya muncul bila spread >= 2x median normal", () => {
+    expect(spreadWarning({ spreadPrice: "0.35", medianSpreadPrice: "0.20", spreadRatio: 1.75 }, 2)).toBeNull();
+    expect(spreadWarning({ spreadPrice: "0.50", medianSpreadPrice: "0.20", spreadRatio: 2.5 }, 2)).toEqual({
+      ratio: 2.5,
+      text: "Spread melebar 2,5x normal (0,50 vs normal 0,20)",
+    });
+    expect(spreadWarning({ spreadPrice: "0.60", medianSpreadPrice: "0.20" }, 2)?.ratio).toBeCloseTo(3);
+    expect(spreadWarning({ spreadPrice: "0.60", medianSpreadPrice: null }, 2)).toBeNull();
+  });
 });

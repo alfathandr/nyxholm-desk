@@ -102,6 +102,8 @@ class TradingQuote(StrictModel):
     spread_points: str = Field(default="0.00", alias="spreadPoints")
     spread_cost_usd: str | None = Field(default=None, alias="spreadCostUsd")
     spread_cost_lot: str | None = Field(default=None, alias="spreadCostLot")
+    median_spread_price: str | None = Field(default=None, alias="medianSpreadPrice")
+    spread_ratio: float | None = Field(default=None, alias="spreadRatio")
     source_timestamp: datetime = Field(alias="sourceTimestamp")
     observed_at: datetime = Field(alias="observedAt")
     age_ms: int = Field(alias="ageMs", ge=0)
@@ -370,6 +372,12 @@ class TradingOrderBookResponse(StrictModel):
     error: str | None = None
 
 
+class TradingScaleOut(StrictModel):
+    target_price: str = Field(alias="targetPrice")
+    close_volume: str = Field(alias="closeVolume")
+    move_sl_to_be: bool = Field(default=False, alias="moveSlToBe")
+
+
 class TradingPosition(StrictModel):
     id: str
     mode: TradingMode
@@ -395,6 +403,8 @@ class TradingPosition(StrictModel):
     bot_name: str | None = Field(default=None, alias="botName")
     # Distance in price of the trailing stop this app runs for the position (app.manual).
     trailing_distance: str | None = Field(default=None, alias="trailingDistance")
+    # Partial TP1 (scale-out) rule this app runs for the position (app.manual).
+    scale_out: TradingScaleOut | None = Field(default=None, alias="scaleOut")
 
 
 class TradingPositionsResponse(StrictModel):

@@ -208,8 +208,11 @@ class MarketDataHub:
         px = [t[i] for t in self._feed(instrument).ticks if t[0] > since]
         return (max(px), min(px)) if px else None
 
-    def median_spread(self, instrument: str) -> float | None:
-        return median_or_none([s for _, s in self._feed(instrument).spreads])
+    def median_spread(self, instrument: str, *, min_samples: int = 1) -> float | None:
+        spreads = [s for _, s in self._feed(instrument).spreads]
+        if len(spreads) < min_samples:
+            return None
+        return median_or_none(spreads)
 
     # -- candles --------------------------------------------------------------------------------
 

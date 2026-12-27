@@ -9,7 +9,7 @@ import { botsApi } from "@/lib/api/bots";
 import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
 import type { BotConfigPatch, CustomBot, PythonBotId, ReplayDays } from "@/lib/api/types/bots";
-import type { CloseWhich, TradingModifyOrderRequest, TradingOrder, TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
+import type { CloseWhich, TradingModifyOrderRequest, TradingOrder, TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingScaleOut, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
 import { isDemo, ownerOf, symbolOf } from "@/lib/desk/base";
@@ -261,6 +261,25 @@ export function useActions() {
         done: "",
         unsure: "Periksa Trailing Stop di pengaturan posisi.",
         seen: () => same(held(p.id)?.trailingDistance, distance),
+      });
+    /** Target ambil profit parsial (TP1) yang dijalankan server, atau null untuk mematikan. */
+    const setScaleOut = (p: TradingPosition, rule: TradingScaleOut | null) =>
+      act({
+        slot: slots.position(p.id),
+        sig: `scaleout:${p.id}:${rule ? `${rule.targetPrice}:${rule.closeVolume}:${rule.moveSlToBe}` : "off"}`,
+        send: (key) => (rule ? tradingApi.setScaleOut(p.id, rule, key) : tradingApi.clearScaleOut(p.id, key)),
+        done: "",
+        unsure: "Periksa target TP1 di pengaturan posisi.",
+        seen: () => {
+          const cur = held(p.id)?.scaleOut ?? null;
+          if (!rule) return cur === null;
+          return (
+            !!cur &&
+            same(cur.targetPrice, rule.targetPrice) &&
+            same(cur.closeVolume, rule.closeVolume) &&
+            cur.moveSlToBe === rule.moveSlToBe
+          );
+        },
       });
     /** Mengubah harga tunggu, SL, atau TP pending order. */
     const editOrder = async (o: TradingOrder, change: TradingModifyOrderRequest) => {
@@ -667,6 +686,7 @@ export function useActions() {
       closeMany,
       setLevels,
       setTrailing,
+      setScaleOut,
       editOrder,
       breakeven,
       cancel,

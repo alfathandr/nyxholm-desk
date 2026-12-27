@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contractSize, moneyAt, riskReward } from "@/lib/pnl";
+import { contractSize, marginFor, moneyAt, riskReward } from "@/lib/pnl";
 import { specs } from "../mock/data";
 
 const spec = (s: string) => specs().find((x) => x.instrument === s)!;
@@ -42,6 +42,22 @@ describe("moneyAt", () => {
     expect(moneyAt({ ...base, side: "buy", price: null })).toBeNull();
     expect(moneyAt({ ...base, side: "buy", price: "1", unitsPerUsd: undefined })).toBeNull();
     expect(moneyAt({ ...base, side: "buy", price: "1", contract: null })).toBeNull();
+  });
+});
+
+describe("marginFor", () => {
+  it("menghitung margin XAUUSD, USDJPY, dan akun sen USC", () => {
+    /* XAUUSD: 0.10 lot * 100 oz * $2650 / 1000 = $26.50 */
+    expect(marginFor({ entry: "2650", volume: "0.10", contract: 100, leverage: 1000, unitsPerUsd: "1" })).toBeCloseTo(26.5);
+    /* USDJPY: contractSize(USDJPY, USD, 160) = 625 -> 0.10 * 625 * 160 / 500 = $20.00 (10000 USD notional / 500) */
+    expect(marginFor({ entry: "160", volume: "0.10", contract: 625, leverage: 500, unitsPerUsd: "1" })).toBeCloseTo(20);
+    /* Akun sen USC XAUUSD: contract=1, unitsPerUsd=100 -> 0.10 * 1 * 2650 * 100 / 1000 = 26.50 USC */
+    expect(marginFor({ entry: "2650", volume: "0.10", contract: 1, leverage: 1000, unitsPerUsd: "100" })).toBeCloseTo(26.5);
+  });
+  it("menjawab null bila leverage atau data tidak lengkap", () => {
+    expect(marginFor({ entry: "2650", volume: "0.10", contract: 100, leverage: 0, unitsPerUsd: "1" })).toBeNull();
+    expect(marginFor({ entry: "2650", volume: "0", contract: 100, leverage: 500, unitsPerUsd: "1" })).toBeNull();
+    expect(marginFor({ entry: "2650", volume: "0.10", contract: null, leverage: 500, unitsPerUsd: "1" })).toBeNull();
   });
 });
 

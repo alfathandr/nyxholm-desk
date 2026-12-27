@@ -15,21 +15,40 @@ const Side = ({ side }: { side: "buy" | "sell" }) => (
   <span className={cx("nx-side", side === "buy" ? "is-buy" : "is-sell")}>{side === "buy" ? "Buy" : "Sell"}</span>
 );
 
-export function QuickOrder({ bid, ask, spread, lot, minLot, maxLot = 200, lotStep = 0.01, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
+export function QuickOrder({
+  bid,
+  ask,
+  spread,
+  lot,
+  minLot,
+  maxLot = 200,
+  lotStep = 0.01,
+  onLot,
+  onBuy,
+  onSell,
+  disabled,
+  note,
+  warn,
+  spreadWarn,
+  presets,
+  action,
+}: QuickOrderProps) {
   return (
     <div className="nx-quick" role="group" aria-label="Order cepat">
+      {warn ? <div className="nx-quick-warn">{warn}</div> : null}
       <button type="button" className="nx-order nx-order-sell" disabled={disabled} onClick={onSell}>
         <span className="label">Sell</span>
         <span className="num-md nx-num">{bid}</span>
       </button>
       <div className="nx-quick-lot">
         <Stepper label="Lot" value={lot} onChange={onLot} min={minLot ?? lotStep} max={maxLot} step={lotStep} digits={2} />
-        <span className="caption nx-muted nx-num">Spread {spread}</span>
+        <span className={cx("caption nx-num", spreadWarn ? "nx-warn" : "nx-muted")}>Spread {spread}</span>
       </div>
       <button type="button" className="nx-order nx-order-buy" disabled={disabled} onClick={onBuy}>
         <span className="label">Buy</span>
         <span className="num-md nx-num">{ask}</span>
       </button>
+      {presets ? <div className="nx-quick-presets">{presets}</div> : null}
       {action ? (
         <div className="nx-quick-note">{action}</div>
       ) : note ? (
@@ -62,6 +81,7 @@ export function OrderTicket({
   risk,
   target,
   rr,
+  margin,
   onSubmit,
   blockedReason,
   action,
@@ -133,6 +153,12 @@ export function OrderTicket({
           <dt className="nx-muted">R:R</dt>
           <dd className="nx-num">{rr}</dd>
         </div>
+        {margin !== undefined ? (
+          <div>
+            <dt className="nx-muted">Margin</dt>
+            <dd className="nx-num">{margin}</dd>
+          </div>
+        ) : null}
       </dl>
       {blockedReason ? (
         <p className="nx-note nx-note-warn">
@@ -173,6 +199,7 @@ export function PositionCard({
   aiGuard,
   slLabel = "SL",
   trailing,
+  scaleOut,
   onEdit,
   onBreakeven,
   onClose,
@@ -196,6 +223,7 @@ export function PositionCard({
             {aiGuard ? <BotBadge bot="ai_autopilot" compact /> : null}
             {mode ? <ModeTag mode={mode} /> : null}
             {trailing ? <span className="caption nx-info nx-num">{trailing}</span> : null}
+            {scaleOut ? <span className="caption nx-up nx-num">{scaleOut}</span> : null}
           </div>
         </div>
         <div className="nx-pos-pnl">

@@ -1,18 +1,21 @@
 "use client";
 
 import { botOf, isCustom } from "@/components/ui/bot-id";
+import { cx } from "@/components/ui/base";
 import { useState } from "react";
 import { BotSettings, Button, ConfirmSheet, IconButton, InstrumentMark, Stepper, Switch } from "@/components/ui";
 import type { AiSettings, PythonBotSettings, Symbol4 } from "@/components/ui/types";
+import type { TradingScaleOut } from "@/lib/api/types/trading";
 import { fixed, sameDecimal } from "@/lib/decimal";
 import { notices, type BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
 import { auditText, logDecision, newest } from "@/lib/desk/ai";
+import { partialLot } from "@/lib/desk/alarms";
 import { cash, digitsOf, specOf, STOP, SYMBOLS, valueAt } from "@/lib/desk/base";
 import { useAudit, useAutopilot, useBots, useConditions, useDesk, useEvents, usePositions } from "@/lib/desk/data";
 import type { PositionView } from "@/lib/desk/orders";
 import { useBotViews, useCondition, useLock, useOffline, usePending, usePositionViews } from "@/lib/desk/views";
-import { clock, lot } from "@/lib/format";
+import { clock, lot, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import dynamic from "next/dynamic";
 import { slots, useActions } from "./actions";
@@ -169,6 +172,9 @@ function Confirming({ panel }: { panel: Confirm }) {
   );
 }
 
+const CLOSE_PRESETS = [25, 50, 75, 100] as const;
+const SCALE_PRESETS = [25, 50, 75] as const;
+
 function CloseSheet({ id }: { id: string }) {
   const { close } = useUi();
   const lock = useLock();
@@ -183,9 +189,11 @@ function CloseSheet({ id }: { id: string }) {
   const p = live ?? last;
   if (!p) return <Gone />;
   const spec = specOf(desk, p.symbol);
-  const [full, min] = [Number(p.raw.volume), spec?.volumeMin ?? 0.01];
+  const [full, min, lotStep] = [Number(p.raw.volume), spec?.volumeMin ?? 0.01, spec?.volumeStep ?? 0.01];
   const size = part ?? full;
-  const some = size < full;
+  const some = size < full - 1e-9;
+  const rawFloating = toNumber(p.raw.floatingPnl);
+  const estClosePnl = rawFloating !== null && full > 0 ? (rawFloating * size) / full : null;
   const against = all.filter((x) => x.symbol === p.symbol && x.side !== p.side);
   const run = (task: Promise<unknown>) => {
     setBusy(true);
@@ -214,17 +222,41 @@ function CloseSheet({ id }: { id: string }) {
       onConfirm={() => run(act.closePosition(p, some ? fixed(size, 2) : undefined))}
     >
       {full > min ? (
-        <Stepper
-          label="Lot yang ditutup"
-          value={size}
-          onChange={setPart}
-          min={min}
-          max={full}
-          step={spec?.volumeStep ?? 0.01}
-          digits={2}
-          {...(some ? { hint: `Sisa ${lot(full - size)} lot tetap terbuka.` } : {})}
-          disabled={busy}
-        />
+        <>
+          <div className="nx-presets" role="group" aria-label="Pilihan cepat tutup parsial">
+            {CLOSE_PRESETS.map((pct) => {
+              const v = partialLot(full, pct, { min, step: lotStep });
+              const active = pct === 100 ? !some : Math.abs(size - v) < 1e-6 && some;
+              return (
+                <button
+                  key={pct}
+                  type="button"
+                  className={cx("nx-chip", active && "is-active")}
+                  aria-pressed={active}
+                  disabled={busy}
+                  onClick={() => setPart(pct === 100 ? null : v)}
+                >
+                  {pct}%
+                </button>
+              );
+            })}
+          </div>
+          <Stepper
+            label="Lot yang ditutup"
+            value={size}
+            onChange={setPart}
+            min={min}
+            max={full}
+            step={lotStep}
+            digits={2}
+            {...(some
+              ? {
+                  hint: `Sisa ${lot(full - size)} lot tetap terbuka.${estClosePnl !== null ? ` Perkiraan tutup ${cash(desk, estClosePnl)}.` : ""}`,
+                }
+              : {})}
+            disabled={busy}
+          />
+        </>
       ) : null}
       {against.map((x) => (
         <Button key={x.id} variant="neutral" block disabled={!!lock || busy} onClick={() => run(act.closeBy(p, x))}>
@@ -251,24 +283,56 @@ function Levels({ id }: { id: string }) {
   const lock = useCondition().orderLock;
   const busy = useBusy().has(slots.position(id));
   const p = usePositionViews().find((x) => x.id === id);
-  const [own, setOwn] = useState<{ sl?: string | null; tp?: string | null; trail?: string | null }>({});
+  const [own, setOwn] = useState<{
+    sl?: string | null;
+    tp?: string | null;
+    trail?: string | null;
+    scale?: TradingScaleOut | null;
+  }>({});
   if (!p) return <Gone />;
   const { raw } = p;
   const mine = p.bot === "manual" || p.bot === "unknown";
   const digits = digitsOf(desk, raw.instrument, raw.openPrice);
+  const spec = specOf(desk, p.symbol);
+  const [full, min, lotStep] = [Number(raw.volume), spec?.volumeMin ?? 0.01, spec?.volumeStep ?? 0.01];
+  const canSplit = mine && full >= min * 2 - 1e-9;
+  const maxPart = Math.max(min, Math.floor((full - min + 1e-9) / lotStep) * lotStep);
   const d = p.side === "buy" ? 1 : -1;
   const away = (k: number) => fixed(Number(raw.currentPrice) + k * d * STOP[p.symbol], digits);
   const sl = own.sl === undefined ? (raw.stopLoss ?? (mine ? null : away(-1))) : own.sl;
   const tp = own.tp === undefined ? (raw.takeProfit ?? null) : own.tp;
   const trail = own.trail === undefined ? (raw.trailingDistance ?? null) : own.trail;
+  const scale = own.scale === undefined ? (raw.scaleOut ?? null) : own.scale;
   const moved = !sameDecimal(sl, raw.stopLoss, digits) || !sameDecimal(tp, raw.takeProfit, digits);
   const trailed = !sameDecimal(trail, raw.trailingDistance, digits);
-  const hint = (at: string) =>
-    `Hasil bila tersentuh: ${cash(desk, valueAt(desk, { symbol: raw.instrument, side: p.side, entry: raw.openPrice, price: at, volume: raw.volume }))}`;
+  const sameScale = (a: TradingScaleOut | null, b: TradingScaleOut | null) =>
+    !a && !b
+      ? true
+      : !!a &&
+        !!b &&
+        sameDecimal(a.targetPrice, b.targetPrice, digits) &&
+        sameDecimal(a.closeVolume, b.closeVolume, 2) &&
+        a.moveSlToBe === b.moveSlToBe;
+  const scaled = !sameScale(scale, raw.scaleOut ?? null);
+  const hint = (at: string, vol: string = raw.volume) =>
+    `Hasil bila tersentuh: ${cash(desk, valueAt(desk, { symbol: raw.instrument, side: p.side, entry: raw.openPrice, price: at, volume: vol }))}`;
+  const defaultScale = (): TradingScaleOut => {
+    if (raw.scaleOut) return raw.scaleOut;
+    const cur = Number(raw.currentPrice);
+    const entry = Number(raw.openPrice);
+    const base = p.side === "buy" ? Math.max(cur, entry) : Math.min(cur, entry);
+    const targetPrice =
+      tp && (Number(tp) - base) * d > 10 ** -digits * 2
+        ? fixed((base + Number(tp)) / 2, digits)
+        : fixed(base + d * STOP[p.symbol], digits);
+    const half = Math.min(maxPart, partialLot(full, 50, { min, step: lotStep }));
+    return { targetPrice, closeVolume: fixed(half, 2), moveSlToBe: true };
+  };
   const step = { max: 1e7, step: 10 ** -digits * 10, digits };
   const save = async () => {
     if (moved && !(await act.setLevels(raw, sl, tp, `SL dan TP ${p.symbol} tersimpan.`))) return;
     if (trailed && !(await act.setTrailing(raw, trail))) return;
+    if (scaled && !(await act.setScaleOut(raw, scale))) return;
     close();
   };
   return (
@@ -316,8 +380,66 @@ function Levels({ id }: { id: string }) {
           )}
         </>
       ) : null}
+      {canSplit ? (
+        <>
+          <Switch
+            label="Ambil profit parsial (TP1)"
+            hint="Dijalankan server aplikasi ini, bukan Exness. Berhenti bila servernya mati."
+            checked={scale !== null}
+            onChange={(on) => setOwn({ ...own, scale: on ? defaultScale() : null })}
+          />
+          {scale === null ? null : (
+            <>
+              <Stepper
+                label="Harga TP1"
+                value={Number(scale.targetPrice)}
+                onChange={(n) => setOwn({ ...own, scale: { ...scale, targetPrice: fixed(n, digits) } })}
+                hint={hint(scale.targetPrice, scale.closeVolume)}
+                {...step}
+              />
+              <div
+                className="nx-presets"
+                style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}
+                role="group"
+                aria-label="Pilihan cepat lot TP1"
+              >
+                {SCALE_PRESETS.map((pct) => {
+                  const v = Math.min(maxPart, partialLot(full, pct, { min, step: lotStep }));
+                  const active = Math.abs(Number(scale.closeVolume) - v) < 1e-6;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      className={cx("nx-chip", active && "is-active")}
+                      aria-pressed={active}
+                      onClick={() => setOwn({ ...own, scale: { ...scale, closeVolume: fixed(v, 2) } })}
+                    >
+                      {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+              <Stepper
+                label="Lot yang ditutup di TP1"
+                value={Number(scale.closeVolume)}
+                onChange={(n) => setOwn({ ...own, scale: { ...scale, closeVolume: fixed(Math.min(maxPart, Math.max(min, n)), 2) } })}
+                min={min}
+                max={maxPart}
+                step={lotStep}
+                digits={2}
+                hint={`Sisa ${lot(Math.max(0, full - Number(scale.closeVolume)))} lot tetap terbuka sampai TP utama atau ditutup manual.`}
+              />
+              <Switch
+                label="Pindahkan SL ke entry setelah TP1 kena"
+                checked={scale.moveSlToBe}
+                onChange={(on) => setOwn({ ...own, scale: { ...scale, moveSlToBe: on } })}
+              />
+            </>
+          )}
+        </>
+      ) : null}
       {lock ? <p className="caption nx-muted">{lock}</p> : null}
-      <Button size="l" block loading={busy} disabled={!!lock || !(moved || trailed)} onClick={() => void save()}>
+      <Button size="l" block loading={busy} disabled={!!lock || !(moved || trailed || scaled)} onClick={() => void save()}>
         Simpan
       </Button>
     </section>

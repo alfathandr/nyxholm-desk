@@ -723,6 +723,8 @@ components:
         spreadPrice: { type: string, nullable: true, description: "Live spread dalam quote price units (ask - bid)" }
         spreadCostUsd: { type: string, nullable: true, description: "Biaya spread aktual dalam USD pada reference lot" }
         spreadCostLot: { type: string, nullable: true, description: "Reference lot size untuk spreadCostUsd" }
+        medianSpreadPrice: { type: string, nullable: true, description: "Median spread 30 menit terakhir dalam satuan harga instrumen" }
+        spreadRatio: { type: number, nullable: true, description: "Rasio spread saat ini terhadap median spread" }
         spreadPoints: { type: string, description: "Legacy spread dalam points (ask - bid) / 10^-point_digits" }
         sourceTimestamp: { type: string, format: date-time }
         observedAt: { type: string, format: date-time }
@@ -868,6 +870,18 @@ components:
           nullable: true
           description: Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position.
         trailingDistance: { type: string, nullable: true, description: "Jarak trailing stop yang dijalankan engine, dalam harga." }
+        scaleOut:
+          allOf:
+            - { $ref: "#/components/schemas/TradingScaleOut" }
+          nullable: true
+          description: "Target ambil profit parsial (TP1) yang dijalankan engine."
+    TradingScaleOut:
+      type: object
+      required: [targetPrice, closeVolume, moveSlToBe]
+      properties:
+        targetPrice: { type: string }
+        closeVolume: { type: string }
+        moveSlToBe: { type: boolean }
     TradingPositionsResponse:
       type: object
       required: [mode, items]

@@ -40,7 +40,7 @@ import {
 import { groupOf, isCustom } from "@/components/ui/bot-id";
 import { fixed, shift } from "@/lib/decimal";
 import { useBusy } from "@/lib/desk/act";
-import { cash, currencyOf, isCrypto, seenIn, specOf, STOP, SYMBOL_OPTIONS, symbolOf, valueAt } from "@/lib/desk/base";
+import { cash, currencyOf, isCrypto, marginAt, seenIn, specOf, STOP, SYMBOL_OPTIONS, symbolOf, valueAt } from "@/lib/desk/base";
 import {
   useAccount,
   useActivity,
@@ -56,11 +56,13 @@ import {
   useSignal,
   useStatus,
 } from "@/lib/desk/data";
-import { highMargin, lotFor } from "@/lib/desk/alarms";
+import { highMargin, lotFor, riskFromPct, spreadWarning } from "@/lib/desk/alarms";
 import { layersOf } from "@/lib/desk/layers";
+import { defaultLotPresets, loadLotPresets, resetLotPresets, saveLotPresets } from "@/lib/desk/lot-presets";
 import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { settle, signalNote } from "@/lib/desk/signal";
+import { matchTerminalShortcut, TERMINAL_SHORTCUTS } from "@/lib/desk/shortcuts";
 import { useCondition, useLock, useMode, useNow, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
 import { lot, price, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
@@ -76,12 +78,13 @@ import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, CloseMany, History, Pending, Positions, Trades } from "./cards";
 import { ChartGuide } from "./chart-guide";
 import { useChartTools } from "./chart-tools";
+import { useDraftLayer, type Draft } from "./draft-layer";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
 import { useHintBox } from "./hint-box";
 import { useLevelLayer } from "./level-layer";
 import { useSetups } from "./setups";
-import { LiveTag } from "./shell";
+import { FeedBadge, LiveTag } from "./shell";
 import { useUi } from "./ui-state";
 
 type Extra = "indicator" | "alarm" | "calendar" | "settings";
@@ -115,8 +118,14 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const [chosen, setChosen] = useState<{ sym: Symbol4; lot: number } | null>(null);
   const size = chosen?.sym === sym ? chosen.lot : (specOf(desk, sym)?.volumeMin ?? 0.01);
   const setSize = (v: number) => setChosen({ sym, lot: v });
-  /** Risiko untuk menghitung lot di tiket, dalam mata uang akun. Null: lot diisi sendiri. */
-  const [risk, setRisk] = useState<number | null>(null);
+  /** Mode hitung ukuran order di tiket: isi lot manual, nominal risiko, atau persen ekuitas. */
+  const [riskMode, setRiskMode] = useState<"lot" | "amount" | "pct">("lot");
+  const [riskAmount, setRiskAmount] = useState<number | null>(null);
+  const [riskPct, setRiskPct] = useState<number>(1);
+  const [ownDraft, setOwnDraft] = useState<Draft>({ sym, side: "buy", type: "market" });
+  const [draftPreview, setDraftPreview] = useState(true);
+  const draft: Draft = ownDraft.sym === sym ? ownDraft : { sym, side: ownDraft.side, type: "market" };
+  const updateDraft = (patch: Partial<Draft>) => setOwnDraft((cur) => ({ ...(cur.sym === sym ? cur : { sym, side: cur.side, type: "market" }), ...patch, sym }));
   const { candles, full } = chart;
   const found = signal.data?.signal;
   const hint = useMemo(() => found && settle(found, candles, i.quote), [found, candles, i.quote]);
@@ -158,7 +167,63 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     candles,
   });
   const alarms = useAlarmLayer({ sym, on: !only && !setups.shown, digits: i.digits, candles });
-  const margin = highMargin(useConditions(sym).data, useNow(60_000));
+  const conditions = useConditions(sym).data;
+  const nowMin = useNow(60_000);
+  const margin = highMargin(conditions, nowMin);
+  const hmrLeverage = conditions?.higherMarginPeriods.find(
+    (x) => Date.parse(x.startsAt) <= nowMin && Date.parse(x.endsAt) > nowMin,
+  )?.leverage;
+
+  /* Hitungan pratinjau tiket yang dibagikan dengan garis geser di chart. */
+  const statusData = useStatus().data;
+  const rawQuote = i.active && statusData?.quote && symbolOf(statusData.quote.instrument) === sym ? statusData.quote : null;
+  const spreadSpike = spreadWarning(rawQuote, i.digits);
+  const draftAway = (from: string, k: number) => shift(from, fixed(k * STOP[sym], i.digits), i.digits);
+  const draftQuoteFor = (side: Draft["side"]) =>
+    (side === "buy" ? rawQuote?.ask : rawQuote?.bid) ?? fixed((side === "buy" ? i.quote?.ask : i.quote?.bid) ?? 0, i.digits);
+  const draftDir = draft.side === "buy" ? 1 : -1;
+  const draftWait = (side: Draft["side"], type: Draft["type"]) =>
+    draftAway(draftQuoteFor(side), (side === "buy" ? 1 : -1) * (type === "stop" ? 1 : -1));
+  const draftEntry = draft.type === "market" ? draftQuoteFor(draft.side) : (draft.price ?? draftWait(draft.side, draft.type));
+  const draftSl = draft.sl === undefined ? draftAway(draftEntry, -draftDir) : draft.sl;
+  const draftTp = draft.tp === undefined ? draftAway(draftEntry, 2 * draftDir) : draft.tp;
+  const unitsPerUsd = toNumber(desk.account?.accountUnitsPerUsd) || 1;
+  const effRiskAmount = riskAmount ?? 5 * unitsPerUsd;
+  const riskBudget =
+    riskMode === "lot"
+      ? null
+      : riskMode === "amount"
+        ? effRiskAmount
+        : riskFromPct(riskPct, desk.account?.equity);
+  const spec = specOf(desk, sym);
+  const lossPerLot =
+    i.quote && draftSl ? valueAt(desk, { symbol: sym, side: draft.side, entry: draftEntry, price: draftSl, volume: 1 }) : null;
+  const draftSized =
+    riskBudget === null
+      ? null
+      : lotFor(riskBudget, lossPerLot === null ? null : -lossPerLot, {
+          min: spec?.volumeMin,
+          max: spec?.volumeMax,
+          step: spec?.volumeStep,
+        });
+  const draftLots = riskMode === "lot" ? size : (draftSized?.lot ?? 0);
+
+  const [previewSlotOn, setPreviewSlotOn] = useState(false);
+  const draftLayer = useDraftLayer({
+    sym,
+    on: !only && !setups.shown && !sel && draftPreview && previewSlotOn,
+    desk,
+    digits: i.digits,
+    side: draft.side,
+    type: draft.type,
+    entry: draftEntry,
+    sl: draftSl,
+    tp: draftTp,
+    lots: draftLots,
+    candles,
+    onChange: updateDraft,
+  });
+
   const lines: NonNullable<PriceChartProps["lines"]> = sel
     ? []
     : [
@@ -191,7 +256,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           lines={lines}
           orders={orders.map((o) => ({ ...o, ...levels.live(o.id) }))}
           handles={levels.handles}
-          axis={[...levels.axis, ...alarms.axis]}
+          axis={[...levels.axis, ...alarms.axis, ...draftLayer.axis]}
           markers={setups.shown ? [] : markers}
           focus={sel?.id ?? null}
           onFocus={setFocus}
@@ -206,7 +271,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          fit={setups.shown ? setups.fit : [...box.fit, ...levels.fit, ...alarms.fit]}
+          fit={setups.shown ? setups.fit : [...box.fit, ...levels.fit, ...alarms.fit, ...draftLayer.fit]}
           overlay={(g) => (
             <>
               {draw.layer(g, {
@@ -226,6 +291,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               {setups.shown ? null : box.layer(g)}
               {alarms.layer(g)}
               {levels.layer(g)}
+              {draftLayer.layer(g)}
               {margin && !only ? (
                 <span className={cx("nx-hmr caption nx-num", margin.now && "is-now")} style={{ top: g.height - 4, maxWidth: g.width - 12 }}>
                   {margin.text}
@@ -279,9 +345,22 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     admin,
     size,
     setSize,
-    risk,
-    setRisk,
+    riskMode,
+    setRiskMode,
+    riskAmount: effRiskAmount,
+    setRiskAmount,
+    riskPct,
+    setRiskPct,
+    riskBudget,
+    draft,
+    setDraft: setOwnDraft,
+    updateDraft,
+    draftPreview,
+    setDraftPreview,
+    setPreviewSlotOn,
+    hmrLeverage,
     margin,
+    spreadSpike,
     indicators: INDICATORS.filter((q) => on[q.id]).length,
     book,
   };
@@ -353,41 +432,141 @@ const Activate = ({ sym, q, before }: { sym: Symbol4; q: Quick; before?: (() => 
       Jadikan {sym} aktif
     </Button>
   ) : null;
-const Quick = ({ t, q }: { t: T; q: Quick }) => (
-  <QuickOrder
-    bid={q.bid}
-    ask={q.ask}
-    spread={t.i.spread}
-    lot={q.lot}
-    onLot={q.setLot}
-    {...q.size}
-    onBuy={() => q.send("buy")}
-    onSell={() => q.send("sell")}
-    disabled={!!q.blocked || q.busy}
-    note={q.note}
-    action={q.activate ? <Activate sym={t.i.symbol} q={q} /> : null}
-  />
-);
+function Quick({ t, q }: { t: T; q: Quick }) {
+  const sym = t.i.symbol;
+  const { minLot, maxLot, lotStep } = q.size;
+  const [presets, setPresets] = useState<number[]>(() => defaultLotPresets({ minLot, maxLot, lotStep }));
+  const [edit, setEdit] = useState<number[] | null>(null);
+  useEffect(() => {
+    setPresets(loadLotPresets(sym, { minLot, maxLot, lotStep }));
+  }, [sym, minLot, maxLot, lotStep]);
 
-/** Nilai yang belum disentuh mengikuti harga. Yang sudah diubah pengguna tetap. Null berarti tanpa level itu. */
-interface Draft {
-  sym: Symbol4;
-  side: "buy" | "sell";
-  type: "market" | "limit" | "stop";
-  price?: string;
-  sl?: string | null | undefined;
-  tp?: string | null | undefined;
+  const warn =
+    t.margin?.now || t.spreadSpike ? (
+      <>
+        {t.margin?.now ? (
+          <p className="nx-note nx-note-warn">
+            <Icon name="warning" size={16} />
+            <span>{t.margin.text}</span>
+          </p>
+        ) : null}
+        {t.spreadSpike ? (
+          <p className="nx-note nx-note-warn">
+            <Icon name="warning" size={16} />
+            <span>{t.spreadSpike.text}</span>
+          </p>
+        ) : null}
+      </>
+    ) : null;
+
+  const openEdit = () => {
+    const base = [...presets];
+    const fall = defaultLotPresets({ minLot, maxLot, lotStep });
+    while (base.length < 4) base.push(fall[base.length] ?? minLot);
+    setEdit(base.slice(0, 4));
+  };
+  const saveEdit = () => {
+    if (!edit) return;
+    setPresets(saveLotPresets(sym, edit, { minLot, maxLot, lotStep }));
+    setEdit(null);
+  };
+  const resetEdit = () => {
+    setPresets(resetLotPresets(sym, { minLot, maxLot, lotStep }));
+    setEdit(null);
+  };
+
+  return (
+    <>
+      <QuickOrder
+        bid={q.bid}
+        ask={q.ask}
+        spread={t.i.spread}
+        spreadWarn={!!t.spreadSpike}
+        warn={warn}
+        lot={q.lot}
+        onLot={q.setLot}
+        {...q.size}
+        presets={
+          <>
+            <div className="nx-presets" role="group" aria-label={`Preset lot cepat ${sym}`}>
+              {presets.map((v) => {
+                const active = Math.abs(q.lot - v) < 1e-6;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    className={cx("nx-chip nx-num", active && "is-active")}
+                    aria-pressed={active}
+                    disabled={q.busy}
+                    onClick={() => q.setLot(v)}
+                  >
+                    {lot(v)}
+                  </button>
+                );
+              })}
+            </div>
+            <IconButton variant="ghost" icon="settings" label={`Atur preset lot ${sym}`} onClick={openEdit} />
+          </>
+        }
+        onBuy={() => q.send("buy")}
+        onSell={() => q.send("sell")}
+        disabled={!!q.blocked || q.busy}
+        note={q.note}
+        action={q.activate ? <Activate sym={sym} q={q} /> : null}
+      />
+      {edit ? (
+        <Dialog label={`Preset lot ${sym}`} title={`Preset lot ${sym}`} max={420} onClose={() => setEdit(null)}>
+          <div className="ly-col" style={{ padding: "0 20px 16px" }}>
+            <p className="caption nx-muted">Pilih 4 ukuran lot cepat khusus untuk {sym}. Disimpan di perangkat ini.</p>
+            {edit.map((val, idx) => (
+              <Stepper
+                key={idx}
+                label={`Preset ${idx + 1}`}
+                value={val}
+                min={minLot}
+                max={maxLot}
+                step={lotStep}
+                digits={2}
+                onChange={(n) => setEdit((cur) => (cur ? cur.map((x, k) => (k === idx ? n : x)) : cur))}
+              />
+            ))}
+            <div className="nx-two">
+              <Button variant="neutral" block onClick={resetEdit}>
+                Bawaan
+              </Button>
+              <Button block onClick={saveEdit}>
+                Simpan
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      ) : null}
+    </>
+  );
 }
+
+const RISK_PCT_PRESETS = [0.5, 1, 2, 3] as const;
+const RISK_USD_PRESETS = [5, 10, 25, 50] as const;
+
 function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   const { sym, open } = useUi();
   const act = useActions();
   const mode = useMode();
   const profiles = useProfiles();
   const { digits } = t.i;
-  const [own, set] = useState<Draft>({ sym, side: "buy", type: "market" });
-  const v: Draft = own.sym === sym ? own : { sym, side: own.side, type: "market" };
+  const v = t.draft;
+  const set = t.setDraft;
+  const up = t.updateDraft;
   const { blocked } = q;
-  const up = (o: Partial<Draft>) => set({ ...v, ...o });
+
+  /* Aktifkan pratinjau garis geser di chart selama tiket terbuka di samping chart. */
+  useEffect(() => {
+    if (onDone) return;
+    t.setPreviewSlotOn(true);
+    return () => t.setPreviewSlotOn(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onDone]);
+
   const d = v.side === "buy" ? 1 : -1;
   const quoteFor = (side: Draft["side"]) =>
     (side === "buy" ? q.raw?.ask : q.raw?.bid) ?? fixed((side === "buy" ? t.i.quote?.ask : t.i.quote?.bid) ?? 0, digits);
@@ -403,19 +582,30 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   /* Lot dari risiko hanya untuk tiket ini. Lot order cepat tidak ikut berubah. */
   const spec = specOf(t.desk, sym);
   const loss = worth(sl, 1);
+  const units = toNumber(t.desk.account?.accountUnitsPerUsd) || 1;
+  const currency = currencyOf(t.desk);
+  const riskBudget = t.riskBudget;
   const sized =
-    t.risk === null ? null : lotFor(t.risk, loss === null ? null : -loss, { min: spec?.volumeMin, max: spec?.volumeMax, step: spec?.volumeStep });
-  const lots = t.risk === null ? q.lot : (sized?.lot ?? 0);
-  const short =
-    t.risk === null || lots
+    riskBudget === null
       ? null
-      : !sl
-        ? "Pasang SL dulu, supaya lot bisa dihitung dari jaraknya."
-        : sized
-          ? `Lot terkecil di jarak SL ini berisiko ${cash(t.desk, sized.least, false)}. Naikkan risikonya atau dekatkan SL.`
-          : "Lot belum bisa dihitung. Periksa letak SL.";
+      : lotFor(riskBudget, loss === null ? null : -loss, { min: spec?.volumeMin, max: spec?.volumeMax, step: spec?.volumeStep });
+  const lots = t.riskMode === "lot" ? q.lot : (sized?.lot ?? 0);
+  const short =
+    t.riskMode === "lot" || lots
+      ? null
+      : t.riskMode === "pct" && riskBudget === null
+        ? "Ekuitas akun belum tersedia untuk menghitung persentase risiko."
+        : !sl
+          ? "Pasang SL dulu, supaya lot bisa dihitung dari jaraknya."
+          : sized
+            ? `Lot terkecil di jarak SL ini berisiko ${cash(t.desk, sized.least, false)}. Naikkan risikonya atau dekatkan SL.`
+            : "Lot belum bisa dihitung. Periksa letak SL.";
   const at = (p: string | null) => worth(p, lots);
   const rr = seen && sl && tp ? riskReward(v.side, Number(entry), Number(sl), Number(tp)) : null;
+  const estMargin =
+    seen && lots > 0
+      ? marginAt(t.desk, { symbol: sym, entry, volume: lots, ...(t.hmrLeverage ? { maxLeverage: t.hmrLeverage } : {}) })
+      : null;
   /* Harga tunggu dikunci saat dipilih, supaya tidak ikut bergerak dengan pasar. */
   const fresh = (side: Draft["side"], type: Draft["type"]) =>
     set({
@@ -442,34 +632,99 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
           <button type="button" className="label ly-more" onClick={() => open({ kind: "conditions", sym })}>
             Syarat {sym} <Icon name="right" size={16} />
           </button>
+          {!onDone ? (
+            <Switch
+              label="Pratinjau & geser di chart"
+              checked={t.draftPreview}
+              onChange={t.setDraftPreview}
+            />
+          ) : null}
           {t.margin ? (
             <p className="nx-note nx-note-warn">
               <Icon name="warning" size={18} />
               <span>{t.margin.text}. Order baru butuh margin lebih besar.</span>
             </p>
           ) : null}
+          {t.spreadSpike ? (
+            <p className="nx-note nx-note-warn">
+              <Icon name="warning" size={18} />
+              <span>{t.spreadSpike.text}. Waspadai biaya spread dan slippage.</span>
+            </p>
+          ) : null}
         </>
       }
-      sized={t.risk !== null}
+      sized={t.riskMode !== "lot"}
       sizing={
         <>
-          <Switch
-            label="Hitung lot dari risiko"
-            checked={t.risk !== null}
-            onChange={(on) => t.setRisk(on ? 5 * (toNumber(t.desk.account?.accountUnitsPerUsd) || 1) : null)}
+          <Segmented
+            variant="quiet"
+            size="s"
+            label="Mode ukuran order"
+            options={[
+              { value: "lot", label: "Lot" },
+              { value: "amount", label: `Risiko ${currency}` },
+              { value: "pct", label: "Risiko %" },
+            ]}
+            value={t.riskMode}
+            onChange={(m) => t.setRiskMode(m as "lot" | "amount" | "pct")}
           />
-          {t.risk === null ? null : (
-            <Stepper
-              label="Risiko bila kena SL"
-              unit={currencyOf(t.desk)}
-              min={0.01}
-              max={1e6}
-              step={toNumber(t.desk.account?.accountUnitsPerUsd) || 1}
-              digits={2}
-              value={t.risk}
-              onChange={t.setRisk}
-            />
-          )}
+          {t.riskMode === "amount" ? (
+            <>
+              <Stepper
+                label="Risiko bila kena SL"
+                unit={currency}
+                min={0.01}
+                max={1e6}
+                step={units}
+                digits={2}
+                value={t.riskAmount}
+                onChange={t.setRiskAmount}
+              />
+              <div className="nx-presets" role="group" aria-label="Pilihan cepat nominal risiko">
+                {RISK_USD_PRESETS.map((usdVal) => {
+                  const val = Number((usdVal * units).toFixed(2));
+                  return (
+                    <button
+                      key={usdVal}
+                      type="button"
+                      className={cx("nx-chip nx-num", Math.abs(t.riskAmount - val) < 1e-6 && "is-active")}
+                      aria-pressed={Math.abs(t.riskAmount - val) < 1e-6}
+                      onClick={() => t.setRiskAmount(val)}
+                    >
+                      {cash(t.desk, val, false)}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : t.riskMode === "pct" ? (
+            <>
+              <Stepper
+                label="Risiko dari ekuitas"
+                unit="%"
+                min={0.1}
+                max={50}
+                step={0.25}
+                digits={2}
+                value={t.riskPct}
+                onChange={t.setRiskPct}
+                {...(riskBudget !== null ? { hint: `Setara ${cash(t.desk, riskBudget, false)} dari ekuitas saat ini.` } : {})}
+              />
+              <div className="nx-presets" role="group" aria-label="Pilihan cepat persen risiko">
+                {RISK_PCT_PRESETS.map((pctVal) => (
+                  <button
+                    key={pctVal}
+                    type="button"
+                    className={cx("nx-chip nx-num", Math.abs(t.riskPct - pctVal) < 1e-6 && "is-active")}
+                    aria-pressed={Math.abs(t.riskPct - pctVal) < 1e-6}
+                    onClick={() => t.setRiskPct(pctVal)}
+                  >
+                    {`${String(pctVal).replace(".", ",")}%`}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
         </>
       }
       type={v.type}
@@ -495,6 +750,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       risk={cash(t.desk, at(sl))}
       target={cash(t.desk, at(tp))}
       rr={rr === null ? "-" : `1 : ${price(rr, 1)}`}
+      margin={cash(t.desk, estMargin, false)}
       busy={q.busy}
       {...((blocked ?? short) ? { blockedReason: (blocked ?? short)! } : {})}
       /* Di samping chart, tombol yang sama sudah ada di atas tiket. */
@@ -588,6 +844,12 @@ const ChartSettings = ({ t }: { t: T }) => (
       hint="Mati berarti order terkirim tanpa SL dan TP"
       checked={t.prefs.guard}
       onChange={(guard) => t.up({ guard })}
+    />
+    <Switch
+      label="Pintasan keyboard"
+      hint="Ganti timeframe, alarm, dan layar penuh dari keyboard (desktop)"
+      checked={t.prefs.shortcuts}
+      onChange={(shortcuts) => t.up({ shortcuts })}
     />
     <AlertSettings sound="Pola candle, posisi bot, dan SL atau TP yang kena" />
   </>
@@ -685,7 +947,8 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
               value={prefs.tf}
               onChange={(tf) => t.up({ tf })}
             />
-            <div style={{ display: "flex", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <FeedBadge />
               <LiveTag />
               <IconButton variant="ghost" icon="indicator" label="Indikator" onClick={() => setSheet("indicator")} />
               <IconButton variant="ghost" icon="draw" label="Alat gambar" active={draw} onClick={leaveDraw} />
@@ -702,7 +965,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
                     {sym} <Icon name="down" size={18} />
                   </span>
                   <span className="caption nx-muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {i.active || !active ? i.name : "Hanya dilihat"} <LiveTag />
+                    {i.active || !active ? i.name : "Hanya dilihat"} <LiveTag /> <FeedBadge />
                   </span>
                 </span>
               </button>
@@ -840,7 +1103,7 @@ const SIDE: Record<Side, string> = { ai: "AI", pos: "Posisi", order: "Order", pl
 
 /** Tablet dan desktop. Bedanya hanya susunan kolom dan daftar tab samping. */
 function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
-  const { screen, sym, setSym, focus, setFocus, full, setFull, open: show } = useUi();
+  const { screen, sym, setSym, focus, setFocus, full, setFull, open: show, dialogs } = useUi();
   const lock = useLock();
   const busy = useBusy();
   const desktop = screen.layout === "desktop";
@@ -850,6 +1113,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
   const [picked, setSide] = useState<Side>(port || !t.admin ? "pos" : "ai");
   const [extra, setExtra] = useState<Extra | null>(null);
   const [panel, setPanel] = useState(true);
+  const [help, setHelp] = useState(false);
   const account = useAccount().data;
   const positions = usePositions();
   const rows = usePositionViews();
@@ -899,6 +1163,56 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
     setFocus(null);
     setExtra(null);
   };
+
+  /* Pintasan keyboard desktop (nonaktif saat dialog terbuka atau fokus ada di input). */
+  useEffect(() => {
+    if (!desktop || !prefs.shortcuts) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (dialogs > 0) return;
+      const hit = matchTerminalShortcut(e);
+      if (!hit) return;
+      if (hit.kind === "escape") {
+        if (sel || extra) {
+          e.preventDefault();
+          setFocus(null);
+          setExtra(null);
+        } else if (full) {
+          e.preventDefault();
+          setFull(false);
+        }
+        return;
+      }
+      e.preventDefault();
+      if (hit.kind === "tf") return t.up({ tf: hit.tf });
+      if (hit.kind === "alarm") {
+        setExtra((cur) => (cur === "alarm" ? null : "alarm"));
+        return setFocus(null);
+      }
+      if (hit.kind === "fullscreen") {
+        setFull(!full);
+        return setPanel(true);
+      }
+      if (hit.kind === "preview") {
+        const next = !t.draftPreview;
+        t.setDraftPreview(next);
+        if (next) {
+          setExtra(null);
+          setFocus(null);
+          setSide("order");
+          setPanel(true);
+        }
+        return;
+      }
+      if (hit.kind === "draw") {
+        setDraw((v) => !v);
+        return t.stopTool();
+      }
+      if (hit.kind === "multi") return onMulti();
+      if (hit.kind === "help") return setHelp((v) => !v);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [desktop, prefs.shortcuts, dialogs, sel, extra, full, t, setFocus, setFull, onMulti]);
 
   const h = screen.height;
   const guess = desktop
@@ -1020,6 +1334,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
             <>
               {symbols}
               {tag}
+              <FeedBadge />
             </>
           ) : null}
           <div className="nx-grow">
@@ -1042,7 +1357,12 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
               alarm
             />
           </div>
-          {desktop ? <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} /> : null}
+          {desktop ? (
+            <>
+              <IconButton variant="ghost" icon="info" label="Pintasan keyboard (?)" onClick={() => setHelp(true)} />
+              <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} />
+            </>
+          ) : null}
         </div>
         {draw && port ? t.tools("horizontal") : null}
         <div ref={rowRef} className={fills ? "ly-fill" : undefined} style={{ display: "flex", gap: 8, minHeight: 0 }}>
@@ -1131,6 +1451,25 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
           {aside}
         </aside>
       )}
+      {help ? (
+        <Dialog label="Pintasan keyboard" title="Pintasan keyboard" max={440} onClose={() => setHelp(false)}>
+          <div className="ly-col" style={{ padding: "0 20px 16px" }}>
+            <div className="nx-kbd-list">
+              {TERMINAL_SHORTCUTS.map((s) => (
+                <div key={s.key} className="nx-kbd-row">
+                  <span className="body">{s.label}</span>
+                  <kbd className="nx-kbd">{s.key}</kbd>
+                </div>
+              ))}
+            </div>
+            <p className="caption nx-muted">
+              {prefs.shortcuts
+                ? "Pintasan aktif saat fokus tidak berada di kolom ketik. Bisa dimatikan di Pengaturan chart."
+                : "Pintasan keyboard sedang dimatikan. Aktifkan lagi di Pengaturan chart."}
+            </p>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

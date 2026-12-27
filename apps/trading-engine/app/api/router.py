@@ -297,6 +297,7 @@ async def list_positions(request: Request) -> TradingPositionsResponse:
                 "manual_ratchet_allowed": info["manualRatchetAllowed"],
                 **_bot_fields(rt, str(p.id), info["origin"], owners=owners),
                 "trailing_distance": rt.manual.trailing_distance(p.id),
+                "scale_out": rt.manual.scale_out_of(p.id),
             }
         )
         for p in items
@@ -1019,6 +1020,7 @@ async def trading_ws(websocket: WebSocket) -> None:
                         max_age_ms=limits.max_quote_age_ms,
                         contract_size=eff_cs,
                         ref_lot=ref_lot,
+                        median_spread=rt.median_spread_for(tick.instrument),
                     ).model_dump(mode="json", by_alias=True),
                 }
                 if acct is not None:
