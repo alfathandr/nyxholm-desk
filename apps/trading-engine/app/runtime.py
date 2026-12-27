@@ -64,6 +64,7 @@ from app.instruments import (
     is_supported_instrument,
     normalize_instrument,
 )
+from app.journal import Journal
 from app.ledger import lifecycle
 from app.ledger.origins import (
     MANUAL_POSITION_PROTECTED,
@@ -377,6 +378,7 @@ class TradingRuntime:
         # WhatsApp/desk events name the bot that owns the position or acted (botId/botName).
         self.notifier.bot_fields_fn = self._notification_bot_fields
         self.manual = ManualDesk(self)
+        self.journal = Journal(self)
         # Autopilot LLM calls run one at a time.
         self.llm_gate = asyncio.Semaphore(1)
 
@@ -1372,6 +1374,7 @@ class TradingRuntime:
         self.autopilot.start_background_loop()
         await self.pybots.start()
         self.manual.start()
+        self.journal.start()
         if self.real is None:
             logger.info("No Exness account connected yet")
             return
@@ -1400,6 +1403,7 @@ class TradingRuntime:
                 pass
             self._exness_connect_task = None
         await self.manual.stop()
+        await self.journal.stop()
         await self.autopilot.stop_background_loop()
         await self.pybots.stop()
         await self.notifier.drain()
