@@ -7,6 +7,7 @@ import json
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -183,3 +184,10 @@ def test_running_reads_the_environment_of_the_engines(tmp_path: Path) -> None:
         (tmp_path / pid / "environ").write_text(env)
     found = cocokkan.running(tmp_path)
     assert found == [cocokkan.Running("satu", 8101, "a"), cocokkan.Running("dua", 8102, "b")]
+
+
+def test_a_swap_booked_as_its_own_deal_is_a_cost_and_not_a_difference() -> None:
+    fee = deal("9", "swap_fee", netPnl="-0.40", volume="0.00")
+    assert cocokkan.compare([trade("9", 2.0)], [*pair("9", "2.00"), fee], set(), Decimal(1)) == (
+        1, [], Decimal("-0.40"),
+    )  # fmt: skip

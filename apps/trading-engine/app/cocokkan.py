@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 CLOSES = ("close", "sl", "tp", "stop_out")
+FEES = ("swap_fee", "commission")
 CENT = Decimal("0.01")
 MAX_PAGES = 100
 
@@ -101,7 +102,16 @@ def compare(
         if prices and Decimal(str(t["entryPrice"])) not in prices:
             problems.append(f"harga buka bot {t['entryPrice']}, Exness {min(prices)}")
         # netPnl of a deal is profit - commission + swap. Bots book the price movement only.
-        cost = sum((Decimal(d["swap"]) - Decimal(d["commission"]) for d in mine), Decimal(0))
+        # A swap or admin fee is also a deal of its own, and then all of it is a cost.
+        cost = sum(
+            (
+                Decimal(d["netPnl"])
+                if d["kind"] in FEES
+                else Decimal(d["swap"]) - Decimal(d["commission"])
+                for d in mine
+            ),
+            Decimal(0),
+        )
         profit = sum((Decimal(d["netPnl"]) for d in mine), Decimal(0)) - cost
         booked = Decimal(str(t["netPnlUsd"])) * units_per_usd
         # Exness rounds every deal to a cent.

@@ -51,6 +51,7 @@ CloseOrigin = Literal["broker", "ai", "bot", "manual", "system", "unknown"]
 DirectionSource = Literal["open_deal", "registry", "position", "close_inverted", "unknown"]
 
 CLOSE_KINDS: frozenset[str] = frozenset({"close", "sl", "tp", "stop_out"})
+FEE_KINDS: frozenset[str] = frozenset({"swap_fee", "commission"})
 AI_ACTORS: frozenset[str] = frozenset(
     {"ai", "ai_agent", "autopilot", "bot", "mcp", "ai_close", "armed_plan"}
 )
@@ -376,6 +377,7 @@ def pair_trades(
     by_pos: dict[str, PairedTrade] = {}
     opens: dict[str, Any] = {}
     closes: dict[str, list[Any]] = {}
+    fees: dict[str, list[Any]] = {}
     for item in items:
         pid = str(_attr(item, "position_id") or "").strip()
         if not pid:
@@ -387,6 +389,8 @@ def pair_trades(
                 opens[pid] = item
         elif kind in CLOSE_KINDS:
             closes.setdefault(pid, []).append(item)
+        elif kind in FEE_KINDS:
+            fees.setdefault(pid, []).append(item)
 
     for pid in set(opens) | set(closes):
         open_deal = opens.get(pid)
@@ -419,6 +423,13 @@ def pair_trades(
             trade.close_reasons.append(str(_attr(fill, "reason") or ""))
             trade.closed_at = _attr(fill, "timestamp")
             trade.close_count += 1
+        for fee in fees.get(pid, []):  # charged to the balance as a deal of its own
+            net = _dec(_attr(fee, "net_pnl")) or ZERO
+            trade.net_pnl += net
+            if str(_attr(fee, "kind")).lower() == "swap_fee":
+                trade.swap += net
+            else:
+                trade.commission -= net
         trade.vwap_exit = vwap((_attr(f, "exit_price"), _attr(f, "volume")) for f in fills)
         by_pos[pid] = trade
     return by_pos

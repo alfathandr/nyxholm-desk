@@ -398,6 +398,9 @@ async def test_exness_real_adapter_list_history_caches_and_deduplicates() -> Non
         instrument_spec = InstrumentSpec()
         calls = 0
 
+        def history_window(self, _operation: str) -> timedelta:
+            return timedelta(days=7)
+
         async def get_deals_history(self, **kwargs):  # type: ignore[no-untyped-def]
             self.calls += 1
             await asyncio.sleep(0.02)

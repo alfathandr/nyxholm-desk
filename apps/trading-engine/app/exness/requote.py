@@ -28,7 +28,8 @@ REQUOTE_REASON_CODE = "REQUOTE"
 
 # MT5 trade server return codes surfaced by Exness: 10004 TRADE_RETCODE_REQUOTE,
 # 10020 TRADE_RETCODE_PRICE_CHANGED. MQL4 legacy: 138 ERR_REQUOTE, 135 ERR_PRICE_CHANGED.
-REQUOTE_ERROR_CODES = frozenset({10004, 10020, 138, 135})
+# Exness Trading API: 6000 EXECUTION_REQUOTE.
+REQUOTE_ERROR_CODES = frozenset({6000, 10004, 10020, 138, 135})
 _REQUOTE_MARKERS = (
     "requote",
     "re-quote",
@@ -61,7 +62,7 @@ def is_requote_ack(payload: dict[str, Any] | None) -> bool:
         return False
     if status == "requote":
         return True
-    raw_code = payload.get("code") or payload.get("retcode")
+    raw_code = payload.get("error_code") or payload.get("code") or payload.get("retcode")
     try:
         if raw_code is not None and int(raw_code) in REQUOTE_ERROR_CODES:
             return True

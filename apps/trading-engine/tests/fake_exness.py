@@ -4,7 +4,12 @@
 
 Every account answers only to its own API key ("kunci-10010001" for 10010001), so an engine that
 mixes two users up gets a 401 here. Accounts: 10010001, 10010003, 10010004 (USD), 10010002 (USC).
-``GET /__uji/orders`` lists the orders received.
+``GET /__uji/orders`` lists the orders received. ``POST /__uji/close/{account}/{position}/{reason}``
+closes a position the way the broker does (sl, tp, so).
+
+The shapes follow https://www.exness-api.com/openapi/trading.public.yaml: an order is only accepted
+at first and its result comes as ``transaction_event`` or from the operation status, and the history
+runs from old to new.
 """
 
 from __future__ import annotations
@@ -46,6 +51,29 @@ class Account:
         self.positions: dict[str, dict[str, Any]] = {}
         self.orders: dict[str, dict[str, Any]] = {}
         self.deals: list[dict[str, Any]] = []
+        self.closed_orders: list[dict[str, Any]] = []
+        self.operations: dict[str, dict[str, Any]] = {}
+        self.streams: set[asyncio.Queue[dict[str, Any]]] = set()
+        self.refuse_next: tuple[int, str] | None = None  # accepted, then rejected
+
+    def state(self) -> dict[str, str]:
+        floating = sum(self.profit(p, float(p["volume"])) for p in self.positions.values())
+        return {
+            "balance": f"{self.balance:.2f}",
+            "equity": f"{self.balance + floating:.2f}",
+            "used_margin": "0.00",
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "account_state": self.state(),
+            "positions": list(self.positions.values()),
+            "orders": list(self.orders.values()),
+        }
+
+    def publish(self, event: dict[str, Any]) -> None:
+        for queue in self.streams:
+            queue.put_nowait(event)
 
     def base(self, instrument: str) -> str:
         return instrument.removesuffix("c") if self.suffix else instrument
@@ -76,7 +104,7 @@ ACCOUNTS = {
     )
 }
 ORDERS: list[dict[str, Any]] = []
-_ids = itertools.count(1)
+_ids = itertools.count(700100)
 
 
 def error(status: int, code: int, message: str) -> JSONResponse:
@@ -95,22 +123,117 @@ def access_point(request: Request) -> JSONResponse:
     return JSONResponse({"access_point": str(request.base_url).rstrip("/"), "account_id": number})
 
 
-def deal(acc: Account, kind: str, p: dict[str, Any], volume: str, at: str, profit: float) -> None:
-    acc.deals.insert(
-        0,
-        {
-            "deal_id": f"d-{next(_ids)}",
-            "type": kind,
-            "position_id": p["position_id"],
-            "instrument": p["instrument"],
-            "direction": p["direction"],
-            "volume": volume,
-            "price": at,
-            "profit": f"{profit:.2f}",
-            "commission": "0.00",
-            "swap": "0.00",
-            "event_time": iso(time.time()),
-        },
+def finished(acc: Account, payload: dict[str, Any], request: Request | None = None) -> JSONResponse:
+    """The ACK, and the result of the operation right after it."""
+    event: dict[str, Any] = {
+        "event_type": "transaction_event",
+        "status": "success",
+        "event_time": iso(time.time()),
+        "payload": {**payload, "account_state": {**acc.state(), "leverage": "500"}},
+    }
+    if request is None:  # the broker's own transaction
+        acc.publish(event)
+        return JSONResponse({"status": "closed"})
+    ids = {
+        "operation_id": str(next(_ids)),
+        "client_request_id": request.headers.get("EXN-IDEMPOTENCY-KEY"),
+    }
+    now = iso(time.time())
+    acc.operations[ids["operation_id"]] = {
+        **ids, "status": "confirmed", "created_at": now, "updated_at": now,
+    }
+    asyncio.get_running_loop().call_later(0.05, acc.publish, {**event, **ids})
+    return JSONResponse({**ids, "status": "accepted"}, status_code=202)
+
+
+def refused(acc: Account, code: int, message: str, request: Request) -> JSONResponse:
+    result = {
+        "operation_id": str(next(_ids)),
+        "client_request_id": request.headers.get("EXN-IDEMPOTENCY-KEY"),
+        "status": "rejected",
+        "error_code": code,
+        "error_message": message,
+    }
+    acc.operations[str(result["operation_id"])] = result
+    event = {**result, "event_type": "transaction_event", "payload": {}}
+    asyncio.get_running_loop().call_later(0.05, acc.publish, event)
+    ack = {k: result[k] for k in ("operation_id", "client_request_id")}
+    return JSONResponse({**ack, "status": "accepted"}, status_code=202)
+
+
+def filled(acc: Account, p: dict[str, Any], side: str, reason: str = "undefined") -> dict[str, Any]:
+    order = {
+        "order_id": str(next(_ids)),
+        "order_type": "market" if reason == "undefined" else "sltp",
+        "position_id": p["position_id"],
+        "state": "filled",
+        "direction": side,
+        "instrument": p["instrument"],
+        "reason": reason,
+        "create_time": iso(time.time()),
+    }
+    acc.closed_orders.append({"event_time": iso(time.time()), "order": order})
+    return order
+
+
+def deal(
+    acc: Account, kind: str, p: dict[str, Any], order: dict[str, Any], volume: str, at: str,
+    profit: float,
+) -> dict[str, Any]:
+    now = iso(time.time())
+    row = {
+        "deal_id": str(next(_ids)),
+        "order_id": order["order_id"],
+        "position_id": p["position_id"],
+        "type": kind,
+        "direction": order["direction"],
+        "instrument": p["instrument"],
+        "volume": volume,
+        "price": at,
+        "profit": {"amount": f"{profit:.2f}", "currency": acc.currency},
+        "commission": "0.00",
+        "create_time": now,
+    }
+    acc.deals.append({"event_time": now, "deal": row})
+    return row
+
+
+def close(acc: Account, pid: str, volume: str | None, reason: str = "undefined") -> dict[str, Any]:
+    p = acc.positions[pid]
+    volume = volume or p["volume"]
+    profit = acc.profit(p, float(volume))
+    bid, ask = acc.quote(p["instrument"])
+    buy = p["direction"] == "buy"
+    order = filled(acc, p, "sell" if buy else "buy", reason)
+    row = deal(acc, "close", p, order, volume, bid if buy else ask, profit)
+    acc.balance += profit
+    left = round(float(p["volume"]) - float(volume), 2)
+    p["volume"] = f"{left:.2f}"
+    if left <= 0:
+        p["state"] = "closed"
+        del acc.positions[pid]
+        acc.orders = {k: o for k, o in acc.orders.items() if o.get("position_id") != pid}
+    return {"orders": [order], "deals": [row], "positions": [dict(p)]}
+
+
+async def broker_close(request: Request) -> JSONResponse:
+    number, pid, reason = (request.path_params[k] for k in ("number", "pid", "reason"))
+    acc = ACCOUNTS[number]
+    return finished(acc, close(acc, pid, None, reason))
+
+
+def history(rows: list[dict[str, Any]], q: Any) -> JSONResponse:
+    start = int(q["cursor"]) if "cursor" in q else 0
+    if "cursor" not in q:
+        since = datetime.fromisoformat(q["from"].replace("Z", "+00:00"))
+        while start < len(rows) and (
+            datetime.fromisoformat(rows[start]["event_time"].replace("Z", "+00:00")) < since
+        ):
+            start += 1
+    end = start + int(q.get("limit", 100))
+    more = end < len(rows)
+    return JSONResponse(
+        {"items": rows[start:end], "has_more": more, **({"next_cursor": str(end)} if more else {})}
     )
 
 
@@ -124,7 +247,20 @@ async def api(request: Request) -> JSONResponse:
         return JSONResponse({"limits": {"rest": {"methods": []}}})
     if rest == "account":
         return JSONResponse(
-            {"account_id": number, "settings": {"currency": acc.currency, "leverage": "1:500"}}
+            {
+                "account_id": number,
+                "account_type": "standard",
+                "is_demo": True,
+                "settings": {
+                    "currency": acc.currency,
+                    "leverage": "500",
+                    "account_status": "active",
+                    "trade_mode": "enabled",
+                    "execution_mode": "market",
+                    "margin_call_level": "60",
+                    "stopout_level": "0",
+                },
+            }
         )
     if rest == "instruments":
         return JSONResponse({"instruments": [b + acc.suffix for b in BASE]})
@@ -166,81 +302,58 @@ async def api(request: Request) -> JSONResponse:
             )
         return JSONResponse({"candles": out[: int(q.get("count", 1500))]})
     if rest == "snapshot":
-        floating = sum(acc.profit(p, float(p["volume"])) for p in acc.positions.values())
-        state = {
-            "balance": f"{acc.balance:.2f}",
-            "equity": f"{acc.balance + floating:.2f}",
-            "used_margin": "0.00",
-        }
-        return JSONResponse(
-            {
-                "account_state": state,
-                "positions": list(acc.positions.values()),
-                "orders": list(acc.orders.values()),
-            }
-        )
+        return JSONResponse(acc.snapshot())
     if rest == "deals":
-        q = request.query_params
-        since = q.get("from", "")
-        return JSONResponse(
-            {"deals": [x for x in acc.deals if x["event_time"] >= since], "next_cursor": None}
-        )
+        return history(acc.deals, request.query_params)
     if rest == "orders" and area == "history":
-        return JSONResponse({"orders": [], "next_cursor": None})
+        return history(acc.closed_orders, request.query_params)
+    if parts[0] == "operations" and parts[1] in acc.operations:
+        return JSONResponse(acc.operations[parts[1]])
 
     body = json.loads(await request.body() or b"{}")
     now = iso(time.time())
+    if acc.refuse_next is not None and request.method != "GET":
+        (code, message), acc.refuse_next = acc.refuse_next, None
+        return refused(acc, code, message, request)
     if rest == "positions" and request.method == "POST":
         ORDERS.append({"account": number, **body})
         bid, ask = acc.quote(body["instrument"])
-        pid = f"p-{number}-{next(_ids)}"
+        pid = f"{number}{next(_ids)}"  # tells whose it is
         p = {
             "position_id": pid,
             "instrument": body["instrument"],
             "direction": body["side"],
+            "initial_volume": body["volume"],
             "volume": body["volume"],
+            "state": "open",
             "open_price": ask if body["side"] == "buy" else bid,
             "swap": "0.00",
             "commission": "0.00",
-            "comment": body.get("comment"),
             "create_time": now,
         }
         acc.positions[pid] = p
+        orders = [filled(acc, p, p["direction"])]
         if body.get("stop_loss_price") or body.get("take_profit_price"):
-            oid = f"o-{next(_ids)}"
+            oid = str(next(_ids))
             acc.orders[oid] = {
                 "order_id": oid,
                 "order_type": "sltp",
                 "position_id": pid,
                 "state": "placed",
-                "instrument": p["instrument"],
                 "stop_loss_price": body.get("stop_loss_price"),
                 "take_profit_price": body.get("take_profit_price"),
                 "create_time": now,
             }
-        deal(acc, "open", p, p["volume"], p["open_price"], 0)
-        return JSONResponse(
-            {"operation_id": f"op-{next(_ids)}", "status": "confirmed", "position_id": pid}
-        )
+            orders.append(acc.orders[oid])
+        row = deal(acc, "open", p, orders[0], p["volume"], p["open_price"], 0)
+        return finished(acc, {"orders": orders, "deals": [row], "positions": [dict(p)]}, request)
     if parts[0] == "positions" and request.method == "DELETE":
-        p = acc.positions.get(parts[1])
-        if p is None:
-            return error(404, 5000, "POSITION_NOT_FOUND")
-        volume = request.query_params.get("volume") or p["volume"]
-        profit = acc.profit(p, float(volume))
-        bid, ask = acc.quote(p["instrument"])
-        deal(acc, "close", p, volume, bid if p["direction"] == "buy" else ask, profit)
-        acc.balance += profit
-        left = round(float(p["volume"]) - float(volume), 2)
-        if left > 0:
-            p["volume"] = f"{left:.2f}"
-        else:
-            del acc.positions[parts[1]]
-            acc.orders = {k: o for k, o in acc.orders.items() if o.get("position_id") != parts[1]}
-        return JSONResponse({"operation_id": f"op-{next(_ids)}", "status": "confirmed"})
+        if parts[1] not in acc.positions:
+            return error(404, 3013, "REQUEST_POSITION_NOT_FOUND")
+        return finished(acc, close(acc, parts[1], request.query_params.get("volume")), request)
     if parts[0] == "orders" and request.method == "PATCH" and parts[1] in acc.orders:
         acc.orders[parts[1]].update(body)
-        return JSONResponse({"operation_id": f"op-{next(_ids)}", "status": "confirmed"})
+        return finished(acc, {"orders": [dict(acc.orders[parts[1]])]}, request)
     return error(404, 2000, f"NOT_FOUND {request.method} {rest}")
 
 
@@ -251,25 +364,48 @@ async def stream(ws: WebSocket) -> None:
         return
     await ws.accept()
     symbols: set[str] = set()
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    ticks = ws.path_params["kind"] == "ticks"
 
     async def listen() -> None:
         while True:
-            text = json.dumps(json.loads(await ws.receive_text()))
+            message = json.loads(await ws.receive_text())
+            text = json.dumps(message)
             symbols.update(b + acc.suffix for b in BASE if f'"{b + acc.suffix}"' in text)
+            topic = (message.get("subscribe") or {}).get("event")
+            if topic == "transactions":
+                queue.put_nowait(
+                    {"event_type": "trading_state_snapshot", "payload": acc.snapshot()}
+                )
+            elif topic == "hmr":
+                queue.put_nowait({"event_type": "hmr_snapshot", "periods": []})
 
     task = asyncio.create_task(listen())
+    if not ticks:
+        acc.streams.add(queue)
     try:
         while not task.done():
-            if ws.path_params["kind"] == "ticks":
+            if ticks:
                 for s in sorted(symbols):
                     bid, ask = acc.quote(s)
                     await ws.send_json(
                         {"instrument": s, "bid": bid, "ask": ask, "timestamp": iso(time.time())}
                     )
-            await asyncio.sleep(0.5)
+                await asyncio.sleep(0.5)
+                continue
+            try:
+                event = await asyncio.wait_for(queue.get(), 2)
+            except TimeoutError:
+                event = {
+                    "event_type": "account_state_event",
+                    "event_time": iso(time.time()),
+                    "payload": {"account_state": acc.state()},
+                }
+            await ws.send_json(event)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
+        acc.streams.discard(queue)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
@@ -277,6 +413,7 @@ async def stream(ws: WebSocket) -> None:
 app = Starlette(
     routes=[
         Route("/__uji/orders", lambda _r: JSONResponse(ORDERS)),
+        Route("/__uji/close/{number}/{pid}/{reason}", broker_close, methods=["POST"]),
         Route("/v1/trading/access-point", access_point),
         Route(
             "/v1/{area}/accounts/{number}/{rest:path}",

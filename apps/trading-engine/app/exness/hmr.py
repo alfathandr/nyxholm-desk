@@ -1,0 +1,60 @@
+"""Exness Higher Margin Requirement periods (docs: ``hmr_snapshot`` and ``hmr_update``)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.instruments import normalize_instrument
+
+logger = logging.getLogger("nyxholm.exness.hmr")
+
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _in_week(text: str) -> timedelta:
+    """``Mon, 13:00:00`` as time since Monday 00:00 UTC."""
+    day, _, clock = text.partition(",")
+    t = datetime.strptime(clock.strip(), "%H:%M:%S")  # noqa: DTZ007 - only the clock is used
+    return timedelta(
+        days=_DAYS.index(day.strip()[:3].lower()), hours=t.hour, minutes=t.minute, seconds=t.second
+    )
+
+
+def period_active(period: dict[str, Any], now: datetime) -> bool:
+    start, end = str(period.get("start_time") or ""), str(period.get("end_time") or "")
+    if period.get("event_type") != "periodic":
+        begin, until = (datetime.fromisoformat(x).replace(tzinfo=UTC) for x in (start, end))
+        return begin <= now < until
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    monday = midnight - timedelta(days=now.weekday())
+    at, first, last = now - monday, _in_week(start), _in_week(end)
+    # A period may run over the end of the week, from Friday to Monday.
+    return first <= at < last if first <= last else at >= first or at < last
+
+
+class HmrPeriods:
+    def __init__(self) -> None:
+        self._periods: dict[str, dict[str, Any]] = {}
+
+    def apply(self, event: dict[str, Any]) -> None:
+        if event.get("event_type") == "hmr_snapshot":
+            self._periods = {}
+        for period_id in event.get("removed_period_ids") or []:
+            self._periods.pop(str(period_id), None)
+        for period in event.get("periods") or event.get("upserted_periods") or []:
+            try:
+                period_active(period, datetime.now(UTC))
+            except (ValueError, AttributeError) as exc:
+                logger.warning("Exness HMR period with an unknown time was ignored: %s", exc)
+                continue
+            self._periods[str(period.get("period_id"))] = period
+
+    def active(self, instrument: str, now: datetime) -> bool:
+        canon = normalize_instrument(instrument)
+        return any(
+            canon in {normalize_instrument(str(s)) for s in p.get("instruments") or []}
+            and period_active(p, now)
+            for p in self._periods.values()
+        )

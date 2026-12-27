@@ -38,6 +38,7 @@ from app.domain import (
 )
 from app.economic_calendar import EconomicCalendar
 from app.exness.client import (
+    CLOSE_REASONS,
     ExnessRealAdapter,
     ExnessRestClient,
     ExnessWsClient,
@@ -45,6 +46,7 @@ from app.exness.client import (
 )
 from app.exness.connection_test import build_symbol_spec, margin_levels
 from app.exness.errors import ExnessAuthError, ExnessError, ExnessTradingRuleError
+from app.exness.hmr import HmrPeriods
 from app.exness.requote import (
     REQUOTE_REASON_CODE,
     is_requote_error,
@@ -339,8 +341,7 @@ class TradingRuntime:
         # Test seams: HTTP transport for Exness REST and WebSocket connect factory
         self._exness_transport: Any = None
         self._ws_connect: Any = None
-        self._hmr_by_instrument: dict[str, bool] = {}
-        self._hmr_global: bool = False
+        self._hmr_periods = HmrPeriods()
         self._known_real_positions: dict[str, TradingPosition] = {}
         self._missing_real_positions: dict[str, tuple[TradingPosition, float]] = {}
         self._close_intents: dict[str, CloseIntent] = {}
@@ -485,18 +486,8 @@ class TradingRuntime:
     def hmr_active(self) -> bool:
         return self.is_hmr_active(self.active_instrument)
 
-    @hmr_active.setter
-    def hmr_active(self, value: bool) -> None:
-        flag = bool(value)
-        self._hmr_global = flag
-        if not flag:
-            self._hmr_by_instrument.clear()
-        else:
-            self._hmr_by_instrument[normalize_instrument(self.active_instrument)] = True
-
     def is_hmr_active(self, instrument: str | None = None) -> bool:
-        canon = normalize_instrument(instrument or self.active_instrument)
-        return bool(self._hmr_by_instrument.get(canon, self._hmr_global))
+        return self._hmr_periods.active(instrument or self.active_instrument, utc_now())
 
     def contract_size(self) -> Decimal:
         """Contract size of the active instrument on the connected account."""
@@ -1390,7 +1381,7 @@ class TradingRuntime:
         self._close_intents.clear()
         self._real_positions_seeded = False
         self._last_real_position_poll_at = 0.0
-        self.hmr_active = False
+        self._hmr_periods = HmrPeriods()
         self._pivot_cache = None
         self._symbol_quote_cache.clear()
         self.autopilot.reset_for_account_switch()
@@ -2078,6 +2069,22 @@ class TradingRuntime:
         operation_id = str(event.get("operation_id") or "") or None
         kind = "operation"
         if event_type == "transaction_event":
+            if not (request_id or operation_id):
+                # The broker's own, such as a Stop Loss or a pending order that filled.
+                extra = {
+                    "status": event.get("status"), "event_time": event.get("event_time"),
+                    "position_id": position_id,
+                }
+                for order in event.get("orders") or []:
+                    self._trace_real_event("order_event", {**extra, **order})
+                for position in event.get("positions") or []:
+                    if position.get("state") == "closed":
+                        deal = next(iter(event.get("deals") or []), {})
+                        self._trace_real_event(
+                            "position_event",
+                            {**extra, "close_price": deal.get("price"), **position},
+                        )
+                return
             status = {
                 "success": "confirmed", "completed": "confirmed", "confirmed": "confirmed",
                 "rejected": "rejected", "failed": "failed", "cancelled": "cancelled",
@@ -2099,8 +2106,10 @@ class TradingRuntime:
         else:
             return
         if status and (order_id or position_id or request_id or operation_id):
-            timestamp = event.get("timestamp") or event.get("time")
-            reason = str(event.get("reason") or event.get("message") or "") or None
+            timestamp = event.get("timestamp") or event.get("event_time") or event.get("time")
+            reason = str(
+                event.get("reason") or event.get("message") or event.get("error_message") or ""
+            ) or None
             price = str(
                 event.get("fill_price") or event.get("close_price")
                 or event.get("open_price") or event.get("price") or ""
@@ -2333,6 +2342,41 @@ class TradingRuntime:
         return "broker", "broker"
 
     @staticmethod
+    def _transaction_closes(
+        body: dict[str, Any], deals: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        positions = {str(p.get("position_id")): p for p in body.get("positions") or []}
+        orders = {str(o.get("order_id")): o for o in body.get("orders") or []}
+        account = body.get("account_state") or {}
+        closing: dict[str, list[dict[str, Any]]] = {}
+        for deal in deals:
+            if deal.get("type") == "close" and deal.get("position_id"):
+                closing.setdefault(str(deal["position_id"]), []).append(deal)
+        out = []
+        for pos_id, fills in closing.items():
+            pos = positions.get(pos_id, {})
+            still_open = pos.get("state") == "open"
+            reason = str(orders.get(str(fills[-1].get("order_id")), {}).get("reason") or "")
+            kind = CLOSE_REASONS.get(reason)
+            rec: dict[str, Any] = {
+                "position_id": pos_id,
+                "instrument": pos.get("instrument") or fills[-1].get("instrument"),
+                # The side of the closing deal, the opposite of the position.
+                "direction": fills[-1].get("direction"),
+                "type": kind or "close",
+                "reason": f"{kind}_triggered" if kind else reason.replace("undefined", ""),
+                "entry_price": pos.get("open_price"),
+                "swap": pos.get("swap"),
+                "balance": account.get("balance"),
+                "partial": still_open,
+            }
+            if len(fills) == 1:  # more than one: the history adds them up
+                for key in ("volume", "price", "profit", "commission"):
+                    rec[key] = fills[0].get(key)
+            out.append(rec)
+        return out
+
+    @staticmethod
     def _extract_real_ws_close_records(event: dict[str, Any]) -> list[dict[str, Any]]:
         ev_type = str(event.get("event_type") or event.get("event") or "").lower()
         if ev_type not in (
@@ -2348,6 +2392,12 @@ class TradingRuntime:
             sub = event.get(key)
             if isinstance(sub, dict):
                 roots.append(sub)
+
+        # Docs (TransactionPayload): the closing deal, its position and the order that says why.
+        lists = roots[-1] if isinstance(roots[-1].get("deals"), list) else event
+        deals = [d for d in lists.get("deals") or [] if isinstance(d, dict)]
+        if ev_type == "transaction_event" and any("deal_id" in d for d in deals):
+            return TradingRuntime._transaction_closes(lists, deals)
 
         candidates: list[dict[str, Any]] = []
         for root in roots:
@@ -2512,6 +2562,8 @@ class TradingRuntime:
         self, rec: dict[str, Any], pos_id: str, known: TradingPosition | None
     ) -> bool:
         """A closing deal that does not cover the whole position."""
+        if isinstance(rec.get("partial"), bool):
+            return bool(rec["partial"])
         if str(rec.get("state") or rec.get("status") or "").lower() in ("closed", "deleted"):
             return False
         volume = positive_lot(rec.get("volume"))
@@ -2970,45 +3022,57 @@ class TradingRuntime:
         except Exception as exc:
             logger.debug("Real position close polling skipped: %s", exc)
 
+    def _bind_filled_orders(self, event: dict[str, Any]) -> None:
+        """A pending order that the broker filled: no request of ours, so no request id."""
+        positions = {str(p.get("position_id")): p for p in event.get("positions") or []}
+        for deal in event.get("deals") or []:
+            pos_id, order_id = str(deal.get("position_id") or ""), str(deal.get("order_id") or "")
+            if deal.get("type") != "open" or not pos_id or not order_id:
+                continue
+            pos = positions.get(pos_id, {})
+            price = str(pos.get("open_price") or deal.get("price") or "")
+            side = str(pos.get("direction") or deal.get("direction") or "").lower()
+            levels = next(
+                (
+                    o for o in event.get("orders") or []
+                    if o.get("stop_loss_price") or o.get("take_profit_price")
+                ),
+                {},
+            )
+            sl = str(levels.get("stop_loss_price") or "")
+            tp = str(levels.get("take_profit_price") or "")
+            self.origins.bind_order(order_id, pos_id)
+            self.chart_activity.record(
+                "real", pos_id, str(pos.get("instrument") or deal.get("instrument") or ""), side,
+                "open", f"open:{pos_id}", price=price,
+                stop_loss=sl, take_profit=tp, originating_order=order_id,
+            )
+            self.autopilot.bind_position_context(
+                position_id=pos_id, order_id=order_id, entry_price=price or None,
+                stop_loss=sl or None, take_profit=tp or None, side=side or None,
+            )
+            if pos_id not in self._known_real_positions:
+                self._last_real_position_poll_at = 0.0
+
     async def _on_exness_event(self, event: dict[str, Any]) -> None:
         pre_balance_raw = self._cached_real_balance_raw()
         if self.real is not None:
             self.real.apply_ws_event(event)
         ev_type = str(event.get("event_type") or event.get("event") or "").lower()
+        if ev_type == "transaction_event":
+            event = ExnessRealAdapter._normalize_operation_payload(event)
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else (
             event.get("data") if isinstance(event.get("data"), dict) else None
         )
-        ev_body = payload if isinstance(payload, dict) else event
+        ev_body = payload if isinstance(payload, dict) and ev_type != "transaction_event" else event
 
         def _pick(key: str) -> Any:
             val = ev_body.get(key)
             return val if val is not None else event.get(key)
 
         self._trace_real_event(ev_type, event)
-        if ev_type in ("hmr", "hmr_event"):
-            hmr_body = event.get("hmr") if isinstance(event.get("hmr"), dict) else ev_body
-            active_val: bool | None = None
-            if isinstance(hmr_body.get("active"), bool):
-                active_val = bool(hmr_body["active"])
-            elif isinstance(hmr_body.get("is_active"), bool):
-                active_val = bool(hmr_body["is_active"])
-            else:
-                st_val = str(hmr_body.get("state") or hmr_body.get("status") or "").lower()
-                if st_val in ("active", "started", "on", "true"):
-                    active_val = True
-                elif st_val in ("inactive", "ended", "off", "false"):
-                    active_val = False
-            if active_val is not None:
-                raw_inst = (
-                    hmr_body.get("instrument")
-                    or hmr_body.get("symbol")
-                    or event.get("instrument")
-                    or event.get("symbol")
-                )
-                if raw_inst and is_supported_instrument(str(raw_inst)):
-                    self._hmr_by_instrument[normalize_instrument(str(raw_inst))] = active_val
-                else:
-                    self._hmr_global = active_val
+        if ev_type in ("hmr_snapshot", "hmr_update"):
+            self._hmr_periods.apply(event)
         elif ev_type in ("instruments", "instrument_event", "instrument_condition_event"):
             inst_body = (
                 event.get("instrument_data")
@@ -3044,12 +3108,13 @@ class TradingRuntime:
                 pos_ev_id = str(_pick("position_id") or pos_sub.get("position_id") or "")
                 ord_ev_id = str(_pick("order_id") or pos_sub.get("order_id") or "")
                 fill_px = str(_pick("fill_price") or pos_sub.get("open_price") or "")
+                closed = str(pos_sub.get("state") or "").lower() == "closed"
                 self.chart_activity.settle(
                     str(cid), mapped, pos_ev_id,
                     fill_price=fill_px,
                     order_id=ord_ev_id,
                 )
-                if mapped == "confirmed" and pos_ev_id:
+                if mapped == "confirmed" and pos_ev_id and not closed:
                     self.origins.bind_parked(f"cid:{cid}", pos_ev_id)
                     if ord_ev_id:
                         self.origins.bind_order(ord_ev_id, pos_ev_id)
@@ -3061,6 +3126,8 @@ class TradingRuntime:
                     )
                     if pos_ev_id not in self._known_real_positions:
                         self._last_real_position_poll_at = 0.0
+            elif not cid:
+                self._bind_filled_orders(event)
         elif ev_type == "position_event":
             raw_pos_sub = ev_body.get("position")
             pos_sub = raw_pos_sub if isinstance(raw_pos_sub, dict) else ev_body
@@ -3693,7 +3760,6 @@ class TradingRuntime:
 
         self.market_data.reset(canonical, profile.point_digits)
         self._pivot_cache = None
-        self.hmr_active = False
         if self.real is not None:
             self.real.clear_caches()
             self.real.invalidate_cache()

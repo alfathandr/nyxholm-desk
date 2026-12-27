@@ -294,10 +294,26 @@ async def test_runtime_binds_parked_origins_and_tracks_per_instrument_hmr(
     assert rt.origins.get_origin("pos-py-7") == ORIGIN_PYTHON_BOT
 
     await rt._on_exness_event(
-        {"event_type": "hmr_event", "instrument": "XAUUSDm", "active": True}
+        {
+            "event_type": "hmr_snapshot",
+            "periods": [
+                {
+                    "period_id": "1",
+                    "event_type": "regular",
+                    "instruments": ["XAUUSDm"],
+                    "leverage": "200",
+                    "start_time": "2020-01-01 00:00:00",
+                    "end_time": "2099-01-01 00:00:00",
+                }
+            ],
+        }
     )
     assert rt.is_hmr_active("XAUUSD") is True
     assert rt.is_hmr_active("BTCUSD") is False
+    await rt._on_exness_event(
+        {"event_type": "hmr_update", "upserted_periods": [], "removed_period_ids": ["1"]}
+    )
+    assert rt.is_hmr_active("XAUUSD") is False
 
 
 def test_guard_hedged_margin_matches_suffixed_symbols_and_cent_committed_risk(

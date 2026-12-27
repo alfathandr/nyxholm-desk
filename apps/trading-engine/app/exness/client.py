@@ -13,6 +13,7 @@ Implements:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import time
@@ -98,6 +99,17 @@ TICKS_PING_TIMEOUT_SECONDS = 10.0
 TICKS_RECONNECT_BACKOFF_MIN = 0.5
 TICKS_RECONNECT_BACKOFF_MAX = 5.0
 
+# ``account_state_event`` (every 2 s) keeps the cached money fresh but says nothing about positions
+# and orders. The full snapshot is read again after this long even when no event was seen.
+SNAPSHOT_MAX_AGE_SECONDS = 30.0
+# Deal history kept for the app, unless GET /limits allows less.
+HISTORY_DAYS = 7
+# Deals this close to the newest known one are read again, so none that arrived late is missed.
+DEAL_OVERLAP = timedelta(minutes=10)
+
+# OrderReason of Exness -> kind of the closing deal in this app.
+CLOSE_REASONS = {"sl": "sl", "tp": "tp", "so": "stop_out"}
+
 USER_AGENT = "NyxholmTradingEngine/0.1"
 _ACCOUNT_TYPES: dict[str, TradingAccountType] = {
     "standard": "standard",
@@ -122,6 +134,22 @@ def _history_deals(page: dict[str, Any]) -> Iterator[dict[str, Any]]:
             yield {**deal, "event_time": item.get("event_time") or deal.get("create_time")}
         else:
             yield item
+
+
+def _first(raw: Any) -> dict[str, Any]:
+    return raw[0] if isinstance(raw, list) and raw and isinstance(raw[0], dict) else {}
+
+
+def main_order(orders: Any) -> dict[str, Any]:
+    """The order a transaction is about. Its related SLTP order may be listed next to it."""
+    rows = [o for o in orders if isinstance(o, dict)] if isinstance(orders, list) else []
+    return next((o for o in rows if o.get("order_type") != "sltp"), _first(rows))
+
+
+def _ack_message(ack: Mapping[str, Any]) -> str | None:
+    """Docs: a rejected or failed operation carries ``error_message``."""
+    text = ack.get("message") or ack.get("error_message")
+    return str(text) if text else None
 
 
 def _deal_money(deal: dict[str, Any], account_currency: str) -> tuple[Decimal, Decimal, Decimal]:
@@ -412,7 +440,12 @@ class ExnessRestClient:
                 code = int(raw_code) if raw_code is not None else None
                 err_msg = str(body.get("error_message") or "") or None
         except Exception:
-            err_msg = None
+            body, err_msg = None, None
+        if retry_after is None and isinstance(body, dict):
+            try:
+                retry_after = float(body["retry_after"])
+            except (KeyError, TypeError, ValueError):
+                retry_after = None
 
         detail = f"Exness API HTTP {status}"
         if code is not None or err_msg:
@@ -601,19 +634,19 @@ class ExnessRestClient:
             instrument=symbol,
             point_digits=digits,
             contract_size=parse_decimal(
-                data.get("contract_size", str(profile.contract_size)), name="contract_size"
+                data.get("contract_size") or str(profile.contract_size), name="contract_size"
             ),
             volume_min=max(
                 parse_decimal(
-                    data.get("volume_min", str(profile.volume_min)), name="volume_min"
+                    data.get("volume_min") or str(profile.volume_min), name="volume_min"
                 ),
                 profile.volume_min,
             ),
             volume_max=parse_decimal(
-                data.get("volume_max", str(profile.volume_max)), name="volume_max"
+                data.get("volume_max") or str(profile.volume_max), name="volume_max"
             ),
             volume_step=parse_decimal(
-                data.get("volume_step", str(profile.volume_step)), name="volume_step"
+                data.get("volume_step") or str(profile.volume_step), name="volume_step"
             ),
             calc_mode=str(data.get("calc_mode") or "cfd_leverage"),
             trade_mode=str(data.get("trade_mode") or "enabled"),
@@ -692,6 +725,16 @@ class ExnessRestClient:
         candles = data.get("candles") if "candles" in data else data.get("items")
         return candles if isinstance(candles, list) else []
 
+    def history_window(self, api_operation_id: str) -> timedelta:
+        """How far back one request may start. Docs: ``history_range_days`` limits the length of
+        the range and ``history_age_days`` its start. The minute covers the request itself."""
+        days = [HISTORY_DAYS]
+        for key in ("history_range_days", "history_age_days"):
+            allowed = self.rate_limiter.get_operation_constant(api_operation_id, key)
+            if allowed is not None:
+                days.append(int(allowed))
+        return timedelta(days=min(days)) - timedelta(minutes=1)
+
     async def get_deals_history(
         self,
         *,
@@ -705,7 +748,7 @@ class ExnessRestClient:
         if cursor:
             query["cursor"] = cursor
         else:
-            start = from_ts or (utc_now() - timedelta(days=7))
+            start = from_ts or (utc_now() - self.history_window("getDealsHistory"))
             query["from"] = start.astimezone(UTC).isoformat().replace("+00:00", "Z")
             if to_ts is not None:
                 query["to"] = to_ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -731,7 +774,7 @@ class ExnessRestClient:
         if cursor:
             query["cursor"] = cursor
         else:
-            start = from_ts or (utc_now() - timedelta(days=7))
+            start = from_ts or (utc_now() - self.history_window("getOrdersHistory"))
             query["from"] = start.astimezone(UTC).isoformat().replace("+00:00", "Z")
             if to_ts is not None:
                 query["to"] = to_ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -1448,13 +1491,18 @@ class ExnessRealAdapter:
         self._snapshot_ttl = snapshot_ttl_seconds
         self._snapshot_cache: dict[str, Any] | None = None
         self._snapshot_ts: float = 0.0
+        self._snapshot_read_at: float = 0.0
         self._snapshot_lock = asyncio.Lock()
         self._daily_pnl_cache: tuple[datetime, float, Decimal | None] | None = None
         self._daily_pnl_lock = asyncio.Lock()
         self._candles_cache: dict[
             tuple[Timeframe, int], tuple[float, float, TradingCandlesResponse]
         ] = {}
-        self._history_cache: dict[tuple[int, str], tuple[float, TradingHistoryResponse]] = {}
+        self._history_cache: dict[str, float] = {}  # when the deals were read; clear to re-read
+        self._deals: dict[str, tuple[float, int, TradingHistoryItem]] = {}
+        self._deal_seq = itertools.count()
+        self._deals_synced = False
+        self._reason_known: dict[str, str | None] = {}  # closing deal id -> sl, tp, stop_out
         self._history_lock = asyncio.Lock()
         # Set by the runtime: returns per-position close hints (actor, last SL/TP, known side)
         self.history_hint_provider: Callable[[], Mapping[str, CloseHint]] | None = None
@@ -1608,6 +1656,13 @@ class ExnessRealAdapter:
         merged: dict[str, Any] = dict(raw)
         if isinstance(nested, dict):
             merged.update(nested)
+        # Docs (TransactionPayload): the changed entities are lists.
+        order = main_order(merged.get("orders"))
+        position = _first(merged.get("positions"))
+        if position:
+            merged.setdefault("position", position)
+        if order:
+            merged.setdefault("order", order)
         pos_sub = merged.get("position")
         if isinstance(pos_sub, dict):
             if not merged.get("position_id") and pos_sub.get("position_id"):
@@ -1734,15 +1789,22 @@ class ExnessRealAdapter:
             "order_event",
             "deal_event",
             "transactions",
+            "trading_state_snapshot",  # after every (re)subscribe: events may have been missed
         ):
             self.invalidate_cache()
+
+    def _snapshot_fresh(self, now: float) -> bool:
+        return (
+            now - self._snapshot_ts < self._snapshot_ttl
+            and now - self._snapshot_read_at < SNAPSHOT_MAX_AGE_SECONDS
+        )
 
     async def _get_snapshot_cached(self, *, force_refresh: bool = False) -> dict[str, Any]:
         now_m = time.monotonic()
         if (
             not force_refresh
             and self._snapshot_cache is not None
-            and (now_m - self._snapshot_ts) < self._snapshot_ttl
+            and self._snapshot_fresh(now_m)
         ):
             return self._snapshot_cache
         async with self._snapshot_lock:
@@ -1750,12 +1812,12 @@ class ExnessRealAdapter:
             if (
                 not force_refresh
                 and self._snapshot_cache is not None
-                and (now_m - self._snapshot_ts) < self._snapshot_ttl
+                and self._snapshot_fresh(now_m)
             ):
                 return self._snapshot_cache
             snap = await self._rest.get_trading_state_snapshot()
             self._snapshot_cache = snap
-            self._snapshot_ts = time.monotonic()
+            self._snapshot_ts = self._snapshot_read_at = time.monotonic()
             self._revision += 1
             return snap
 
@@ -1889,12 +1951,12 @@ class ExnessRealAdapter:
                 side = str(p.get("direction", "buy"))
                 vol = parse_decimal(p.get("volume", "0"), name="volume")
                 open_p = parse_decimal(p.get("open_price", "0"), name="open_price")
-                swap = parse_decimal(p.get("swap") or "0", name="swap")
                 contract = self._position_contract_size(str(p.get("instrument", "")), currency)
+                # Docs (formulas): swap and commission are booked to the balance when charged.
                 if side == "buy":
-                    floating_pnl += vol * (pq.bid - open_p) * contract + swap
+                    floating_pnl += vol * (pq.bid - open_p) * contract
                 else:
-                    floating_pnl += vol * (open_p - pq.ask) * contract + swap
+                    floating_pnl += vol * (open_p - pq.ask) * contract
             equity = balance + floating_pnl
             free_margin = equity - used_margin
         else:
@@ -2274,7 +2336,7 @@ class ExnessRealAdapter:
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
             status=final_status,  # type: ignore[arg-type]
             mode="real",
-            message=str(ack["message"]) if ack.get("message") is not None else None,
+            message=_ack_message(ack),
             positionId=str(ack["position_id"]) if ack.get("position_id") else None,
             orderId=str(ack["order_id"]) if ack.get("order_id") else None,
         )
@@ -2290,6 +2352,30 @@ class ExnessRealAdapter:
             None,
         )
         return str(position.get("instrument") or "") or None if position is not None else None
+
+    async def _order_symbol(self, order_id: str) -> str | None:
+        """Docs (Order): an SLTP order may leave out ``instrument``, then it is the position's."""
+        snap = await self._get_snapshot_cached()
+        for o in snap.get("orders") or []:
+            if str(o.get("order_id")) == order_id:
+                return str(o.get("instrument") or "") or (
+                    await self._position_symbol(str(o.get("position_id") or ""))
+                )
+        return None
+
+    async def _finish(self, ack: dict[str, Any], client_request_id: str) -> dict[str, Any]:
+        """The final result of an accepted request. The ACK only says that it was received."""
+        status = str(ack.get("status") or "accepted").lower()
+        if status not in ("accepted", "pending", "processing"):
+            return ack
+        resolved = await self._await_operation(
+            operation_id=str(ack.get("operation_id") or ""), client_request_id=client_request_id
+        )
+        if resolved is None:
+            return ack
+        if str(resolved.get("status") or "").lower() in ("success", "completed"):
+            resolved = {**resolved, "status": "confirmed"}
+        return {**ack, **resolved}
 
     async def _close_price(self, position_id: str, quote: TickSnapshot | None) -> str | None:
         """Instant-execution close price: the position's OWN symbol quote (stream only),
@@ -2374,21 +2460,7 @@ class ExnessRealAdapter:
                     client_request_id, position_id, attempt + 1, deviation, last_requote,
                 )
                 continue
-            ack_status = str(ack.get("status") or "accepted").lower()
-            if (
-                spec.exec_mode == "instant"
-                and not is_requote_ack(ack)
-                and ack_status in ("accepted", "pending", "processing")
-            ):
-                resolved = await self._await_operation(
-                    operation_id=str(ack.get("operation_id") or ""),
-                    client_request_id=idem,
-                )
-                if resolved is not None:
-                    res_status = str(resolved.get("status") or "").lower()
-                    if res_status in ("success", "completed"):
-                        resolved = {**resolved, "status": "confirmed"}
-                    ack = {**ack, **resolved}
+            ack = await self._finish(ack, idem)
             if is_requote_ack(ack) and attempt < len(deviations) - 1:
                 last_requote = str(ack.get("message") or "requote")
                 logger.warning(
@@ -2410,12 +2482,15 @@ class ExnessRealAdapter:
             clientRequestId=client_request_id,
             status=final_status,  # type: ignore[arg-type]
             mode="real",
-            message=str(ack["message"]) if ack.get("message") is not None else None,
+            message=_ack_message(ack),
             positionId=position_id,
         )
 
     async def list_orders(self) -> list[TradingOrder]:
         snap = await self._get_snapshot_cached()
+        symbols = {
+            str(p.get("position_id")): p.get("instrument") for p in snap.get("positions") or []
+        }
         out: list[TradingOrder] = []
         for o in snap.get("orders") or []:
             otype = str(o.get("order_type", "limit"))
@@ -2426,7 +2501,11 @@ class ExnessRealAdapter:
                     id=str(o["order_id"]),
                     mode="real",
                     positionId=str(o["position_id"]) if o.get("position_id") else None,
-                    instrument=str(o.get("instrument") or self._rest.instrument_spec.instrument),
+                    instrument=str(
+                        o.get("instrument")
+                        or symbols.get(str(o.get("position_id")))
+                        or self._rest.instrument_spec.instrument
+                    ),
                     orderType=otype,  # type: ignore[arg-type]
                     state=o.get("state", "placed"),
                     side=o.get("direction"),
@@ -2471,17 +2550,8 @@ class ExnessRealAdapter:
             idempotency_key=client_request_id,
         )
         self.invalidate_cache()
-        ack_status = str(ack.get("status") or "accepted").lower()
-        if ack_status in ("accepted", "pending", "processing") and not ack.get("order_id"):
-            resolved = await self._await_operation(
-                operation_id=str(ack.get("operation_id") or ""),
-                client_request_id=client_request_id,
-            )
-            if resolved is not None:
-                res_status = str(resolved.get("status") or "").lower()
-                if res_status in ("success", "completed"):
-                    resolved = {**resolved, "status": "confirmed"}
-                ack = {**ack, **resolved}
+        if not ack.get("order_id"):
+            ack = await self._finish(ack, client_request_id)
         final_status = str(ack.get("status") or "accepted").lower()
         if final_status in ("success", "completed"):
             final_status = "confirmed"
@@ -2490,7 +2560,7 @@ class ExnessRealAdapter:
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
             status=final_status,  # type: ignore[arg-type]
             mode="real",
-            message=str(ack["message"]) if ack.get("message") is not None else None,
+            message=_ack_message(ack),
             orderId=str(ack["order_id"]) if ack.get("order_id") else None,
             positionId=str(ack["position_id"]) if ack.get("position_id") else None,
         )
@@ -2502,15 +2572,7 @@ class ExnessRealAdapter:
         client_request_id: str,
     ) -> TradingOperationAck:
         clear_tp = "take_profit" in req.model_fields_set and req.take_profit is None
-        snap = await self._get_snapshot_cached()
-        order_symbol = next(
-            (
-                str(o.get("instrument") or "")
-                for o in snap.get("orders") or []
-                if str(o.get("order_id")) == order_id
-            ),
-            "",
-        )
+        order_symbol = await self._order_symbol(order_id)
         spec = self._known_spec(order_symbol) if order_symbol else self._rest.instrument_spec
         if spec is None:
             raise ValueError(f"SYMBOL_SPEC_MISSING:{order_symbol}")
@@ -2522,13 +2584,14 @@ class ExnessRealAdapter:
             clear_tp=clear_tp,
             idempotency_key=client_request_id,
         )
+        ack = await self._finish(ack, client_request_id)
         self.invalidate_cache()
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
             status=ack.get("status", "accepted"),
             mode="real",
-            message=str(ack["message"]) if ack.get("message") is not None else None,
+            message=_ack_message(ack),
             orderId=order_id,
         )
 
@@ -2538,13 +2601,14 @@ class ExnessRealAdapter:
         client_request_id: str,
     ) -> TradingOperationAck:
         ack = await self._rest.cancel_order(order_id, idempotency_key=client_request_id)
+        ack = await self._finish(ack, client_request_id)
         self.invalidate_cache()
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
             status=ack.get("status", "accepted"),
             mode="real",
-            message=str(ack["message"]) if ack.get("message") is not None else None,
+            message=_ack_message(ack),
             orderId=order_id,
         )
 
@@ -2554,120 +2618,183 @@ class ExnessRealAdapter:
         cursor: str | None = None,
         kind: str = "all",
     ) -> TradingHistoryResponse:
-        resp = await self._list_history_raw(limit=limit, cursor=cursor, kind=kind)
+        """Newest first. Exness returns deals from old to new, so the window is read once, kept
+        here and brought up to date with the deals after the newest known one."""
+        if cursor is None or self._deals_synced is False:
+            await self._refresh_history()
+        before = _parse_history_cursor(cursor) if cursor else None
         hints = self.history_hint_provider() if self.history_hint_provider is not None else None
+        rows = sorted(self._deals.values(), key=lambda r: r[:2], reverse=True)
         # Exness reports the closing deal of a SELL position as a BUY deal (and vice versa).
-        items = annotate_history(resp.items, close_side_is_position_side=False, hints=hints)
-        return resp.model_copy(update={"items": items})
-
-    async def _list_history_raw(
-        self,
-        limit: int = 50,
-        cursor: str | None = None,
-        kind: str = "all",
-    ) -> TradingHistoryResponse:
-        cache_key = (limit, kind or "all")
-        ttl = 15.0
-        if cursor is None:
-            now_m = time.monotonic()
-            cached = self._history_cache.get(cache_key)
-            if cached is not None and (now_m - cached[0]) < ttl:
-                return cached[1]
-            async with self._history_lock:
-                now_m = time.monotonic()
-                cached = self._history_cache.get(cache_key)
-                if cached is not None and (now_m - cached[0]) < ttl:
-                    return cached[1]
-                try:
-                    resp = await self._fetch_history_uncached(
-                        limit=limit, cursor=None, kind=kind
-                    )
-                except ExnessRateLimitError:
-                    if cached is not None and (time.monotonic() - cached[0]) < 120.0:
-                        logger.warning(
-                            "exness_history_fallback_cache limit=%s kind=%s",
-                            limit,
-                            kind,
-                        )
-                        return cached[1]
-                    raise
-                self._history_cache[cache_key] = (time.monotonic(), resp)
-                return resp
-        return await self._fetch_history_uncached(limit=limit, cursor=cursor, kind=kind)
-
-    async def _fetch_history_uncached(
-        self,
-        *,
-        limit: int,
-        cursor: str | None,
-        kind: str,
-    ) -> TradingHistoryResponse:
-        # Account-wide (docs: ``instrument`` filter is optional): a closing deal of a bot
-        # position on another symbol must be visible.
-        data = await self._rest.get_deals_history(cursor=cursor, limit=limit)
-        currency = self._account_currency()
-        items: list[TradingHistoryItem] = []
-        for d in _history_deals(data):
-            raw_kind = str(d.get("type") or "close").strip().lower()
-            if raw_kind in (
-                "open",
-                "close",
-                "sl",
-                "tp",
-                "stop_out",
-                "balance",
-                "swap_fee",
-                "commission",
-                "cancelled",
-                "rejected",
-            ):
-                mapped_kind = raw_kind
-            elif "stop_out" in raw_kind or "stopout" in raw_kind:
-                mapped_kind = "stop_out"
-            elif "take_profit" in raw_kind or "takeprofit" in raw_kind or raw_kind == "tp_close":
-                mapped_kind = "tp"
-            elif "stop_loss" in raw_kind or "stoploss" in raw_kind or raw_kind == "sl_close":
-                mapped_kind = "sl"
-            elif "close" in raw_kind:
-                mapped_kind = "close"
-            else:
-                mapped_kind = "balance"
-            if kind and kind != "all":
-                if kind == "close" and mapped_kind not in ("close", "sl", "tp", "stop_out"):
-                    continue
-                if kind != "close" and mapped_kind != kind:
-                    continue
-            raw_price = str(d["price"]) if d.get("price") is not None else None
-            raw_reason = str(
-                d.get("reason") or d.get("close_reason") or d.get("comment") or ""
-            ).strip() or None
-            try:
-                profit, commission, swap = _deal_money(d, currency)
-            except ValueError as exc:
-                logger.warning("Skipping Exness deal with unsupported monetary data: %s", exc)
-                continue
-            is_close_deal = mapped_kind in ("close", "sl", "tp", "stop_out")
-            items.append(
-                TradingHistoryItem(
-                    id=str(d.get("deal_id") or d.get("id") or uuid.uuid4().hex),
-                    mode="real",
-                    kind=mapped_kind,  # type: ignore[arg-type]
-                    positionId=str(d["position_id"]) if d.get("position_id") else None,
-                    orderId=str(d["order_id"]) if d.get("order_id") else None,
-                    instrument=str(d.get("instrument") or self._rest.instrument_spec.instrument),
-                    side=d.get("direction"),
-                    volume=str(d.get("volume", "0.00")),
-                    entryPrice=raw_price if mapped_kind == "open" else None,
-                    exitPrice=raw_price if is_close_deal else None,
-                    commission=fmt_money(commission),
-                    swap=fmt_money(swap),
-                    netPnl=fmt_money(profit - commission + swap),
-                    reason=raw_reason,
-                    timestamp=_parse_timestamp(d.get("event_time") or d.get("create_time")),
-                )
-            )
-        return TradingHistoryResponse(
-            mode="real",
-            items=items,
-            nextCursor=data.get("next_cursor"),
+        items = annotate_history(
+            [r[2] for r in rows], close_side_is_position_side=False, hints=hints
         )
+        page: list[TradingHistoryItem] = []
+        last: tuple[float, int] | None = None
+        next_cursor: str | None = None
+        for (ts, seq, _), item in zip(rows, items, strict=True):
+            if before is not None and (ts, seq) >= before:
+                continue
+            if kind == "close" and item.kind not in ("close", "sl", "tp", "stop_out"):
+                continue
+            if kind not in ("", "all", "close") and item.kind != kind:
+                continue
+            if len(page) == limit and last is not None:
+                next_cursor = f"{last[0]:.6f}_{last[1]}"
+                break
+            page.append(item)
+            last = (ts, seq)
+        return TradingHistoryResponse(mode="real", items=page, nextCursor=next_cursor)
+
+    async def _refresh_history(self) -> None:
+        """Read the deals after the newest known one, at most every 15 seconds."""
+        async with self._history_lock:
+            read_at = self._history_cache.get("read")
+            if read_at is not None and time.monotonic() - read_at < 15.0:
+                return
+            now = utc_now()
+            oldest = now - self._rest.history_window("getDealsHistory")
+            since = oldest
+            if self._deals:
+                newest = datetime.fromtimestamp(max(r[0] for r in self._deals.values()), UTC)
+                since = min(max(oldest, newest - DEAL_OVERLAP), now - DEAL_OVERLAP)
+            cursor: str | None = None
+            seen: set[str] = set()
+            try:
+                while True:
+                    # Account-wide (docs: ``instrument`` filter is optional): a closing deal of a
+                    # bot position on another symbol must be visible.
+                    page = await self._rest.get_deals_history(
+                        from_ts=since, cursor=cursor, limit=200
+                    )
+                    self._keep_deals(page)
+                    cursor = page.get("next_cursor")
+                    if not cursor or cursor in seen:
+                        break
+                    seen.add(cursor)
+            except ExnessRateLimitError:
+                if read_at is None or time.monotonic() - read_at >= 120.0:
+                    raise
+                logger.warning("exness_history_fallback_cache")
+                return
+            await self._read_close_reasons()
+            cut = oldest.timestamp()
+            self._deals = {k: r for k, r in self._deals.items() if r[0] >= cut}
+            self._reason_known = {k: v for k, v in self._reason_known.items() if k in self._deals}
+            self._deals_synced = True
+            self._history_cache["read"] = time.monotonic()
+
+    async def _read_close_reasons(self) -> None:
+        """Docs: a deal is only ``open`` or ``close``. That a Stop Loss, Take Profit or stop out
+        closed the position stands in ``reason`` of the order behind the deal."""
+        ask = {
+            i.id: i for _, _, i in self._deals.values()
+            if i.kind == "close" and i.order_id and not i.reason and i.id not in self._reason_known
+        }
+        if not ask:
+            return
+        oldest = utc_now() - self._rest.history_window("getOrdersHistory")
+        since = max(min(i.timestamp for i in ask.values()) - DEAL_OVERLAP, oldest)
+        reasons: dict[str, str] = {}
+        cursor: str | None = None
+        seen: set[str] = set()
+        try:
+            while True:
+                page = await self._rest.get_orders_history(from_ts=since, cursor=cursor, limit=200)
+                for row in page.get("items") or []:
+                    order = row.get("order") or {}
+                    reasons[str(order.get("order_id"))] = str(order.get("reason") or "")
+                cursor = page.get("next_cursor")
+                if not cursor or cursor in seen:
+                    break
+                seen.add(cursor)
+        except (ExnessError, httpx.HTTPError, ValueError) as exc:
+            logger.warning("Exness order history unreadable, close reasons unknown: %s", exc)
+            return
+        settled = (utc_now() - DEAL_OVERLAP).timestamp()
+        for item in ask.values():
+            ts, seq, _ = self._deals[item.id]
+            kind = CLOSE_REASONS.get(reasons.get(str(item.order_id), ""))
+            if kind is not None:
+                self._deals[item.id] = (ts, seq, item.model_copy(update={"kind": kind}))
+            if str(item.order_id) in reasons or ts < settled:
+                self._reason_known[item.id] = kind
+
+    def _keep_deals(self, page: dict[str, Any]) -> None:
+        currency = self._account_currency()
+        for d in _history_deals(page):
+            item = self._history_item(d, currency)
+            if item is None:
+                continue
+            if item.kind == "close" and (kind := self._reason_known.get(item.id)) is not None:
+                item = item.model_copy(update={"kind": kind})
+            known = self._deals.get(item.id)
+            seq = known[1] if known is not None else next(self._deal_seq)
+            self._deals[item.id] = (item.timestamp.timestamp(), seq, item)
+
+    def _history_item(self, d: dict[str, Any], currency: str) -> TradingHistoryItem | None:
+        raw_kind = str(d.get("type") or "close").strip().lower()
+        if raw_kind in (
+            "open",
+            "close",
+            "sl",
+            "tp",
+            "stop_out",
+            "balance",
+            "swap_fee",
+            "commission",
+            "cancelled",
+            "rejected",
+        ):
+            mapped_kind = raw_kind
+        elif raw_kind == "admin_fee":
+            mapped_kind = "commission"  # charged for a position, not a deposit or withdrawal
+        elif "stop_out" in raw_kind or "stopout" in raw_kind:
+            mapped_kind = "stop_out"
+        elif "take_profit" in raw_kind or "takeprofit" in raw_kind or raw_kind == "tp_close":
+            mapped_kind = "tp"
+        elif "stop_loss" in raw_kind or "stoploss" in raw_kind or raw_kind == "sl_close":
+            mapped_kind = "sl"
+        elif "close" in raw_kind:
+            mapped_kind = "close"
+        else:
+            mapped_kind = "balance"
+        raw_price = str(d["price"]) if d.get("price") is not None else None
+        raw_reason = str(
+            d.get("reason") or d.get("close_reason") or d.get("comment") or ""
+        ).strip() or None
+        try:
+            profit, commission, swap = _deal_money(d, currency)
+        except ValueError as exc:
+            logger.warning("Skipping Exness deal with unsupported monetary data: %s", exc)
+            return None
+        timestamp = _parse_timestamp(d.get("event_time") or d.get("create_time"))
+        deal_id = d.get("deal_id") or d.get("id")
+        return TradingHistoryItem(
+            id=str(deal_id or uuid.uuid5(uuid.NAMESPACE_OID, json.dumps(d, sort_keys=True)).hex),
+            mode="real",
+            kind=mapped_kind,  # type: ignore[arg-type]
+            positionId=str(d["position_id"]) if d.get("position_id") else None,
+            orderId=str(d["order_id"]) if d.get("order_id") else None,
+            instrument=str(d.get("instrument") or self._rest.instrument_spec.instrument),
+            side=d.get("direction"),
+            volume=str(d.get("volume", "0.00")),
+            entryPrice=raw_price if mapped_kind == "open" else None,
+            exitPrice=raw_price if mapped_kind in ("close", "sl", "tp", "stop_out") else None,
+            commission=fmt_money(commission),
+            swap=fmt_money(swap),
+            netPnl=fmt_money(profit - commission + swap),
+            reason=raw_reason,
+            timestamp=timestamp,
+        )
+
+
+def _parse_history_cursor(cursor: str) -> tuple[float, int]:
+    try:
+        ts, seq = cursor.split("_")
+        return float(ts), int(seq)
+    except ValueError:
+        raise ExnessError(
+            "Unknown history cursor", http_status=400, code=3007,
+            error_message="REQUEST_INVALID_CURSOR",
+        ) from None

@@ -584,7 +584,7 @@ async def test_exness_real_adapter_cache_boundary_swap_history_account_type_clos
                             "commission": "-0.35",
                             "swap": "0.00",
                             "profit": "0.00",
-                            "event_time": "2026-05-01T09:00:00Z",
+                            "event_time": (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
                         },
                         {
                             "deal_id": "deal-close-1",
@@ -597,7 +597,7 @@ async def test_exness_real_adapter_cache_boundary_swap_history_account_type_clos
                             "commission": "-0.35",
                             "swap": "-1.15",
                             "profit": "50.00",
-                            "event_time": "2026-05-01T10:00:00Z",
+                            "event_time": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
                         },
                     ]
                 },
@@ -638,12 +638,13 @@ async def test_exness_real_adapter_cache_boundary_swap_history_account_type_clos
         acct = await adapter.get_account(tick)
         assert acct.account_type == "raw_spread"
 
-        # 2. list_positions floatingPnl includes + swap matching get_account
+        # 2. A position shows its own result, swap included. The account's floating PnL leaves the
+        # swap out: Exness books it to the balance at the moment it is charged.
         positions = await adapter.list_positions(tick)
         assert len(positions) == 1
         # 0.10 * (2652.00 - 2650.00) * 100 + (-1.25) = 20.00 - 1.25 = 18.75
         assert positions[0].floating_pnl == "18.75"
-        assert acct.floating_pnl == "18.75"
+        assert acct.floating_pnl == "20.00"
 
         # 3. _fetch_history_uncached: netPnl = profit + commission + swap, close entryPrice=None
         hist = await adapter.list_history(limit=20)
