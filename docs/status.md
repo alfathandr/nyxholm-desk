@@ -271,6 +271,48 @@ Yang perlu diketahui:
 - Kode hanya terkirim setelah admin menyambungkan OpenWA. Sebelum itu password admin direset dengan `gateway admin <email>`.
 - Order cepat bawaannya tanpa Stop Loss. Sakelar "SL dan TP otomatis di order cepat" ada di setelan Terminal.
 
+## Bot impor, jadwal, dan batas risiko
+
+Permintaan pemilik, 27 Desember 2026 (D19).
+
+| Bagian | Isi |
+|---|---|
+| Format | JSON berisi aturan entry dan exit dari indikator yang disediakan. Tidak ada kode yang dijalankan. Pemeriksanya menjelaskan setiap kesalahan dalam Bahasa Indonesia, dan pesannya bisa disalin ke AI |
+| Panduan | Tombol "Salin panduan untuk AI" dan "Unduh panduan" di halaman Bot, dibuat dari aturan yang sama dengan pemeriksanya |
+| Izin | Sakelar "Impor bot sendiri" per pengguna di halaman Pengguna. Diperiksa gateway. Mencabutnya mematikan bot impor pengguna itu |
+| Batas | 5 tersimpan dan 2 aktif bersamaan, diperiksa engine |
+| Pemilik | Tersimpan di database milik pembuatnya. Pengguna lain tidak punya jalan ke sana. Admin membaca aturan dan PnL tiap bot di halaman akun pengguna |
+| Jadwal | Hari dan jam WIB untuk setiap bot dan AI Autopilot. Di luar jadwal tidak ada entry baru, posisi yang terbuka tetap dijaga |
+| Preset modal | $10, $20, $50, $100, atau angka sendiri. Mengisi angka risiko yang masih bisa diubah |
+| Batas risiko | Setiap batas akun dan bot punya sakelar sendiri. Menyalakan bot tidak lagi mewajibkan batas rugi harian |
+
+Yang perlu diketahui:
+
+- Pemeriksa JSON hanya memeriksa bentuk, bukan apakah strateginya untung.
+- Batas milik Exness (margin, lot minimum, jarak level) tidak bisa dimatikan.
+- Preset AI Autopilot tidak disimpan di server. Layar mengenalinya dari angka risikonya.
+
+## Jurnal trading
+
+Permintaan pemilik, 27 Desember 2026 (D20). Engine: `app/journal.py`. Web: `/jurnal`, dan untuk admin `/pengguna/{id}/jurnal`.
+
+| Bagian | Isi |
+|---|---|
+| Tercatat sendiri | Setiap posisi yang ditutup: entry, exit, lot, biaya, hasil bersih, lama, sesi, cara tutup, pembuat, dan alasan entry dari bot atau AI |
+| Selama posisi terbuka | Stop Loss dan Take Profit pertama, setiap perubahannya, serta harga terbaik dan terburuk. Dibaca sekali per detik |
+| Dihitung | R, win rate, profit factor, rata-rata, penurunan terdalam, deret menang dan kalah, dan hasil per pembuat, instrumen, arah, sesi, hari, jam, cara tutup, dan tag |
+| Temuan | Kalimat dari angka yang sudah terjadi, mulai 5 trade. Contohnya Stop Loss yang digeser menjauh atau masuk lagi setelah rugi |
+| Diisi pengguna | Catatan, nilai eksekusi, dan tag per trade, serta catatan harian. Semuanya opsional dan tidak ada di alur order |
+| Unduh | CSV sesuai rentang dan saringan |
+| Pemisahan | Per akun Exness. Ganti akun mengganti jurnal, dan kembali ke akun lama memunculkannya lagi |
+
+Yang perlu diketahui:
+
+- Exness hanya menjawab riwayat 7 hari ke belakang. Trade yang lebih tua dari itu saat akun pertama dihubungkan tidak bisa masuk jurnal.
+- Stop Loss awal, harga terbaik, dan harga terburuk hanya ada bila engine menyala saat posisi terbuka. Bila tidak tercatat, layar mengatakannya, dan R tidak dihitung.
+- Harga terbaik dan terburuk dibaca per detik, jadi lonjakan yang lebih singkat bisa terlewat.
+- Perbandingan "masuk lagi setelah rugi" hanya melihat trade di rentang yang dipilih.
+
 ## Belum diuji
 
 - OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal.

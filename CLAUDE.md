@@ -58,6 +58,9 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Uang dan harga dari backend berupa string desimal. Jangan memakai float untuk nilai yang dikirim kembali.
 - Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.
 - Tampilkan `currentActivity` apa adanya tanpa emoji. Jangan membuat langkah, persentase, atau animasi berpikir palsu.
+- Bot impor hanya data JSON yang dibaca `app/pybots/custom.py` dan `rules.py`. Jangan pernah menjalankan kode dari pengguna. Batasnya 5 tersimpan dan 2 aktif, diperiksa engine, dan izinnya (`custom`) diperiksa gateway.
+- Setiap batas risiko boleh dimatikan pengguna. Jangan mewajibkannya lagi saat bot dinyalakan.
+- Jurnal (`app/journal.py`) disimpan per akun Exness. Yang tidak tercatat ditulis tidak tercatat, jangan ditebak. Catatan dan tag opsional, hanya di halaman jurnal, tidak pernah di alur order. Isi catatan tidak masuk audit.
 - Trading tidak meminta verifikasi tambahan apa pun. Jangan menambahkannya.
 
 ## Login dan hak akses
