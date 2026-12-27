@@ -51,6 +51,17 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/python-bots":                            trader,
 	"/v1/trading/python-bots/":                           trader,
 	"POST /v1/trading/positions/{id}/ratchet-permission": trader,
+
+	"POST /v1/trading/positions/close-many":               trader,
+	"POST /v1/trading/positions/{id}/close-by":            trader,
+	"PUT /v1/trading/positions/{id}/trailing":             trader,
+	"DELETE /v1/trading/positions/{id}/trailing":          trader,
+	"GET /v1/trading/history/orders":                      trader,
+	"GET /v1/trading/instruments/{instrument}/conditions": trader,
+	"GET /v1/trading/exness-account":                      trader,
+	"PUT /v1/trading/exness-account/leverage":             trader,
+	"PUT /v1/trading/exness-account/execution-type":       trader,
+	"POST /v1/trading/exness-account/deposit":             trader,
 }
 
 // guard puts the access rule of pattern in front of h. A route without a rule stops the gateway from starting.

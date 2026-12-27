@@ -243,6 +243,9 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"/v1/public/trading/chart":                           feat.PublicTradingChartHandler(),
 		"/v1/public/trading/board":                           feat.PublicTradingBoardHandler(),
 	}
+	for pattern, action := range forwarded {
+		extra[pattern] = feat.forwardHandler(action)
+	}
 	for pattern, h := range extra {
 		if extra[pattern], err = feat.guard(pattern, h); err != nil {
 			return nil, err

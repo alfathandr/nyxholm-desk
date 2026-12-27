@@ -116,6 +116,17 @@ var routeAccess = map[string]map[string]who{
 	"/v1/trading/python-bots":                            {"GET /v1/trading/python-bots": onEngine},
 	"/v1/trading/python-bots/":                           botAccess(),
 	"POST /v1/trading/positions/{id}/ratchet-permission": {"POST /v1/trading/positions/1/ratchet-permission": onEngine},
+
+	"POST /v1/trading/positions/close-many":               {"POST /v1/trading/positions/close-many": onEngine},
+	"POST /v1/trading/positions/{id}/close-by":            {"POST /v1/trading/positions/1/close-by": onEngine},
+	"PUT /v1/trading/positions/{id}/trailing":             {"PUT /v1/trading/positions/1/trailing": onEngine},
+	"DELETE /v1/trading/positions/{id}/trailing":          {"DELETE /v1/trading/positions/1/trailing": onEngine},
+	"GET /v1/trading/history/orders":                      {"GET /v1/trading/history/orders": onEngine},
+	"GET /v1/trading/instruments/{instrument}/conditions": {"GET /v1/trading/instruments/XAUUSD/conditions": onEngine},
+	"GET /v1/trading/exness-account":                      {"GET /v1/trading/exness-account": onEngine},
+	"PUT /v1/trading/exness-account/leverage":             {"PUT /v1/trading/exness-account/leverage": onEngine},
+	"PUT /v1/trading/exness-account/execution-type":       {"PUT /v1/trading/exness-account/execution-type": onEngine},
+	"POST /v1/trading/exness-account/deposit":             {"POST /v1/trading/exness-account/deposit": onEngine},
 }
 
 func botAccess() map[string]who {

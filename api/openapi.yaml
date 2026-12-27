@@ -771,6 +771,7 @@ components:
           type: boolean
           nullable: true
           description: Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position.
+        trailingDistance: { type: string, nullable: true, description: "Jarak trailing stop yang dijalankan engine, dalam harga." }
     TradingPositionsResponse:
       type: object
       required: [mode, items]
@@ -781,12 +782,12 @@ components:
           items: { $ref: "#/components/schemas/TradingPosition" }
     TradingOpenPositionRequest:
       type: object
-      required: [side, volume, stopLoss]
+      required: [side, volume]
       properties:
         instrument: { type: string, default: XAUUSD, maxLength: 16 }
         side: { $ref: "#/components/schemas/TradingSide" }
         volume: { type: string, description: "Lot XAU/USD (string desimal, mis. 0.05)" }
-        stopLoss: { type: string, description: "Wajib diisi (Hard Risk Guard)" }
+        stopLoss: { type: string, nullable: true, description: "Boleh kosong untuk order manual. Bot dan AI wajib mengisinya." }
         takeProfit: { type: string, nullable: true }
         deviationPoints: { type: integer, minimum: 0, maximum: 500 }
         comment: { type: string, maxLength: 64 }
@@ -831,6 +832,8 @@ components:
         comment: { type: string, maxLength: 64 }
     TradingModifyOrderRequest:
       type: object
+      description: Hanya kolom yang dikirim yang berubah. null menghapus Stop Loss atau Take Profit.
+      x-go-type: json.RawMessage
       properties:
         price: { type: string, nullable: true }
         stopLoss: { type: string, nullable: true }

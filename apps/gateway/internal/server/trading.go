@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -132,23 +131,12 @@ func (f *Features) OpenTradingPosition(ctx context.Context, req api.OpenTradingP
 	if err := f.tradingReady(); err != nil {
 		return nil, err
 	}
-	real, gerr := f.tradingWriteGate(ctx, true, "open")
-	if gerr != nil {
-		return nil, gerr
-	}
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/positions", req.Body, requestIdempotencyKey(ctx), &out); err != nil {
 		f.record(ctx, "trading.position.open", "failure", nil)
 		return nil, mapTradingErr(err)
 	}
 	f.record(ctx, "trading.position.open", "success", map[string]string{"mode": string(out.Mode), "op": out.OperationId})
-	if real || out.Mode == api.Real {
-		b := req.Body
-		f.notifyManualReal(ctx, manualRealAction{
-			Verb: "buka posisi", Instrument: optStr(b.Instrument), Side: string(b.Side), Volume: b.Volume,
-			PositionID: optStr(out.PositionId), StopLoss: b.StopLoss, TakeProfit: optStr(b.TakeProfit),
-		})
-	}
 	return api.OpenTradingPosition202JSONResponse(out), nil
 }
 
@@ -160,21 +148,12 @@ func (f *Features) CloseTradingPosition(ctx context.Context, req api.CloseTradin
 	if req.Params.Volume != nil && *req.Params.Volume != "" {
 		path += "?volume=" + url.QueryEscape(*req.Params.Volume)
 	}
-	// Leaving the market is never rate limited.
-	real, _ := f.tradingWriteGate(ctx, false, "close")
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodDelete, path, nil, requestIdempotencyKey(ctx), &out); err != nil {
 		f.record(ctx, "trading.position.close", "failure", map[string]string{"id": req.Id})
 		return nil, mapTradingErr(err)
 	}
 	f.record(ctx, "trading.position.close", "success", map[string]string{"id": req.Id, "mode": string(out.Mode)})
-	if real || out.Mode == api.Real {
-		a := manualRealAction{Verb: "tutup posisi", PositionID: req.Id}
-		if req.Params.Volume != nil && strings.TrimSpace(*req.Params.Volume) != "" {
-			a.Verb, a.Volume = "tutup sebagian posisi", strings.TrimSpace(*req.Params.Volume)
-		}
-		f.notifyManualReal(ctx, a)
-	}
 	return api.CloseTradingPosition202JSONResponse(out), nil
 }
 
@@ -193,28 +172,9 @@ func (f *Features) PlaceTradingOrder(ctx context.Context, req api.PlaceTradingOr
 	if err := f.tradingReady(); err != nil {
 		return nil, err
 	}
-	real, gerr := f.tradingWriteGate(ctx, true, "place_order")
-	if gerr != nil {
-		return nil, gerr
-	}
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/orders", req.Body, requestIdempotencyKey(ctx), &out); err != nil {
 		return nil, mapTradingErr(err)
-	}
-	if real || out.Mode == api.Real {
-		b := req.Body
-		verb := "pasang order " + string(b.OrderType)
-		if b.OrderType == api.TradingPlaceOrderRequestOrderType("sltp") {
-			verb = "atur SL/TP posisi"
-		}
-		a := manualRealAction{
-			Verb: verb, Instrument: optStr(b.Instrument), Volume: optStr(b.Volume), Price: optStr(b.Price),
-			PositionID: optStr(b.PositionId), StopLoss: optStr(b.StopLoss), TakeProfit: optStr(b.TakeProfit),
-		}
-		if b.Side != nil {
-			a.Side = string(*b.Side)
-		}
-		f.notifyManualReal(ctx, a)
 	}
 	return api.PlaceTradingOrder202JSONResponse(out), nil
 }
@@ -224,20 +184,9 @@ func (f *Features) ModifyTradingOrder(ctx context.Context, req api.ModifyTrading
 		return nil, err
 	}
 	path := "/v1/trading/orders/" + url.PathEscape(req.Id)
-	real, gerr := f.tradingWriteGate(ctx, true, "modify_order")
-	if gerr != nil {
-		return nil, gerr
-	}
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPatch, path, req.Body, requestIdempotencyKey(ctx), &out); err != nil {
 		return nil, mapTradingErr(err)
-	}
-	if real || out.Mode == api.Real {
-		b := req.Body
-		f.notifyManualReal(ctx, manualRealAction{
-			Verb: "ubah SL/TP atau harga order", PositionID: optStr(out.PositionId), Price: optStr(b.Price),
-			StopLoss: optStr(b.StopLoss), TakeProfit: optStr(b.TakeProfit), Detail: "ID order " + req.Id,
-		})
 	}
 	return api.ModifyTradingOrder202JSONResponse(out), nil
 }
@@ -247,14 +196,9 @@ func (f *Features) CancelTradingOrder(ctx context.Context, req api.CancelTrading
 		return nil, err
 	}
 	path := "/v1/trading/orders/" + url.PathEscape(req.Id)
-	// Leaving the market is never rate limited.
-	real, _ := f.tradingWriteGate(ctx, false, "cancel_order")
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodDelete, path, nil, requestIdempotencyKey(ctx), &out); err != nil {
 		return nil, mapTradingErr(err)
-	}
-	if real || out.Mode == api.Real {
-		f.notifyManualReal(ctx, manualRealAction{Verb: "batalkan order", Detail: "ID order " + req.Id})
 	}
 	return api.CancelTradingOrder202JSONResponse(out), nil
 }
@@ -321,8 +265,6 @@ func (f *Features) TriggerTradingKillSwitch(ctx context.Context, req api.Trigger
 	if err := f.tradingReady(); err != nil {
 		return nil, err
 	}
-	// The kill switch is an emergency exit: it is never rate limited, but a real-mode trigger is announced.
-	real, _ := f.tradingWriteGate(ctx, false, "kill_switch")
 	var out api.TradingKillSwitchResult
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/kill-switch", req.Body, requestIdempotencyKey(ctx), &out); err != nil {
 		f.record(ctx, "trading.kill_switch", "failure", nil)
@@ -332,12 +274,7 @@ func (f *Features) TriggerTradingKillSwitch(ctx context.Context, req api.Trigger
 		"closed":    strconv.Itoa(out.ClosedPositions),
 		"cancelled": strconv.Itoa(out.CancelledOrders),
 	})
-	if real {
-		f.notifyManualReal(ctx, manualRealAction{
-			Verb: "kill switch", Severity: "critical",
-			Detail: fmt.Sprintf("%d posisi ditutup dan %d order dibatalkan", out.ClosedPositions, out.CancelledOrders),
-		})
-	}
+	f.notifyKillSwitch(ctx, out)
 	return api.TriggerTradingKillSwitch200JSONResponse(out), nil
 }
 

@@ -170,7 +170,7 @@ func b2i(v bool) int {
 func EventCategory(event string) (string, bool) {
 	e := strings.ToLower(strings.TrimSpace(event))
 	switch e {
-	case "position_opened", "position_closed", "position_partial", "position_partially_closed", "autopilot_schedule", ManualOrderActionEvent:
+	case "position_opened", "position_closed", "position_partial", "position_partially_closed", "autopilot_schedule", KillSwitchEvent:
 		return CategoryExecution, true
 	case "sltp_modified", "ratchet":
 		return CategoryRatchet, true
@@ -190,8 +190,8 @@ func EventCategory(event string) (string, bool) {
 	return "", false
 }
 
-// ManualOrderActionEvent is the gateway raised event for a manual order action in real mode (ADR-0023).
-const ManualOrderActionEvent = "manual_order_action"
+// KillSwitchEvent is raised by the gateway when the kill switch is used from the web.
+const KillSwitchEvent = "kill_switch"
 
 // SkipBySeverity reports whether the event must not be sent: INFO is only for daily reports.
 func SkipBySeverity(severity, category string) bool {
