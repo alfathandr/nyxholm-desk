@@ -1,7 +1,8 @@
 "use client";
 
+import { botOf } from "./bot-id";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { Icon, IconButton, Button, Segmented, Switch, BotBadge, BOTS, cx } from "./base";
+import { Icon, IconButton, Button, Segmented, Switch, BotBadge, cx } from "./base";
 import type {
   AiFeedDecision,
   AiLiveState,
@@ -134,17 +135,17 @@ export function DecisionLogItem({
   const [open, setOpen] = useState(defaultOpen),
     [t, ic, tone] = DEC[decision];
   return (
-    <article className="nx-log" style={{ "--bot": `var(--bot-${BOTS[bot].v})` }}>
+    <article className="nx-log" style={{ "--bot": `var(--bot-${botOf(bot).v})` }}>
       <span className="nx-log-rail" aria-hidden>
         <span className="nx-log-ic">
-          <Icon name={BOTS[bot].icon} size={16} />
+          <Icon name={botOf(bot).icon} size={16} />
         </span>
       </span>
       <div className="nx-log-body">
         <button type="button" className="nx-log-head" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="nx-grow">
             <span className="label">
-              {BOTS[bot].name}
+              {botOf(bot).name}
               {cycle ? <span className="nx-num"> #{cycle}</span> : null}
             </span>
             <span className="caption nx-muted nx-num">
@@ -271,7 +272,7 @@ function FeedDecision({
   fresh,
 }: AiFeedDecision) {
   const [t, ic, tone] = DEC[decision],
-    b = BOTS[bot];
+    b = botOf(bot);
   return (
     <article className={cx("nx-fdec", fresh && "is-fresh")} aria-label={[b.name, symbol, t].filter(Boolean).join(", ")}>
       <header>

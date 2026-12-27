@@ -1,4 +1,5 @@
 /** Data contoh untuk mock API. Angkanya mengikuti contoh di docs/desain/ui/data.js. Tidak dipakai aplikasi. */
+import { randomUUID } from "node:crypto";
 import type { ExnessAccount } from "../../src/lib/api/types/accounts.ts";
 import type { TradingAutopilotState } from "../../src/lib/api/types/autopilot.ts";
 import type { GuestBoard, GuestDecision, PublicActivity, PublicSignal } from "../../src/lib/api/public.ts";
@@ -6,10 +7,12 @@ import type {
   BacktestResult,
   BotAuditItem,
   BotChartActivity,
+  BotDefinition,
   BotExposure,
   BotRisk,
   BotSummary,
   BotTrade,
+  CustomBot,
   PythonBotId,
 } from "../../src/lib/api/types/bots.ts";
 import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
@@ -326,9 +329,10 @@ export const botTrades = (): BotTrade[] =>
     ];
   });
 
-const bot = (id: PythonBotId, over: Partial<BotSummary>): BotSummary => ({
+const nameOf = (id: string) => (NAMES as Record<string, string>)[id] ?? id;
+export const bot = (id: PythonBotId, over: Partial<BotSummary>): BotSummary => ({
   botId: id,
-  botName: NAMES[id],
+  botName: nameOf(id),
   enabled: true,
   executionMode: "live",
   status: "SCANNING",
@@ -515,7 +519,55 @@ export const botRisk = (): BotRisk => ({
   maxDailyLossUsd: 1.5,
   maxPositionsPerInstrument: 1,
   maxOpenPositions: 2,
+  maxConsecutiveLosses: 3,
+  cooldownSecondsAfterStreak: 1800,
+  maxTradesPerHour: 6,
+  capitalUsd: null,
+  enableRiskCap: true,
+  enableDailyLossHalt: true,
+  enablePositionLimit: true,
+  enableLossStreakCooldown: true,
+  enableTradesPerHour: true,
 });
+export const EXAMPLE = {
+  versi: 1,
+  nama: "EMA Pullback",
+  keterangan: "Ikut tren M15, masuk saat RSI M5 pulih dari koreksi.",
+  instrumen: ["XAUUSD"],
+  timeframe: "M5",
+  buy: [
+    { kiri: "ema(20)@M15", op: ">", kanan: "ema(50)@M15" },
+    { kiri: "rsi(14)", op: "memotong_naik", kanan: 40 },
+  ],
+  sell: [
+    { kiri: "ema(20)@M15", op: "<", kanan: "ema(50)@M15" },
+    { kiri: "rsi(14)", op: "memotong_turun", kanan: 60 },
+  ],
+  stopLoss: { atr: 1.5 },
+  takeProfit: { rr: 2 },
+  jaga: { breakEvenDiR: 1 },
+  jam: { mulai: "14:00", selesai: "23:00", hari: "Mon-Fri" },
+};
+/** Disalin dari jawaban engine untuk contoh di atas. */
+export const EXAMPLE_SUMMARY = [
+  "Instrumen XAUUSD, dibaca di candle M5 yang sudah selesai.",
+  "Buy bila EMA 20 di M15 di atas EMA 50 di M15; RSI 14 memotong naik 40.",
+  "Sell bila EMA 20 di M15 di bawah EMA 50 di M15; RSI 14 memotong turun 60.",
+  "Stop Loss: 1.5 x ATR 14 M5 dari entry.",
+  "Take Profit: 2 x jarak Stop Loss.",
+  "Stop Loss pindah ke break even saat untung 1R.",
+  "Aktif Sen-Jum 14:00-23:00 WIB.",
+];
+export const customBot = (definition: BotDefinition, id = randomUUID().slice(0, 8)): CustomBot => ({
+  botId: `custom_${id}`,
+  botName: String(definition["nama"]),
+  definition,
+  summary: EXAMPLE_SUMMARY,
+  usable: true,
+  createdAt: ago(0),
+  updatedAt: ago(0),
+});
+
 
 export const exness = (id: string, alias: string, over: Partial<ExnessAccount>): ExnessAccount => ({
   id,
@@ -569,7 +621,7 @@ export const audit = (): BotAuditItem[] =>
   AUDIT.map(([min, botId, instrument, eventType, skipReason, message], i) => ({
     id: `a${i}`,
     botId,
-    botName: NAMES[botId],
+    botName: nameOf(botId),
     instrument,
     eventType,
     mode: "live",

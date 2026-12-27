@@ -2,6 +2,7 @@
 
 /** Gabungan data dan adaptor yang dipakai lebih dari satu layar. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { groupOf } from "@/components/ui/bot-id";
 import type { BotId } from "@/components/ui/types";
 import { ApiError } from "@/lib/api/http";
 import { clock } from "@/lib/format";
@@ -121,7 +122,8 @@ export function useTrades() {
   return useMemo(() => tradeViews(desk, items ?? []), [desk, items]);
 }
 
-const LIST: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner"];
+const LIST: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "custom"];
+const rank = (b: BotView) => LIST.indexOf(groupOf(b.bot));
 /** Pengawasan posisi oleh AI memakai biaya AI, jadi hanya ada untuk admin. */
 function withoutAi({ aiGuard: _, ...b }: BotView): BotView {
   if (!("aiGuard" in b.settings)) return b;
@@ -142,7 +144,7 @@ export function useBotViews(): BotView[] {
       [
         ...(ai ? [{ ...aiBot(desk, ai, history ?? [], positions ?? [], active), ...(mode ? { mode } : {}) }] : []),
         ...(bots ?? []).map((b) => (admin ? pythonBot(b, modeOf(desk)) : withoutAi(pythonBot(b, modeOf(desk))))),
-      ].sort((a, b) => LIST.indexOf(a.bot) - LIST.indexOf(b.bot)),
+      ].sort((a, b) => rank(a) - rank(b)),
     [desk, bots, ai, history, positions, active, mode, admin],
   );
 }

@@ -373,6 +373,7 @@ export interface TradingInstrumentRiskLimits {
   blockArmedOnLlmTimeout?: boolean | null;
 }
 
+export type AccountLimit = "openPositions" | "lotPerTrade" | "totalLots" | "spread";
 export interface TradingRiskLimits {
   /** Selalu true di safety belt */
   requireStopLoss: boolean;
@@ -392,6 +393,8 @@ export interface TradingRiskLimits {
   /** Batas entry drift legacy alias */
   maxEntryDriftUsd?: string | null;
   activeInstrument?: string | null;
+  /** Batas yang dimatikan pemilik akun. Angkanya tetap tersimpan. Dua batas lain mati lewat nilainya: rugi harian 0 dan risiko per trade kosong. */
+  disabledLimits?: AccountLimit[];
   /** Batas spread maksimal dalam quote price units */
   maxSpreadPrice?: string | null;
   /** Batas biaya spread maksimal dalam USD ($) */
@@ -453,7 +456,7 @@ export interface TradingRiskLimits {
 export type TradingRiskLimitsUpdate = Partial<
   Pick<
     TradingRiskLimits,
-    "maxDailyLossUsd" | "maxRiskPerTradeUsd" | "maxOpenPositions" | "maxTotalPositions" | "maxLotPerTrade" | "riskMode" | "riskValue"
+    "maxDailyLossUsd" | "maxRiskPerTradeUsd" | "maxOpenPositions" | "maxTotalPositions" | "maxLotPerTrade" | "riskMode" | "riskValue" | "disabledLimits"
   >
 > & { activeInstrument?: string; maxTotalLots?: string };
 

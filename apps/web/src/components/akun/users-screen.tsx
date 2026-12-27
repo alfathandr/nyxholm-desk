@@ -1,11 +1,12 @@
 "use client";
 
+import { botOf } from "@/components/ui/bot-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, ModeTag, Switch } from "@/components/ui";
-import { BOTS, cx } from "@/components/ui/base";
+import { cx } from "@/components/ui/base";
 import { TextField } from "@/components/ui/field";
 import { Load } from "@/components/layar/parts";
 import { usersApi, type GrantedBot, type ManagedUser, type UserTrading } from "@/lib/api/auth";
@@ -15,7 +16,7 @@ import { goodLength, RULE } from "@/lib/password";
 import { Screen, useTask, when } from "./frame";
 
 export const KEY = ["akun", "pengguna"];
-const GRANTED: GrantedBot[] = ["mm_hunter", "trend_runner"];
+const GRANTED: GrantedBot[] = ["mm_hunter", "trend_runner", "custom"];
 
 /** Password acak 16 karakter, tanpa huruf yang mudah tertukar saat diketik ulang. */
 const LETTERS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -74,7 +75,8 @@ function Bots({ value, disabled, onChange }: { value: GrantedBot[]; disabled: bo
       {GRANTED.map((b) => (
         <Switch
           key={b}
-          label={BOTS[b].name}
+          label={b === "custom" ? "Impor bot sendiri" : botOf(b).name}
+          {...(b === "custom" ? { hint: "Bisa mengimpor bot dari JSON. Bila dimatikan, bot impornya ikut berhenti." } : {})}
           checked={value.includes(b)}
           disabled={disabled}
           onChange={(on) => onChange(GRANTED.filter((x) => (x === b ? on : value.includes(x))))}

@@ -1,5 +1,5 @@
 import { request, type SendOptions } from "./http";
-import type { BotChartActivity, BotsOverview, BotTrade } from "./types/bots";
+import type { BotChartActivity, BotsOverview, BotTrade, CustomBots } from "./types/bots";
 import type { ExnessMode } from "./types/accounts";
 import type {
   TradingAccount,
@@ -12,8 +12,8 @@ import type {
 } from "./types/trading";
 
 export type Role = "admin" | "user";
-/** Bot yang izinnya diatur admin. AI Autopilot tidak pernah dibagikan. */
-export type GrantedBot = "mm_hunter" | "trend_runner";
+/** Bot yang izinnya diatur admin. `custom`: boleh mengimpor bot sendiri. AI Autopilot tidak pernah dibagikan. */
+export type GrantedBot = "mm_hunter" | "trend_runner" | "custom";
 
 export interface Me {
   id: string;
@@ -117,6 +117,8 @@ export function userDesk(user: string) {
     orders: (s?: AbortSignal) => get<TradingOrdersResponse>("orders", s),
     history: (q: { limit?: number; cursor?: string }, s?: AbortSignal) => get<TradingHistoryResponse>("history", s, q),
     overview: (s?: AbortSignal) => get<BotsOverview>("python-bots", s),
+    /** Bot impor pengguna itu beserta aturannya. */
+    custom: (s?: AbortSignal) => get<CustomBots>("python-bots/custom", s),
     chartActivity: (instrument: string, s?: AbortSignal) =>
       get<BotChartActivity>("python-bots/chart-activity", s, { instrument, limit: 200 }),
     trades: (q: { since?: string; limit?: number; cursor?: string }, s?: AbortSignal) =>

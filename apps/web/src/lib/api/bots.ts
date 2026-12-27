@@ -6,12 +6,15 @@ import type {
   BotChartActivity,
   BotExposure,
   BotInstrumentToggleResult,
-  BotRisk,
-  BotRiskPatch,
+  BotConfig,
+  BotConfigPatch,
   BotRunMode,
   BotSummary,
   BotsOverview,
   BotTrade,
+  CustomBots,
+  CustomCheck,
+  CustomGuide,
   PythonBotId,
   WatchChartResponse,
 } from "./types/bots";
@@ -47,18 +50,28 @@ export const botsApi = {
   backtest: (bot: PythonBotId, body: BacktestBody, s?: Signal) =>
     request<BacktestResult>(`${B}/${bot}/backtest`, { method: "POST", body, ...(s ? { signal: s } : {}) }),
 
-  risk: (bot: PythonBotId, s?: Signal) =>
-    get<{ activeConfig: { risk: BotRisk } }>(`/${bot}`, s, { fields: "activeConfig", includeSchema: "false" }).then(
-      (r) => r.activeConfig.risk,
-    ),
+  config: (bot: PythonBotId, s?: Signal) =>
+    get<{ activeConfig: BotConfig }>(`/${bot}`, s, { fields: "activeConfig", includeSchema: "false" }).then((r) => r.activeConfig),
   /** Hanya field yang dikirim yang berubah. */
-  saveRisk: (bot: PythonBotId, risk: BotRiskPatch, confirmLive: boolean, key: string) =>
+  saveConfig: (bot: PythonBotId, config: BotConfigPatch, confirmLive: boolean, key: string) =>
     write<unknown>(
       "PUT",
       `/${bot}/config`,
-      { updatedBy: "user", config: { risk }, ...(confirmLive ? { confirmLive: true } : {}) },
+      { updatedBy: "user", config, ...(confirmLive ? { confirmLive: true } : {}) },
       key,
     ),
+
+  /** Bot impor milik pengguna ini. */
+  custom: (s?: Signal) => get<CustomBots>("/custom", s),
+  /** Panduan format yang bisa disalin ke AI. */
+  guide: (s?: Signal) => get<CustomGuide>("/custom/guide", s),
+  /** Hanya memeriksa. Tidak menyimpan apa pun. */
+  checkCustom: (text: string, replaceBotId?: PythonBotId) =>
+    request<CustomCheck>(`${B}/custom/check`, { method: "POST", body: { text, ...(replaceBotId ? { replaceBotId } : {}) } }),
+  importCustom: (text: string, replaceBotId: PythonBotId | undefined, key: string) =>
+    write<BotSummary>("POST", "/custom", { text, updatedBy: "user", ...(replaceBotId ? { replaceBotId } : {}) }, key),
+  deleteCustom: (bot: PythonBotId, key: string) =>
+    request<{ deleted: string }>(`${B}/custom/${bot}`, { method: "DELETE", idempotencyKey: key }),
 
   start: (bot: PythonBotId, executionMode: BotRunMode, confirmLive: boolean, key: string) =>
     write<BotSummary>("POST", `/${bot}/start`, { executionMode, confirmLive }, key),

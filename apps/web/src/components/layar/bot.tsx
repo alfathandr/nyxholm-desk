@@ -1,8 +1,8 @@
 "use client";
 
+import { botOf } from "@/components/ui/bot-id";
 import { useState } from "react";
 import { BotCard, RiskGuard } from "@/components/ui";
-import { BOTS } from "@/components/ui/base";
 import type { BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
 import { useAutopilot, useBots, useLimits, useStatus } from "@/lib/desk/data";
@@ -10,6 +10,7 @@ import { activeText, useBotViews, useLock, useNoAccount, useOffline, useRisk } f
 import { slots, useActions } from "./actions";
 import { Connect } from "./akun";
 import { Positions } from "./cards";
+import { CustomCard } from "./custom-bots";
 import { AuditRows, Settings } from "./panels";
 import { Empty, Head, Load } from "./parts";
 import { MobileTitle } from "./shell";
@@ -24,7 +25,7 @@ function Cards({ picked, onPick, audit }: { picked?: BotKey | undefined; onPick:
   const views = useBotViews();
   if (!views.length) return <Empty>Belum ada bot yang diizinkan untuk akun Anda.</Empty>;
   return views.map((view) => {
-    const { settings: _s, today: _t, month: _m, monthSince: _d, note: _n, ...b } = view;
+    const { settings: _s, today: _t, month: _m, monthSince: _d, note: _n, schedule: _h, ...b } = view;
     return (
       <div
         key={b.bot}
@@ -64,7 +65,7 @@ function Guard() {
 
 const Audit = ({ bot }: { bot: BotKey }) => (
   <section className="nx-card" style={{ gap: 4 }}>
-    <h3 className="heading">Log audit {BOTS[bot].name}</h3>
+    <h3 className="heading">Log audit {botOf(bot).name}</h3>
     <AuditRows bot={bot} />
   </section>
 );
@@ -73,7 +74,7 @@ export function Bot() {
   const { screen, open } = useUi();
   const [chosen, setPicked] = useState<BotKey>("mm_hunter");
   const views = useBotViews();
-  /* Bot yang dipilih bisa saja tidak diizinkan untuk pengguna ini. */
+  /* Bot yang dipilih bisa saja tidak diizinkan untuk pengguna ini, atau sudah dihapus. */
   const picked = views.length && !views.some((v) => v.bot === chosen) ? views[0]!.bot : chosen;
   const killed = !!useStatus().data?.haltActive;
   const none = useNoAccount();
@@ -86,6 +87,7 @@ export function Bot() {
         <Load name="Bot" as="cards" space={956} of={of}>
           <Cards onPick={(bot) => open({ kind: "bot", bot })} audit />
         </Load>
+        <CustomCard />
         <Guard />
       </main>
     );
@@ -104,6 +106,7 @@ export function Bot() {
           <Cards picked={beside ? picked : undefined} onPick={pick} />
         </div>
       </Load>
+      <CustomCard />
       <Head title="Posisi yang dipegang bot" more="Buka chart" href="/terminal" />
       <Positions two bots empty={<Empty>Tidak ada posisi yang dipegang bot.</Empty>} />
     </>

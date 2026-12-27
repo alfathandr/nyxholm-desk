@@ -1,4 +1,5 @@
 /** Potongan kecil yang dipakai semua adaptor: instrumen, pembuat, teks AI, dan uang. */
+import { groupOf, isCustom, nameBot } from "@/components/ui/bot-id";
 import type { BotId, Mode, Symbol4 } from "@/components/ui/types";
 import type { InstrumentSpec } from "@/lib/api/types/market";
 import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
@@ -17,16 +18,20 @@ export function symbolOf(s: string | null | undefined): Symbol4 | null {
   return SYMBOLS.find((x) => t.startsWith(x)) ?? null;
 }
 
-export const BOT_ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
+export const BOT_ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "custom", "manual"];
+/** Pembuat yang tidak punya tombol filter, misalnya yang tidak diketahui, selalu tampil. */
+export const seenIn = (b: BotId, picked: BotId[]) => !BOT_ORDER.includes(groupOf(b)) || picked.includes(groupOf(b));
 interface Owned {
   botId?: string | null;
+  botName?: string | null;
   origin?: string | null;
   positionOrigin?: string | null;
 }
 /** Pembuat posisi: `botId` dari engine, lalu asal posisi. `unknown` bila keduanya tidak dikirim. */
 export function ownerOf(p: Owned): BotId {
   const id = p.botId as BotId | null | undefined;
-  if (id && (BOT_ORDER.includes(id) || id === "python_bot")) return id;
+  if (id && isCustom(id)) nameBot(id, p.botName);
+  if (id && (BOT_ORDER.includes(id) || id === "python_bot" || isCustom(id))) return id;
   if (id) return "unknown";
   /* Pada riwayat, `origin` berarti siapa yang menutup. Asal posisinya ada di `positionOrigin`. */
   const from = "positionOrigin" in p ? p.positionOrigin : p.origin;

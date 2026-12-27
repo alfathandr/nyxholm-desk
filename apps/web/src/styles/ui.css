@@ -341,3 +341,9 @@ a.nx-btn,a.nx-iconbtn{text-decoration:none}a.nx-btn-primary,a.nx-btn-primary:hov
 .nx-lvl-x{display:grid;place-items:center;width:32px;color:var(--text)}.nx-lvl .nx-lvl-x::after{right:-12px}
 .nx-chartbox.is-dense .nx-lvl{height:22px;font-size:11px;line-height:22px}.nx-chartbox.is-dense .nx-lvl>*{padding:0 6px}.nx-chartbox.is-dense .nx-lvl button::after,.nx-chartbox.is-dense .nx-lvl-grip::after{inset:-11px 0}
 .nx-many{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2)}.nx-many .nx-btn{padding:0 6px;white-space:nowrap}
+.nx-area{display:block;width:100%;padding:12px 14px;border:0;outline:0;resize:vertical;border-radius:var(--radius-lg);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--text);font:16px/22px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.nx-area:focus{box-shadow:inset 0 0 0 2px var(--accent)}.nx-area::placeholder{color:var(--text-muted);opacity:1}
+@media(min-width:768px){.nx-area{font-size:13px;line-height:19px}}
+.nx-rules{display:grid;gap:6px;padding-left:20px;overflow-wrap:anywhere}ul.nx-rules{list-style:disc}ol.nx-rules{list-style:decimal}
+.nx-rowbtn{display:flex;align-items:center;width:100%;min-height:var(--touch);gap:8px;text-align:left}
+/* Tujuh hari selalu satu baris. */
+.nx-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.nx-days .nx-chip{justify-content:center;padding:0;border-radius:var(--radius-md);font-size:13px}.nx-days .nx-chip:disabled{color:var(--text-muted)}

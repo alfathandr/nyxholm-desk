@@ -1,4 +1,5 @@
 /** Isi gambar yang dibagikan. Nama dan nomor akun tidak pernah masuk ke sini. */
+import { isCustom } from "@/components/ui/bot-id";
 import type {
   BotId,
   Candle,
@@ -88,7 +89,8 @@ export function sharePortfolio(
     const { curve, stats } = performance(d, h.items, p, now);
     const by = new Map<BotId, number>();
     for (const t of list) by.set(t.bot, (by.get(t.bot) ?? 0) + t.pnl);
-    const order = [...BOT_ORDER, "python_bot", "unknown"] as BotId[];
+    const mine = [...by.keys()].filter(isCustom);
+    const order: BotId[] = [...BOT_ORDER.flatMap((b) => (b === "custom" ? mine : [b])), "python_bot", "unknown"];
     return {
       value: FILE[p],
       label: p,

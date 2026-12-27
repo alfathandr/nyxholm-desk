@@ -1,7 +1,8 @@
 "use client";
 
+import { botOf } from "./bot-id";
 import { useEffect, useRef, useState } from "react";
-import { IconButton, Button, Segmented, Switch, BOTS } from "./base";
+import { IconButton, Button, Segmented, Switch } from "./base";
 import type { BotId, ShareOrderData, SharePortfolioData, Tone, ShareCardProps, ShareSheetProps, WordmarkProps } from "./types";
 
 /* Wordmark Nyxholm, sama dengan logo/nyxholm-tulisan-terang.svg. */
@@ -225,7 +226,7 @@ function paint(
     ctx.fillRect(P, yy, W - 2 * P, 2);
   };
   const who = (id: BotId, yy: number, right: string, tone: Tone) => {
-    const b = BOTS[id];
+    const b = botOf(id);
     ctx.beginPath();
     ctx.arc(P + 13, yy, 13, 0, 7);
     ctx.fillStyle = v(`bot-${b.v}`);

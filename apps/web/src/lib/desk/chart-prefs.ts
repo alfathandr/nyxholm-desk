@@ -54,7 +54,7 @@ export const DEFAULTS: ChartPrefs = {
   tf: "M5",
   series: "candles",
   on: Object.fromEntries(INDICATORS.map((i) => [i.id, i.on])) as ChartPrefs["on"],
-  bots: ["ai_autopilot", "mm_hunter", "trend_runner", "manual"],
+  bots: ["ai_autopilot", "mm_hunter", "trend_runner", "custom", "manual"],
   orders: true,
   history: true,
   plan: true,
@@ -67,7 +67,7 @@ const keyOf = (space: Space) => `nyxtrade.${space}chart`;
 /** Isi yang tersimpan bisa berasal dari versi lama, jadi setiap nilai diperiksa. */
 export function loadPrefs(space: Space = ""): ChartPrefs {
   try {
-    const v = JSON.parse(localStorage.getItem(keyOf(space)) ?? "{}") as Partial<ChartPrefs>;
+    const v = JSON.parse(localStorage.getItem(keyOf(space)) ?? "{}") as Partial<ChartPrefs> & { v?: number };
     const flag = (k: "orders" | "history" | "plan" | "hint" | "magnet" | "guard") => (typeof v[k] === "boolean" ? v[k] : DEFAULTS[k]);
     return {
       tf: TIMEFRAMES.includes(v.tf!) ? v.tf! : DEFAULTS.tf,
@@ -75,7 +75,8 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
       on: Object.fromEntries(
         INDICATORS.map((i) => [i.id, typeof v.on?.[i.id] === "boolean" ? v.on[i.id] : i.on]),
       ) as ChartPrefs["on"],
-      bots: Array.isArray(v.bots) ? DEFAULTS.bots.filter((b) => v.bots!.includes(b)) : DEFAULTS.bots,
+      /* Pilihan yang disimpan sebelum ada bot impor tidak menyebutnya, jadi bukan berarti disembunyikan. */
+      bots: Array.isArray(v.bots) ? DEFAULTS.bots.filter((b) => v.bots!.includes(b) || (b === "custom" && v.v !== 2)) : DEFAULTS.bots,
       orders: flag("orders"),
       history: flag("history"),
       plan: flag("plan"),
@@ -92,7 +93,7 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
 export const saveGuide = (guide: boolean, space: Space = ""): boolean => savePrefs({ ...loadPrefs(space), guide }, space);
 export function savePrefs(p: ChartPrefs, space: Space = ""): boolean {
   try {
-    localStorage.setItem(keyOf(space), JSON.stringify(p));
+    localStorage.setItem(keyOf(space), JSON.stringify({ ...p, v: 2 }));
     return true;
   } catch {
     return false;

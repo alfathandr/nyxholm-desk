@@ -2,6 +2,7 @@
  * Gateway membuang `botId` dan `botName` dari posisi dan riwayat, dan hanya meneruskan asalnya (`PYTHON_BOT`). Bot mana yang
  * membukanya dibaca dari catatan bot lewat `positionId`. Nomor posisi tidak pernah dipakai ulang, jadi hasilnya diingat.
  */
+import { nameBot } from "@/components/ui/bot-id";
 import { botsApi } from "@/lib/api/bots";
 import type { TradingHistoryItem, TradingPosition } from "@/lib/api/types/trading";
 import { ownerOf, SYMBOLS, symbolOf } from "./base";
@@ -15,8 +16,11 @@ const PAGES = 4;
 const WAIT = 1500;
 const brief = (work: Promise<unknown>) => Promise.race([work, new Promise((r) => setTimeout(r, WAIT))]);
 
-const learn = (rows: { positionId?: string | null; botId: string }[]) => {
-  for (const r of rows) if (r.positionId) known.set(r.positionId, r.botId);
+const learn = (rows: { positionId?: string | null; botId: string; botName?: string | null }[]) => {
+  for (const r of rows) {
+    nameBot(r.botId, r.botName);
+    if (r.positionId) known.set(r.positionId, r.botId);
+  }
 };
 type Item = { positionId?: string | null; botId?: string | null };
 const idOf = (x: Item | TradingPosition) => ("positionId" in x ? x.positionId : (x as TradingPosition).id) ?? "";

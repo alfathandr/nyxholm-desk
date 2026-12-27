@@ -1032,6 +1032,10 @@ components:
         maxLotPerTrade: { type: string }
         maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
         maxTotalPositions: { type: integer, minimum: 1, maximum: 20, description: "Batas posisi terbuka semua bot dan manual" }
+        disabledLimits:
+          type: array
+          items: { type: string, enum: [openPositions, lotPerTrade, totalLots, spread] }
+          description: "Batas yang dimatikan pemilik akun. Angkanya tetap tersimpan."
         maxTotalLots: { type: string, nullable: true, description: "Total lot terbuka maksimal di instrumen ini, termasuk pending order" }
         maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
         maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }
@@ -1075,6 +1079,10 @@ components:
         maxLotPerTrade: { type: string }
         maxOpenPositions: { type: integer, minimum: 1, maximum: 20 }
         maxTotalPositions: { type: integer, minimum: 1, maximum: 20, description: "Batas posisi terbuka semua bot dan manual" }
+        disabledLimits:
+          type: array
+          items: { type: string, enum: [openPositions, lotPerTrade, totalLots, spread] }
+          description: "Batas yang dimatikan pemilik akun. Angkanya tetap tersimpan."
         maxTotalLots: { type: string, nullable: true, description: "Total lot terbuka maksimal di instrumen ini, termasuk pending order" }
         maxDailyLossUsd: { type: string, description: "Batas rugi harian dalam USD ($)" }
         maxQuoteAgeMs: { type: integer, minimum: 500, maximum: 60000 }

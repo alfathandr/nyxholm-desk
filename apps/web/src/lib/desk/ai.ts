@@ -1,4 +1,5 @@
 /** AI Autopilot dan keputusan bot: HUD, rencana, log, dan aliran. */
+import { groupOf } from "@/components/ui/bot-id";
 import type { AiFeedDecision, AiLiveState, AiPlanCardProps, BotId, Symbol4 } from "@/components/ui/types";
 import type {
   TradingAiPlanKind,
@@ -191,4 +192,4 @@ export function planRows(visuals: TradingAiPlanVisual[], digits: number): Pick<P
   };
 }
 
-export const byBots = (list: Decision[], bots: BotId[]) => list.filter((d) => bots.includes(d.bot));
+export const byBots = (list: Decision[], bots: BotId[]) => list.filter((d) => bots.includes(groupOf(d.bot)));

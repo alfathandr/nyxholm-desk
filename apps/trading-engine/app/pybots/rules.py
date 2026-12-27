@@ -116,6 +116,9 @@ _TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(.))")
 _HOURS = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 _DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
 _DAYS = re.compile(rf"^{_DAY}(?:-{_DAY})?(?:,{_DAY}(?:-{_DAY})?)*$")
+_DAY_NAMES = {
+    "Mon": "Sen", "Tue": "Sel", "Wed": "Rab", "Thu": "Kam", "Fri": "Jum", "Sat": "Sab", "Sun": "Min"
+}  # fmt: skip
 
 
 class NoData(Exception):
@@ -754,7 +757,8 @@ class Program:
             if conds:
                 out.append(f"Tutup {label} lebih awal bila {'; '.join(c.text for c in conds)}.")
         if self.hours:
-            out.append(f"Aktif pukul {', '.join(self.hours)} WIB.")
+            hours = re.sub(_DAY, lambda m: _DAY_NAMES[m[0]], ", ".join(self.hours))
+            out.append(f"Aktif {hours} WIB.")
         if self.max_spread:
             out.append(f"Tidak entry bila spread di atas {_num(self.max_spread)}.")
         return out

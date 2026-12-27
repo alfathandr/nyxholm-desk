@@ -1,5 +1,6 @@
 "use client";
 
+import { botOf } from "./bot-id";
 import { useId, useState, useRef, useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import {
   IconAlignLeft2,
@@ -398,17 +399,8 @@ export function Stepper({
 }
 
 /* Identitas dan status */
-export const BOTS = {
-  ai_autopilot: { name: "AI Autopilot", icon: "ai", v: "ai", focus: "Analisa AI, buka dan kawal posisi" },
-  mm_hunter: { name: "MM Hunter", icon: "hunter", v: "mm", focus: "Liquidity sweep, mean reversion" },
-  trend_runner: { name: "Trend Runner", icon: "runner", v: "runner", focus: "Breakout, partial TP, pyramiding" },
-  manual: { name: "Manual", icon: "manual", v: "manual", focus: "Posisi Anda sendiri" },
-  /* Bot yang belum tercatat di engine sebagai pemilik posisi. Namanya sama dengan yang dikirim engine. */
-  python_bot: { name: "Bot Python", icon: "bot", v: "manual", focus: "" },
-  unknown: { name: "Pembuat tidak diketahui", icon: "eye-off", v: "manual", focus: "" },
-};
 export function BotBadge({ bot, compact }: BotBadgeProps) {
-  const b = BOTS[bot];
+  const b = botOf(bot);
   return (
     <span className="nx-botbadge" style={{ color: `var(--bot-${b.v})` }}>
       <Icon name={b.icon} size={14} label={compact ? b.name : undefined} />

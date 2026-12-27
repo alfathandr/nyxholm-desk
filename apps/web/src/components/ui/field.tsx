@@ -49,3 +49,24 @@ export function TextField({ label, hint, what = "password", value, onChange, typ
     </div>
   );
 }
+
+export function TextArea({
+  label,
+  value,
+  onChange,
+  ...rest
+}: Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "value"> & {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="nx-field">
+      <label htmlFor={id} className="label">
+        {label}
+      </label>
+      <textarea id={id} className="nx-area" spellCheck={false} autoCapitalize="none" value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+    </div>
+  );
+}

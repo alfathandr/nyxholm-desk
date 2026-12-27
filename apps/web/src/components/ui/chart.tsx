@@ -1,6 +1,7 @@
 "use client";
 
-import { BOTS, cx, Icon, IconButton, Segmented, Switch } from "./base";
+import { botOf } from "./bot-id";
+import { cx, Icon, IconButton, Segmented, Switch } from "./base";
 import { botVar, glyph, nf, orderLevels, type OrderLevel } from "./chart-math";
 import type {
   BotId,
@@ -40,7 +41,7 @@ export function OrderLevels({ order, digits = 2 }: OrderLevelsProps) {
   );
 }
 
-const ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
+const ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "custom", "manual"];
 /** Pilih order milik siapa yang tampil di chart. Sekaligus legenda bentuk penanda. */
 export function ChartBotFilter({
   value = ORDER,
@@ -60,15 +61,15 @@ export function ChartBotFilter({
             key={b}
             type="button"
             aria-pressed={on}
-            title={BOTS[b].name}
-            aria-label={compact ? `${BOTS[b].name}${counts[b] ? `, ${counts[b]}` : ""}` : undefined}
+            title={botOf(b).name}
+            aria-label={compact ? `${botOf(b).name}${counts[b] ? `, ${counts[b]}` : ""}` : undefined}
             className={cx("nx-chip nx-bfchip", on && "is-on", compact && "is-compact")}
             onClick={() => onChange(on ? value.filter((x) => x !== b) : [...value, b])}
           >
             <svg width="14" height="14" viewBox="-8 -8 16 16" aria-hidden>
               <path d={glyph(b, 6)} fill={on ? botVar(b) : "none"} stroke={botVar(b)} strokeWidth="1.5" />
             </svg>
-            {compact ? null : BOTS[b].name}
+            {compact ? null : botOf(b).name}
             {counts[b] ? <span className="nx-count">{counts[b]}</span> : null}
           </button>
         );

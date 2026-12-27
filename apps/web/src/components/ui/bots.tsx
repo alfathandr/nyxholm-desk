@@ -1,7 +1,8 @@
 "use client";
 
+import { botOf } from "./bot-id";
 import { useState } from "react";
-import { Icon, IconButton, Button, Switch, Stepper, BotBadge, StatusPill, ModeTag, Delta, BOTS, cx } from "./base";
+import { Icon, IconButton, Button, Switch, Stepper, BotBadge, StatusPill, ModeTag, Delta, cx } from "./base";
 import type {
   AiSettings,
   PythonBotSettings,
@@ -35,7 +36,7 @@ export function BotCard({
   onAudit,
   locked,
 }: BotCardProps) {
-  const b = BOTS[bot];
+  const b = botOf(bot);
   return (
     <article className={cx("nx-card nx-bot", !enabled && "is-off")} style={{ "--bot": `var(--bot-${b.v})` }}>
       <header className="nx-bot-head">
@@ -130,7 +131,7 @@ export function BotTile({
   onOpen,
   locked,
 }: BotTileProps) {
-  const b = BOTS[bot];
+  const b = botOf(bot);
   return (
     <article className="nx-card nx-bottile">
       <button type="button" className="nx-bottile-open" onClick={onOpen}>
@@ -179,7 +180,7 @@ export function BotRow({
   onOpen,
   locked,
 }: BotRowProps) {
-  const b = BOTS[bot];
+  const b = botOf(bot);
   return (
     <article className="nx-botrow">
       <div className="nx-botrow-top">
@@ -276,9 +277,12 @@ export function BotSettings({
   onPause,
   onAudit,
   onRisk,
+  onSchedule,
+  schedule,
+  onRules,
   onClose,
 }: BotSettingsProps) {
-  const b = BOTS[bot],
+  const b = botOf(bot),
     ai = bot === "ai_autopilot";
   const v = value as AiSettings & PythonBotSettings;
   const set = (k: string) => (next: unknown) => onChange({ ...value, [k]: next } as typeof value, k);
@@ -393,6 +397,19 @@ export function BotSettings({
       {onRisk ? (
         <Button variant="neutral" block icon="shield" onClick={onRisk}>
           Lot dan risiko
+        </Button>
+      ) : null}
+      {onSchedule ? (
+        <div className="nx-field">
+          <Button variant="neutral" block icon="cooldown" onClick={onSchedule}>
+            Jadwal
+          </Button>
+          <span className="caption nx-muted">{schedule ? `Aktif ${schedule}` : "Belum memakai jadwal."}</span>
+        </div>
+      ) : null}
+      {onRules ? (
+        <Button variant="neutral" block onClick={onRules}>
+          Aturan bot
         </Button>
       ) : null}
       {today || month ? (

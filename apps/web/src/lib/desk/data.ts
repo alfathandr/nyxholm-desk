@@ -2,6 +2,7 @@
 
 import { QueryClient, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { groupOf } from "@/components/ui/bot-id";
 import type { BotId, Candle, Symbol4 } from "@/components/ui/types";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
@@ -70,7 +71,7 @@ export const useAutopilot = () => {
 export const useBots = () =>
   useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
 
-const PYTHON = new Set<BotId>(["mm_hunter", "trend_runner"]);
+const PYTHON = new Set<BotId>(["mm_hunter", "trend_runner", "custom"]);
 const PAGE = 100;
 const PAGES = 10;
 export interface History {
@@ -106,8 +107,14 @@ export const useConditions = (s: Symbol4) =>
 
 export const useLimits = () =>
   useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });
-export const useBotRisk = (bot: PythonBotId) =>
-  useQuery({ queryKey: keys.botRisk(bot), queryFn: ({ signal }) => botsApi.risk(bot, signal) });
+export const useBotConfig = (bot: PythonBotId) =>
+  useQuery({ queryKey: keys.botConfig(bot), queryFn: ({ signal }) => botsApi.config(bot, signal) });
+/** Hanya diminta oleh pengguna yang boleh mengimpor bot. */
+export const useCustomBots = (enabled: boolean) =>
+  useQuery({ queryKey: keys.customBots, queryFn: ({ signal }) => botsApi.custom(signal), refetchInterval: 30_000, enabled });
+/** Dimuat lebih dulu, karena salinan ke papan klip harus terjadi tepat saat tombol ditekan. */
+export const useBotGuide = (enabled: boolean) =>
+  useQuery({ queryKey: keys.botGuide, queryFn: ({ signal }) => botsApi.guide(signal), staleTime: Infinity, enabled });
 export const useSpecs = () =>
   useQuery({ queryKey: keys.specs, queryFn: ({ signal }) => tradingApi.specs(signal), refetchInterval: 60_000 });
 export const useExposure = () =>
@@ -307,7 +314,7 @@ export function useShareBars(symbol: Symbol4 | undefined, openedAt: number | nul
 /** Catatan trade bot Python yang menutup order ini. AI dan order manual tidak punya catatan seperti ini. */
 export function useShareTrade(o: ClosedOrder | null) {
   const position = o?.item.positionId;
-  const python = !!o && !!position && PYTHON.has(o.bot);
+  const python = !!o && !!position && PYTHON.has(groupOf(o.bot));
   const q = useQuery({
     queryKey: keys.trade(position ?? ""),
     queryFn: ({ signal }) =>

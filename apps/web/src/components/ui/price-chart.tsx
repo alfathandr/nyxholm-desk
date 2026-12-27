@@ -1,5 +1,6 @@
 "use client";
 
+import { botOf, shortOf } from "./bot-id";
 import {
   createChart,
   CrosshairMode,
@@ -19,7 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { BOTS, cx, Icon, IconButton, useWidth } from "./base";
+import { cx, Icon, IconButton, useWidth } from "./base";
 import {
   botVar,
   glyph,
@@ -29,7 +30,6 @@ import {
   nf,
   orderLevels,
   priceTicks,
-  SHORT,
   stack,
   stamp,
   STOP,
@@ -146,10 +146,10 @@ function Chart({
     ...lines.map((l) => (l.label || "").length),
     ...(so
       ? [
-          `${SHORT[so.bot]} ${so.pnl}`.length + 2,
+          `${shortOf(so.bot)} ${so.pnl}`.length + 2,
           ...lv.map((l) => (l.done ? l.head.length + 2 : `${l.head} ${l.money || ""}`.length)),
         ]
-      : orders.map((o) => `${SHORT[o.bot]} ${o.pnl}`.length + 2)),
+      : orders.map((o) => `${shortOf(o.bot)} ${o.pnl}`.length + 2)),
   );
   const zone =
     chars || vpvr || levels.length ? Math.min(W * 0.38, Math.max(vpvr || levels.length ? 92 : 60, chars * 6.5 + 20)) : W * 0.02;
@@ -526,7 +526,7 @@ function Chart({
           className={cx("nx-otag nx-num", on && "is-on")}
           style={{ ...st, "--bot": botVar(o.bot) }}
           aria-pressed={on}
-          aria-label={`${SHORT[o.bot]} ${o.pnl}, ${on ? "tutup" : "buka"} rencana order ${BOTS[o.bot].name}`}
+          aria-label={`${shortOf(o.bot)} ${o.pnl}, ${on ? "tutup" : "buka"} rencana order ${botOf(o.bot).name}`}
           onClick={(e) => {
             e.stopPropagation();
             pick(o.id);
@@ -535,7 +535,7 @@ function Chart({
           <svg width="11" height="11" viewBox="-8 -8 16 16" aria-hidden>
             <path d={glyph(o.bot, 6, o.side === "sell")} fill="var(--bot)" />
           </svg>
-          <span>{SHORT[o.bot]}</span>
+          <span>{shortOf(o.bot)}</span>
           <b className={`nx-${o.tone}`}>{o.pnl}</b>
         </button>
       );
@@ -643,14 +643,14 @@ function Chart({
      Nama yang tetap tidak punya tempat tidak ditulis: penandanya sudah berwarna sesuai pembuatnya. */
   const named: { x: number; y: number; half: number }[] = [];
   /* Label order di kanan bisa menjorok ke dalam chart. Lebarnya diperkirakan dari jumlah hurufnya. */
-  const pills = new Map(orders.map((o) => ["o" + o.id, W - (`${SHORT[o.bot]} ${o.pnl}`.length * 6.6 + 40)]));
+  const pills = new Map(orders.map((o) => ["o" + o.id, W - (`${shortOf(o.bot)} ${o.pnl}`.length * 6.6 + 40)]));
   const marks = markers
     .filter((m) => m.at >= off && m.at < last1 && markY(m) > top + 6)
     .map((m) => {
       const ex = m.kind === "exit";
       const away = (m.side === "buy") !== ex ? 1 : -1;
       const side = !ex && step > 11 ? (m.side === "buy" ? " Buy" : " Sell") : "";
-      let label = step > 4.5 && !so && (!ex || step > 11) ? `${ex ? m.pnl : SHORT[m.bot]}${side}` : null;
+      let label = step > 4.5 && !so && (!ex || step > 11) ? `${ex ? m.pnl : shortOf(m.bot)}${side}` : null;
       const [x, y] = [X(m.at), markY(m)];
       let dy = away > 0 ? 19 : -11;
       if (label) {
@@ -1123,7 +1123,7 @@ function Chart({
               <span className="caption nx-muted nx-num">
                 {so ? (
                   <>
-                    <b className="nx-text">{BOTS[so.bot].name}</b> {so.side === "buy" ? "Buy" : "Sell"} {so.lot}
+                    <b className="nx-text">{botOf(so.bot).name}</b> {so.side === "buy" ? "Buy" : "Sell"} {so.lot}
                     {so.r ? ` · ${so.r}` : ""}
                   </>
                 ) : orders.length ? (

@@ -1,7 +1,7 @@
 "use client";
 
+import { botOf } from "@/components/ui/bot-id";
 import { useEffect, useMemo, useRef } from "react";
-import { BOTS } from "@/components/ui/base";
 import { tradingApi } from "@/lib/api/trading";
 import type { TradingPosition } from "@/lib/api/types/trading";
 import { cash, ownerOf, symbolOf } from "@/lib/desk/base";
@@ -53,7 +53,7 @@ function PositionAlerts({ push }: { push: Push }) {
       push({
         tone: "open",
         title: `${of(p)}: posisi ${p.side === "buy" ? "Buy" : "Sell"} terbuka`,
-        text: `${BOTS[ownerOf(p)].name} · Entry ${price(p.openPrice, p.openPrice.split(".")[1]?.length ?? 2)}`,
+        text: `${botOf(ownerOf(p)).name} · Entry ${price(p.openPrice, p.openPrice.split(".")[1]?.length ?? 2)}`,
       });
     }
     const left = [...old.values()].filter((p) => Number(items.find((q) => q.id === p.id)?.volume ?? 0) < Number(p.volume));
@@ -74,7 +74,7 @@ function PositionAlerts({ push }: { push: Push }) {
             push({
               tone,
               title: `${of(p)}: posisi ${p.side === "buy" ? "Buy" : "Sell"} ${WHY[exit]}`,
-              text: `${BOTS[ownerOf(p)].name} · ${cash(money.current, h.netPnl)}`,
+              text: `${botOf(ownerOf(p)).name} · ${cash(money.current, h.netPnl)}`,
             });
           return false;
         });

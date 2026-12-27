@@ -1,6 +1,6 @@
 /** Perhitungan murni chart. Aturannya sama dengan komponen PriceChart di docs/desain. */
 import type { BotId, Candle, ChartLevel, ChartOrder } from "./types";
-import { BOTS } from "./base";
+import { botOf, groupOf } from "./bot-id";
 
 export const nf = (n: number, d: number) => n.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -49,17 +49,9 @@ export const LINE = {
   pending: ["--info", "6 3"],
   level: ["--warn", "0"],
 } as const;
-export const SHORT: Record<BotId, string> = {
-  ai_autopilot: "AI",
-  mm_hunter: "MM",
-  trend_runner: "Runner",
-  manual: "Manual",
-  python_bot: "Bot",
-  unknown: "Tanpa nama",
-};
-export const botVar = (b: BotId) => `var(--bot-${BOTS[b].v})`;
+export const botVar = (b: BotId) => `var(--bot-${botOf(b).v})`;
 
-/** Bentuk penanda tiap bot, sama dengan Nyxholm: AI panah, MM belah ketupat, Runner segi enam, Manual lingkaran. */
+/** Bentuk penanda tiap bot, sama dengan Nyxholm: AI panah, MM belah ketupat, Runner segi enam, Manual lingkaran. Bot impor kotak. */
 export function glyph(bot: BotId, r: number, flip?: boolean): string {
   const f = flip ? -1 : 1;
   if (bot === "mm_hunter") return `M0 ${-r * 1.15}L${r} 0L0 ${r * 1.15}L${-r} 0Z`;
@@ -69,6 +61,7 @@ export function glyph(bot: BotId, r: number, flip?: boolean): string {
     return "M" + Array.from({ length: 6 }, (_, i) => p(i)).join("L") + "Z";
   }
   if (bot === "ai_autopilot") return `M0 ${-r * 1.2 * f}L${r} ${r * 0.9 * f}L0 ${r * 0.35 * f}L${-r} ${r * 0.9 * f}Z`;
+  if (groupOf(bot) === "custom") return `M${-r * 0.9} ${-r * 0.9}H${r * 0.9}V${r * 0.9}H${-r * 0.9}Z`;
   return `M${-r} 0a${r} ${r} 0 1 0 ${r * 2} 0a${r} ${r} 0 1 0 ${-r * 2} 0Z`;
 }
 

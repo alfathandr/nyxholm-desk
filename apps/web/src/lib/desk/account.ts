@@ -1,4 +1,5 @@
 /** Saldo, performa, bot, risiko, profile, kalender, dan notifikasi. */
+import { nameBot } from "@/components/ui/bot-id";
 import type {
   BotCardProps,
   BotId,
@@ -15,6 +16,7 @@ import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
 import type { BotExposure, BotSummary } from "@/lib/api/types/bots";
 import type { DeskEvent } from "@/lib/api/types/market";
 import type {
+  AccountLimit,
   TradingAccount,
   TradingHistoryItem,
   TradingMode,
@@ -25,6 +27,7 @@ import { clock, duration, EMPTY, percent, price, tone, toNumber, tradingDayStart
 import { aiEnabled } from "./ai";
 import { cash, currencyOf, ownerOf, plain, symbolOf, usd, type Desk } from "./base";
 import { closings } from "./orders";
+import { hoursText, scheduleText } from "./schedule";
 
 const DAY = 86_400_000;
 
@@ -113,7 +116,7 @@ export function performance(
   };
 }
 
-export type BotKey = Exclude<BotId, "python_bot" | "manual" | "unknown">;
+export type BotKey = Exclude<BotId, "python_bot" | "manual" | "unknown" | "custom">;
 export interface BotView extends Omit<BotCardProps, "onToggle" | "onSettings" | "onPause" | "onAudit"> {
   bot: BotKey;
   instruments: Symbol4[];
@@ -124,6 +127,7 @@ export interface BotView extends Omit<BotCardProps, "onToggle" | "onSettings" | 
   today: { label: string; value: string; tone?: Tone }[];
   month?: { label: string; value: string; tone?: Tone }[];
   monthSince?: string;
+  schedule?: string;
 }
 
 function aiStatus(a: TradingAutopilotState, open: number): BotStatus {
@@ -151,6 +155,8 @@ export function aiBot(
   const pnl = sum(today) + floating;
   const status = aiStatus(a, held.length);
   const scan = a.effectiveIntervalSeconds ?? a.config.intervalSeconds;
+  const { scheduleEnabled, scheduleDays: days, scheduleStartTime: start, scheduleEndTime: end } = a.config;
+  const schedule = scheduleEnabled && days && start && end ? scheduleText({ days, start, end }) : null;
   return {
     bot: "ai_autopilot",
     status,
@@ -162,6 +168,7 @@ export function aiBot(
     trades: today.length,
     winRate: winRate(today),
     note: `Scan ${scan} dtk`,
+    ...(schedule ? { schedule } : {}),
     settings: {
       enabled: aiEnabled(a),
       scanInterval: a.config.intervalSeconds,
@@ -198,8 +205,11 @@ export function pythonBot(b: BotSummary, mode: Mode = "live"): BotView {
   const since = b.monthStartAtWib ? new Date(`${b.monthStartAtWib.slice(0, 10)}T00:00:00Z`) : null;
   const win = b.winRateToday === null ? EMPTY : percent(b.winRateToday * 100, false, 0);
   const warning = botWarning(b);
+  const schedule = hoursText(b.activeHoursWib);
+  nameBot(b.botId, b.botName);
   return {
     bot: b.botId,
+    ...(schedule ? { schedule } : {}),
     status: b.paused && b.enabled ? "PAUSED" : b.status,
     enabled: b.enabled,
     instruments,
@@ -246,6 +256,10 @@ function dailyLoss(a: TradingAccount | undefined): number | null {
 export const slotCap = (l: Pick<TradingRiskLimits, "maxOpenPositions" | "maxTotalPositions">): number =>
   Math.min(l.maxOpenPositions, l.maxTotalPositions ?? l.maxOpenPositions);
 
+const NO_LIMIT = "tanpa batas";
+/** Batas yang dimatikan pemilik akun. */
+export const isOff = (l: Pick<TradingRiskLimits, "disabledLimits"> | undefined, name: AccountLimit) => !!l?.disabledLimits?.includes(name);
+
 export function riskItems(
   d: Pick<Desk, "account">,
   limits: TradingRiskLimits | undefined,
@@ -260,9 +274,12 @@ export function riskItems(
   });
   const out: RiskGuardProps["items"] = [];
   const [loss, maxLoss] = [dailyLoss(d.account), toNumber(limits?.maxDailyLossUsd)];
-  if (maxLoss !== null) out.push(row("Rugi harian", usd(loss, false), usd(maxLoss, false), loss ?? 0, maxLoss));
+  if (maxLoss !== null) out.push(row("Rugi harian", usd(loss, false), maxLoss ? usd(maxLoss, false) : NO_LIMIT, loss ?? 0, maxLoss));
   const slots = limits && slotCap(limits);
-  if (slots && open !== undefined) out.push(row("Slot posisi", String(open), String(slots), open, slots));
+  if (slots && open !== undefined) {
+    const off = isOff(limits, "openPositions");
+    out.push(row("Slot posisi", String(open), off ? NO_LIMIT : String(slots), open, off ? 0 : slots));
+  }
   const most = [...(exposure?.items ?? [])].sort((x, y) => y.riskToSlUsd - x.riskToSlUsd)[0];
   const cap = exposure?.limits.maxCombinedInstrumentRiskUsd;
   if (most && cap)

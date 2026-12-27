@@ -1,6 +1,6 @@
 /** Kontrak bot Python, disalin dari klien web Nyxholm. */
 
-export type PythonBotId = "mm_hunter" | "trend_runner";
+export type PythonBotId = "mm_hunter" | "trend_runner" | `custom_${string}`;
 
 /** `python_bot`: posisi salah satu bot yang belum tercatat pemiliknya. */
 export type BotId = "ai_autopilot" | PythonBotId | "python_bot" | "manual";
@@ -52,6 +52,12 @@ export interface BotSummary {
   status: BotStatus;
   paused: boolean;
   activeInstruments: string[];
+  /** Bot impor dari JSON. */
+  custom?: boolean;
+  /** Jadwal, misalnya `["Mon-Fri 14:00-23:00"]`. Kosong: jam bawaan strateginya. */
+  activeHoursWib?: string[];
+  /** Modal yang dipilih pengguna untuk bot ini. */
+  capitalUsd?: number | null;
   openPositionsCount: number;
   todayRealizedPnlUsd: number;
   todayFloatingPnlUsd: number;
@@ -98,8 +104,57 @@ export interface BotRisk {
   maxDailyLossUsd: number;
   maxPositionsPerInstrument: number;
   maxOpenPositions: number;
+  maxConsecutiveLosses: number;
+  cooldownSecondsAfterStreak: number;
+  maxTradesPerHour: number;
+  /** Modal pilihan pengguna. Hanya catatan, tidak dipakai menghitung. */
+  capitalUsd: number | null;
+  /** Saklar tiap batas. Angkanya tetap tersimpan saat mati. */
+  enableRiskCap: boolean;
+  enableDailyLossHalt: boolean;
+  enablePositionLimit: boolean;
+  enableLossStreakCooldown: boolean;
+  enableTradesPerHour: boolean;
 }
 export type BotRiskPatch = Partial<BotRisk>;
+export interface BotConfig {
+  risk: BotRisk;
+  filters: { activeHoursWib: string[] };
+}
+export interface BotConfigPatch {
+  risk?: BotRiskPatch;
+  filters?: Partial<BotConfig["filters"]>;
+}
+
+/** Aturan bot impor, seperti yang tersimpan di server. */
+export type BotDefinition = Record<string, unknown>;
+export interface CustomBot {
+  botId: `custom_${string}`;
+  botName: string;
+  definition: BotDefinition;
+  /** Aturan dalam bahasa biasa. */
+  summary: string[];
+  /** false: aturannya tidak bisa dibaca lagi oleh versi server ini. */
+  usable: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface CustomBots {
+  items: CustomBot[];
+  maxBots: number;
+  maxActive: number;
+  activeCount: number;
+}
+export interface CustomGuide {
+  text: string;
+  examples: BotDefinition[];
+}
+export interface CustomCheck {
+  name: string;
+  note: string;
+  definition: BotDefinition;
+  summary: string[];
+}
 
 /** `POST /python-bots/{botId}/backtest`. Server memakai setelan bot yang tersimpan, dan `config` hanya berlaku di permintaan ini. */
 export interface BacktestBody {

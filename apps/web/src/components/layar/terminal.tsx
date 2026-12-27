@@ -23,7 +23,7 @@ import {
   Switch,
 } from "@/components/ui";
 import { Sk } from "@/components/ui/base";
-import type { ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
+import type { BotId, ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import {
   DEFAULTS,
@@ -36,13 +36,15 @@ import {
   type ChartPrefs,
   type IndicatorId,
 } from "@/lib/desk/chart-prefs";
+import { groupOf, isCustom } from "@/components/ui/bot-id";
 import { fixed, shift } from "@/lib/decimal";
 import { useBusy } from "@/lib/desk/act";
-import { cash, isCrypto, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
+import { cash, isCrypto, seenIn, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
 import {
   useAccount,
   useActivity,
   useBook,
+  useBots,
   useChart,
   useDesk,
   useHistory,
@@ -75,7 +77,7 @@ import { useHintBox } from "./hint-box";
 import { useLevelLayer } from "./level-layer";
 import { useSetups } from "./setups";
 import { LiveTag } from "./shell";
-import { ALL_BOTS, useUi } from "./ui-state";
+import { useUi } from "./ui-state";
 
 type Extra = "indicator" | "calendar" | "settings";
 const NONE: never[] = [];
@@ -117,12 +119,19 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const box = useHintBox({ sym, main: !only, on: prefs.hint, signal: hint, candles, step: SECONDS[prefs.tf] });
   const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits });
 
+  const bots = useBots().data?.items;
+  /* Tombol filter yang tidak ada isinya tidak ditampilkan. */
+  const hide = useMemo<BotId[]>(
+    () => [...(admin ? [] : ["ai_autopilot" as const]), ...(bots?.some((b) => isCustom(b.botId)) ? [] : ["custom" as const])],
+    [admin, bots],
+  );
+
   const all = useMemo(
     () => chartOrders(desk, sym, positions ?? [], activity, candles),
     [desk, sym, positions, activity, candles],
   );
   /* Order yang pembuatnya tidak diketahui tidak punya tombol filter, jadi selalu tampil. */
-  const seen = (b: ChartOrder["bot"]) => !ALL_BOTS.includes(b) || prefs.bots.includes(b);
+  const seen = (b: ChartOrder["bot"]) => seenIn(b, prefs.bots);
   const orders = prefs.orders ? all.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
   const markers = chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot));
@@ -180,7 +189,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           footer={
             <ChartBotFilter
               compact
-              hide={admin ? [] : ["ai_autopilot"]}
+              hide={hide}
               value={prefs.bots}
               onChange={(bots) => up({ bots })}
               counts={countBy(all)}
@@ -999,9 +1008,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
                         setFocus(again ? null : p.id);
                         t.up({
                           orders: true,
-                          ...(!ALL_BOTS.includes(p.bot)
-                            ? {}
-                            : { bots: ALL_BOTS.filter((b) => b === p.bot || prefs.bots.includes(b)) }),
+                          ...(seenIn(p.bot, prefs.bots) ? {} : { bots: [...prefs.bots, groupOf(p.bot)] }),
                         });
                       }}
                       onShare={(id) => show({ kind: "share", of: "position", id: String(id) })}

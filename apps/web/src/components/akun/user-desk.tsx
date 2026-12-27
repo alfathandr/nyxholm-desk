@@ -2,11 +2,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { BalanceHero, BotBadge, Delta, InstrumentMark, ModeTag, PerformanceCard, PositionCard, StatusPill, TradeRow } from "@/components/ui";
+import { BalanceHero, BotBadge, Delta, Icon, InstrumentMark, ModeTag, PerformanceCard, PositionCard, StatusPill, TradeRow } from "@/components/ui";
+import { Rules } from "@/components/layar/custom-bots";
 import { Empty, Head, Load } from "@/components/layar/parts";
 import { userDesk, usersApi } from "@/lib/api/auth";
 import { cumulative, heroView, performance, PERIODS, periodStart, pythonBot, trades, type Period } from "@/lib/desk/account";
-import { modeOf, type Desk } from "@/lib/desk/base";
+import { modeOf, usd, type Desk } from "@/lib/desk/base";
+import { tone } from "@/lib/format";
+import type { CustomBot } from "@/lib/api/types/bots";
 import { loadHistory } from "@/lib/desk/data";
 import { byDay, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
 import { nameOpen } from "@/lib/desk/owners";
@@ -37,6 +40,9 @@ function UserDesk({ id }: { id: string }) {
   });
   const orders = useQuery({ queryKey: key("orders"), queryFn: ({ signal }) => api.orders(signal), refetchInterval: 5000 });
   const bots = useQuery({ queryKey: key("bots"), queryFn: ({ signal }) => api.overview(signal), refetchInterval: 15_000 });
+  /* Engine pengguna yang tidak punya bot impor tidak perlu ditanya aturannya. */
+  const imported = !!bots.data?.items.some((b) => b.custom);
+  const rules = useQuery({ queryKey: key("custom"), queryFn: ({ signal }) => api.custom(signal), enabled: imported });
   const history = useQuery({
     queryKey: key("history"),
     queryFn: ({ signal }) => loadHistory(api.history, api, signal),
@@ -92,14 +98,33 @@ function UserDesk({ id }: { id: string }) {
       <Load name="Bot" as="rows" of={bots}>
         {bots.data?.items.length ? (
           <section className="nx-card" aria-label="Bot">
-            {bots.data.items.map((b) => {
+            {bots.data.items.map((b, i) => {
               const v = pythonBot(b, modeOf(desk));
               return (
-                <div key={v.bot} className="nx-row" style={{ minHeight: 44 }}>
-                  <BotBadge bot={v.bot} />
-                  <StatusPill status={v.status} />
-                  <span className="nx-grow" />
-                  <Delta value={v.pnl} tone={v.tone ?? "flat"} />
+                <div key={v.bot} role="group" aria-label={b.botName} className="ly-row" style={{ display: "grid", gap: 8, ...(i ? {} : { border: 0 }) }}>
+                  <div className="nx-row">
+                    <BotBadge bot={v.bot} />
+                    <span className="nx-grow" />
+                    <StatusPill status={v.status} />
+                  </div>
+                  <dl className="nx-facts nx-facts-3">
+                    {(
+                      [
+                        ["PnL hari ini", usd(b.todayRealizedPnlUsd), b.todayRealizedPnlUsd],
+                        ["Floating", usd(b.todayFloatingPnlUsd), b.todayFloatingPnlUsd],
+                        [v.monthSince ? `PnL sejak ${v.monthSince}` : "PnL bulan ini", usd(b.monthRealizedPnlUsd), b.monthRealizedPnlUsd],
+                      ] as const
+                    ).map(([label, value, n]) => (
+                      <div key={label}>
+                        <dt className="caption nx-muted">{label}</dt>
+                        <dd>
+                          <Delta value={value} tone={tone(n)} />
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {v.schedule ? <span className="caption nx-muted">Jadwal: {v.schedule}</span> : null}
+                  {b.custom ? <BotRulesOf bot={rules.data?.items.find((x) => x.botId === b.botId)} /> : null}
                 </div>
               );
             })}
@@ -122,5 +147,19 @@ function UserDesk({ id }: { id: string }) {
         {closed.length ? null : <Empty>Belum ada trade yang ditutup.</Empty>}
       </Load>
     </Screen>
+  );
+}
+
+function BotRulesOf({ bot }: { bot: CustomBot | undefined }) {
+  const [on, setOn] = useState(false);
+  if (!bot) return null;
+  return (
+    <>
+      <button type="button" className="nx-rowbtn label" aria-expanded={on} onClick={() => setOn(!on)}>
+        <span className="nx-grow">Aturan bot</span>
+        <Icon name="right" size={16} />
+      </button>
+      {on ? <Rules list={bot.usable ? bot.summary : ["Aturan bot ini tidak cocok lagi dengan versi server."]} /> : null}
+    </>
   );
 }

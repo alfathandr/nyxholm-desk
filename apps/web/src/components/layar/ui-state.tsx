@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BotId, ConfirmSheetProps, Symbol4 } from "@/components/ui/types";
 import type { BotKey } from "@/lib/desk/account";
+import { BOT_ORDER } from "@/lib/desk/base";
+import type { PythonBotId } from "@/lib/api/types/bots";
 import { useActiveSymbol } from "@/lib/desk/data";
 import { useScreen, type Screen } from "@/lib/desk/layout";
 
@@ -19,7 +21,11 @@ export type Panel =
   | { kind: "bot"; bot: BotKey }
   | { kind: "audit"; bot: BotKey }
   | { kind: "risk"; bot: BotKey }
+  | { kind: "schedule"; bot: BotKey }
   | { kind: "limits" }
+  /** Tanpa `bot`: bot baru. Dengan `bot`: aturan bot itu diganti. */
+  | { kind: "import"; bot?: PythonBotId }
+  | { kind: "rules"; bot: PythonBotId }
   | { kind: "notif" }
   | { kind: "close"; id: string }
   | { kind: "levels"; id: string }
@@ -63,8 +69,6 @@ export function useUi(): UiState {
   return v;
 }
 
-export const ALL_BOTS: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "manual"];
-
 export function UiProvider({ children }: { children: ReactNode }) {
   const screen = useScreen();
   const active = useActiveSymbol();
@@ -74,7 +78,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [dialogs, setDialogs] = useState(0);
   const [full, setFull] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
-  const [logFilter, setLogFilter] = useState(ALL_BOTS);
+  const [logFilter, setLogFilter] = useState(BOT_ORDER);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 

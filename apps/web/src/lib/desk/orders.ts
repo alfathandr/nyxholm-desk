@@ -1,4 +1,5 @@
 /** Posisi, order, dan riwayat backend menjadi bentuk yang dibaca komponen. */
+import { groupOf } from "@/components/ui/bot-id";
 import type {
   BotId,
   Candle,
@@ -260,8 +261,9 @@ export const pendingViews = (d: Desk, orders: TradingOrder[]): PendingView[] =>
       };
     });
 
+/** Per tombol filter: semua bot impor dihitung bersama. */
 export const countBy = (orders: { bot: BotId }[]): Partial<Record<BotId, number>> => {
   const out: Partial<Record<BotId, number>> = {};
-  for (const o of orders) out[o.bot] = (out[o.bot] ?? 0) + 1;
+  for (const o of orders) out[groupOf(o.bot)] = (out[groupOf(o.bot)] ?? 0) + 1;
   return out;
 };

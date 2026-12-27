@@ -166,3 +166,8 @@ const SERVER: SessionState = { phase: "loading", user: null, refused: false };
 export const useSession = (): SessionState => useSyncExternalStore(subscribe, sessionState, () => SERVER);
 /** Hanya untuk tampilan. Yang memutuskan boleh atau tidak adalah server. */
 export const useAdmin = (): boolean => useSession().user?.role === "admin";
+/** Boleh mengimpor bot sendiri. Admin selalu boleh. */
+export const useMayImport = (): boolean => {
+  const u = useSession().user;
+  return u?.role === "admin" || !!u?.bots.includes("custom");
+};

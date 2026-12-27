@@ -34,6 +34,7 @@
   --bot-mm: #4fd2e4; /* Identitas MM Hunter. Selalu dengan nama atau ikon bot. */
   --chart-vwap: #ff93cb; /* Garis VWAP di chart. */
   --bot-runner: #b3a6ff; /* Identitas Trend Runner. Selalu dengan nama atau ikon bot. */
+  --bot-custom: #ff9f6b; /* Identitas bot impor. Selalu dengan nama atau ikon bot. */
   --bot-manual: #b4bdb8; /* Posisi manual atau dari luar aplikasi. */
   --mode-live: #ff7a83; /* Penanda akun real: uang sungguhan. Selalu dengan kata Real. */
   --mode-demo: var(--info);
@@ -85,6 +86,7 @@
   --bot-mm: #0b6675;
   --chart-vwap: #a12468;
   --bot-runner: #5642b8;
+  --bot-custom: #9a3f0c;
   --bot-manual: #4c5852;
   --mode-live: #b4232f;
   --mode-demo: var(--info);

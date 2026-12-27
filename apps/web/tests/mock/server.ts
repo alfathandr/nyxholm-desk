@@ -18,7 +18,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
 import type { HermesProfile, WaConnection, WaSession } from "../../src/lib/api/connections.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
-import type { BotRisk, BotRunMode, BotSummary } from "../../src/lib/api/types/bots.ts";
+import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { TradingMode, TradingPosition, TradingRiskLimitsUpdate, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
@@ -40,11 +40,13 @@ class Problem extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryAfter: number | undefined;
-  constructor(status: number, code: string, title: string, retryAfter?: number) {
+  readonly extra: object;
+  constructor(status: number, code: string, title: string, retryAfter?: number, extra: object = {}) {
     super(title);
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.extra = extra;
   }
 }
 type Body = Record<string, unknown>;
@@ -71,7 +73,7 @@ const ADMIN: Me = {
   name: "Pemilik",
   phone: "•••••••7890",
   role: "admin",
-  bots: ["mm_hunter", "trend_runner"],
+  bots: ["mm_hunter", "trend_runner", "custom"],
   tradingReady: true,
 };
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -120,6 +122,7 @@ export const CONNECTION_KEY = "kunci-contoh";
 const KINDS = ["execution", "ratchet", "audit_cooldown", "system_health", "daily_report"];
 /** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
 const ADMIN_ONLY = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
+const setting = (hours: string[] = []): BotConfig => ({ risk: sample.botRisk(), filters: { activeHoursWib: hours } });
 const fresh = () => ({
   scenario: "normal" as Scenario,
   mode: "real" as TradingMode,
@@ -134,7 +137,8 @@ const fresh = () => ({
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
   limits: sample.riskLimits(),
-  botRisk: { mm_hunter: sample.botRisk(), trend_runner: sample.botRisk() } as Record<string, BotRisk>,
+  botConfig: { mm_hunter: setting(), trend_runner: setting() } as Record<string, BotConfig>,
+  custom: [] as CustomBot[],
   notify: { enabled: false, number: "", categories: [...KINDS] as string[], updatedAt: 0 },
   wa: { connected: false } as WaConnection,
   waSessions: [
@@ -219,7 +223,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       throw new Problem(409, "live_confirmation_required", "Mode live membutuhkan konfirmasi");
   };
 
-  const mayUse = (id: string) => s.user.role === "admin" || (s.user.bots as string[]).includes(id);
+  const mayUse = (id: string) => s.user.role === "admin" || (s.user.bots as string[]).includes(id.startsWith("custom_") ? "custom" : id);
   const checkPassword = (v: unknown) => {
     const n = [...String(v ?? "")].length;
     if (n < 12 || n > 128) throw new Problem(422, "password_length", "Password harus 12 sampai 128 karakter.");
@@ -227,16 +231,36 @@ export async function startMock(port = 0): Promise<MockServer> {
   const checkPhone = (v: unknown) => {
     if (!/^\+?\d{8,15}$/.test(String(v ?? "").replace(/[\s()-]/g, ""))) throw new Problem(422, "invalid_phone", "Nomor WhatsApp tidak valid.");
   };
+  const customList = () => ({ items: s.custom, maxBots: 5, maxActive: 2, activeCount: s.bots.filter((b) => b.custom && b.enabled).length });
+  /** Pemeriksaan sungguhan ada di engine. Di sini cukup untuk menjalankan layarnya. */
+  const readBot = (text: unknown): BotDefinition => {
+    let d: BotDefinition;
+    try {
+      d = JSON.parse(String(text)) as BotDefinition;
+    } catch {
+      d = {};
+    }
+    const errors = ["nama", "stopLoss"].flatMap((k) => (d[k] ? [] : [{ path: k, message: "wajib diisi" }]));
+    if (errors.length)
+      throw new Problem(422, "invalid_definition", "Aturan bot belum bisa dipakai", undefined, { errors, fixText: "Perbaiki JSON ini: nama dan stopLoss wajib diisi." });
+    return d;
+  };
+  const custom = (id: string | undefined) => {
+    const b = s.custom.find((x) => x.botId === id);
+    if (!b) throw new Problem(404, "bot_not_found", "Bot tidak ditemukan");
+    if (bot(b.botId).enabled) throw new Problem(409, "bot_running", "Matikan bot ini dulu");
+    return b;
+  };
   /** Ditolak sebelum sampai ke engine, sama seperti di gateway. */
   const access = (path: string) => {
     if (path.startsWith("/auth/") || path.startsWith("/public/")) return;
     if (s.user.role !== "admin" && ADMIN_ONLY.test(path)) throw new Problem(403, "forbidden", "Fitur ini hanya untuk admin.");
     if (path.startsWith("/trading/") && !path.startsWith("/trading/accounts") && !s.user.tradingReady)
       throw new Problem(409, "no_exness_account", "Akun trading belum disiapkan.");
-    const id = /^\/trading\/python-bots\/(mm_hunter|trend_runner)(\/|$)/.exec(path)?.[1];
+    const id = /^\/trading\/python-bots\/(mm_hunter|trend_runner|custom(?:_\w+)?)(\/|$)/.exec(path)?.[1];
     /* Backtest menjadi sumber Rekomendasi Entry, yang terbuka untuk semua pengguna. */
     if (id && !path.endsWith("/backtest") && !mayUse(id))
-      throw new Problem(403, "bot_not_allowed", "Bot ini belum diizinkan untuk akun Anda.");
+      throw new Problem(403, "bot_not_allowed", id === "custom" ? "Impor bot belum diizinkan untuk akun Anda." : "Bot ini belum diizinkan untuk akun Anda.");
   };
 
   function route(method: string, path: string, q: URLSearchParams, body: Body): unknown {
@@ -334,7 +358,8 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (what === "orders") return { mode: "real", items: [] };
         if (what === "history") return { mode: "real", items: s.history.map((h) => asGateway(h, "positionOrigin")), nextCursor: null };
         if (what === "python-bots")
-          return { engineMode: "real", activeInstrument: "BTCUSD", killSwitchActive: false, items: s.bots.filter((b) => (u.bots as string[]).includes(b.botId)) };
+          return { engineMode: "real", activeInstrument: "BTCUSD", killSwitchActive: false, items: s.bots.filter((b) => (u.bots as string[]).includes(b.custom ? "custom" : b.botId)) };
+        if (what === "python-bots/custom") return customList();
         if (what === "python-bots/trades") return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
         if (what === "python-bots/chart-activity") return sample.chartActivity("BTCUSD", s.positions);
         throw new Problem(404, "not_found", "Not Found");
@@ -454,7 +479,31 @@ export async function startMock(port = 0): Promise<MockServer> {
         return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
       if (is("POST", "python-bots/*/backtest") && sample.isSym(String(body["instrument"])))
         return sample.backtest(p[1]!, String(body["instrument"]) as sample.Sym);
-      if (is("GET", "python-bots/*") && s.botRisk[p[1]!]) return { botId: p[1], activeConfig: { risk: s.botRisk[p[1]!] } };
+      if (is("GET", "python-bots/custom")) return customList();
+      if (is("GET", "python-bots/custom/guide")) return { text: "# Panduan membuat bot trading Nyxholm Desk", examples: [sample.EXAMPLE] };
+      if (is("POST", "python-bots/custom/check")) {
+        const definition = readBot(body["text"]);
+        return { name: definition["nama"], note: definition["keterangan"] ?? "", definition, summary: sample.EXAMPLE_SUMMARY };
+      }
+      if (is("POST", "python-bots/custom")) {
+        const definition = readBot(body["text"]);
+        const old = body["replaceBotId"] ? custom(String(body["replaceBotId"])) : null;
+        if (!old && s.custom.length >= 5) throw new Problem(409, "custom_bot_limit", "Maksimal 5 bot impor");
+        const made = sample.customBot(definition, old?.botId.slice(7));
+        s.custom = [...s.custom.filter((x) => x !== old), made];
+        const hours = ["Mon-Fri 14:00-23:00"];
+        s.botConfig[made.botId] = { ...setting(hours), ...(old ? { risk: s.botConfig[old.botId]!.risk } : {}) };
+        const row = sample.bot(made.botId, { botName: made.botName, custom: true, enabled: false, status: "OFF", activeHoursWib: hours });
+        s.bots = [...s.bots.filter((x) => x.botId !== made.botId), row];
+        return row;
+      }
+      if (is("DELETE", "python-bots/custom/*")) {
+        const b = custom(p[2]);
+        s.custom = s.custom.filter((x) => x !== b);
+        s.bots = s.bots.filter((x) => x.botId !== b.botId);
+        return { deleted: b.botId };
+      }
+      if (is("GET", "python-bots/*") && s.botConfig[p[1]!]) return { botId: p[1], activeConfig: s.botConfig[p[1]!] };
       if (is("PUT", "risk-limits")) {
         const { activeInstrument, maxLotPerTrade, maxTotalLots, ...rest } = body as TradingRiskLimitsUpdate;
         s.limits = { ...s.limits, ...rest, ...(rest.maxRiskPerTradeUsd === "" ? { maxRiskPerTradeUsd: null } : {}) };
@@ -668,6 +717,8 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (is("POST", "python-bots/*/start")) {
           if (s.halt) throw new Problem(409, "kill_switch_active", "Kill switch is active");
           needLive(body["executionMode"], body);
+          if (b.custom && s.bots.filter((x) => x.custom && x.enabled).length >= 2)
+            throw new Problem(409, "custom_active_limit", "Maksimal 2 bot impor aktif bersamaan");
           return set({ enabled: true, paused: false, executionMode: body["executionMode"] as BotRunMode, status: "SCANNING" });
         }
         if (is("POST", "python-bots/*/stop")) return set({ enabled: false, paused: false, status: "OFF" });
@@ -676,15 +727,18 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (is("PUT", "python-bots/*/ai-autopilot"))
           return set({ aiAutopilot: { enabled: body["enabled"] === true, blockedBy: null, lastError: null } });
         if (is("PUT", "python-bots/*/config")) {
-          const now = s.botRisk[b.botId]!;
-          const next = { ...now, ...(body["config"] as { risk: Partial<BotRisk> }).risk };
+          const patch = body["config"] as BotConfigPatch;
+          const { risk: now, filters } = s.botConfig[b.botId]!;
+          const next = { ...now, ...patch.risk };
+          const kept = { ...filters, ...patch.filters };
           const cap = Number(s.limits.maxDailyLossUsd);
           if (cap && next.maxDailyLossUsd > cap)
             throw new Problem(422, "invalid_config", `risk.maxDailyLossUsd ${next.maxDailyLossUsd} melebihi global maxDailyLossUsd ${cap}`);
           if (b.executionMode === "live" && next.riskPerTradeUsd > now.riskPerTradeUsd && body["confirmLive"] !== true)
             throw new Problem(409, "live_confirmation_required", "melonggarkan risiko pada mode live butuh confirmLive: true");
-          s.botRisk[b.botId] = next;
-          return { botId: b.botId, activeConfig: { risk: next } };
+          s.botConfig[b.botId] = { risk: next, filters: kept };
+          set({ activeHoursWib: kept.activeHoursWib, capitalUsd: next.capitalUsd });
+          return { botId: b.botId, activeConfig: s.botConfig[b.botId] };
         }
         if (is("PUT", "python-bots/*/instruments/*")) {
           const instruments = sample.SYMBOLS.filter((x) => (x === p[3] ? body["enabled"] : b.activeInstruments.includes(x)));
@@ -729,7 +783,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       return {
         status: p.status,
         retryAfter: p.retryAfter,
-        body: { type: "about:blank", title: p.message, status: p.status, code: p.code },
+        body: { type: "about:blank", title: p.message, status: p.status, code: p.code, ...p.extra },
       };
     };
     try {

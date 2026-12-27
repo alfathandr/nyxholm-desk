@@ -1,7 +1,8 @@
 "use client";
 
+import { BOTS, botOf } from "@/components/ui/bot-id";
 import type { ReactNode } from "react";
-import { BOTS, Icon, IconButton } from "@/components/ui/base";
+import { Icon, IconButton } from "@/components/ui/base";
 import { botVar, glyph, LEVEL } from "@/components/ui/chart-math";
 import type { BotId, ChartGeometry, ChartLevel } from "@/components/ui/types";
 import type { ChartPrefs, IndicatorId } from "@/lib/desk/chart-prefs";
@@ -27,7 +28,7 @@ const maker = (b: BotId): Row => [
   <svg key={b} width="16" height="16" viewBox="-8 -8 16 16" aria-hidden>
     <path d={glyph(b, 6)} fill={botVar(b)} />
   </svg>,
-  BOTS[b].name,
+  botOf(b).name,
   1,
 ];
 
@@ -63,7 +64,7 @@ const SIGNS: [title: string, rows: Row[], of?: IndicatorId][] = [
   [
     "Penanda order",
     [
-      ...(["ai_autopilot", "mm_hunter", "trend_runner", "manual"] as const).map(maker),
+      ...(["ai_autopilot", "mm_hunter", "trend_runner", "custom", "manual"] as const).map(maker),
       [
         <svg key="x" width="16" height="16" viewBox="-8 -8 16 16" aria-hidden>
           <circle r="5" fill="none" stroke="var(--text-muted)" strokeWidth="2" />

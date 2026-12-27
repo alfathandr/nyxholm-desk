@@ -1,8 +1,8 @@
 "use client";
 
+import { botOf, isCustom } from "@/components/ui/bot-id";
 import { useState } from "react";
 import { BotSettings, Button, ConfirmSheet, IconButton, InstrumentMark, Stepper, Switch } from "@/components/ui";
-import { BOTS } from "@/components/ui/base";
 import type { AiSettings, PythonBotSettings, Symbol4 } from "@/components/ui/types";
 import { fixed, sameDecimal } from "@/lib/decimal";
 import { notices, type BotKey } from "@/lib/desk/account";
@@ -15,7 +15,9 @@ import { useBotViews, useCondition, useLock, useOffline, usePending, usePosition
 import { clock, lot } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
+import { BotRules, ImportBot } from "./custom-bots";
 import { AccountLimits, BotLimits } from "./limits";
+import { BotSchedule } from "./schedule";
 import { CardHead, Dialog, Load } from "./parts";
 import { SharePortfolio, SharePosition, ShareTrade } from "./share";
 import { useUi, type Confirm } from "./ui-state";
@@ -65,6 +67,9 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
           onSave={() => void save()}
           {...(bot === "ai_autopilot" ? {} : { onPause: () => act.pauseBot(v) })}
           onRisk={() => open({ kind: "risk", bot })}
+          onSchedule={() => open({ kind: "schedule", bot })}
+          {...(v.schedule ? { schedule: v.schedule } : {})}
+          {...(isCustom(bot) ? { onRules: () => open({ kind: "rules", bot }) } : {})}
           {...(onClose ? { onClose, onAudit: () => open({ kind: "audit", bot }) } : {})}
         />
       ) : null}
@@ -185,7 +190,7 @@ function CloseSheet({ id }: { id: string }) {
           ? "Pembuat posisi ini tidak diketahui."
           : p.bot === "manual"
             ? "Posisi ini Anda buka sendiri."
-            : `Posisi ini dibuka oleh ${BOTS[p.bot].name}.`
+            : `Posisi ini dibuka oleh ${botOf(p.bot).name}.`
       }`}
       facts={[
         { label: "Posisi", value: `${p.side === "buy" ? "Buy" : "Sell"} ${p.lot} lot` },
@@ -520,14 +525,32 @@ export function Panels() {
       );
     case "bot":
       return (
-        <Dialog label={`Pengaturan ${BOTS[panel.bot].name}`} onClose={close}>
+        <Dialog label={`Pengaturan ${botOf(panel.bot).name}`} onClose={close}>
           <Settings bot={panel.bot} onClose={close} />
         </Dialog>
       );
     case "risk":
       return (
-        <Dialog label={`Lot dan risiko ${BOTS[panel.bot].name}`} onClose={close}>
+        <Dialog label={`Lot dan risiko ${botOf(panel.bot).name}`} onClose={close}>
           <BotLimits bot={panel.bot} />
+        </Dialog>
+      );
+    case "schedule":
+      return (
+        <Dialog label={`Jadwal ${botOf(panel.bot).name}`} onClose={close}>
+          <BotSchedule bot={panel.bot} />
+        </Dialog>
+      );
+    case "import":
+      return (
+        <Dialog label={panel.bot ? "Ganti aturan bot" : "Impor bot JSON"} onClose={close}>
+          <ImportBot bot={panel.bot} />
+        </Dialog>
+      );
+    case "rules":
+      return (
+        <Dialog label={`Aturan ${botOf(panel.bot).name}`} onClose={close}>
+          <BotRules bot={panel.bot} />
         </Dialog>
       );
     case "limits":
@@ -538,9 +561,9 @@ export function Panels() {
       );
     case "audit":
       return (
-        <Dialog label={`Log audit ${BOTS[panel.bot].name}`} onClose={close}>
+        <Dialog label={`Log audit ${botOf(panel.bot).name}`} onClose={close}>
           <section className="nx-card" style={{ gap: 4 }}>
-            <CardHead title={`Log audit ${BOTS[panel.bot].name}`} close={close} label="Tutup log audit" />
+            <CardHead title={`Log audit ${botOf(panel.bot).name}`} close={close} label="Tutup log audit" />
             <AuditRows bot={panel.bot} />
           </section>
         </Dialog>

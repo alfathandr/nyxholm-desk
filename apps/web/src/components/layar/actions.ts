@@ -1,14 +1,14 @@
 "use client";
 
+import { botOf, isCustom, nameBot } from "@/components/ui/bot-id";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { Symbol4 } from "@/components/ui/types";
-import { BOTS } from "@/components/ui/base";
 import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import type { BotRiskPatch, PythonBotId } from "@/lib/api/types/bots";
+import type { BotConfigPatch, CustomBot, PythonBotId } from "@/lib/api/types/bots";
 import type { CloseWhich, TradingModifyOrderRequest, TradingOrder, TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
@@ -39,7 +39,7 @@ const REASON = "Dari Nyxholm Trading";
 /** Pemeriksaan tambahan setelah jawaban hilang. */
 const RECHECKS = 2;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const nameOf = (b: BotKey) => BOTS[b].name;
+const nameOf = (b: BotKey) => botOf(b).name;
 /** Slot per hal yang diubah. Dua aksi pada hal yang sama tidak pernah berjalan bersamaan. */
 export const slots = {
   order: "order",
@@ -49,6 +49,7 @@ export const slots = {
   many: "tutup-massal",
   bot: (b: BotKey) => `bot:${b}`,
   limits: "batas",
+  imports: "impor",
   scan: "scan",
   halt: "halt",
 };
@@ -56,7 +57,7 @@ export const slots = {
 /** Semua aksi yang mengubah akun, order, atau bot. Tampilan dan kuncinya diatur oleh pemanggil. */
 export function useActions() {
   const qc = useQueryClient();
-  const { say, open } = useUi();
+  const { say, open, close } = useUi();
   const admin = useAdmin();
   return useMemo(() => {
     /* Dibatasi supaya tombol tidak terkunci lama saat jaringan lambat. */
@@ -343,7 +344,7 @@ export function useActions() {
       open({
         kind: "confirm",
         title: `Jalankan ${nameOf(bot)}?`,
-        body: "Bot akan mengirim order ke akun Exness tanpa bertanya lagi.",
+        body: `Bot akan mengirim order ke akun Exness tanpa bertanya lagi.${isCustom(bot) ? " Aturannya buatan Anda sendiri, jadi hasilnya juga keputusan Anda." : ""}`,
         facts: [
           { label: "Profile", value: profileName() },
           { label: "Instrumen", value: b.instruments.join(", ") || "Belum ada" },
@@ -446,13 +447,22 @@ export function useActions() {
         done,
         unsure: "Periksa angka yang tersimpan.",
       });
-    const saveBotRisk = (bot: PythonBotId, risk: BotRiskPatch, back: Panel | null) => {
+    /** Jadwal memakai WIB, sama dengan jadwal bot lain. */
+    const saveAiSchedule = (body: Parameters<typeof autopilotApi.configure>[0]) =>
+      act({
+        slot: slots.bot("ai_autopilot"),
+        sig: `jadwal:${JSON.stringify(body)}`,
+        send: (key) => autopilotApi.configure(body, key),
+        done: "Jadwal AI Autopilot tersimpan.",
+        unsure: "Periksa jadwal AI Autopilot.",
+      });
+    const saveBotConfig = (bot: PythonBotId, config: BotConfigPatch, done: string, back: Panel | null) => {
       const send = (confirmLive: boolean): Promise<boolean> =>
         act({
           slot: slots.bot(bot),
-          sig: `risiko:${bot}:${JSON.stringify(risk)}:${confirmLive}`,
-          send: (key) => botsApi.saveRisk(bot, risk, confirmLive, key),
-          done: `Lot dan risiko ${nameOf(bot)} tersimpan.`,
+          sig: `setelan:${bot}:${JSON.stringify(config)}:${confirmLive}`,
+          send: (key) => botsApi.saveConfig(bot, config, confirmLive, key),
+          done,
           unsure: "Periksa angka yang tersimpan.",
           failed: (e) => {
             if (confirmLive || !(e instanceof ApiError) || e.code !== "live_confirmation_required") return false;
@@ -470,6 +480,45 @@ export function useActions() {
         });
       return send(false);
     };
+    /** Menjawab id bot yang tersimpan. Penolakan diserahkan ke dialog, supaya alasannya bisa dibaca lengkap. */
+    const importBot = async (text: string, replace: PythonBotId | undefined, refused: (e: unknown) => void) => {
+      let id: PythonBotId | null = null;
+      const ok = await act({
+        slot: slots.imports,
+        sig: `impor:${replace ?? "baru"}:${text}`,
+        send: (key) =>
+          botsApi.importCustom(text, replace, key).then((r) => {
+            id = r.botId;
+            nameBot(r.botId, r.botName);
+            return r;
+          }),
+        done: (r) => `${r.botName} tersimpan dan masih mati. Atur lot dan risikonya, lalu nyalakan.`,
+        unsure: "Periksa daftar bot buatan sendiri.",
+        failed: (e) => {
+          refused(e);
+          return true;
+        },
+      });
+      return ok ? (id as PythonBotId | null) : null;
+    };
+    const deleteBot = (b: CustomBot) =>
+      open({
+        kind: "confirm",
+        title: `Hapus ${b.botName}?`,
+        body: "Aturan dan setelannya dihapus dari daftar. Riwayat trade tetap memakai nama bot ini. Ekspor dulu bila Anda masih memerlukan JSON-nya.",
+        confirmLabel: "Hapus bot",
+        back: { kind: "rules", bot: b.botId },
+        run: async () => {
+          const ok = await act({
+            slot: slots.imports,
+            sig: `hapus:${b.botId}`,
+            send: (key) => botsApi.deleteCustom(b.botId, key),
+            done: `${b.botName} dihapus.`,
+            unsure: "Periksa daftar bot buatan sendiri.",
+          });
+          if (ok) close();
+        },
+      });
     const scan = () => {
       if (status()?.haltActive) return say(KILLED, true);
       say("Analisa diminta. Hasilnya muncul di daftar keputusan.");
@@ -547,13 +596,16 @@ export function useActions() {
       setAiGuard,
       saveIntervals,
       saveLimits,
-      saveBotRisk,
+      saveBotConfig,
+      saveAiSchedule,
+      importBot,
+      deleteBot,
       scan,
       stopBots,
       killAll,
       halt,
       reload,
     };
-  }, [qc, say, open, admin]);
+  }, [qc, say, open, close, admin]);
 }
 export type Actions = ReturnType<typeof useActions>;

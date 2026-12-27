@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly details: string[] = [],
     /** Detik dari header Retry-After, bila server mengirimnya. */
     readonly retryAfter?: number,
+    /** Pesan siap kirim ke AI, saat JSON bot ditolak. */
+    readonly fixText?: string,
   ) {
     super(message);
   }
@@ -44,5 +46,5 @@ export function problem(status: number, body: unknown, retryAfter?: number): Api
   /* 502 dan 504 datang dari perantara, dan database engine bisa mati setelah order terkirim: hasilnya tidak diketahui. */
   return status === 502 || status === 504 || code === "database_unavailable"
     ? new NoAnswerError(message, status, code, details, retryAfter)
-    : new ApiError(message, status, code, details, retryAfter);
+    : new ApiError(message, status, code, details, retryAfter, typeof p["fixText"] === "string" ? p["fixText"] : undefined);
 }

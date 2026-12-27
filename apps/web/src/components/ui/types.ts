@@ -9,7 +9,9 @@ declare module "react" {
 
 export type Tone = "up" | "down" | "flat";
 /** `unknown`: backend tidak menyebut pembuatnya. */
-export type BotId = "ai_autopilot" | "mm_hunter" | "trend_runner" | "python_bot" | "manual" | "unknown";
+export type CustomBotId = `custom_${string}`;
+/** `custom`: semua bot impor sebagai satu kelompok, untuk filter dan legenda. */
+export type BotId = "ai_autopilot" | "mm_hunter" | "trend_runner" | "custom" | CustomBotId | "python_bot" | "manual" | "unknown";
 /** Jenis akun Exness yang dipakai. `live` tampil sebagai "Real". */
 export type Mode = "live" | "demo";
 export type Symbol4 = "XAUUSD" | "BTCUSD" | "ETHUSD" | "EURUSD";
@@ -228,6 +230,11 @@ export interface BotSettingsProps {
   onPause?: () => void;
   onAudit?: () => void;
   onRisk?: () => void;
+  onSchedule?: () => void;
+  /** Jadwal yang berlaku. Kosong: tanpa jadwal. */
+  schedule?: string;
+  /** Aturan bot impor. */
+  onRules?: () => void;
   onClose?: () => void;
 }
 export interface ConfirmSheetProps {
