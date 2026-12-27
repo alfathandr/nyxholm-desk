@@ -231,6 +231,12 @@ func FormatInstrumentLabel(raw string) string {
 		return "ETH/USD"
 	case strings.HasPrefix(compact, "EURUSD"):
 		return "EUR/USD"
+	case strings.HasPrefix(compact, "XAGUSD"):
+		return "XAG/USD"
+	case strings.HasPrefix(compact, "GBPUSD"):
+		return "GBP/USD"
+	case strings.HasPrefix(compact, "USDJPY"):
+		return "USD/JPY"
 	default:
 		return trimmed
 	}

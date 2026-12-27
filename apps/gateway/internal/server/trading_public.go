@@ -21,8 +21,8 @@ const PublicTradingChartPath = "/public/trading-chart"
 
 const (
 	publicChartCacheTTL = 2 * time.Second
-	// 4 instruments x 5 timeframes x 5 counts, asked for by name, plus the page without a parameter.
-	publicChartCacheMaxEntries = 128
+	// 7 instruments x 5 timeframes x 5 counts, asked for by name, plus the page without a parameter.
+	publicChartCacheMaxEntries = 256
 )
 
 func normalizePublicInstrument(instrument string) string {
@@ -31,7 +31,7 @@ func normalizePublicInstrument(instrument string) string {
 		return "XAUUSD"
 	}
 	compact := strings.ReplaceAll(strings.ToUpper(trimmed), "/", "")
-	for _, sym := range []string{"XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"} {
+	for _, sym := range publicInstruments {
 		if strings.HasPrefix(compact, sym) {
 			return sym
 		}
@@ -52,6 +52,12 @@ func validInstrumentPrice(instrument string, price float64) bool {
 		return price >= 200 && price <= 50000
 	case "EURUSD":
 		return price >= 0.5 && price <= 2.5
+	case "GBPUSD":
+		return price >= 0.5 && price <= 2.5
+	case "XAGUSD":
+		return price >= 5 && price <= 1000
+	case "USDJPY":
+		return price >= 50 && price <= 400
 	default:
 		return price > 0
 	}

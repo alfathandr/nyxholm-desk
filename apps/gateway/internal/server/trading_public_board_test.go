@@ -284,15 +284,19 @@ func TestPublicChartCacheHoldsEveryCombination(t *testing.T) {
 	resetPublicChartCache()
 	e := newGuestEngine(t)
 	f := e.features(t)
-	h := f.PublicTradingChartHandler()
 	for range 2 {
+		h := f.PublicTradingChartHandler() // a new guest limit, the same cache
 		for _, inst := range publicInstruments {
 			for _, tf := range []string{"M1", "M5", "M15", "H1", "H4"} {
-				guestGet(h, "GET", "/v1/public/trading/chart?instrument="+inst+"&timeframe="+tf)
+				if rr := guestGet(h, "GET", "/v1/public/trading/chart?instrument="+inst+"&timeframe="+tf); rr.Code != 200 {
+					t.Fatalf("%s %s: %d", inst, tf, rr.Code)
+				}
 			}
 		}
 	}
-	if n := e.count("GET /v1/trading/public-chart/market"); n != 15 {
-		t.Fatalf("%d market reads for 15 combinations", n)
+	// Every instrument but the active one, in five timeframes.
+	want := (len(publicInstruments) - 1) * 5
+	if n := e.count("GET /v1/trading/public-chart/market"); n != want {
+		t.Fatalf("%d market reads for %d combinations", n, want)
 	}
 }

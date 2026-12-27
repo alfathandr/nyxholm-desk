@@ -158,7 +158,10 @@ func TestFormatInstrumentLabelAndMultiInstrumentNotifications(t *testing.T) {
 		{"EURUSD", "EUR/USD"},
 		{"EURUSDr", "EUR/USD"},
 		{"EUR/USD", "EUR/USD"},
-		{"GBPUSD", "GBPUSD"},
+		{"GBPUSDm", "GBP/USD"},
+		{"XAGUSD", "XAG/USD"},
+		{"USDJPYc", "USD/JPY"},
+		{"AUDUSD", "AUDUSD"},
 	}
 	for _, tc := range cases {
 		if got := FormatInstrumentLabel(tc.in); got != tc.want {

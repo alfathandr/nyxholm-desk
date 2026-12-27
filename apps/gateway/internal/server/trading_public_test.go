@@ -383,7 +383,10 @@ func TestPublicTradingChartNormalizesBrokerInstrument(t *testing.T) {
 		{raw: "EURUSDr", want: "EURUSD"},
 		{raw: "EURUSD.", want: "EURUSD"},
 		{raw: "EUR/USD", want: "EURUSD"},
-		{raw: "GBPUSD", want: "GBPUSD"},
+		{raw: "GBPUSDm", want: "GBPUSD"},
+		{raw: "XAGUSDc", want: "XAGUSD"},
+		{raw: "USD/JPY", want: "USDJPY"},
+		{raw: "AUDUSDm", want: "AUDUSDm"},
 	} {
 		if got := normalizePublicInstrument(tc.raw); got != tc.want {
 			t.Fatalf("normalizePublicInstrument(%q) = %q, want %q", tc.raw, got, tc.want)
@@ -740,6 +743,14 @@ func TestValidInstrumentPriceBounds(t *testing.T) {
 		{"EURUSD", 2.5, true},
 		{"EURUSD", 0.49, false},
 		{"EURUSD", 2.51, false},
+		{"GBPUSDm", 1.27, true},
+		{"GBPUSD", 2.51, false},
+		{"XAGUSD", 42.6, true},
+		{"XAGUSD", 4.9, false},
+		{"XAGUSD", 1001, false},
+		{"USDJPYc", 157.03, true},
+		{"USDJPY", 49.9, false},
+		{"USDJPY", 401, false},
 		{"XAUUSD", math.NaN(), false},
 		{"BTCUSD", math.Inf(1), false},
 	}
