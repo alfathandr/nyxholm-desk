@@ -4,14 +4,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChartBotFilter, Segmented } from "@/components/ui";
 import type { BotId } from "@/components/ui/types";
-import { SYMBOLS } from "@/lib/desk/base";
+import { SYMBOL_OPTIONS } from "@/lib/desk/base";
 import { useAdmin } from "@/lib/session";
 import { Feed, Hud, Logs, Plan } from "./ai-parts";
 import { Head, Pill } from "./parts";
 import { MobileTitle } from "./shell";
 import { useUi } from "./ui-state";
 
-export const SYMBOL_OPTIONS = SYMBOLS.map((s) => ({ value: s, label: s.slice(0, 3) }));
 const PROMPTS = ["Analisa XAUUSD", "Ringkas hari ini"];
 const TABS = [
   { value: "live", label: "Live" },

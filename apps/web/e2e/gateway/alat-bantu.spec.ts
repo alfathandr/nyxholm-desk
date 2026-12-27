@@ -62,7 +62,7 @@ test("alarm berbunyi, bot diuji di data lampau, lalu akunnya dihapus admin", asy
     await friend.getByRole("button", { name: "Pengaturan MM Hunter" }).click();
     await friend.getByRole("button", { name: "Uji di data lampau" }).click();
     const box = friend.getByRole("dialog", { name: "Uji data lampau MM Hunter" });
-    await box.getByRole("radio", { name: "BTCUSD" }).click();
+    await box.getByRole("radio", { name: "BTC" }).click();
     await box.getByRole("button", { name: "Mulai uji" }).click();
     await expect(box.getByRole("status")).toContainText("%");
     const read = async () => (await call<Replay>(friend, "GET", "/trading/python-bots/mm_hunter/replay")).body;

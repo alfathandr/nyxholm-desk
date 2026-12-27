@@ -5,7 +5,7 @@ import type { TradingHistoryItem, TradingPosition } from "@/lib/api/types/tradin
 import { calendar } from "@/lib/desk/calendar";
 import { aiBot, heroView, notices, performance, profiles, pythonBot, riskItems } from "@/lib/desk/account";
 import { analysisLines, auditDecisions, liveState, logDecision, newest, planView } from "@/lib/desk/ai";
-import { isDemo, ownerOf, plain, symbolOf, type Desk } from "@/lib/desk/base";
+import { isDemo, ownerOf, plain, SYMBOL_OPTIONS, symbolOf, valueAt, type Desk } from "@/lib/desk/base";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
 import { analysisOf, candlesOf, dayStats, nearLevels, withPrice } from "@/lib/desk/market";
 import { byDay, chartMarkers, chartOrders, indexAt, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
@@ -68,7 +68,7 @@ describe("pembuat dan teks", () => {
   it("membuang emoji dan markdown, mengenali akhiran broker", () => {
     expect(plain("🟢 **Buy** XAUUSD ⚠️ di 4.478,95")).toBe("Buy XAUUSD di 4.478,95");
     expect(symbolOf("XAUUSDm")).toBe("XAUUSD");
-    expect(symbolOf("GBPUSD")).toBeNull();
+    expect(symbolOf("AUDUSD")).toBeNull();
   });
 });
 
@@ -359,4 +359,10 @@ it("catatan penutupan posisi dari engine tidak tampil sebagai keputusan AI", () 
   ] as TradingAutopilotLogItem[];
   expect(newest({ ...mock.autopilot(), recentLogs }).map((l) => l.id)).not.toContain("tutup");
   expect(newest({ ...mock.autopilot(), recentLogs })).toHaveLength(2);
+});
+
+it("nilai uang USDJPY dalam dolar, dan nama pendeknya bukan USD", () => {
+  /* 0,10 lot turun 0,32 yen dari 160: 3.200 yen, atau 20,04 dolar di harga 159,68. */
+  expect(valueAt(desk, { symbol: "USDJPY", side: "buy", entry: "160.000", price: "159.680", volume: "0.10" })).toBeCloseTo(-20.04, 2);
+  expect(SYMBOL_OPTIONS.map((o) => o.label)).toEqual(["XAU", "BTC", "ETH", "EUR", "XAG", "GBP", "JPY"]);
 });

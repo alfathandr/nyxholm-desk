@@ -286,10 +286,18 @@ export function signalFrom(r: PublicChartResponse | undefined): Signal | null | 
 }
 
 /** Kontrak standar per lot. Uang di chart tamu memakai USD dan akun standar, tidak ada hubungannya dengan akun pemilik. */
-const CONTRACT: Record<Symbol4, number> = { XAUUSD: 100, BTCUSD: 1, ETHUSD: 1, EURUSD: 100_000 };
+const CONTRACT: Record<Symbol4, number> = {
+  XAUUSD: 100,
+  BTCUSD: 1,
+  ETHUSD: 1,
+  EURUSD: 100_000,
+  XAGUSD: 5_000,
+  GBPUSD: 100_000,
+  USDJPY: 100_000,
+};
 export const GUEST_LOT = 0.01;
 export const guestMoney = (s: Symbol4, side: "buy" | "sell", entry: number, exit: number): string =>
-  usd((side === "buy" ? exit - entry : entry - exit) * GUEST_LOT * CONTRACT[s]);
+  usd((side === "buy" ? exit - entry : entry - exit) * GUEST_LOT * (s === "USDJPY" ? CONTRACT[s] / exit : CONTRACT[s]));
 
 export function liveOf(b: GuestBoard, now: number): AiLiveState {
   const symbol = symbolOf(b.activeInstrument) ?? "XAUUSD";

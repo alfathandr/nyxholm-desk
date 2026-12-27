@@ -32,7 +32,7 @@ import type {
   TradingTimeframe,
 } from "../../src/lib/api/types/trading.ts";
 
-export const SYMBOLS = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"] as const;
+export const SYMBOLS = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"] as const;
 export type Sym = (typeof SYMBOLS)[number];
 export const isSym = (s: unknown): s is Sym => (SYMBOLS as readonly unknown[]).includes(s);
 
@@ -41,6 +41,9 @@ export const MARKET: Record<Sym, { last: number; digits: number; half: number; k
   BTCUSD: { last: 96420.5, digits: 2, half: 6.2, k: 20, flip: true, contract: 1 },
   ETHUSD: { last: 3150.22, digits: 2, half: 0.52, k: 1.1, flip: false, contract: 1 },
   EURUSD: { last: 1.08425, digits: 5, half: 0.00004, k: 0.00006, flip: false, contract: 100000 },
+  XAGUSD: { last: 42.615, digits: 3, half: 0.012, k: 0.04, flip: false, contract: 5000 },
+  GBPUSD: { last: 1.27138, digits: 5, half: 0.00005, k: 0.00007, flip: true, contract: 100000 },
+  USDJPY: { last: 157.032, digits: 3, half: 0.006, k: 0.009, flip: false, contract: 100000 },
 };
 const SECONDS: Record<TradingTimeframe, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400 };
 const NAMES = {
@@ -169,7 +172,7 @@ export function quote(sym: Sym, price: number, observedAt: number, maxAgeMs: num
     ask: (price + half).toFixed(digits),
     spreadUsd: spread,
     spreadPrice: spread,
-    spreadCostUsd: (half * 2 * contract * 0.01).toFixed(4),
+    spreadCostUsd: ((half * 2 * contract * 0.01) / (sym === "USDJPY" ? price : 1)).toFixed(4),
     spreadCostLot: "0.01",
     spreadPoints: (half * 2 * 10 ** digits).toFixed(0),
     sourceTimestamp: iso(observedAt),
@@ -303,7 +306,7 @@ export const botTrades = (): BotTrade[] =>
   CLOSED.flatMap(([instrument, bot, side, lot, entry, exit, reason, pnl, min], i) => {
     if (bot === "ai_autopilot" || bot === "manual") return [];
     const e = Number(entry);
-    const sl = { XAUUSD: side === "buy" ? e - 7.8 : e + 4.1, BTCUSD: e + 510, ETHUSD: e, EURUSD: e }[instrument];
+    const sl = { XAUUSD: side === "buy" ? e - 7.8 : e + 4.1, BTCUSD: e + 510, ETHUSD: e, EURUSD: e, XAGUSD: e, GBPUSD: e, USDJPY: e }[instrument];
     return [
       {
         id: `bt${i}`,
@@ -395,6 +398,9 @@ export function chartActivity(sym: Sym, open: TradingPosition[]): BotChartActivi
     ],
     ETHUSD: [],
     EURUSD: [],
+    XAGUSD: [],
+    GBPUSD: [],
+    USDJPY: [],
   }[sym];
   const mine = open.filter((p) => p.instrument === sym && p.botId && p.botId !== "manual" && p.botId !== "ai_autopilot");
   return {
@@ -485,11 +491,12 @@ export const specs = (): InstrumentSpec[] =>
     const crypto = instrument === "BTCUSD" || instrument === "ETHUSD";
     return {
       instrument,
-      displayName: { XAUUSD: "Gold", BTCUSD: "Bitcoin", ETHUSD: "Ethereum", EURUSD: "Euro" }[instrument],
+      displayName: { XAUUSD: "Gold", BTCUSD: "Bitcoin", ETHUSD: "Ethereum", EURUSD: "Euro", XAGUSD: "Silver", GBPUSD: "Pound", USDJPY: "Yen" }[instrument],
       digits,
       tickSize: Number((10 ** -digits).toFixed(digits)),
       contractSize: contract,
       centContractSize: contract / 100,
+      quoteCurrency: instrument === "USDJPY" ? "JPY" : "USD",
       volumeMin: instrument === "ETHUSD" ? 0.1 : 0.01,
       volumeMax: instrument === "ETHUSD" ? 2000 : 200,
       volumeStep: 0.01,
@@ -841,7 +848,7 @@ export function publicBoard(active: Sym, open: TradingPosition[]): GuestBoard {
         symbol,
         digits,
         price: last.toFixed(digits),
-        changePct: { XAUUSD: 0.84, BTCUSD: -1.12, ETHUSD: 1.8, EURUSD: 0.03 }[symbol],
+        changePct: { XAUUSD: 0.84, BTCUSD: -1.12, ETHUSD: 1.8, EURUSD: 0.03, XAGUSD: 1.36, GBPUSD: -0.09, USDJPY: 0.21 }[symbol],
         spark: h1.map((b) => b.close),
         watched: true,
         marketOpen: true,

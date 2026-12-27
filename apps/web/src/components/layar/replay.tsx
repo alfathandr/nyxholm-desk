@@ -7,7 +7,7 @@ import { botOf } from "@/components/ui/bot-id";
 import type { PythonBotId, ReplayDays, ReplayResult, ReplayTrade } from "@/lib/api/types/bots";
 import type { Symbol4 } from "@/components/ui/types";
 import { useBusy } from "@/lib/desk/act";
-import { digitsOf, SYMBOLS, usd, type Desk } from "@/lib/desk/base";
+import { digitsOf, SYMBOL_OPTIONS, SYMBOLS, usd, type Desk } from "@/lib/desk/base";
 import { useActiveSymbol, useBots, useDesk, useReplay } from "@/lib/desk/data";
 import { useOffline } from "@/lib/desk/views";
 import { EMPTY, price, tone } from "@/lib/format";
@@ -41,7 +41,7 @@ export function Replay({ bot }: { bot: PythonBotId }) {
     <section className="nx-card">
       <CardHead title={`Uji ${botOf(bot).name} di data lampau`} close={close} label="Tutup panel" />
       <p className="caption nx-muted">Aturan dan setelan bot yang sekarang dijalankan atas candle asli Exness. Tidak ada order yang dikirim.</p>
-      <Segmented variant="quiet" size="s" label="Instrumen uji" options={SYMBOLS.map((s) => ({ value: s, label: s }))} value={sym} onChange={setSym} />
+      <Segmented variant="quiet" size="s" label="Instrumen uji" options={SYMBOL_OPTIONS} value={sym} onChange={setSym} />
       <Segmented
         variant="quiet"
         size="s"

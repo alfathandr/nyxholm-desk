@@ -3,6 +3,9 @@ export type Numeric = string | number | null | undefined;
 export type Tone = "up" | "down" | "flat";
 export const EMPTY = "-";
 
+/** Nama pendek instrumen: aset yang diperdagangkan terhadap USD, jadi USDJPY menjadi "JPY". */
+export const shortSymbol = (s: string): string => (s.startsWith("USD") ? s.slice(3, 6) : s.slice(0, 3));
+
 export function toNumber(v: Numeric): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);

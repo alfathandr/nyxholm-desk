@@ -207,7 +207,7 @@ export async function startMock(port = 0): Promise<MockServer> {
     marketHours: {
       instrument: s.instrument,
       isOpen: true,
-      is24x7: s.instrument !== "XAUUSD" && s.instrument !== "EURUSD",
+      is24x7: s.instrument === "BTCUSD" || s.instrument === "ETHUSD",
       status: "open",
     },
   });

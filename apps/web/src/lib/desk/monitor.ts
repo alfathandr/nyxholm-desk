@@ -15,7 +15,7 @@ export const LAYOUTS = [
 export type MonitorLayout = (typeof LAYOUTS)[number]["id"];
 export interface MonitorState {
   layout: MonitorLayout;
-  /** Selalu keempat instrumen, masing-masing sekali. Yang tampil adalah yang paling depan. */
+  /** Selalu semua instrumen, masing-masing sekali. Yang tampil adalah yang paling depan. */
   panes: { sym: Symbol4; tf: TradingTimeframe }[];
 }
 const keyOf = (space: Space) => `nyxtrade.${space}pantau`;

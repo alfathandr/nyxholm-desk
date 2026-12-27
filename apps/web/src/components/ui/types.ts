@@ -14,7 +14,7 @@ export type CustomBotId = `custom_${string}`;
 export type BotId = "ai_autopilot" | "mm_hunter" | "trend_runner" | "custom" | CustomBotId | "python_bot" | "manual" | "unknown";
 /** Jenis akun Exness yang dipakai. `live` tampil sebagai "Real". */
 export type Mode = "live" | "demo";
-export type Symbol4 = "XAUUSD" | "BTCUSD" | "ETHUSD" | "EURUSD";
+export type Symbol4 = "XAUUSD" | "BTCUSD" | "ETHUSD" | "EURUSD" | "XAGUSD" | "GBPUSD" | "USDJPY";
 export type BotStatus = "OFF" | "SCANNING" | "IN_POSITION" | "COOLDOWN" | "PAUSED" | "DAY_HALTED" | "ERROR";
 export interface IconProps {
   name: string;
@@ -212,6 +212,8 @@ export type PythonBotSettings = { enabled: boolean; instruments: Symbol4[]; aiGu
 export interface BotSettingsProps {
   bot: BotId;
   value: AiSettings | PythonBotSettings;
+  /** Instrumen yang bisa dinyalakan. Tanpa ini, empat instrumen desain. */
+  choices?: Symbol4[];
   onChange?: (v: AiSettings | PythonBotSettings, changed: string) => void;
   onSave?: () => void;
   saving?: boolean;

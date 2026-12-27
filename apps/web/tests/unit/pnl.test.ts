@@ -14,6 +14,15 @@ describe("contractSize", () => {
     expect(contractSize(spec("EURUSD"), { contractSize: "1", currency: "USC" })).toBe(1000);
     expect(contractSize(spec("XAUUSD"), { contractSize: "1", currency: "USC" })).toBe(1);
   });
+  it("mengubah gerak yen menjadi dolar dengan harga keluar", () => {
+    const usd = { contractSize: "625", currency: "USD" };
+    expect(contractSize(spec("USDJPY"), usd, "160")).toBe(625);
+    expect(contractSize(spec("USDJPY"), { ...usd, currency: "USC" }, "160")).toBe(6.25);
+    /* Di harga 100, nilai USD dari akun sama dengan kontrak sen. Itu tidak boleh dianggap cocok. */
+    expect(contractSize(spec("USDJPY"), { contractSize: "1000", currency: "USD" }, "100")).toBe(1000);
+    expect(contractSize(spec("USDJPY"), usd)).toBeNull();
+    expect(contractSize(spec("XAGUSD"), { contractSize: "5000", currency: "USD" }, "42")).toBe(5000);
+  });
 });
 
 describe("moneyAt", () => {

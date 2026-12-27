@@ -37,7 +37,7 @@ import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { countBy } from "@/lib/desk/orders";
 import { settle, signalNote } from "@/lib/desk/signal";
-import { clock, lot, price } from "@/lib/format";
+import { clock, lot, price, shortSymbol } from "@/lib/format";
 import {
   chartOf,
   decisionsOf,
@@ -658,7 +658,7 @@ function Wide({ g, setSym, onMulti }: { g: G; setSym: (s: Symbol4) => void; onMu
                   variant="quiet"
                   size="s"
                   label="Instrumen"
-                  options={items.map((i) => ({ value: i.symbol, label: i.symbol.slice(0, 3) }))}
+                  options={items.map((i) => ({ value: i.symbol, label: shortSymbol(i.symbol) }))}
                   value={g.sym}
                   onChange={setSym}
                 />

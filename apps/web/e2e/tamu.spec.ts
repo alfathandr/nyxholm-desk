@@ -49,7 +49,7 @@ for (const [w, h] of [
     page.on("console", (m) => m.type() === "error" && errors.push(`${m.text()} ${m.location().url}`));
     await page.setViewportSize({ width: w, height: h });
     await page.goto(at("/tamu"));
-    await expect(page.locator(".nx-market")).toHaveCount(4);
+    await expect(page.locator(".nx-market")).toHaveCount(7);
     const audit = async () => {
       expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -102,7 +102,7 @@ test("aset halaman tamu hanya dari path tamu, berkas statis, dan API publik", as
   const paths = new Set<string>();
   page.on("request", (r) => r.url().startsWith("http") && paths.add(new URL(r.url()).pathname));
   await page.goto(at("/tamu"));
-  await expect(page.locator(".nx-market")).toHaveCount(4);
+  await expect(page.locator(".nx-market")).toHaveCount(7);
   await page.goto(at("/tamu/ethusd"));
   await expect(page.locator(".ly-chart canvas").first()).toBeVisible();
   const open = [at("/tamu"), at("/_next/static/"), "/v1/public/trading/"];
@@ -232,7 +232,7 @@ test("instrumen tanpa data harga: kartu tetap rapi, tanpa angka karangan dan tan
     await r.fulfill({ response: res, json: board });
   });
   await page.goto(at("/tamu"));
-  await expect(page.locator(".nx-market")).toHaveCount(4);
+  await expect(page.locator(".nx-market")).toHaveCount(7);
   await expect(page.locator(".nx-market .num-lg").first()).toHaveText("-");
   expect(errors).toEqual([]);
 });

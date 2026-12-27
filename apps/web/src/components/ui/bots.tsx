@@ -1,5 +1,6 @@
 "use client";
 
+import { shortSymbol } from "@/lib/format";
 import { botOf } from "./bot-id";
 import { useState } from "react";
 import { Icon, IconButton, Button, Switch, Stepper, BotBadge, StatusPill, ModeTag, Delta, cx } from "./base";
@@ -113,7 +114,6 @@ function AiFlag({ on }: { on: boolean }) {
     </span>
   );
 }
-const short = (s: string) => s.slice(0, 3);
 
 /** Versi ringkas untuk Beranda, dua kolom di mobile. Area atas membuka BotSettings, saklar hanya on dan off. */
 export function BotTile({
@@ -147,7 +147,7 @@ export function BotTile({
           {note ? <span className="caption nx-muted nx-num">{note}</span> : null}
         </span>
         <span className={cx("caption", instruments.length ? "nx-text" : "nx-warn")}>
-          {instruments.length ? instruments.map(short).join(", ") : "Pilih instrumen"}
+          {instruments.length ? instruments.map(shortSymbol).join(", ") : "Pilih instrumen"}
         </span>
       </button>
       <div className="nx-cardhead">
@@ -194,7 +194,7 @@ export function BotRow({
         {aiGuard != null ? <AiFlag on={aiGuard} /> : null}
         {note ? <span className="caption nx-muted nx-num">{note}</span> : null}
         <span className={cx("caption", instruments.length ? "nx-muted" : "nx-warn")}>
-          {instruments.length ? instruments.map(short).join(", ") : "Pilih instrumen"}
+          {instruments.length ? instruments.map(shortSymbol).join(", ") : "Pilih instrumen"}
         </span>
       </div>
       <div className="nx-botrow-foot">
@@ -214,6 +214,7 @@ export function BotRow({
   );
 }
 
+/** Isi komponen desain. Aplikasi mengirim daftarnya sendiri lewat `options` atau `choices`. */
 const ALL: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"];
 export function InstrumentChips({ value, onChange = () => {}, options = ALL, label = "Instrumen" }: InstrumentChipsProps) {
   return (
@@ -261,6 +262,7 @@ function Period({ title, items, foot }: { title: string; items: NonNullable<BotS
 export function BotSettings({
   bot,
   value,
+  choices = ALL,
   onChange = () => {},
   onSave,
   saving,
@@ -355,7 +357,7 @@ export function BotSettings({
           <div className="nx-field" role="group" aria-label="Instrumen aktif">
             <span className="label">Instrumen aktif</span>
             <div className="nx-insgrid">
-              {ALL.map((s) => {
+              {choices.map((s) => {
                 const on = ins.includes(s);
                 return (
                   <div key={s} className={cx("nx-ins", on && "is-on")}>
@@ -366,7 +368,7 @@ export function BotSettings({
                       checked={on}
                       disabled={off}
                       onChange={() =>
-                        set("instruments")(on ? ins.filter((x) => x !== s) : ALL.filter((x) => x === s || ins.includes(x)))
+                        set("instruments")(on ? ins.filter((x) => x !== s) : choices.filter((x) => x === s || ins.includes(x)))
                       }
                     />
                   </div>

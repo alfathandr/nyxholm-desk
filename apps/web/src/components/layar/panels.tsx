@@ -55,6 +55,7 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
         <BotSettings
           bot={v.bot}
           value={value}
+          choices={SYMBOLS}
           status={v.status}
           open={v.open}
           today={v.today}

@@ -77,4 +77,6 @@ it("tamu: field yang belum dikirim server dibedakan dari belum ada sinyal", () =
   expect(signalFrom({ ...base!, recommendation: null })).toBeNull();
   expect(guestMoney("XAUUSD", "buy", 4000, 4010)).toBe("+$10,00");
   expect(guestMoney("EURUSD", "sell", 1.1, 1.101)).toBe("-$1,00");
+  expect(guestMoney("XAGUSD", "buy", 42, 42.2)).toBe("+$10,00");
+  expect(guestMoney("USDJPY", "buy", 159.68, 160)).toBe("+$2,00");
 });

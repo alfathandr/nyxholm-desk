@@ -75,7 +75,7 @@ test("batas akun dan batas lot per instrumen disimpan terpisah, dan batas bot me
     maxTotalPositions: 4,
   });
 
-  await box.getByRole("radio", { name: "BTCUSD" }).click();
+  await box.getByRole("radio", { name: "BTC" }).click();
   await box.getByLabel("Lot maksimal per order", { exact: true }).fill("0,25");
   await expect(box.getByLabel("Total lot terbuka maksimal", { exact: true })).toHaveValue("0,25");
   await box.getByRole("button", { name: "Simpan batas lot BTCUSD" }).click();

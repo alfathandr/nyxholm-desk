@@ -4,13 +4,31 @@ import type { BotId, Mode, Symbol4 } from "@/components/ui/types";
 import type { InstrumentSpec } from "@/lib/api/types/market";
 import type { ExnessAccount, ExnessEnvAccount } from "@/lib/api/types/accounts";
 import type { TradingAccount, TradingQuote } from "@/lib/api/types/trading";
-import { EMPTY, money, price, toNumber, type Numeric } from "@/lib/format";
+import { EMPTY, money, price, shortSymbol, toNumber, type Numeric } from "@/lib/format";
 import { contractSize, moneyAt } from "@/lib/pnl";
 
-export const SYMBOLS: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"];
-export const SYMBOL_NAME: Record<Symbol4, string> = { XAUUSD: "Emas", BTCUSD: "Bitcoin", ETHUSD: "Ethereum", EURUSD: "Euro" };
+export const SYMBOLS: Symbol4[] = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"];
+/** Pilihan instrumen dengan nama pendek, supaya ketujuhnya muat di ponsel. */
+export const SYMBOL_OPTIONS = SYMBOLS.map((s) => ({ value: s, label: shortSymbol(s) }));
+export const SYMBOL_NAME: Record<Symbol4, string> = {
+  XAUUSD: "Emas",
+  BTCUSD: "Bitcoin",
+  ETHUSD: "Ethereum",
+  EURUSD: "Euro",
+  XAGUSD: "Perak",
+  GBPUSD: "Pound",
+  USDJPY: "Yen Jepang",
+};
 /** Jarak SL bawaan dalam harga, sama dengan desain. TP bawaan dua kalinya. */
-export const STOP: Record<Symbol4, number> = { XAUUSD: 8, BTCUSD: 160, ETHUSD: 8.8, EURUSD: 0.00048 };
+export const STOP: Record<Symbol4, number> = {
+  XAUUSD: 8,
+  BTCUSD: 160,
+  ETHUSD: 8.8,
+  EURUSD: 0.00048,
+  XAGUSD: 0.32,
+  GBPUSD: 0.0006,
+  USDJPY: 0.07,
+};
 export const isCrypto = (s: Symbol4) => s === "BTCUSD" || s === "ETHUSD";
 /** Engine bisa mengirim akhiran broker, misalnya "XAUUSDm". */
 export function symbolOf(s: string | null | undefined): Symbol4 | null {
@@ -66,7 +84,7 @@ export function valueAt(
 ): number | null {
   const spec = specOf(d, p.symbol);
   if (!spec || !d.account) return null;
-  return moneyAt({ ...p, contract: contractSize(spec, d.account), unitsPerUsd: d.account.accountUnitsPerUsd });
+  return moneyAt({ ...p, contract: contractSize(spec, d.account, p.price), unitsPerUsd: d.account.accountUnitsPerUsd });
 }
 export const cash = (d: Pick<Desk, "account">, v: Numeric, signed = true) => money(v, currencyOf(d), signed);
 export const usd = (v: Numeric, signed = true) => money(v, "USD", signed);

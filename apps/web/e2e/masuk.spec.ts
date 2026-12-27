@@ -58,7 +58,7 @@ for (const [name, width, height] of SIZES)
             .map((n) => n.nodeValue)
             .join("");
         for (const e of all) {
-          if (["BTCUSD", "ETHUSD", "EURUSD"].includes(own(e)))
+          if (["BTCUSD", "ETHUSD", "EURUSD", "XAGUSD", "GBPUSD", "USDJPY"].includes(own(e)))
             e.closest<HTMLElement>(".caption")!.parentElement!.style.visibility = "hidden";
         }
         await document.fonts.ready;

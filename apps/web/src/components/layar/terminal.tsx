@@ -40,7 +40,7 @@ import {
 import { groupOf, isCustom } from "@/components/ui/bot-id";
 import { fixed, shift } from "@/lib/decimal";
 import { useBusy } from "@/lib/desk/act";
-import { cash, currencyOf, isCrypto, seenIn, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
+import { cash, currencyOf, isCrypto, seenIn, specOf, STOP, SYMBOL_OPTIONS, symbolOf, valueAt } from "@/lib/desk/base";
 import {
   useAccount,
   useActivity,
@@ -71,7 +71,6 @@ import { Alarms } from "./alarms";
 import { AlertSettings } from "./alerts";
 import { slots, useActions } from "./actions";
 import { Monitor } from "./monitor";
-import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, CloseMany, History, Pending, Positions, Trades } from "./cards";
 import { ChartGuide } from "./chart-guide";

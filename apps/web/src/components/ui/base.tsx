@@ -60,6 +60,8 @@ import {
   IconCurrencyBitcoin,
   IconCurrencyEthereum,
   IconCurrencyEuro,
+  IconCurrencyPound,
+  IconCurrencyYen,
   IconStack2,
   IconPlugConnected,
   IconPlugConnectedX,
@@ -184,6 +186,8 @@ const EXTRA: Record<string, TablerIcon> = {
   info: IconHelpCircle,
   hint: IconBulb,
   alarm: IconBellPlus,
+  gbp: IconCurrencyPound,
+  jpy: IconCurrencyYen,
   frvp: IconAlignLeft2,
   multi: IconLayoutBoard,
   cols: IconLayoutColumns,
@@ -450,10 +454,10 @@ export function Delta({ value, tone, size = "md", icon = true }: DeltaProps) {
   );
 }
 export function InstrumentMark({ symbol, size = 44 }: InstrumentMarkProps) {
-  const m = { XAUUSD: "Au", BTCUSD: "btc", ETHUSD: "eth", EURUSD: "eur" }[symbol];
+  const m = { XAUUSD: "Au", BTCUSD: "btc", ETHUSD: "eth", EURUSD: "eur", XAGUSD: "Ag", GBPUSD: "gbp", USDJPY: "jpy" }[symbol];
   return (
     <span className={cx("nx-mark", `nx-mark-${symbol}`)} style={{ width: size, height: size, fontSize: size * 0.38 }} aria-hidden>
-      {m === "Au" ? "Au" : <Icon name={m} size={size * 0.52} />}
+      {m === "Au" || m === "Ag" ? m : <Icon name={m} size={size * 0.52} />}
     </span>
   );
 }

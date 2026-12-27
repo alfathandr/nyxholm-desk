@@ -8,12 +8,20 @@ const CENT = new Set(["USC", "EUC", "GBC", "CHC", "AUC", "CAC", "IDC", "VNC", "J
 /**
  * Ukuran kontrak yang berlaku untuk satu instrumen. Nilai dari akun dipakai bila cocok dengan kontrak
  * standar atau sen instrumen itu, karena akun hanya mengirim kontrak instrumen aktif.
+ *
+ * Hasilnya selalu nilai USD per 1,00 gerak harga. Untuk kuotasi yen, untung dalam yen dibagi harga keluar
+ * (`exit`), dan nilai dari akun tidak dipakai karena sudah dikonversi dengan kurs lain.
  */
-export function contractSize(spec: InstrumentSpec, account: Pick<TradingAccount, "contractSize" | "currency">): number | null {
+export function contractSize(spec: InstrumentSpec, account: Pick<TradingAccount, "contractSize" | "currency">, exit?: Numeric): number | null {
+  const own = CENT.has(account.currency.toUpperCase()) ? spec.centContractSize : spec.contractSize;
+  if (spec.quoteCurrency !== "USD") {
+    const rate = toNumber(exit);
+    return own !== null && rate !== null && rate > 0 ? own / rate : null;
+  }
   const sent = toNumber(account.contractSize);
   const near = (n: number | null) => sent !== null && n !== null && Math.abs(sent - n) <= n * 0.01;
   if (near(spec.contractSize) || near(spec.centContractSize)) return sent;
-  return CENT.has(account.currency.toUpperCase()) ? spec.centContractSize : spec.contractSize;
+  return own;
 }
 
 export interface MoneyAt {
@@ -22,7 +30,7 @@ export interface MoneyAt {
   price: Numeric;
   volume: Numeric;
   contract: number | null;
-  /** Nilai satu USD dalam mata uang akun. Semua instrumen Nyxholm berkuotasi USD. */
+  /** Nilai satu USD dalam mata uang akun. */
   unitsPerUsd: Numeric;
 }
 /** Perkiraan untung atau rugi kotor dalam mata uang akun bila posisi ditutup di `price`. Tanpa komisi dan swap. */

@@ -4,13 +4,12 @@ import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { cx, Delta, Icon, IconButton, Segmented } from "@/components/ui/base";
 import type { Symbol4, Tone } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
-import { SYMBOLS } from "@/lib/desk/base";
+import { SYMBOL_OPTIONS } from "@/lib/desk/base";
 import type { Space } from "@/lib/desk/drawings";
 import { TIMEFRAMES } from "@/lib/desk/market";
 import { LAYOUTS, loadMonitor, saveMonitor, swap, type MonitorState } from "@/lib/desk/monitor";
 import { useRoom } from "./room";
 
-const SYMBOL_OPTIONS = SYMBOLS.map((s) => ({ value: s, label: s.slice(0, 3) }));
 export type UsePane = (
   sym: Symbol4,
   tf: TradingTimeframe,

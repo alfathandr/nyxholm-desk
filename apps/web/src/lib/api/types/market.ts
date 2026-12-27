@@ -72,6 +72,8 @@ export interface InstrumentSpec {
   tickSize: number;
   contractSize: number;
   centContractSize: number | null;
+  /** Mata uang gerak harga. USDJPY bergerak dalam yen, sisanya dalam dolar. */
+  quoteCurrency: string;
   volumeMin: number;
   volumeMax: number;
   volumeStep: number;

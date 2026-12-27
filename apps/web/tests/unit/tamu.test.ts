@@ -23,11 +23,14 @@ test("kartu instrumen: jumlah posisi, pemantauan, dan keputusan terakhir", () =>
     ["BTCUSD", "1 posisi"],
     ["ETHUSD", "Memantau"],
     ["EURUSD", "Memantau"],
+    ["XAGUSD", "Memantau"],
+    ["GBPUSD", "Memantau"],
+    ["USDJPY", "Memantau"],
   ]);
   expect(cards[0]!.note).toContain("Tunggu uji ulang");
   b.instruments[2]!.marketOpen = false;
   b.instruments[3]!.watched = false;
-  expect(marketCards(b, String).map((c) => c.status)).toEqual(["1 posisi", "1 posisi", "Pasar tutup", "Tidak ada posisi"]);
+  expect(marketCards(b, String).map((c) => c.status).slice(0, 4)).toEqual(["1 posisi", "1 posisi", "Pasar tutup", "Tidak ada posisi"]);
 });
 
 test("nilai yang tidak dikirim tampil kosong, bukan nol", () => {

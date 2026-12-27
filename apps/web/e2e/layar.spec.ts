@@ -235,7 +235,8 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await page.goto(at("/terminal"));
     const tabs = page.locator(".nx-itabs");
-    await expect(tabs.getByRole("button", { name: /EURUSD/ })).toBeVisible();
+    await expect(tabs.getByRole("button")).toHaveCount(7);
+    await expect(tabs.getByRole("button", { name: /USDJPY/ })).toBeVisible();
     await expect.poll(() => tabs.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
     /* Lebar huruf sedikit berbeda antar perangkat, jadi harus ada ruang sisa. */
     const spare = await tabs.evaluate((e) => {

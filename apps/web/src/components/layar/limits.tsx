@@ -10,7 +10,7 @@ import type { AccountLimit, TradingRiskLimits, TradingRiskLimitsUpdate } from "@
 import { fixed } from "@/lib/decimal";
 import { isOff, slotCap, type BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
-import { specOf, SYMBOLS, usd } from "@/lib/desk/base";
+import { specOf, SYMBOL_OPTIONS, SYMBOLS, usd } from "@/lib/desk/base";
 import { useBotConfig, useBots, useDesk, useLimits } from "@/lib/desk/data";
 import { CAPITALS, presetOf, shareOf } from "@/lib/desk/modal";
 import { useLock } from "@/lib/desk/views";
@@ -165,7 +165,7 @@ function LotCaps() {
           <Segmented
             label="Instrumen"
             size="s"
-            options={SYMBOLS.map((s) => ({ value: s, label: s }))}
+            options={SYMBOL_OPTIONS}
             value={sym}
             onChange={(s) => setSym(s as Symbol4)}
           />

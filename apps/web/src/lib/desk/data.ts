@@ -182,7 +182,7 @@ export function useActivities(symbols: Symbol4[]): Partial<Record<Symbol4, BotCh
   });
 }
 
-/** Harga dan ringkasan hari ini untuk empat instrumen. Tidak mengubah instrumen aktif. */
+/** Harga dan ringkasan hari ini untuk semua instrumen. Tidak mengubah instrumen aktif. */
 export function useInstruments(): InstrumentView[] {
   const status = useStatus().data;
   const active = symbolOf(status?.instrument);
