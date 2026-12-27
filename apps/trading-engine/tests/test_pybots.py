@@ -445,11 +445,11 @@ def test_lifecycle_persists_and_kill_switch_stops(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
-# REST control plane (hot reload, revisions, rollback, 422)
+# REST control plane (hot reload, revisions, 422)
 # ---------------------------------------------------------------------------------------------
 
 
-def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
+def test_rest_config_hot_reload(tmp_path: Path) -> None:
     app = sim_app(_settings(tmp_path), auto_connect_exness=False)
     with TestClient(app) as client:
         r = client.get("/v1/trading/python-bots")
@@ -486,12 +486,6 @@ def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
         assert bad2.status_code == 422
         hist = client.get("/v1/trading/python-bots/mm_hunter/config/history").json()["items"]
         assert [h["revision"] for h in hist] == [2, 1]
-        rb = client.post(
-            "/v1/trading/python-bots/mm_hunter/config/rollback",
-            json={"revision": 1, "updatedBy": "hermes", "reason": "kembali"},
-        )
-        assert rb.status_code == 200 and rb.json()["configRevision"] == 3
-        assert rt.pybots.config("mm_hunter")[0].strategy["maxAdx"] == 26.0
         st = client.post(
             "/v1/trading/python-bots/trend_runner/start", json={"executionMode": "live"}
         )
@@ -509,8 +503,6 @@ def test_rest_config_hot_reload_and_rollback(tmp_path: Path) -> None:
         assert pa.json()["paused"] == ["mm_hunter", "trend_runner"]
         au = client.get("/v1/trading/python-bots/audit", params={"botId": "mm_hunter"}).json()
         assert any(a["eventType"] == "CONFIG_CHANGED" for a in au["items"])
-        tel = client.get("/v1/trading/python-bots/telemetry", params={"window": "7d"})
-        assert tel.status_code == 200
         assert client.get("/v1/trading/python-bots/nope").status_code == 404
         co = client.put(
             "/v1/trading/python-bots/coordination",
@@ -1225,14 +1217,6 @@ def test_coordination_schema_and_structured_422(tmp_path: Path) -> None:
         )
         hist = client.get("/v1/trading/python-bots/coordination/history").json()["items"]
         assert [h["revision"] for h in hist] == [2, 1] and hist[0]["updatedBy"] == "hermes"
-        rb = client.post(
-            "/v1/trading/python-bots/coordination/rollback", json={"revision": 1, "reason": "x"}
-        )
-        assert rb.status_code == 200
-        nf = client.post(
-            "/v1/trading/python-bots/coordination/rollback", json={"revision": 99, "reason": "x"}
-        )
-        assert nf.status_code == 404
 
 
 @pytest.mark.asyncio

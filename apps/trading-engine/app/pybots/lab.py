@@ -1,15 +1,8 @@
-"""Safe experiments (spec B2 whatIfBlocked, B6): virtual signals, experiments, backtest.
-
-Virtual signals never touch a broker, a ledger row or a bot position. Each one is a hypothetical
-trade (entry, SL, TP) that is resolved against later quotes with the same SL/TP rules, so the
-effect of a filter (blocked signals) or of a candidate config (experiments) can be measured.
-"""
+"""Replay of a bot config over past candles. It never touches a broker, a ledger or the config."""
 
 from __future__ import annotations
 
 import asyncio
-import time
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +17,7 @@ from app.pybots.config import (
     in_windows,
     validate_config,
 )
-from app.pybots.insights import MIN_SAMPLE_DEFAULT, bucket_stats, utc_iso, wilson, with_wib
+from app.pybots.insights import MIN_SAMPLE_DEFAULT, bucket_stats, utc_iso
 from app.pybots.market import TF_SECONDS, Quote
 from app.pybots.regime import compute_regime
 from app.pybots.strategies import ENTRY, EntrySignal, Skip, StrategyContext, reverse_signal
@@ -32,334 +25,7 @@ from app.pybots.strategies import ENTRY, EntrySignal, Skip, StrategyContext, rev
 if TYPE_CHECKING:
     from app.pybots.orchestrator import PyBotsEngine
 
-VIRTUAL_TIMEOUT_SECONDS = 4 * 3600
-MAX_RUNNING_EXPERIMENTS = 5
 MAX_BACKTEST_M1_BARS = 1000
-
-
-# ---------------------------------------------------------------------------------------------
-# virtual signals
-# ---------------------------------------------------------------------------------------------
-
-
-def record_blocked(
-    eng: PyBotsEngine, bot: str, inst: str, mode: str, sig: EntrySignal, reason: str
-) -> None:
-    """Remember a signal the filters refused so its hypothetical outcome can be measured."""
-    if sig.stop_loss is None or abs(sig.entry - sig.stop_loss) <= 0:
-        return
-    if eng.store.virtual_exists("blocked", bot, inst, sig.bar_ts, reason, ""):
-        return
-    eng.store.add_virtual(
-        {
-            "kind": "blocked",
-            "bot_id": bot,
-            "instrument": inst,
-            "mode": mode,
-            "skip_reason": reason,
-            "side": sig.side,
-            "entry": sig.entry,
-            "sl": sig.stop_loss,
-            "tp": sig.take_profit,
-            "bar_ts": sig.bar_ts,
-        }
-    )
-
-
-def resolve_virtual(eng: PyBotsEngine) -> int:
-    """Advance every open virtual signal with the latest quote. Returns how many closed."""
-    closed = 0
-    now = time.time()
-    for v in eng.store.open_virtual():
-        q = eng.hub._feed(v["instrument"]).last_quote  # noqa: SLF001
-        if q is None:
-            continue
-        d = 1 if v["side"] == "buy" else -1
-        px = q.bid if v["side"] == "buy" else q.ask  # exit side of the book
-        risk = abs(v["entry"] - v["sl"])
-        r_now = (px - v["entry"]) * d / risk
-        best, worst = max(v["best_r"], r_now), min(v["worst_r"], r_now)
-        outcome: str | None = None
-        exit_px = px
-        if (v["side"] == "buy" and px <= v["sl"]) or (v["side"] == "sell" and px >= v["sl"]):
-            outcome, exit_px = "sl", v["sl"]
-        elif v["tp"] is not None and (
-            (v["side"] == "buy" and px >= v["tp"]) or (v["side"] == "sell" and px <= v["tp"])
-        ):
-            outcome, exit_px = "tp", v["tp"]
-        else:
-            created = datetime.fromisoformat(str(v["created_at"]).replace("Z", "+00:00"))
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=UTC)
-            if now - created.timestamp() > VIRTUAL_TIMEOUT_SECONDS:
-                outcome = "timeout"
-        if outcome is None:
-            if best != v["best_r"] or worst != v["worst_r"]:
-                eng.store.update_virtual(v["id"], best_r=best, worst_r=worst)
-            continue
-        eng.store.update_virtual(
-            v["id"],
-            status="closed",
-            outcome=outcome,
-            exit_price=exit_px,
-            r_multiple=round((exit_px - v["entry"]) * d / risk, 4),
-            best_r=best,
-            worst_r=worst,
-            closed_at=datetime.now(UTC).isoformat(),
-        )
-        closed += 1
-    return closed
-
-
-def _r_stats(rs: list[float], min_sample: int) -> dict[str, Any]:
-    n = len(rs)
-    wins = [x for x in rs if x > 0]
-    losses = [x for x in rs if x < 0]
-    out: dict[str, Any] = {
-        "n": n,
-        "winRate": round(len(wins) / n, 4) if n else None,
-        "winRateCI95": wilson(len(wins), n),
-        "expectancyR": round(sum(rs) / n, 4) if n else None,
-        "netR": round(sum(rs), 3),
-        "profitFactor": round(sum(wins) / abs(sum(losses)), 4) if wins and losses else None,
-        "sufficientSample": n >= min_sample,
-        "minSample": min_sample,
-    }
-    if n < min_sample:
-        out["note"] = f"sampel {n} < {min_sample}: jangan menyimpulkan dari angka ini"
-    return out
-
-
-def blocked_view(v: dict[str, Any]) -> dict[str, Any]:
-    out = {
-        "id": v["id"],
-        "botId": v["bot_id"],
-        "botName": BOT_NAMES.get(v["bot_id"], v["bot_id"]),
-        "instrument": v["instrument"],
-        "mode": v["mode"],
-        "skipReason": v["skip_reason"],
-        "side": v["side"],
-        "hypotheticalEntry": v["entry"],
-        "stopLoss": v["sl"],
-        "takeProfit": v["tp"],
-        "status": v["status"],
-        "outcome": v["outcome"],
-        "wouldHaveProfited": (v["r_multiple"] or 0) > 0 if v["status"] == "closed" else None,
-        "rMultiple": v["r_multiple"],
-        "bestR": v["best_r"],
-        "worstR": v["worst_r"],
-        "createdAt": v["created_at"],
-        "closedAt": v["closed_at"],
-    }
-    return with_wib(out, "createdAt", "closedAt")
-
-
-def blocked_report(
-    eng: PyBotsEngine,
-    *,
-    bot_id: str | None,
-    skip_reason: str | None,
-    since: str | None,
-    limit: int,
-    min_sample: int,
-) -> dict[str, Any]:
-    rows = eng.store.virtual_rows(
-        kind="blocked", bot_id=bot_id, skip_reason=skip_reason, since=since, limit=5000
-    )
-    groups: dict[tuple[str, str], list[float]] = {}
-    open_n: dict[tuple[str, str], int] = {}
-    for v in rows:
-        key = (v["bot_id"], v["skip_reason"])
-        if v["status"] == "closed" and v["r_multiple"] is not None:
-            groups.setdefault(key, []).append(float(v["r_multiple"]))
-        else:
-            open_n[key] = open_n.get(key, 0) + 1
-    summary = []
-    for key in sorted(set(groups) | set(open_n)):
-        s = _r_stats(groups.get(key, []), min_sample)
-        s.update(
-            {
-                "botId": key[0],
-                "botName": BOT_NAMES.get(key[0], key[0]),
-                "skipReason": key[1],
-                "unresolved": open_n.get(key, 0),
-                "verdict": (
-                    "belum cukup data"
-                    if not s["sufficientSample"]
-                    else "filter ini membuang sinyal yang untung"
-                    if (s["expectancyR"] or 0) > 0
-                    else "filter ini efektif (sinyal yang diblokir merugi)"
-                ),
-            }
-        )
-        summary.append(s)
-    return {
-        "summary": summary,
-        "items": [blocked_view(v) for v in rows[:limit]],
-        "note": (
-            "Hasil hipotetis: entry di harga sinyal, SL/TP sinyal, tanpa manajemen posisi, "
-            f"timeout {VIRTUAL_TIMEOUT_SECONDS // 3600} jam. Bukan trade nyata."
-        ),
-    }
-
-
-# ---------------------------------------------------------------------------------------------
-# experiments (candidate config next to the active one)
-# ---------------------------------------------------------------------------------------------
-
-
-def create_experiment(
-    eng: PyBotsEngine, bot: str, name: str, patch: dict[str, Any], by: str
-) -> dict[str, Any]:
-    from app.pybots.orchestrator import LifecycleError
-
-    eng._check_bot(bot)  # noqa: SLF001
-    if len(eng.store.experiments(status="running")) >= MAX_RUNNING_EXPERIMENTS:
-        raise LifecycleError(
-            409, "too_many_experiments", f"maksimal {MAX_RUNNING_EXPERIMENTS} eksperimen berjalan"
-        )
-    cur = eng.config(bot)[0].model_dump()
-    patch = {k: v for k, v in patch.items() if k not in ("enabled", "executionMode", "botId")}
-    merged = deep_merge(cur, patch)
-    merged["enabled"] = cur["enabled"]
-    merged["executionMode"] = cur["executionMode"]
-    validate_config(bot, merged)  # ConfigError -> 422
-    eid = eng.store.add_experiment(bot, name, merged, by)
-    eng.store.audit(
-        bot, "EXPERIMENT", f"eksperimen {eid} '{name}' dimulai oleh {by}", payload={"id": eid}
-    )
-    return experiment_report(eng, eid)
-
-
-def stop_experiment(eng: PyBotsEngine, eid: str, by: str) -> dict[str, Any]:
-    from app.pybots.orchestrator import LifecycleError
-
-    exp = next((e for e in eng.store.experiments() if e["id"] == eid), None)
-    if exp is None:
-        raise LifecycleError(404, "experiment_not_found", f"eksperimen tidak ada: {eid}")
-    if eng.store.end_experiment(eid):
-        eng.store.audit(exp["botId"], "EXPERIMENT", f"eksperimen {eid} dihentikan oleh {by}")
-    return experiment_report(eng, eid)
-
-
-def run_experiments(
-    eng: PyBotsEngine,
-    bot: str,
-    inst: str,
-    ctx: StrategyContext,
-    active_signal: EntrySignal | Skip,
-) -> None:
-    """Called from the scan once per cycle: run each running experiment's candidate config on
-    the SAME regime/bars as the active config and record both decisions as virtual signals."""
-    exps = eng.store.experiments(bot, status="running")
-    if not exps:
-        return
-    for exp in exps:
-        try:
-            cand = validate_config(bot, exp["candidate"])
-            eff = effective_config(cand, inst, eng._account_profile())  # noqa: SLF001
-            cooldown = getattr(eff.strategy, "directionCooldown", None)
-            recent = (
-                _variant_closes(eng, exp["id"], bot, inst)
-                if cooldown is not None and cooldown.enabled
-                else []
-            )
-            cctx = replace(ctx, cfg=eff, positions=[], recent_closes=recent)
-            cand_signal = ENTRY[bot](cctx)
-            if isinstance(cand_signal, EntrySignal) and eff.strategy.reverseSignal:
-                spread = getattr(ctx.regime, "spreadPrice", None)
-                cand_signal = reverse_signal(cand_signal, spread)
-        except Exception as exc:  # an experiment must never break the bot cycle
-            msg = f"eksperimen {exp['id']}: {type(exc).__name__}: {exc}"
-            eng.store.audit(bot, "ERROR", msg[:300])
-            continue
-        for variant, sig in (("active", active_signal), ("candidate", cand_signal)):
-            if not isinstance(sig, EntrySignal) or sig.stop_loss is None:
-                continue
-            if eng.store.virtual_exists("experiment", bot, inst, sig.bar_ts, variant, exp["id"]):
-                continue
-            eng.store.add_virtual(
-                {
-                    "kind": "experiment",
-                    "variant": variant,
-                    "experiment_id": exp["id"],
-                    "bot_id": bot,
-                    "instrument": inst,
-                    "side": sig.side,
-                    "entry": sig.entry,
-                    "sl": sig.stop_loss,
-                    "tp": sig.take_profit,
-                    "bar_ts": sig.bar_ts,
-                }
-            )
-
-
-def _variant_closes(
-    eng: PyBotsEngine, experiment_id: str, bot: str, inst: str
-) -> list[dict[str, Any]]:
-    """Closed virtual trades of the candidate variant, newest first (for directionCooldown)."""
-    out = []
-    for v in eng.store.virtual_rows(
-        kind="experiment", experiment_id=experiment_id, bot_id=bot, limit=200
-    ):
-        if v["variant"] != "candidate" or v["instrument"] != inst or not v["closed_at"]:
-            continue
-        ts = datetime.fromisoformat(str(v["closed_at"])).timestamp()
-        out.append({"side": v["side"], "exit": v["outcome"], "ts": ts})
-    return sorted(out, key=lambda c: -c["ts"])
-
-
-def experiment_report(
-    eng: PyBotsEngine, eid: str, min_sample: int = MIN_SAMPLE_DEFAULT
-) -> dict[str, Any]:
-    from app.pybots.orchestrator import LifecycleError
-
-    exp = next((e for e in eng.store.experiments() if e["id"] == eid), None)
-    if exp is None:
-        raise LifecycleError(404, "experiment_not_found", f"eksperimen tidak ada: {eid}")
-    rows = eng.store.virtual_rows(kind="experiment", experiment_id=eid, limit=5000)
-    variants: dict[str, dict[str, Any]] = {}
-    for variant in ("active", "candidate"):
-        mine = [v for v in rows if v["variant"] == variant]
-        closed = [float(v["r_multiple"]) for v in mine if v["status"] == "closed"]
-        s = _r_stats(closed, min_sample)
-        s["signals"] = len(mine)
-        s["unresolved"] = len([v for v in mine if v["status"] != "closed"])
-        variants[variant] = s
-    a, c = variants["active"], variants["candidate"]
-    ready = a["sufficientSample"] and c["sufficientSample"]
-    cmp: dict[str, Any] = {
-        "ready": ready,
-        "expectancyRDelta": None,
-        "winRateDelta": None,
-        "profitFactorDelta": None,
-        "verdict": f"belum cukup data: kedua varian butuh >= {min_sample} sinyal tertutup",
-    }
-    if a["n"] and c["n"]:
-        cmp["expectancyRDelta"] = round((c["expectancyR"] or 0) - (a["expectancyR"] or 0), 4)
-        cmp["winRateDelta"] = round((c["winRate"] or 0) - (a["winRate"] or 0), 4)
-        if a["profitFactor"] is not None and c["profitFactor"] is not None:
-            cmp["profitFactorDelta"] = round(c["profitFactor"] - a["profitFactor"], 4)
-    if ready:
-        d = cmp["expectancyRDelta"] or 0.0
-        cmp["verdict"] = (
-            "kandidat lebih baik" if d > 0.05 else "kandidat lebih buruk" if d < -0.05 else "setara"
-        )
-    out = {k: v for k, v in exp.items() if k != "candidate"}
-    out["candidateConfig"] = exp["candidate"]
-    out["variants"] = variants
-    out["comparison"] = cmp
-    out["note"] = (
-        "Perbandingan pada bar dan regime yang sama, hasil hipotetis (SL/TP sinyal, tanpa "
-        "manajemen posisi, timeout 4 jam)."
-    )
-    return with_wib(out, "createdAt", "endedAt")
-
-
-def list_experiments(eng: PyBotsEngine, bot: str | None, min_sample: int) -> dict[str, Any]:
-    return {
-        "items": [experiment_report(eng, e["id"], min_sample) for e in eng.store.experiments(bot)]
-    }
 
 
 # ---------------------------------------------------------------------------------------------
@@ -595,8 +261,13 @@ def _simulate(
 def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str, Any]:
     rs = [t["rMultiple"] for t in trades]
     nets = [t["pnlUsd"] for t in trades]
-    s = _r_stats(rs, MIN_SAMPLE_DEFAULT)
-    s.update(bucket_stats(nets, MIN_SAMPLE_DEFAULT))
+    wins, losses = [x for x in rs if x > 0], [x for x in rs if x < 0]
+    s = {
+        "expectancyR": round(sum(rs) / len(rs), 4) if rs else None,
+        "netR": round(sum(rs), 3),
+        "profitFactor": round(sum(wins) / abs(sum(losses)), 4) if wins and losses else None,
+        **bucket_stats(nets, MIN_SAMPLE_DEFAULT),
+    }
     s.pop("n", None)
     peak = cum = mdd = 0.0
     for n in nets:
@@ -615,22 +286,3 @@ def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str,
         "durationOk": True,
         "generatedAt": (datetime.now(UTC) + timedelta(0)).isoformat(),
     }
-
-
-# ---------------------------------------------------------------------------------------------
-# presets
-# ---------------------------------------------------------------------------------------------
-
-
-def save_preset(
-    eng: PyBotsEngine, name: str, bot: str, patch: dict[str, Any], description: str, by: str
-) -> dict[str, Any]:
-    eng._check_bot(bot)  # noqa: SLF001
-    patch = {k: v for k, v in patch.items() if k not in ("enabled", "executionMode", "botId")}
-    cur = eng.config(bot)[0].model_dump()
-    merged = deep_merge(cur, patch)
-    merged["enabled"], merged["executionMode"] = cur["enabled"], cur["executionMode"]
-    validate_config(bot, merged)  # reject a preset that could never be applied
-    ver = eng.store.add_preset(name, bot, patch, description, by)
-    eng.store.audit(bot, "PRESET", f"preset '{name}' v{ver} disimpan oleh {by}")
-    return next(p for p in eng.store.presets(name, all_versions=True) if p["version"] == ver)

@@ -15,13 +15,11 @@ import (
 )
 
 const (
-	seasonPathPrefix   = "/v1/trading/season/"
-	seasonBodyMaxBytes = 4 << 10
+	ratchetBodyMaxBytes = 4 << 10
 )
 
 var (
-	seasonArchiveIDRe = regexp.MustCompile(`^[A-Za-z0-9]{8,64}$`)
-	positionIDRe      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+	positionIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 )
 
 func writeTradingUpstreamErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -64,74 +62,6 @@ func readSmallJSONBody(w http.ResponseWriter, r *http.Request, max int64) (any, 
 	return json.RawMessage(raw), true
 }
 
-// TradingSeasonHandler serves /v1/trading/season/*: POST reset (archive + new baseline), GET
-// archives and GET archives/{id}/download?format=json|csv (session gated, forwarded to trading-engine).
-func (f *Features) TradingSeasonHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f.Trading == nil {
-			problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
-			return
-		}
-		rest := strings.TrimPrefix(r.URL.Path, seasonPathPrefix)
-		ctx := httpctx.With(r.Context(), r, w)
-
-		switch {
-		case rest == "reset" && r.Method == http.MethodPost:
-			body, ok := readSmallJSONBody(w, r, seasonBodyMaxBytes)
-			if !ok {
-				return
-			}
-			var out json.RawMessage
-			if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/season/reset", body, "", &out); err != nil {
-				f.record(ctx, "trading.season.reset", "failure", nil)
-				writeTradingUpstreamErr(w, r, err)
-				return
-			}
-			f.record(ctx, "trading.season.reset", "success", nil)
-			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, out)
-
-		case rest == "archives" && r.Method == http.MethodGet:
-			var out json.RawMessage
-			if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/season/archives", nil, "", &out); err != nil {
-				writeTradingUpstreamErr(w, r, err)
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, out)
-
-		case strings.HasPrefix(rest, "archives/") && strings.HasSuffix(rest, "/download") && r.Method == http.MethodGet:
-			id := strings.TrimSuffix(strings.TrimPrefix(rest, "archives/"), "/download")
-			if !seasonArchiveIDRe.MatchString(id) {
-				problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Not Found")
-				return
-			}
-			format := "json"
-			if v := strings.TrimSpace(r.URL.Query().Get("format")); v == "csv" || v == "json" {
-				format = v
-			}
-			path := "/v1/trading/season/archives/" + url.PathEscape(id) + "/download?format=" + format
-			status, ct, cd, raw, err := f.Trading.ForwardRaw(ctx, http.MethodGet, path)
-			if err != nil {
-				writeTradingUpstreamErr(w, r, err)
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			if ct != "" {
-				w.Header().Set("Content-Type", ct)
-			}
-			if cd != "" {
-				w.Header().Set("Content-Disposition", cd)
-			}
-			w.WriteHeader(status)
-			_, _ = w.Write(raw)
-
-		default:
-			problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Not Found")
-		}
-	})
-}
-
 // TradingRatchetPermissionHandler serves POST /v1/trading/positions/{id}/ratchet-permission, the
 // owner toggle that lets the Python Ratchet manage a MANUAL/EXTERNAL position.
 func (f *Features) TradingRatchetPermissionHandler() http.Handler {
@@ -145,7 +75,7 @@ func (f *Features) TradingRatchetPermissionHandler() http.Handler {
 			problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Not Found")
 			return
 		}
-		body, ok := readSmallJSONBody(w, r, seasonBodyMaxBytes)
+		body, ok := readSmallJSONBody(w, r, ratchetBodyMaxBytes)
 		if !ok {
 			return
 		}

@@ -545,10 +545,7 @@ class PublicBoardBuilder:
         now: datetime,
     ) -> list[BoardTrade]:
         day = wib_day_start(now)
-        cutoffs = [
-            c for c in (self._public_ledger_start(mode), await self._rt.season_cutoff()) if c
-        ]
-        start = max([day, *cutoffs])
+        start = max(day, self._public_ledger_start(mode) or day)
         # Closing or opening a position, a reset or a new day make the cached list wrong at once.
         key = (mode, account, start.isoformat(), str(scale.factor), *sorted(open_ids))
         hit = self._trades

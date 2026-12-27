@@ -1,4 +1,4 @@
-"""Versioned strategy documents (General + Account Profile) and MCP change proposals.
+"""Versioned strategy documents (General + Account Profile).
 
 General and Profile documents are separate records keyed by ``doc_key`` ("general" or
 "profile:<profileKey>"). Every save appends a new version; the active document is the highest
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from app.ledger.store import TradingStore
 
 StrategyScope = Literal["general", "profile"]
-StrategySource = Literal["seed", "user", "mcp_proposal"]
+StrategySource = Literal["seed", "user"]
 ProposalStatus = Literal["pending", "accepted", "rejected"]
 
 MAX_MARKDOWN_CHARS = 60_000
@@ -46,29 +46,11 @@ CREATE TABLE IF NOT EXISTS strategy_documents (
     markdown TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     updated_by TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('seed', 'user', 'mcp_proposal')),
+    source TEXT NOT NULL CHECK (source IN ('seed', 'user')),
     UNIQUE (doc_key, version)
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_documents_key
     ON strategy_documents(doc_key, version DESC);
-
-CREATE TABLE IF NOT EXISTS strategy_proposals (
-    id TEXT PRIMARY KEY,
-    scope TEXT NOT NULL CHECK (scope IN ('general', 'profile')),
-    profile_key TEXT,
-    markdown TEXT NOT NULL,
-    rationale TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'accepted', 'rejected')),
-    base_version BIGINT,
-    created_at TEXT NOT NULL,
-    resolved_at TEXT,
-    resolved_by TEXT,
-    accepted_version BIGINT
-);
-CREATE INDEX IF NOT EXISTS idx_strategy_proposals_created
-    ON strategy_proposals(created_at DESC);
 """
 
 
@@ -78,14 +60,6 @@ class StrategyVersionConflict(RuntimeError):
     def __init__(self, current_version: int) -> None:
         super().__init__(f"Versi dokumen sudah berubah (versi aktif {current_version}).")
         self.current_version = current_version
-
-
-class StrategyNotFound(KeyError):
-    pass
-
-
-class ProposalNotPending(RuntimeError):
-    pass
 
 
 def doc_key_for(scope: str, profile_key: str | None) -> str:
@@ -164,23 +138,6 @@ def _row_to_doc(row: db.Row) -> StrategyDocument:
     )
 
 
-def _row_to_proposal(row: db.Row) -> dict[str, Any]:
-    return {
-        "id": str(row["id"]),
-        "scope": str(row["scope"]),
-        "profileKey": row["profile_key"],
-        "markdown": str(row["markdown"]),
-        "rationale": str(row["rationale"] or ""),
-        "createdBy": str(row["created_by"]),
-        "status": str(row["status"]),
-        "baseVersion": row["base_version"],
-        "createdAt": str(row["created_at"]),
-        "resolvedAt": row["resolved_at"],
-        "resolvedBy": row["resolved_by"],
-        "acceptedVersion": row["accepted_version"],
-    }
-
-
 class StrategyStore:
     """Strategy documents sharing the trading engine database."""
 
@@ -193,7 +150,7 @@ class StrategyStore:
     # -- seeding ---------------------------------------------------------------
 
     def seed_from_files(self) -> list[str]:
-        """Load seed files. Idempotent; never replaces a user or proposal version."""
+        """Load seed files. Idempotent; never replaces a user version."""
         seeded: list[str] = []
         for doc_key, rel in SEED_FILES.items():
             path = SEED_DIR / rel
@@ -286,18 +243,6 @@ class StrategyStore:
             "profiles": profiles,
         }
 
-    def list_proposals(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        with self._store.connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM strategy_proposals
-                ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC
-                LIMIT ?
-                """,
-                (max(1, min(limit, 200)),),
-            ).fetchall()
-        return [_row_to_proposal(r) for r in rows]
-
     # -- writes ----------------------------------------------------------------
 
     def _insert_version(
@@ -388,106 +333,3 @@ class StrategyStore:
                 prev_version=current,
             )
 
-    def create_proposal(
-        self,
-        scope: str,
-        profile_key: str | None,
-        markdown: str,
-        *,
-        rationale: str = "",
-        created_by: str = "mcp",
-    ) -> dict[str, Any]:
-        key = doc_key_for(scope, profile_key)
-        text = validate_markdown(markdown)
-        note = (rationale or "").strip()
-        if len(note) > MAX_RATIONALE_CHARS:
-            raise ValueError(f"Rationale terlalu panjang (maksimum {MAX_RATIONALE_CHARS}).")
-        prop_id = f"prop-{uuid.uuid4().hex[:16]}"
-        now_iso = utc_now().isoformat()
-        with self._store.transaction() as conn:
-            latest = self._latest_row(conn, key)
-            conn.execute(
-                """
-                INSERT INTO strategy_proposals (
-                    id, scope, profile_key, markdown, rationale, created_by, status,
-                    base_version, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-                """,
-                (
-                    prop_id,
-                    "general" if key == "general" else "profile",
-                    None if key == "general" else key.split(":", 1)[1],
-                    text,
-                    note,
-                    (created_by or "mcp").strip()[:120] or "mcp",
-                    int(latest["version"]) if latest is not None else None,
-                    now_iso,
-                ),
-            )
-            self._store._append_audit_in_tx(  # noqa: SLF001
-                conn,
-                "trading.strategy.proposal_created",
-                {"proposalId": prop_id, "docKey": key, "createdBy": created_by},
-            )
-            row = conn.execute(
-                "SELECT * FROM strategy_proposals WHERE id = ?", (prop_id,)
-            ).fetchone()
-        return _row_to_proposal(row)
-
-    def resolve_proposal(
-        self, proposal_id: str, *, accept: bool, resolved_by: str = "owner"
-    ) -> tuple[dict[str, Any], StrategyDocument | None]:
-        """Accept (creates a new ``mcp_proposal`` version) or reject a pending proposal."""
-        now_iso = utc_now().isoformat()
-        with self._store.transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM strategy_proposals WHERE id = ?", (proposal_id,)
-            ).fetchone()
-            if row is None:
-                raise StrategyNotFound(proposal_id)
-            if row["status"] != "pending":
-                raise ProposalNotPending(f"Usulan sudah berstatus {row['status']}.")
-            doc: StrategyDocument | None = None
-            if accept:
-                key = doc_key_for(str(row["scope"]), row["profile_key"])
-                latest = self._latest_row(conn, key)
-                current = int(latest["version"]) if latest is not None else 0
-                fallback_title = (
-                    str(latest["title"]) if latest is not None else _default_title(key)
-                )
-                doc = self._insert_version(
-                    conn,
-                    doc_key=key,
-                    markdown=str(row["markdown"]),
-                    title=title_from_markdown(str(row["markdown"]), fallback_title),
-                    updated_by=resolved_by,
-                    source="mcp_proposal",
-                    prev_version=current,
-                )
-            conn.execute(
-                """
-                UPDATE strategy_proposals
-                SET status = ?, resolved_at = ?, resolved_by = ?, accepted_version = ?
-                WHERE id = ?
-                """,
-                (
-                    "accepted" if accept else "rejected",
-                    now_iso,
-                    (resolved_by or "owner").strip()[:120] or "owner",
-                    doc.version if doc is not None else None,
-                    proposal_id,
-                ),
-            )
-            self._store._append_audit_in_tx(  # noqa: SLF001
-                conn,
-                "trading.strategy.proposal_resolved",
-                {
-                    "proposalId": proposal_id,
-                    "status": "accepted" if accept else "rejected",
-                    "acceptedVersion": doc.version if doc is not None else None,
-                },
-            )
-            updated = conn.execute(
-                "SELECT * FROM strategy_proposals WHERE id = ?", (proposal_id,)
-            ).fetchone()
-        return _row_to_proposal(updated), doc

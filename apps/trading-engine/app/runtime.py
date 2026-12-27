@@ -79,9 +79,12 @@ from app.ledger.origins import (
     tag_comment,
 )
 from app.ledger.pairing import CloseHint, opposite_side, resolve_direction, vwap
-from app.ledger.performance import build_performance_summary, ensure_baseline
+from app.ledger.performance import (
+    build_origin_kpis,
+    build_performance_summary,
+    ensure_baseline,
+)
 from app.ledger.reconciler import DeltaKind, reconcile_broker_state
-from app.ledger.season import build_origin_kpis, current_baseline_timestamp, current_season_id
 from app.ledger.store import TradingStore
 from app.manual import ManualDesk
 from app.market_data.gateway import MarketDataGateway
@@ -1091,9 +1094,6 @@ class TradingRuntime:
             "reason": stored.get("reason") if isinstance(stored, dict) else None,
             "env": "PYBOTS_LIVE_MULTI_INSTRUMENT",
         }
-
-    def live_multi_instrument_enabled(self) -> bool:
-        return True
 
     def set_live_multi_instrument(
         self, enabled: bool, *, by: str, reason: str | None = None
@@ -2283,12 +2283,6 @@ class TradingRuntime:
             await self._poll_real_positions_for_closes(
                 self.market_data.latest_tick, force_refresh=True
             )
-
-    def _cached_real_balance_usd(self) -> str:
-        raw_bal = self._cached_real_balance_raw()
-        if not raw_bal:
-            return ""
-        return self.account_amount_usd(raw_bal)
 
     def _infer_real_close_source_and_trigger(
         self,
@@ -3711,18 +3705,10 @@ class TradingRuntime:
         except Exception as exc:  # registry failures must never block an order
             logger.warning("Position origin registration failed: %s", exc)
 
-    def season_account_key(self, account: TradingAccount) -> str:
-        """desk_baselines / season_archive key of the active account."""
+    def baseline_account_key(self, account: TradingAccount) -> str:
+        """desk_baselines key of the active account."""
         real_id = getattr(getattr(self.real, "_rest", None), "account_id", "") or ""
         return f"real:{real_id}:{account.currency}"
-
-    async def season_cutoff(self) -> datetime | None:
-        """Baseline timestamp of the current season once a Reset Desk created season 2+."""
-        if self.real is None:
-            return None  # no account, no season
-        adapter = self.active_adapter()
-        account = await adapter.get_account(self.market_data.latest_tick)
-        return current_baseline_timestamp(self.store, self.season_account_key(account))
 
     def ai_journal_entries(self, *, mode: TradingMode | None = None, limit: int = 200) -> list[Any]:
         """Closed-trade journal rows of AI_AUTOPILOT positions only (newest first).
@@ -3737,13 +3723,9 @@ class TradingRuntime:
         return consecutive_ai_losses(self.ai_journal_entries(mode=mode))
 
     async def performance_summary(
-        self, *, season_id: int | None = None, origin: str = "all"
+        self, *, origin: str = "all"
     ) -> dict[str, Any]:
-        """Period Start Balance, growth, equity curve and true max drawdown since the baseline.
-
-        Without ``season_id`` the latest season (set by Reset Desk) is used, so KPIs, the equity
-        curve and the max drawdown only cover trades after that season's baseline timestamp.
-        """
+        """Period Start Balance, growth, equity curve and true max drawdown since the baseline."""
         origin_filter = normalize_origin_filter(origin)
         adapter = self.active_adapter()
         account = await adapter.get_account(self.market_data.latest_tick)
@@ -3757,14 +3739,12 @@ class TradingRuntime:
             if not cursor or cursor in seen:
                 break
             seen.add(cursor)
-        account_key = self.season_account_key(account)
-        effective_season = season_id or current_season_id(self.store, account_key)
+        account_key = self.baseline_account_key(account)
         baseline = ensure_baseline(
             self.store,
             account_key=account_key,
             current_balance=parse_decimal(account.balance),
             deals=deals,
-            season_id=effective_season,
         )
         summary = build_performance_summary(account=account, deals=deals, baseline=baseline)
         origins = self.origins.origin_map()

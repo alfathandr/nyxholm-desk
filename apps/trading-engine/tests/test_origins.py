@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -292,77 +291,3 @@ def test_loss_streak_counts_ai_trades_only() -> None:
     assert consecutive_ai_losses(ai) == 2
 
 
-@pytest.mark.asyncio
-async def test_reset_season_archives_clears_and_locks_new_baseline(tmp_path: Path) -> None:
-    app = sim_app(_settings(tmp_path), auto_connect_exness=False)
-    rt = app.state.runtime
-    _loosen(rt)
-    await rt.market_data.publish_tick(_tick("3500.00"))
-
-    # Trading history of season 1: one manual win, one AI loss.
-    manual_id = await _open(rt, "manual")
-    ai_id = await _open(rt, "autopilot")
-    await rt.market_data.publish_tick(_tick("3503.00"))
-    quote = rt.market_data.latest_tick
-    assert quote is not None
-    await rt.close_position_guarded(manual_id, quote=quote, source="manual")
-    await rt.close_position_guarded(ai_id, quote=quote, source="autopilot")
-
-    now = datetime.now(UTC).isoformat()
-    with rt.store.transaction() as conn:
-        conn.execute(
-            "INSERT INTO trade_journal (id, mode, instrument, side, volume, pnl_usd, outcome, "
-            "position_id, lesson, closed_at, created_at) VALUES "
-            "('j1', 'real', 'XAUUSD', 'buy', '0.01', -1.5, 'loss', ?, 'terlalu cepat', ?, ?)",
-            (ai_id, now, now),
-        )
-        conn.execute(
-            "INSERT INTO autopilot_logs (id, cycle_number, mode, provider_label, status, "
-            "analysis, created_at) VALUES ('l1', 1, 'real', 'x', 'ok', 'analisa', ?)",
-            (now,),
-        )
-
-    async with _client(app) as client:
-        before_hist = (await client.get("/v1/trading/history?limit=50")).json()["items"]
-        assert before_hist
-        res = await client.post(
-            "/v1/trading/season/reset", json={"clearLocalTxCache": True, "note": "uji"}
-        )
-        assert res.status_code == 200, res.text
-        body = res.json()
-        assert body["seasonId"] == 2 and body["previousSeasonId"] == 1
-        assert body["marketDataTouched"] is False
-        assert body["archived"]["tradeJournal"] >= 1
-        assert body["archived"]["autopilotLogs"] >= 1
-        archive_id = body["archiveId"]
-
-        listing = (await client.get("/v1/trading/season/archives")).json()
-        assert listing["currentSeasonId"] == 2
-        assert [a["id"] for a in listing["items"]] == [archive_id]
-        assert listing["items"][0]["note"] == "uji"
-
-        dl = await client.get(f"/v1/trading/season/archives/{archive_id}/download?format=json")
-        payload = json.loads(dl.text)
-        assert "terlalu cepat" in {r["lesson"] for r in payload["tradeJournal"]}
-        assert "analisa" in {r["analysis"] for r in payload["autopilotLogs"]}
-        assert payload["performanceSummary"]["seasonId"] == 1
-        csv_dl = await client.get(f"/v1/trading/season/archives/{archive_id}/download?format=csv")
-        assert "terlalu cepat" in csv_dl.text
-        assert (await client.get("/v1/trading/season/archives/zzz/download")).status_code == 404
-
-        # Working memory cleared, new baseline locked, KPIs and history start from zero.
-        assert rt.store.list_trade_journal(mode="real") == []
-        with rt.store.connect() as conn:
-            assert conn.execute("SELECT COUNT(*) FROM autopilot_logs").fetchone()[0] == 0
-        perf = (await client.get("/v1/trading/performance/summary")).json()
-        assert perf["seasonId"] == 2
-        assert perf["baselineSource"] == "season_reset"
-        assert Decimal(perf["realizedPnl"]) == 0
-        assert perf["kpis"]["trades"] == 0
-        assert perf["periodStartAt"] >= now
-        after_hist = (await client.get("/v1/trading/history?limit=50")).json()["items"]
-        assert after_hist == []
-
-        # The previous season is still reachable explicitly.
-        old = (await client.get("/v1/trading/performance/summary?seasonId=1")).json()
-        assert old["seasonId"] == 1 and old["kpis"]["trades"] == 2

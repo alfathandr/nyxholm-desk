@@ -1048,12 +1048,6 @@ class ExnessWsClient:
             or target in {s.casefold() for s in self._subscribed_extra}
         )
 
-    def symbol_ticking(self, symbol: str, grace_s: float) -> bool:
-        """A tick of ``symbol`` arrived within ``grace_s`` seconds. Survives a reconnect blip:
-        it reads the last tick time, not the momentary subscription set."""
-        age = self.extra_tick_age_ms(symbol)
-        return age is not None and age <= grace_s * 1000
-
     def extra_tick_age_ms(self, symbol: str) -> int | None:
         """Milliseconds since the last tick of extra ``symbol`` arrived on the ticks WebSocket
         (None: none since the process started)."""

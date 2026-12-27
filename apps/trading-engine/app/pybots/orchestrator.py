@@ -68,7 +68,6 @@ from app.pybots.coordination import (
 from app.pybots.custom import MAX_ACTIVE, MAX_BOTS, CustomBots
 from app.pybots.execution import ExecutionBridge, OwnershipViolation, pnl_usd
 from app.pybots.exit_plan import exit_plan
-from app.pybots.mandates import Mandates
 from app.pybots.market import MarketDataHub, Quote
 from app.pybots.regime import RegimeSnapshot, SharedRegimeEngine
 from app.pybots.rules import Program
@@ -223,7 +222,6 @@ class PyBotsEngine:
         self._partial_unknown: dict[str, float] = {}  # row id -> partial sent, outcome unknown
         self._running = False
         self._listener_installed = False
-        self.mandates = Mandates(self)
         self.reconciled_at: str | None = None
         self._reconcile_lock = asyncio.Lock()
         self._gone_since: dict[str, float] = {}
@@ -286,7 +284,6 @@ class PyBotsEngine:
         replace: bool = False,
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._check_bot(bot)
         cfg, rev = self.config(bot)
@@ -309,7 +306,6 @@ class PyBotsEngine:
             reason,
             confirm_live=confirm_live,
             dry_run=dry_run,
-            agent=agent,
         )
         if ignored:
             out["ignored"] = {
@@ -329,7 +325,6 @@ class PyBotsEngine:
         reason: str,
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Atomic multi-bot update: every item is validated first (dry run); only if all pass
         are they committed. One failure means nothing is written."""
@@ -353,7 +348,6 @@ class PyBotsEngine:
                         replace=bool(it.get("replace", False)),
                         confirm_live=confirm_live,
                         dry_run=True,
-                        agent=agent,
                     )
                 )
             except ConfigError as exc:
@@ -386,7 +380,6 @@ class PyBotsEngine:
                 reason=reason,
                 replace=bool(it.get("replace", False)),
                 confirm_live=confirm_live,
-                agent=agent,
             )
             for it in items
         ]
@@ -427,12 +420,9 @@ class PyBotsEngine:
                 ],
                 "configBatch": True,
                 "coordinationHistory": True,
-                "coordinationRollback": True,
                 "resetDailyStateAll": True,
                 "exitModes": ["atr", "fixed_price", "fixed_usd"],
                 "noTpRunner": True,
-                "mandates": {"defaultEnabled": False, "ownerOnlyWrites": True},
-                "experiments": {"maxRunning": lab.MAX_RUNNING_EXPERIMENTS},
                 "backtest": {"maxM1Bars": lab.MAX_BACKTEST_M1_BARS},
                 "weekdaySessions": 'allowedSessionsWib windows accept "Mon-Fri 13:00-23:30"',
                 "blackoutWindowsWib": True,
@@ -461,27 +451,19 @@ class PyBotsEngine:
                 "GET /coordination",
                 "PUT /coordination?dryRun=",
                 "GET /coordination/history",
-                "POST /coordination/rollback",
                 "GET /coordination/exposure",
                 "POST /reset-daily-state-all",
                 "POST /config/batch?dryRun=",
                 "GET /audit?botId=&eventType=&skipReason=&since=&until=&cursor=&limit=",
                 "GET /audit/summary?window=24h",
-                "GET /telemetry?window=&since=&until=&breakdown=true&minSample=",
                 "GET /trades?botId=&mode=&since=&until=&limit=&cursor=",
-                "GET /blocked-signals?botId=&skipReason=",
-                "GET /quote-stats",
                 "GET /instruments/specs?instrument=",
-                "GET|POST /blackouts, DELETE /blackouts/{id}",
-                "GET|POST /presets, POST /presets/{name}/apply, DELETE /presets/{name}",
-                "GET /mandates, GET /mandates/{id}  (writes: owner only via UI)",
                 "GET /{botId}?fields=&includeSchema=",
                 "GET /{botId}/config/schema",
                 "GET /{botId}/effective-config?instrument=&accountProfile=",
                 "PUT /{botId}/config?dryRun=",
                 "PUT /{botId}/config/validate",
-                "GET /{botId}/config/history, POST /{botId}/config/rollback",
-                "GET|POST /{botId}/experiments, POST /{botId}/experiments/{id}/stop",
+                "GET /{botId}/config/history",
                 "POST /{botId}/backtest",
                 "PUT /{botId}/instrument?dryRun= {instrument}",
                 "PUT /{botId}/instruments/{instrument}?dryRun= {enabled}",
@@ -490,35 +472,6 @@ class PyBotsEngine:
                 "DELETE /{botId}/instrument-settings/{instrument}?dryRun=",
             ],
         }
-
-    def rollback(
-        self,
-        bot: str,
-        revision: int,
-        *,
-        updated_by: str,
-        reason: str,
-        confirm_live: bool = False,
-        agent: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        self._check_bot(bot)
-        snap = self.store.config_revision(bot, revision)
-        if snap is None:
-            raise LifecycleError(404, "revision_not_found", f"revisi {revision} tidak ada")
-        cfg, rev = self.config(bot)
-        current = cfg.model_dump()
-        snap["enabled"] = current["enabled"]
-        snap["executionMode"] = current["executionMode"]
-        return self._commit_config(
-            bot,
-            current,
-            snap,
-            rev,
-            updated_by,
-            f"rollback ke revisi {revision}" + (f": {reason}" if reason.strip() else ""),
-            confirm_live=confirm_live,
-            agent=agent,
-        )
 
     def _commit_config(
         self,
@@ -531,7 +484,6 @@ class PyBotsEngine:
         *,
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Validate, guard and store one config revision."""
         reason = (reason or "").strip()
@@ -597,13 +549,6 @@ class PyBotsEngine:
             )
         new_dump = new_cfg.model_dump()
         diff = config_diff(current, new_dump)
-        agent = agent or {}
-        mandate = self.mandates.gate(
-            bot=bot,
-            diff=diff,
-            mandate_id=agent.get("mandateId"),
-            via_agent=bool(agent.get("viaAgent")),
-        )
         if dry_run:
             return {
                 "botId": bot,
@@ -616,7 +561,6 @@ class PyBotsEngine:
                 else [],
                 "loosensRisk": loosened,
                 "needsConfirmLive": needs_confirm,
-                "mandate": mandate,
                 "effectiveConfig": new_dump,
             }
         new_rev = self.store.save_config(
@@ -632,18 +576,13 @@ class PyBotsEngine:
                 "diff": diff,
                 "updatedBy": updated_by,
                 "reason": reason,
-                "viaAgent": bool(agent.get("viaAgent")),
-                "mandateId": agent.get("mandateId"),
             },
         )
-        if mandate is not None and diff:
-            self.mandates.record_change(mandate["mandateId"], bot, diff, updated_by)
         return {
             "botId": bot,
             "configRevision": new_rev,
             "diff": diff,
             "activeConfig": new_dump,
-            "mandateId": agent.get("mandateId"),
         }
 
     # -- AI Autopilot as second layer on this bot's positions --------------------------------------
@@ -685,7 +624,6 @@ class PyBotsEngine:
         reason: str = "",
         dry_run: bool = False,
         confirm_live: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         cur = self.coordination()
         merged = deep_merge(cur, body)
@@ -695,14 +633,6 @@ class PyBotsEngine:
         except ValidationError as exc:
             raise ConfigError(_fmt_errors(exc), structured_errors(exc)) from exc
         diff = config_diff(cur, new)
-        agent = agent or {}
-        mandate = self.mandates.gate(
-            bot=None,
-            diff=diff,
-            mandate_id=agent.get("mandateId"),
-            via_agent=bool(agent.get("viaAgent")),
-            path_prefix="coordination.",
-        )
         # Only guard when a bot was started.
         any_live = any(self.store.get_state(b)["execution_mode"] == "live" for b in BOT_IDS)
         weakened = loosened_for_live(cur, new) if any_live else []
@@ -726,8 +656,6 @@ class PyBotsEngine:
             return out
         rev = self.store.save_coordination(new, updated_by, reason=reason, diff=diff)
         out["revision"] = rev
-        if mandate is not None:
-            self.mandates.record_change(mandate["mandateId"], None, diff, updated_by)
         for bot in BOT_IDS:
             self.store.audit(
                 bot,
@@ -742,28 +670,6 @@ class PyBotsEngine:
     def coordination_history(self, limit: int = 50) -> list[dict[str, Any]]:
         return self.store.coordination_history(limit)
 
-    def coordination_rollback(
-        self,
-        revision: int,
-        *,
-        updated_by: str,
-        reason: str,
-        confirm_live: bool = False,
-        agent: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        snap = self.store.coordination_snapshot(revision)
-        if snap is None:
-            raise LifecycleError(
-                404, "revision_not_found", f"revisi koordinasi {revision} tidak ada"
-            )
-        return self.set_coordination(
-            snap,
-            updated_by,
-            reason=f"rollback ke revisi {revision}" + (f": {reason}" if reason.strip() else ""),
-            confirm_live=confirm_live,
-            agent=agent,
-        )
-
     def history_all(self, limit: int = 100) -> dict[str, Any]:
         """Config + coordination revisions in one timeline (who, when, why, diff)."""
         items: list[dict[str, Any]] = []
@@ -777,10 +683,6 @@ class PyBotsEngine:
         items.sort(key=lambda x: str(x.get("createdAt") or ""), reverse=True)
         return {
             "items": items[:limit],
-            "rollback": {
-                "bot": "POST /{botId}/config/rollback {revision}",
-                "coordination": "POST /coordination/rollback {revision}",
-            },
         }
 
     # ------------------------------------------------------------------------------------------
@@ -1301,10 +1203,6 @@ class PyBotsEngine:
         """One manage + scan pass. Returns True when the bot holds open positions."""
         st = self._state(bot)
         await self._manage(bot, st)
-        try:
-            lab.resolve_virtual(self)
-        except Exception as exc:  # whatIf bookkeeping must never stop a bot
-            logger.debug("virtual signal resolve failed: %s", exc)
         st = self._state(bot)
         cfg, _ = self.config(bot)
         self._refresh_day_halt(bot, st)
@@ -1567,14 +1465,6 @@ class PyBotsEngine:
                 regime,
                 {"windows": bo_windows},
             )
-        manual = insights.active_manual_blackout(self, bot, inst)
-        if manual is not None:
-            return skip(
-                "BLOCKED_BLACKOUT",
-                f"blackout {manual['label']} sampai {manual['endAt']}",
-                regime,
-                {"blackoutId": manual["id"], "label": manual["label"], "endAt": manual["endAt"]},
-            )
         if (
             regime.spreadSpike is not None
             and regime.spreadSpike > eff.filters.maxSpreadSpikeMultiplier
@@ -1647,8 +1537,6 @@ class PyBotsEngine:
                 )
         else:
             signal = ENTRY[bot](ctx)
-            if not dry_run:
-                lab.run_experiments(self, bot, inst, ctx, signal)
         if isinstance(signal, Skip):
             return skip(signal.reason, signal.detail, regime, signal.payload)
         if getattr(eff.strategy, "reverseSignal", False):
@@ -1660,8 +1548,10 @@ class PyBotsEngine:
         def blocked(
             reason: str, detail: str, payload: dict[str, Any] | None = None
         ) -> dict[str, Any]:
-            if not dry_run:
-                lab.record_blocked(self, bot, inst, mode, sig0, reason)
+            if not dry_run and sig0.stop_loss not in (None, sig0.entry):
+                self.store.add_blocked(
+                    bot, inst, reason, sig0.side, sig0.entry, sig0.stop_loss, sig0.bar_ts
+                )
             return skip(reason, detail, regime, payload)
 
         adjusted = self._apply_exit_modes(eff, signal, cs, inst, regime)
@@ -2872,19 +2762,14 @@ class PyBotsEngine:
             snap = self.regime.last(inst)
             atr5 = snap.atrM5 if snap is not None else None
             blocked = int(counts.get((bot, inst), {}).get("BLOCKED_MIN_LOT_RISK", 0))
+            refusals = self.store.blocked_signals(bot, inst, _iso(time.time() - 86400))
             last = self._min_lot_block.get((bot, inst))
             if last is None:  # after a restart: rebuild from the persisted blocked signals
                 persisted = next(
                     (
                         v
-                        for v in self.store.virtual_rows(
-                            kind="blocked",
-                            bot_id=bot,
-                            skip_reason="BLOCKED_MIN_LOT_RISK",
-                            since=_iso(time.time() - 86400),
-                            limit=50,
-                        )
-                        if v["instrument"] == inst
+                        for v in refusals
+                        if v["skip_reason"] == "BLOCKED_MIN_LOT_RISK"
                     ),
                     None,
                 )
@@ -2923,11 +2808,8 @@ class PyBotsEngine:
             ]
             refused = sum(
                 1
-                for v in self.store.virtual_rows(
-                    kind="blocked", bot_id=bot, since=_iso(time.time() - 86400), limit=5000
-                )
-                if v["instrument"] == inst
-                and v["skip_reason"] in ("BLOCKED_MIN_LOT_RISK", "BLOCKED_EQUITY_RISK")
+                for v in refusals
+                if v["skip_reason"] in ("BLOCKED_MIN_LOT_RISK", "BLOCKED_EQUITY_RISK")
             )
             total = len(opened) + refused
             at_min = sum(1 for r in opened if float(r["initial_volume"]) <= vmin + 1e-9)
@@ -3132,11 +3014,10 @@ class PyBotsEngine:
         reason: str = "",
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
         reset: bool = False,
     ) -> dict[str, Any]:
         """Merge (or replace / reset) ``instrumentOverrides[instrument]`` through the normal
-        config commit, so validation, Hard Risk Guard, B4, mandates, audit, revision history and
+        config commit, so validation, Hard Risk Guard, B4, audit, revision history and
         hot reload all apply. A ``null`` value removes that key's override."""
         self._check_bot(bot)
         inst = self._canon_instrument(instrument)
@@ -3184,7 +3065,6 @@ class PyBotsEngine:
             f"{label}: {reason}" if reason.strip() else label,
             confirm_live=confirm_live,
             dry_run=dry_run,
-            agent=agent,
         )
         new_cfg = validate_config(bot, out.get("activeConfig") or out.get("effectiveConfig"))
         out.update(
@@ -3211,7 +3091,6 @@ class PyBotsEngine:
         reason: str,
         confirm_live: bool,
         dry_run: bool,
-        agent: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """Commit a new ``cfg.instruments`` list for the dropdown and the per-instrument toggle.
 
@@ -3263,7 +3142,6 @@ class PyBotsEngine:
                 "configRevision": rev,
                 "diff": [],
                 "activeConfig": cfg.model_dump(),
-                "mandateId": (agent or {}).get("mandateId"),
                 **extra,
             }
         out = self.update_config(
@@ -3273,7 +3151,6 @@ class PyBotsEngine:
             reason=f"{label}: {reason}" if reason.strip() else label,
             confirm_live=confirm_live,
             dry_run=dry_run,
-            agent=agent,
         )
         out.update({"changed": True, **extra})
         return out
@@ -3287,7 +3164,6 @@ class PyBotsEngine:
         reason: str = "",
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Single-instrument alias: only ``instrument`` stays switched on."""
         self._check_bot(bot)
@@ -3301,7 +3177,6 @@ class PyBotsEngine:
             reason=reason,
             confirm_live=confirm_live,
             dry_run=dry_run,
-            agent=agent,
         )
 
     def toggle_instrument(
@@ -3314,7 +3189,6 @@ class PyBotsEngine:
         reason: str = "",
         confirm_live: bool = False,
         dry_run: bool = False,
-        agent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Per-instrument on/off: the bot scans every instrument that is on, at once. All off is
         allowed (the bot scans nothing)."""
@@ -3335,7 +3209,6 @@ class PyBotsEngine:
             reason=reason,
             confirm_live=confirm_live,
             dry_run=dry_run,
-            agent=agent,
         )
 
     def overview(self) -> dict[str, Any]:
@@ -3582,77 +3455,6 @@ class PyBotsEngine:
         ]
         return {"instrument": inst, "markers": markers[-limit:], "positions": positions}
 
-    def telemetry(
-        self,
-        bot: str | None,
-        mode: str | None,
-        window: str,
-        *,
-        since: str | None = None,
-        until: str | None = None,
-        breakdown: bool = False,
-        min_sample: int = insights.MIN_SAMPLE_DEFAULT,
-    ) -> dict[str, Any]:
-        secs = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(window)
-        custom = bool(since or until)
-        if secs is None and not custom:
-            raise LifecycleError(422, "invalid_window", "window harus 24h|7d|30d")
-        if mode is not None and mode != "live":
-            raise LifecycleError(422, "invalid_mode", "mode harus live")
-        since_iso = insights.require_ts(since, "since")
-        until_iso = insights.require_ts(until, "until")
-        if since_iso:
-            since_ts = datetime.fromisoformat(since_iso).timestamp()
-        else:
-            since_ts = time.time() - (secs or 86400)
-            since_iso = _iso(since_ts)
-        until_ts = datetime.fromisoformat(until_iso).timestamp() if until_iso else None
-        bots = [bot] if bot else list(BOT_IDS)
-        items: list[dict[str, Any]] = []
-        for b in bots:
-            self._check_bot(b)
-            rows = self.store.closed_positions(
-                bot_id=b,
-                mode=mode,
-                since=since_iso,
-                account_key=self._account_key_for(mode),
-                limit=20000,
-            )
-            if until_iso:
-                rows = [r for r in rows if str(r["closed_at"]) < until_iso]
-            skips = self.store.skip_breakdown(bot_id=b, mode=mode, since_ts=int(since_ts))
-            insts = sorted({r["instrument"] for r in rows} | {k[1] for k in skips})
-            total_skips: dict[str, int] = {}
-            for (_b, _i), d in skips.items():
-                for k, v in d.items():
-                    total_skips[k] = total_skips.get(k, 0) + v
-            head = _metrics(b, None, rows, total_skips)
-            head["sampleSize"] = insights.bucket_stats(
-                [float(r["net_pnl_usd"] or 0) for r in rows], min_sample
-            )
-            if breakdown:
-                head["breakdowns"] = insights.breakdowns(rows, total_skips, min_sample)
-            items.append(head)
-            for inst in insts:
-                items.append(
-                    _metrics(
-                        b,
-                        inst,
-                        [r for r in rows if r["instrument"] == inst],
-                        skips.get((b, inst), {}),
-                    )
-                )
-        return {
-            "window": "custom" if custom else window,
-            "mode": mode,
-            "since": insights.utc_iso(since_iso),
-            "until": insights.utc_iso(until_iso),
-            "untilApplied": until_ts is not None,
-            "minSample": min_sample,
-            "items": items,
-        }
-
-
 class StrategyContextLite:
     """Minimal bid/ask carrier for r_multiple in read models."""
 
@@ -3661,76 +3463,3 @@ class StrategyContextLite:
         self.ask = q.ask
 
 
-def _slippage_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Broker SL/TP exits only; positive values are worse than the planned level."""
-    hits = [r for r in rows if r.get("exit_slippage_price") is not None]
-    out: dict[str, Any] = {"n": len(hits), "totalUsd": None, "byLevel": {}}
-    if not hits:
-        return out
-    out["totalUsd"] = round(sum(float(r["exit_slippage_usd"] or 0) for r in hits), 4)
-    for level in ("sl", "tp"):
-        xs = [r for r in hits if r["exit_planned_kind"] == level]
-        if xs:
-            out["byLevel"][level] = {
-                "n": len(xs),
-                "avgPrice": round(sum(float(r["exit_slippage_price"]) for r in xs) / len(xs), 6),
-                "totalUsd": round(sum(float(r["exit_slippage_usd"] or 0) for r in xs), 4),
-            }
-    return out
-
-
-def _metrics(
-    bot: str, inst: str | None, rows: list[dict[str, Any]], skips: dict[str, int]
-) -> dict[str, Any]:
-    nets = [float(r["net_pnl_usd"] or 0) for r in rows]
-    fees = sum(float(r["fees_usd"] or 0) for r in rows)
-    wins = [n for n in nets if n > 0]
-    losses = [n for n in nets if n < 0]
-    net = sum(nets)
-    gross = net + fees
-    holds = []
-    maes = []
-    mfes = []
-    for r in rows:
-        o, c = _parse(r["opened_at"]), _parse(r["closed_at"])
-        if o and c:
-            holds.append(c - o)
-        risk = abs(float(r["open_price"]) - float(r["initial_sl"]))
-        if risk > 0:
-            d = 1 if r["side"] == "buy" else -1
-            if r["worst_price"] is not None:
-                maes.append((float(r["worst_price"]) - float(r["open_price"])) * d / risk)
-            if r["best_price"] is not None:
-                mfes.append((float(r["best_price"]) - float(r["open_price"])) * d / risk)
-    peak = 0.0
-    cum = 0.0
-    mdd = 0.0
-    for n in reversed(nets):  # rows are newest first
-        cum += n
-        peak = max(peak, cum)
-        mdd = max(mdd, peak - cum)
-
-    def avg(xs: list[float]) -> float | None:
-        return round(sum(xs) / len(xs), 4) if xs else None
-
-    return {
-        "botId": bot,
-        "botName": BOT_NAMES[bot],
-        "instrument": inst,
-        "totalTrades": len(rows),
-        "winRate": round(len(wins) / len(rows), 4) if rows else None,
-        "profitFactor": round(sum(wins) / abs(sum(losses)), 4)
-        if losses
-        else (None if not wins else None),
-        "expectancyUsd": avg(nets),
-        "netPnlUsd": round(net, 2),
-        "grossPnlUsd": round(gross, 2),
-        "totalSpreadAndFeeUsd": round(fees, 2),
-        "frictionRatioPct": round(fees / abs(gross) * 100, 2) if abs(gross) > 1e-9 else None,
-        "avgHoldSeconds": avg(holds),
-        "avgMaeR": avg(maes),
-        "avgMfeR": avg(mfes),
-        "maxDrawdownUsd": round(mdd, 2),
-        "exitSlippage": _slippage_summary(rows),
-        "skipReasonBreakdown": dict(sorted(skips.items(), key=lambda kv: -kv[1])),
-    }

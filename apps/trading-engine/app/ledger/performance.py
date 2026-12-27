@@ -1,13 +1,12 @@
 """Period-start baseline (desk_baselines) and the trading performance summary.
 
 Portfolio growth is trading PnL (realized + floating) divided by the period start balance, so
-deposits and withdrawals never show up as growth. The baseline is persisted per account and
-season (season_id defaults to 1; the Reset Season flow will insert season 2, 3, ...).
+deposits and withdrawals never show up as growth. The baseline is persisted per account.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from app import db
 from app.domain import fmt_money, parse_decimal, utc_now
+from app.ledger.origins import origin_matches_filter
 from app.ledger.pairing import CLOSE_KINDS
 
 if TYPE_CHECKING:
@@ -23,17 +23,14 @@ if TYPE_CHECKING:
 
 ZERO = Decimal(0)
 HUNDRED = Decimal(100)
-DEFAULT_SEASON_ID = 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS desk_baselines (
-    account_key TEXT NOT NULL,
-    season_id BIGINT NOT NULL DEFAULT 1,
+    account_key TEXT PRIMARY KEY,
     baseline_balance TEXT NOT NULL,
     baseline_timestamp TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'reconstructed',
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (account_key, season_id)
+    created_at TEXT NOT NULL
 );
 """
 
@@ -45,7 +42,6 @@ TRADING_KINDS: frozenset[str] = frozenset(CLOSE_KINDS | {"open", "swap_fee", "co
 @dataclass(frozen=True)
 class Baseline:
     account_key: str
-    season_id: int
     balance: Decimal
     timestamp: datetime
     source: str
@@ -56,14 +52,11 @@ def ensure_schema(store: TradingStore) -> None:
         conn.executescript(SCHEMA)
 
 
-def get_baseline(
-    store: TradingStore, account_key: str, season_id: int = DEFAULT_SEASON_ID
-) -> Baseline | None:
+def get_baseline(store: TradingStore, account_key: str) -> Baseline | None:
     ensure_schema(store)
     with store.connect() as conn:
         row = conn.execute(
-            "SELECT * FROM desk_baselines WHERE account_key = ? AND season_id = ?",
-            (account_key, season_id),
+            "SELECT * FROM desk_baselines WHERE account_key = ?", (account_key,)
         ).fetchone()
     if row is None:
         return None
@@ -74,7 +67,7 @@ def get_baseline(
         return None
     if bal <= ZERO:
         return None
-    return Baseline(account_key, season_id, bal, ts, str(row["source"]))
+    return Baseline(account_key, bal, ts, str(row["source"]))
 
 
 def save_baseline(
@@ -84,7 +77,6 @@ def save_baseline(
     balance: Decimal,
     timestamp: datetime,
     source: str,
-    season_id: int = DEFAULT_SEASON_ID,
 ) -> Baseline:
     """Insert (or replace a non-positive) baseline row. An existing valid row is kept."""
     if balance <= ZERO:
@@ -94,9 +86,9 @@ def save_baseline(
         conn.execute(
             """
             INSERT INTO desk_baselines (
-                account_key, season_id, baseline_balance, baseline_timestamp, source, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(account_key, season_id) DO UPDATE SET
+                account_key, baseline_balance, baseline_timestamp, source, created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(account_key) DO UPDATE SET
                 baseline_balance = excluded.baseline_balance,
                 baseline_timestamp = excluded.baseline_timestamp,
                 source = excluded.source
@@ -104,20 +96,19 @@ def save_baseline(
             """,
             (
                 account_key,
-                season_id,
                 fmt_money(balance),
                 timestamp.isoformat(),
                 source,
                 utc_now().isoformat(),
             ),
         )
-    saved = get_baseline(store, account_key, season_id)
+    saved = get_baseline(store, account_key)
     assert saved is not None
     return saved
 
 
 def clear_baselines_in_tx(conn: db.Connection, account_key: str) -> None:
-    """Drop every season baseline of `account_key` inside the caller's transaction."""
+    """Drop the baseline of `account_key` inside the caller's transaction."""
     conn.execute(SCHEMA)
     conn.execute("DELETE FROM desk_baselines WHERE account_key = ?", (account_key,))
 
@@ -156,9 +147,8 @@ def ensure_baseline(
     current_balance: Decimal,
     deals: Sequence[TradingHistoryItem],
     known_initial_balance: Decimal | None = None,
-    season_id: int = DEFAULT_SEASON_ID,
 ) -> Baseline:
-    existing = get_baseline(store, account_key, season_id)
+    existing = get_baseline(store, account_key)
     if existing is not None:
         return existing
     if known_initial_balance is not None and known_initial_balance > ZERO:
@@ -166,7 +156,6 @@ def ensure_baseline(
         return save_baseline(
             store,
             account_key=account_key,
-            season_id=season_id,
             balance=known_initial_balance,
             timestamp=first_ts or utc_now(),
             source="initial_balance",
@@ -177,7 +166,6 @@ def ensure_baseline(
     return save_baseline(
         store,
         account_key=account_key,
-        season_id=season_id,
         balance=bal,
         timestamp=ts or utc_now(),
         source="reconstructed" if ts is not None else "current_balance",
@@ -288,7 +276,6 @@ def build_performance_summary(
     return {
         "mode": account.mode,
         "currency": account.currency,
-        "seasonId": baseline.season_id,
         "periodStartBalance": fmt_money(baseline.balance),
         "periodStartAt": baseline.timestamp.isoformat(),
         "baselineSource": baseline.source,
@@ -307,4 +294,42 @@ def build_performance_summary(
         "equityCurve": equity_curve,
         "cumulativeNetPnl": pnl_series,
         "updatedAt": now.isoformat(),
+    }
+
+
+def build_origin_kpis(
+    deals: Sequence[Any], origins: Mapping[str, str], flt: str
+) -> dict[str, Any]:
+    """Win rate and PnL over closing deals whose position origin matches ``flt``."""
+    closes = []
+    for d in deals:
+        if d.kind not in CLOSE_KINDS:
+            continue
+        origin = origins.get(str(d.position_id)) if d.position_id else None
+        if origin_matches_filter(origin or "EXTERNAL", flt):
+            closes.append(d)
+    closes.sort(key=lambda d: d.timestamp)
+    wins = losses = 0
+    gross_win = gross_loss = cum = ZERO
+    series: list[dict[str, str]] = []
+    for d in closes:
+        net = _money(d.net_pnl)
+        cum += net
+        if net > ZERO:
+            wins += 1
+            gross_win += net
+        elif net < ZERO:
+            losses += 1
+            gross_loss += -net
+        series.append({"timestamp": d.timestamp.isoformat(), "cumulativeNetPnl": fmt_money(cum)})
+    total = wins + losses
+    return {
+        "origin": flt,
+        "trades": len(closes),
+        "wins": wins,
+        "losses": losses,
+        "winRatePct": fmt_money(Decimal(wins) / Decimal(total) * 100) if total else "0.00",
+        "realizedPnl": fmt_money(cum),
+        "profitFactor": fmt_money(gross_win / gross_loss) if gross_loss > ZERO else None,
+        "cumulativeNetPnl": series,
     }

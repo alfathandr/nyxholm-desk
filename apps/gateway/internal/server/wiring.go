@@ -232,7 +232,6 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"GET /v1/trading/fx":                                 fxSvc.Handler(),
 		"/v1/trading/orderbook":                              feat.TradingOrderBookHandler(),
 		"/v1/trading/performance/":                           feat.TradingPerformanceHandler(),
-		"/v1/trading/season/":                                feat.TradingSeasonHandler(),
 		"POST /v1/trading/positions/{id}/ratchet-permission": feat.TradingRatchetPermissionHandler(),
 		"/v1/trading/notifications/":                         feat.TradingNotificationsHandler(),
 		"/v1/trading/events":                                 events,

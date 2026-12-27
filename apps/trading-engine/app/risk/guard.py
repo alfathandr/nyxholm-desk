@@ -219,7 +219,7 @@ class RiskEvaluationInput:
     stop_loss: str | None
     take_profit: str | None = None
     entry_price: str | None = None  # None = market order (uses live Bid/Ask)
-    source: str = "manual"  # "manual" | "bot" | "proposal" | "pending_order" | "ai_agent"
+    source: str = "manual"  # "manual" | "bot" | "pending_order" | "ai_agent"
     order_type: str | None = None  # "market" | "limit" | "stop"
     expected_entry_price: str | None = None  # Decision-time quote for drift check on market orders
     max_drift_usd: Decimal | None = None  # Fallback drift cap when max_entry_drift_usd unset

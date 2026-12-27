@@ -555,13 +555,6 @@ class TradingStore:
                 )
         return True
 
-    def list_account_scopes(self) -> list[str]:
-        with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT account_key FROM account_scoped_state ORDER BY account_key"
-            ).fetchall()
-        return [str(r["account_key"]) for r in rows]
-
     def activate_account_scope(self, account_key: str) -> dict[str, Any]:
         """Make ``account_key`` the active account scope.
 
@@ -1982,26 +1975,6 @@ class TradingStore:
                 WHERE id = 1
                 """,
                 (suppressed_window_key, 1 if override_outside else 0, now_iso),
-            )
-
-    def set_autopilot_schedule_enabled(self, enabled: bool, *, reason: str) -> None:
-        now_iso = utc_now().isoformat()
-        with self.transaction() as conn:
-            conn.execute(
-                """
-                UPDATE autopilot_config
-                SET schedule_enabled = ?,
-                    schedule_suppressed_window_key = NULL,
-                    schedule_override_outside = 0,
-                    updated_at = ?
-                WHERE id = 1
-                """,
-                (1 if enabled else 0, now_iso),
-            )
-            self._append_audit_in_tx(
-                conn,
-                "trading.autopilot.schedule_updated",
-                {"scheduleEnabled": enabled, "reason": reason},
             )
 
     def get_wind_down_reason(self) -> str | None:

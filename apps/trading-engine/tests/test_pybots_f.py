@@ -864,7 +864,7 @@ def test_live_multi_instrument_endpoint_rules(tmp_path: Path) -> None:
         caps = c.get(f"{BASE}/capabilities").json()["features"]
         assert caps["multiInstrumentExecution"] == {"live": True}
         # backwards-compatible PUT stays enabled without 403/428 blocks
-        off = c.put(url, json={"enabled": False, "viaAgent": True, "reason": "darurat"})
+        off = c.put(url, json={"enabled": False, "reason": "darurat"})
         assert off.status_code == 200 and off.json()["enabled"] is True
         on = c.put(url, json={"enabled": True, "reason": "uji"})
         assert on.status_code == 200 and on.json()["enabled"] is True

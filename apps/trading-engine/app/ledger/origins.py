@@ -366,9 +366,6 @@ class PositionOriginRegistry:
                 out[pid] = ORIGIN_PYTHON_BOT
         return out
 
-    def ai_position_ids(self) -> set[str]:
-        return {pid for pid, origin in self.origin_map().items() if is_ai_origin(origin)}
-
     # -- guard rule -----------------------------------------------------------------------------
 
     def protection_reason(

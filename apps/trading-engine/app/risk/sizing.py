@@ -112,10 +112,6 @@ class ContractSpec:
     def money_per_price(self, volume: float) -> float:
         return self.value_per_price_per_lot * abs(volume)
 
-    def normalize_volume(self, volume: float) -> float:
-        return floor_volume(volume, self.lot_step, self.max_lot)
-
-
 # Currencies shown with a symbol instead of the ISO code. Everything else, including every cent
 # currency (USC, EUC, ...), is shown as "1,000.00 CODE" so a cent balance is never read as dollars.
 _MONEY_SYMBOLS: dict[str, str] = {"USD": "$", "EUR": "\u20ac", "GBP": "\u00a3", "JPY": "\u00a5"}

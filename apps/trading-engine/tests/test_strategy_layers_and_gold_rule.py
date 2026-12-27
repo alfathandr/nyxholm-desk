@@ -327,7 +327,6 @@ def test_strategy_endpoints_contracts(tmp_path: Path) -> None:
             "raw_spread",
             "zero",
         }
-        assert listing["proposals"] == []
         pro_v = listing["profiles"]["pro"]["version"]
         gen_v = listing["general"]["version"]
 
@@ -359,22 +358,6 @@ def test_strategy_endpoints_contracts(tmp_path: Path) -> None:
         assert client.put(
             "/v1/trading/strategies/profiles/nope", json={"markdown": "x", "expectedVersion": 1}
         ).status_code == 404
-
-        prop = client.post(
-            "/v1/trading/strategies/proposals",
-            json={
-                "scope": "profile",
-                "profileKey": "zero",
-                "markdown": "# Z\nBaru",
-                "rationale": "uji",
-            },
-        )
-        assert prop.status_code == 201 and prop.json()["status"] == "pending"
-        acc = client.post(f"/v1/trading/strategies/proposals/{prop.json()['id']}/accept")
-        assert acc.status_code == 200
-        assert acc.json()["document"]["source"] == "mcp_proposal"
-        again = client.post(f"/v1/trading/strategies/proposals/{prop.json()['id']}/reject")
-        assert again.status_code == 409
 
         imp = client.post(
             "/v1/trading/strategies/import",

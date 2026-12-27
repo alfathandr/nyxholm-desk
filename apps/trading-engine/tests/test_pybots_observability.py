@@ -213,8 +213,6 @@ async def test_exit_slippage_and_external_sl_change_are_recorded(
     assert view["plannedPrice"] == 3648.5 and view["entryFillPrice"] == 3650.2
     assert view["slippagePrice"] == pytest.approx(0.3)
     assert view["slippageUsd"] == pytest.approx(0.3)  # 0.01 lot x 100 oz
-    summary = orch._metrics("mm_hunter", None, [closed], {})["exitSlippage"]  # noqa: SLF001
-    assert summary["n"] == 1 and summary["byLevel"]["sl"]["totalUsd"] == pytest.approx(0.3)
 
 
 @pytest.mark.asyncio
@@ -255,12 +253,3 @@ def test_build_flags_and_bot_health_over_http(
         assert cfg.status_code == 200 and "adaptiveLotSizing" in cfg.json()
 
 
-def test_mandate_empty_list_needs_an_explicit_permission() -> None:
-    from app.pybots.mandates import MandateParam, _check_value
-
-    path = "filters.blackoutWindowsWib"
-    rule = MandateParam(path=path, allowed=["Fri 19:00-21:00"]).model_dump()
-    assert not _check_value(path, ["Fri 19:00-21:00"], rule)
-    assert _check_value(path, [], rule)  # would clear every blackout
-    assert _check_value(path, [], {"allowed": ["x"]})  # mandates stored before the field existed
-    assert not _check_value(path, [], {**rule, "allowEmpty": True})

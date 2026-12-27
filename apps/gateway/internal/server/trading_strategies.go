@@ -19,7 +19,6 @@ const maxStrategyBodyBytes = 256 << 10
 
 var (
 	strategyProfileKeyRe = regexp.MustCompile(`^(standard_cent|standard|pro|raw_spread|zero)$`)
-	strategyProposalIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	strategyInstrumentRe = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,20}$`)
 )
 
@@ -38,28 +37,20 @@ func strategyRoute(rest string) (method, enginePath, action string, ok bool) {
 		return http.MethodPut, base + "/general", "trading.strategy.general.save", true
 	case len(parts) == 1 && parts[0] == "preview":
 		return http.MethodGet, base + "/preview", "", true
-	case len(parts) == 1 && parts[0] == "proposals":
-		return http.MethodPost, base + "/proposals", "trading.strategy.proposal.create", true
 	case len(parts) == 1 && parts[0] == "import":
 		return http.MethodPost, base + "/import", "trading.strategy.import", true
 	case len(parts) == 2 && parts[0] == "profiles" && strategyProfileKeyRe.MatchString(parts[1]):
 		return http.MethodPut, base + "/profiles/" + parts[1], "trading.strategy.profile.save", true
-	case len(parts) == 3 && parts[0] == "proposals" && strategyProposalIDRe.MatchString(parts[1]) &&
-		(parts[2] == "accept" || parts[2] == "reject"):
-		return http.MethodPost, base + "/proposals/" + url.PathEscape(parts[1]) + "/" + parts[2],
-			"trading.strategy.proposal." + parts[2], true
 	}
 	return "", "", "", false
 }
 
 // TradingStrategiesHandler proxies the strategy document store of trading-engine:
 //
-//	GET  /v1/trading/strategies                                  documents + proposals
+//	GET  /v1/trading/strategies                                  documents
 //	PUT  /v1/trading/strategies/general                          {markdown, expectedVersion}
 //	PUT  /v1/trading/strategies/profiles/{profileKey}            {markdown, expectedVersion}
 //	GET  /v1/trading/strategies/preview?profileKey=&instrument=  compiled prompt preview
-//	POST /v1/trading/strategies/proposals                        {scope, profileKey?, markdown, rationale}
-//	POST /v1/trading/strategies/proposals/{id}/accept|reject
 //	POST /v1/trading/strategies/import                           {scope, profileKey?, markdown}
 func (f *Features) TradingStrategiesHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,8 +100,6 @@ func (f *Features) TradingStrategiesHandler() http.Handler {
 			case err != nil:
 				problem.Write(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "Strategy payload is too large")
 				return
-			case trimmed == "" && (strings.HasSuffix(path, "/accept") || strings.HasSuffix(path, "/reject")):
-				body = nil
 			case trimmed == "" || !json.Valid(raw):
 				problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Invalid JSON payload")
 				return

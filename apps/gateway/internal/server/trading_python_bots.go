@@ -55,8 +55,6 @@ func pythonBotRoute(rest string) (method, enginePath, action string, ok bool) {
 		return http.MethodGet, pythonBotsBase + "/coordination", "", true
 	case len(parts) == 2 && parts[0] == "coordination" && parts[1] == "history":
 		return http.MethodGet, pythonBotsBase + "/coordination/history", "", true
-	case len(parts) == 2 && parts[0] == "coordination" && parts[1] == "rollback":
-		return http.MethodPost, pythonBotsBase + "/coordination/rollback", "trading.pybots.coordination.rollback", true
 	case len(parts) == 1 && parts[0] == "reset-daily-state-all":
 		return http.MethodPost, pythonBotsBase + "/reset-daily-state-all", "trading.pybots.reset_daily_state_all", true
 	case len(parts) == 1 && parts[0] == "capabilities":
@@ -71,8 +69,6 @@ func pythonBotRoute(rest string) (method, enginePath, action string, ok bool) {
 		return http.MethodPost, pythonBotsBase + "/pause-all", "trading.pybots.pause_all", true
 	case len(parts) == 1 && parts[0] == "audit":
 		return http.MethodGet, pythonBotsBase + "/audit", "", true
-	case len(parts) == 1 && parts[0] == "telemetry":
-		return http.MethodGet, pythonBotsBase + "/telemetry", "", true
 	case len(parts) == 1 && parts[0] == "watch-chart":
 		return http.MethodGet, pythonBotsBase + "/watch-chart", "", true
 	case len(parts) == 1 && parts[0] == "chart-activity":
@@ -83,8 +79,6 @@ func pythonBotRoute(rest string) (method, enginePath, action string, ok bool) {
 		return http.MethodPut, pythonBotsBase + "/" + parts[0] + "/config", "trading.pybots.config.update", true
 	case len(parts) == 3 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "config" && parts[2] == "history":
 		return http.MethodGet, pythonBotsBase + "/" + parts[0] + "/config/history", "", true
-	case len(parts) == 3 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "config" && parts[2] == "rollback":
-		return http.MethodPost, pythonBotsBase + "/" + parts[0] + "/config/rollback", "trading.pybots.config.rollback", true
 	case len(parts) == 2 && pythonBotIDRe.MatchString(parts[0]) && pythonBotLifecyle[parts[1]]:
 		return http.MethodPost, pythonBotsBase + "/" + parts[0] + "/" + parts[1],
 			"trading.pybots." + strings.ReplaceAll(parts[1], "-", "_"), true
@@ -92,18 +86,17 @@ func pythonBotRoute(rest string) (method, enginePath, action string, ok bool) {
 	return "", "", "", false
 }
 
-// pbRoute describes the multi-method / owner-gated routes added after the first control plane.
+// pbRoute describes the multi-method / body-checked routes added after the first control plane.
 type pbRoute struct {
 	enginePath   string
 	action       string
 	methods      []string
-	ownerOnly    bool // refused when the call comes through Hermes (mandate writes)
 	bodyRequired bool
 }
 
 var pythonBotNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
 
-// pythonBotRouteX resolves the routes that allow several methods or need an owner check. ok=false: not an X route.
+// pythonBotRouteX resolves the routes that allow several methods or need a body. ok=false: not an X route.
 func pythonBotRouteX(rest string) (pbRoute, bool) {
 	parts := []string{}
 	if rest != "" {
@@ -117,7 +110,7 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 	}
 	switch {
 	case n == 1 && (parts[0] == "health" || parts[0] == "history" || parts[0] == "pause-status" ||
-		parts[0] == "trades" || parts[0] == "quote-stats" || parts[0] == "blocked-signals"):
+		parts[0] == "trades"):
 		return mk("/"+parts[0], get, ""), true
 	case n == 1 && parts[0] == "custom":
 		r := mk("/custom", []string{http.MethodGet, http.MethodPost}, "trading.pybots.custom.import")
@@ -144,64 +137,21 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "release-unknown-orders":
 		r := mk("/"+parts[0]+"/release-unknown-orders", post, "trading.pybots.release_unknown_orders")
 		r.bodyRequired = true
-		r.ownerOnly = true
 		return r, true
 	case n == 1 && parts[0] == "resume-all":
 		r := mk("/resume-all", post, "trading.pybots.resume_all")
 		r.bodyRequired = true
 		return r, true
-	case n == 1 && parts[0] == "blackouts":
-		r := mk("/blackouts", []string{http.MethodGet, http.MethodPost}, "trading.pybots.blackout.add")
-		r.bodyRequired = true
-		return r, true
-	case n == 2 && parts[0] == "blackouts" && pythonBotNameRe.MatchString(parts[1]):
-		return mk("/blackouts/"+parts[1], []string{http.MethodDelete}, "trading.pybots.blackout.delete"), true
-	case n == 1 && parts[0] == "presets":
-		r := mk("/presets", []string{http.MethodGet, http.MethodPost}, "trading.pybots.preset.save")
-		r.bodyRequired = true
-		return r, true
-	case n == 2 && parts[0] == "presets" && pythonBotNameRe.MatchString(parts[1]):
-		return mk("/presets/"+parts[1], []string{http.MethodDelete}, "trading.pybots.preset.delete"), true
-	case n == 3 && parts[0] == "presets" && pythonBotNameRe.MatchString(parts[1]) && parts[2] == "apply":
-		r := mk("/presets/"+parts[1]+"/apply", post, "trading.pybots.preset.apply")
-		r.bodyRequired = true
-		return r, true
-	case n == 1 && parts[0] == "mandates":
-		r := mk("/mandates", []string{http.MethodGet, http.MethodPost}, "trading.pybots.mandate.create")
-		r.ownerOnly, r.bodyRequired = true, true
-		return r, true
-	case n == 2 && parts[0] == "mandates" && parts[1] == "policy":
-		r := mk("/mandates/policy", []string{http.MethodPut}, "trading.pybots.mandate.policy")
-		r.ownerOnly, r.bodyRequired = true, true
-		return r, true
-	case n == 2 && parts[0] == "mandates" && parts[1] == "pause-all":
-		return mk("/mandates/pause-all", post, "trading.pybots.mandate.pause_all"), true
-	case n == 2 && parts[0] == "mandates" && pythonBotNameRe.MatchString(parts[1]):
-		return mk("/mandates/"+parts[1], get, ""), true
-	case n == 3 && parts[0] == "mandates" && pythonBotNameRe.MatchString(parts[1]):
-		switch parts[2] {
-		case "pause": // the agent may always pause (safe direction)
-			return mk("/mandates/"+parts[1]+"/pause", post, "trading.pybots.mandate.pause"), true
-		case "extend", "resume", "revoke":
-			r := mk("/mandates/"+parts[1]+"/"+parts[2], post, "trading.pybots.mandate."+parts[2])
-			r.ownerOnly = true
-			r.bodyRequired = parts[2] == "extend"
-			return r, true
-		}
 	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "ai-autopilot":
 		r := mk("/"+parts[0]+"/ai-autopilot", []string{http.MethodPut}, "trading.pybots.ai_autopilot")
-		r.ownerOnly, r.bodyRequired = true, true
+		r.bodyRequired = true
 		return r, true
 	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "health":
 		return mk("/"+parts[0]+"/health", get, ""), true
-	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && (parts[1] == "effective-config" || parts[1] == "experiments" || parts[1] == "backtest"):
+	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && (parts[1] == "effective-config" || parts[1] == "backtest"):
 		switch parts[1] {
 		case "effective-config":
 			return mk("/"+parts[0]+"/effective-config", get, ""), true
-		case "experiments":
-			r := mk("/"+parts[0]+"/experiments", []string{http.MethodGet, http.MethodPost}, "trading.pybots.experiment.create")
-			r.bodyRequired = true
-			return r, true
 		default:
 			r := mk("/"+parts[0]+"/backtest", post, "trading.pybots.backtest")
 			r.bodyRequired = true
@@ -222,9 +172,6 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 		r := mk("/"+parts[0]+"/instrument-settings/"+parts[2], []string{http.MethodPut, http.MethodDelete}, "trading.pybots.instrument_settings.update")
 		r.bodyRequired = true
 		return r, true
-	case n == 4 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "experiments" &&
-		pythonBotNameRe.MatchString(parts[2]) && parts[3] == "stop":
-		return mk("/"+parts[0]+"/experiments/"+parts[2]+"/stop", post, "trading.pybots.experiment.stop"), true
 	}
 	return pbRoute{}, false
 }
@@ -232,53 +179,6 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 // pythonBotInstanceOK validates an {instrument} path segment (no dot-only segments, so it cannot traverse).
 func pythonBotInstanceOK(seg string) bool {
 	return pythonBotInstRe.MatchString(seg) && strings.Trim(seg, ".") != ""
-}
-
-// pythonBotAgentBody reports whether the request body carries the agent flag (config-changing calls).
-func pythonBotAgentBody(path, method string) bool {
-	base := strings.SplitN(path, "?", 2)[0]
-	switch {
-	case method == http.MethodPut && (strings.HasSuffix(base, "/config") || strings.HasSuffix(base, "/config/validate")):
-		return true
-	case method == http.MethodPost && (base == pythonBotsBase+"/config/batch" || strings.HasSuffix(base, "/config/rollback") ||
-		base == pythonBotsBase+"/coordination/rollback" || strings.HasSuffix(base, "/apply")):
-		return true
-	case method == http.MethodPut && (base == pythonBotsBase+"/coordination" || base == pythonBotsBase+"/live-multi-instrument"):
-		return true
-	case method == http.MethodPut && strings.Contains(base, "/instruments/") && !strings.HasPrefix(base, pythonBotsBase+"/instruments/"):
-		return true
-	case method == http.MethodPut && strings.HasSuffix(base, "/instrument"):
-		return true
-	case method == http.MethodPut && strings.HasSuffix(base, "/ai-autopilot"):
-		return true
-	case (method == http.MethodPut || method == http.MethodDelete) && strings.Contains(base, "/instrument-settings/"):
-		return true
-	}
-	return false
-}
-
-// pythonBotViaHermes reports whether the call was dispatched by the Hermes module bridge (never by the UI).
-func pythonBotViaHermes(r *http.Request) bool {
-	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Nyx-Via")), "hermes")
-}
-
-// pythonBotMarkAgent sets viaAgent=true for Hermes calls and removes any client supplied value otherwise,
-// so the engine can enforce tuning mandates on agent changes only.
-func pythonBotMarkAgent(raw json.RawMessage, viaHermes bool) json.RawMessage {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return raw
-	}
-	if viaHermes {
-		m["viaAgent"] = json.RawMessage("true")
-	} else {
-		delete(m, "viaAgent")
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return raw
-	}
-	return out
 }
 
 // pythonBotDefaultReason fills the audit reason the engine insists on when the desk sends none:
@@ -322,14 +222,6 @@ func pythonBotCommonTime(in, q url.Values) bool {
 		}
 	}
 	return true
-}
-
-func pythonBotMinSample(in, q url.Values) bool {
-	v, ok := pythonBotIntParam(in, "minSample", 1, 1000)
-	if v != "" {
-		q.Set("minSample", v)
-	}
-	return ok
 }
 
 func pythonBotIntParam(q url.Values, key string, lo, hi int) (string, bool) {
@@ -392,8 +284,7 @@ func pythonBotQuery(path string, in url.Values) (url.Values, bool) {
 		if !setLimit(1000) {
 			return nil, false
 		}
-	case path == pythonBotsBase+"/audit/summary", path == pythonBotsBase+"/trades",
-		path == pythonBotsBase+"/blocked-signals":
+	case path == pythonBotsBase+"/audit/summary", path == pythonBotsBase+"/trades":
 		if v := strings.TrimSpace(in.Get("botId")); v != "" {
 			if !pythonBotIDRe.MatchString(v) {
 				return nil, false
@@ -427,7 +318,7 @@ func pythonBotQuery(path string, in url.Values) (url.Values, bool) {
 			}
 			q.Set("cursor", v)
 		}
-		if !pythonBotMinSample(in, q) || !setLimit(500) {
+		if !setLimit(500) {
 			return nil, false
 		}
 	case path == pythonBotsBase+"/history":
@@ -441,14 +332,6 @@ func pythonBotQuery(path string, in url.Values) (url.Values, bool) {
 			}
 			q.Set("instrument", v)
 		}
-	case path == pythonBotsBase+"/presets":
-		if !pythonBotBoolParam(in, q, "allVersions") {
-			return nil, false
-		}
-	case strings.HasSuffix(path, "/experiments"):
-		if !pythonBotMinSample(in, q) {
-			return nil, false
-		}
 	case strings.HasSuffix(path, "/effective-config"):
 		if v := strings.TrimSpace(in.Get("instrument")); v != "" {
 			if !pythonBotInstRe.MatchString(v) {
@@ -461,28 +344,6 @@ func pythonBotQuery(path string, in url.Values) (url.Values, bool) {
 				return nil, false
 			}
 			q.Set("accountProfile", v)
-		}
-	case path == pythonBotsBase+"/telemetry":
-		if v := strings.TrimSpace(in.Get("botId")); v != "" {
-			if !pythonBotIDRe.MatchString(v) {
-				return nil, false
-			}
-			q.Set("botId", v)
-		}
-		if v := strings.TrimSpace(in.Get("mode")); v != "" {
-			if !pythonBotModes[v] {
-				return nil, false
-			}
-			q.Set("mode", v)
-		}
-		if v := strings.TrimSpace(in.Get("window")); v != "" {
-			if !pythonBotWindows[v] {
-				return nil, false
-			}
-			q.Set("window", v)
-		}
-		if !pythonBotCommonTime(in, q) || !pythonBotBoolParam(in, q, "breakdown") || !pythonBotMinSample(in, q) {
-			return nil, false
 		}
 	case path == pythonBotsBase+"/watch-chart":
 		v := strings.TrimSpace(in.Get("instrument"))
@@ -548,7 +409,6 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 		}
 		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, pythonBotsBase), "/")
 		method, path, action, ok := pythonBotRoute(rest)
-		viaHermes := pythonBotViaHermes(r)
 		bodyRequired := false
 		if !ok {
 			x, xok := pythonBotRouteX(rest)
@@ -567,26 +427,12 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 				problem.Write(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method Not Allowed")
 				return
 			}
-			// Mandate writes that widen or restore agent authority are owner-only: the Hermes bridge may read and pause.
-			if x.ownerOnly && r.Method != http.MethodGet && viaHermes {
-				problem.Write(w, r, http.StatusForbidden, "owner_only", "This change is owner-only and cannot be made by the agent")
-				return
-			}
 			method, path, action, bodyRequired, ok = r.Method, x.enginePath, x.action, x.bodyRequired, true
 			if r.Method == http.MethodGet {
 				action = ""
 			}
 			if r.Method == http.MethodDelete && x.action == "trading.pybots.instrument_settings.update" {
 				action = "trading.pybots.instrument_settings.reset"
-			}
-			if x.action == "trading.pybots.blackout.add" || x.action == "trading.pybots.preset.save" ||
-				x.action == "trading.pybots.experiment.create" {
-				if r.Method == http.MethodGet {
-					action = ""
-				}
-			}
-			if strings.HasPrefix(x.action, "trading.pybots.mandate.") && r.Method == http.MethodPost && x.enginePath == pythonBotsBase+"/mandates" {
-				action = "trading.pybots.mandate.create"
 			}
 		}
 		if path == pythonBotsBase+"/coordination" && r.Method == http.MethodPut {
@@ -623,8 +469,8 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 				problem.Write(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "Python bot payload is too large")
 				return
 			case trimmed == "":
-				// Lifecycle bodies are optional; config/rollback/coordination writes require one.
-				if method == http.MethodPut || (bodyRequired && method != http.MethodDelete) || strings.HasSuffix(path, "/config/rollback") {
+				// Lifecycle bodies are optional; config and coordination writes require one.
+				if method == http.MethodPut || (bodyRequired && method != http.MethodDelete) {
 					problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Invalid JSON payload")
 					return
 				}
@@ -634,9 +480,6 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 				return
 			default:
 				body = json.RawMessage(raw)
-				if pythonBotAgentBody(path, method) {
-					body = pythonBotMarkAgent(raw, viaHermes)
-				}
 				if strings.HasSuffix(path, "/release-unknown-orders") {
 					body = pythonBotDefaultReason(raw)
 				}
@@ -651,7 +494,7 @@ func (f *Features) TradingPythonBotsHandler() http.Handler {
 			}
 			var up *tradingx.UpstreamProblem
 			if errors.As(err, &up) {
-				if pythonBotStructuredProblem(up.Raw) || (up.Status == http.StatusForbidden && strings.HasPrefix(up.Code, "mandate_")) {
+				if pythonBotStructuredProblem(up.Raw) {
 					// 422 with path/received/allowed per field: pass through untouched so the
 					// caller can correct the value instead of guessing.
 					w.Header().Set("Content-Type", "application/problem+json")

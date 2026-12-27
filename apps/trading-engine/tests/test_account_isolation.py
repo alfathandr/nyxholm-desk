@@ -18,8 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.domain import utc_now
 from app.instruments import SUPPORTED_INSTRUMENTS, is_supported_instrument
-from app.ledger import season as season_ledger
-from app.ledger.performance import save_baseline
+from app.ledger.performance import get_baseline, save_baseline
 from app.main import create_app
 from app.schemas.trading import TradingAutopilotUpdateRequest, TradingRiskLimits
 from tests.pg import engine_settings
@@ -110,12 +109,12 @@ async def test_state_does_not_leak_between_accounts(tmp_path: Path) -> None:
         await rt.start()
         await asyncio.sleep(0.05)
 
-        # Akun A: posisi, ledger, season, pengaturan risiko.
+        # Akun A: posisi, ledger, baseline, pengaturan risiko.
         pos_a = await rt.real.list_positions(None)
         assert [p.id for p in pos_a] == ["P-A1"]
         _journal(rt, "ja1", "P-A1", -2.0)
         save_baseline(rt.store, account_key="real:111:USC", balance=Decimal(1000),
-                      timestamp=utc_now(), season_id=2, source="season_reset")
+                      timestamp=utc_now(), source="uji")
         rt.store.update_risk_limits(
             TradingRiskLimits(maxOpenPositions=5, maxDailyLossUsd="7.00", proDeviationFactor="0.30")
         )
@@ -132,22 +131,17 @@ async def test_state_does_not_leak_between_accounts(tmp_path: Path) -> None:
         assert [e["id"] for e in rt.store.list_trade_journal(mode="real")] == []
         _journal(rt, "jb1", "P-B1", 3.0)
         assert [e["id"] for e in rt.store.list_trade_journal(mode="real")] == ["jb1"]
-        # Season: baseline A tidak terbaca sebagai season B.
-        assert season_ledger.current_season_id(rt.store, "real:222:USD") == 1
-        assert season_ledger.current_season_id(rt.store, "real:111:USC") == 2
+        # Baseline A tidak terbaca sebagai milik B.
+        assert get_baseline(rt.store, "real:222:USD") is None
         # Pengaturan risiko: B memulai dari salinan, lalu berubah tanpa menyentuh A.
         rt.store.update_risk_limits(TradingRiskLimits(maxOpenPositions=3, maxDailyLossUsd="2.50"))
-
-        # Reset season di B tidak boleh menghapus jurnal A.
-        await season_ledger.reset_season(rt, note="uji isolasi")
-        assert rt.store.list_trade_journal(mode="real") == []
 
         await rt.switch_active_account("acc-a")
         assert [e["id"] for e in rt.store.list_trade_journal(mode="real")] == ["ja1"]
         lim = rt.store.get_risk_limits()
         assert (lim.max_open_positions, lim.max_daily_loss_usd) == (5, "7.00")
         assert [p.id for p in await rt.real.list_positions(None)] == ["P-A1"]
-        assert season_ledger.current_season_id(rt.store, "real:111:USC") == 2
+        assert get_baseline(rt.store, "real:111:USC").balance == Decimal(1000)
         assert broker.order_calls == []
     finally:
         await rt.stop()

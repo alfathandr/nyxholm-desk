@@ -125,7 +125,6 @@ def test_pybots_pnl_isolated_per_account(tmp_path: Path) -> None:
     assert s_real_a_hs["todayTrades"] == 0
     assert s_real_a_hs["monthRealizedPnlUsd"] == 0.0
     assert s_real_a_hs["monthTrades"] == 0
-    assert eng.telemetry("trend_runner", "live", "24h")["items"][0]["totalTrades"] == 0
 
     # Record live trades and an open position on acc-A
     _start(rt, "mm_hunter", "live")
@@ -443,14 +442,11 @@ def test_reason_and_updated_by_are_optional(tmp_path: Path) -> None:
             bot_id="mm_hunter", event_type="CONFIG_CHANGED"
         )[0]
         assert ev["message"].endswith("oleh user")
-        assert c.post(f"{BASE}/mm_hunter/config/rollback", json={"revision": 2}).status_code == 200
         assert c.post(f"{BASE}/pause-all", json={}).status_code == 200
         r = c.post(f"{BASE}/resume-all", json={})
         assert r.status_code == 409 and r.json()["code"] == "confirmation_required"
         assert c.post(f"{BASE}/resume-all", json={"confirm": True}).status_code == 200
         assert c.post(f"{BASE}/reset-daily-state-all", json={}).status_code == 200
-        r = c.post(f"{BASE}/coordination/rollback", json={"revision": 1, "reason": ""})
-        assert r.status_code in (200, 404)
 
 
 def test_live_loosening_needs_confirm_but_no_reason(tmp_path: Path) -> None:
@@ -465,18 +461,6 @@ def test_live_loosening_needs_confirm_but_no_reason(tmp_path: Path) -> None:
         r = c.put(f"{BASE}/mm_hunter/config", json=body)
         assert r.status_code == 409 and r.json()["code"] == "live_confirmation_required"
         r = c.put(f"{BASE}/mm_hunter/config", json={**body, "confirmLive": True})
-        assert r.status_code == 200
-        c.post(
-            f"{BASE}/presets",
-            json={
-                "name": "loose",
-                "botId": "mm_hunter",
-                "config": {"risk": {"maxDailyLossUsd": 1.8}},
-            },
-        )
-        r = c.post(f"{BASE}/presets/loose/apply", json={"botId": "mm_hunter"})
-        assert r.status_code == 409 and r.json()["code"] == "live_confirmation_required"
-        r = c.post(f"{BASE}/presets/loose/apply", json={"botId": "mm_hunter", "confirmLive": True})
         assert r.status_code == 200
         r = c.post(f"{BASE}/reset-daily-state-all", json={})
         assert r.status_code == 409  # confirmLive for live bots stays

@@ -399,9 +399,6 @@ class AutopilotDesk:
             return st
         return replace(st, peak_floating_money=live.peak_floating_money)
 
-    def ratchet_state_view(self, position_id: str) -> dict[str, Any]:
-        return self._ratchet_state(position_id).to_dict()
-
     def _forget_ratchet(self, position_id: str) -> None:
         key = (self.account_id(), str(position_id))
         self._ratchet.pop(key, None)

@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, get_args
 from fastapi import APIRouter, Body, Header, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 
 from app.bot.audit import build_audit_report, format_audit_csv
 from app.bot.journal import evaluate_trade_journal
@@ -27,7 +27,6 @@ from app.indicator_settings import (
     get_indicator_settings,
 )
 from app.instruments import CanonicalInstrument, get_instrument_profile, normalize_instrument
-from app.ledger import season as season_ledger
 from app.ledger.origins import (
     ORIGIN_EXTERNAL,
     ai_autopilot_only,
@@ -518,12 +517,6 @@ async def list_history(
     page = await rt.active_adapter().list_history(limit=limit, cursor=cursor, kind=kind)
     items = list(page.items)
     next_cursor = page.next_cursor
-    cutoff = await rt.season_cutoff()
-    if cutoff is not None:
-        kept = [i for i in items if i.timestamp >= cutoff]
-        if len(kept) < len(items):
-            next_cursor = None  # history is newest first: the rest belongs to older seasons
-        items = kept
     origins = rt.origins.origin_map()
     items = [
         i.model_copy(
@@ -550,19 +543,17 @@ async def list_history(
 @router.get("/performance/summary")
 async def get_performance_summary(
     request: Request,
-    season_id: int | None = Query(default=None, ge=1, alias="seasonId"),
     origin: str = Query(default="all"),
 ) -> Any:
     """Period Start Balance, portfolio growth (trading PnL only), equity curve and max DD.
 
-    Defaults to the latest season (after Reset Desk); ``origin`` = all | ai | manual selects
-    which KPI block (win rate, trades, PnL curve) is returned under ``kpis``.
+    ``origin`` = all | ai | manual selects which KPI block is returned under ``kpis``.
     """
     try:
         normalize_origin_filter(origin)
     except ValueError as exc:
         return _problem(422, "invalid_origin", "Invalid origin filter", str(exc))
-    return await _rt(request).performance_summary(season_id=season_id, origin=origin)
+    return await _rt(request).performance_summary(origin=origin)
 
 
 @router.get("/risk-limits", response_model=TradingRiskLimits, response_model_by_alias=True)
@@ -1038,60 +1029,3 @@ async def trading_ws(websocket: WebSocket) -> None:
         rt.unsubscribe_ws_events(event_q)
 
 
-class SeasonResetRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    clear_local_tx_cache: bool = Field(default=False, alias="clearLocalTxCache")
-    note: str | None = Field(default=None, max_length=500)
-
-
-@router.post("/season/reset")
-async def reset_season(request: Request, body: SeasonResetRequest | None = None) -> Any:
-    """Archive the current season, clear AI working memory and lock a new baseline."""
-    rt = _rt(request)
-    req = body or SeasonResetRequest()
-    try:
-        return await season_ledger.reset_season(
-            rt, clear_local_tx_cache=req.clear_local_tx_cache, note=req.note
-        )
-    except ValueError as exc:
-        return _problem(422, "season_reset_failed", "Season reset failed", str(exc))
-
-
-@router.get("/season/archives")
-async def list_season_archives(request: Request) -> dict[str, Any]:
-    rt = _rt(request)
-    account = await rt.active_adapter().get_account(rt.market_data.latest_tick)
-    key = rt.season_account_key(account)
-    return {
-        "currentSeasonId": season_ledger.current_season_id(rt.store, key),
-        "items": season_ledger.list_archives(rt.store, key),
-    }
-
-
-@router.get("/season/archives/{archive_id}/download")
-async def download_season_archive(
-    request: Request,
-    archive_id: str,
-    fmt: Annotated[Literal["json", "csv"], Query(alias="format")] = "json",
-) -> Response:
-    rt = _rt(request)
-    payload = season_ledger.get_archive_payload(rt.store, archive_id)
-    if payload is None:
-        return _problem(404, "season_archive_missing", "Season archive not found")
-    name = f"nyxholm-season-{payload.get('seasonId', 0)}-{archive_id[:8]}"
-    if fmt == "csv":
-        body = season_ledger.archive_to_csv(payload)
-        media = "text/csv; charset=utf-8"
-        filename = f"{name}.csv"
-    else:
-        body = json.dumps(payload, indent=2, ensure_ascii=False)
-        media = "application/json; charset=utf-8"
-        filename = f"{name}.json"
-    return Response(
-        content=body,
-        media_type=media,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )

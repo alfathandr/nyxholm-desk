@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
 from typing import Any
 
 from app.instruments import normalize_instrument
@@ -184,5 +183,3 @@ def ratchet_curve(
     )
 
 
-def desk_settings_view(limits: Any) -> Mapping[str, Any]:
-    return {alias: getattr(limits, attr) for attr, alias in DESK_FIELDS.items()}

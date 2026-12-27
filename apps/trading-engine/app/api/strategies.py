@@ -1,4 +1,4 @@
-"""/v1/trading/strategies: strategy documents, proposals, import and compiled prompt preview."""
+"""/v1/trading/strategies: strategy documents, import and compiled prompt preview."""
 
 from __future__ import annotations
 
@@ -14,9 +14,6 @@ from app.strategies.runtime_vars import PROFILE_KEYS
 from app.strategies.service import build_live_runtime_vars, compile_strategy_prompt
 from app.strategies.store import (
     MAX_MARKDOWN_CHARS,
-    MAX_RATIONALE_CHARS,
-    ProposalNotPending,
-    StrategyNotFound,
     StrategyVersionConflict,
 )
 
@@ -33,23 +30,11 @@ class StrategyUpdateRequest(_Body):
     updated_by: str | None = Field(default=None, alias="updatedBy", max_length=120)
 
 
-class StrategyProposalRequest(_Body):
-    scope: Literal["general", "profile"]
-    profile_key: str | None = Field(default=None, alias="profileKey")
-    markdown: str = Field(min_length=1, max_length=MAX_MARKDOWN_CHARS)
-    rationale: str = Field(default="", max_length=MAX_RATIONALE_CHARS)
-    created_by: str | None = Field(default=None, alias="createdBy", max_length=120)
-
-
 class StrategyImportRequest(_Body):
     scope: Literal["general", "profile"]
     profile_key: str | None = Field(default=None, alias="profileKey")
     markdown: str = Field(min_length=1, max_length=MAX_MARKDOWN_CHARS)
     updated_by: str | None = Field(default=None, alias="updatedBy", max_length=120)
-
-
-class StrategyResolveRequest(_Body):
-    resolved_by: str | None = Field(default=None, alias="resolvedBy", max_length=120)
 
 
 def _rt(request: Request) -> TradingRuntime:
@@ -71,7 +56,6 @@ def _no_store(payload: Any, status: int = 200) -> JSONResponse:
 async def list_strategies(request: Request) -> JSONResponse:
     store = _rt(request).strategies
     payload = store.list_active()
-    payload["proposals"] = store.list_proposals()
     return _no_store(payload)
 
 
@@ -126,49 +110,6 @@ async def preview(
     payload["detectedProfileKey"] = rv.profile_key
     payload["instrument"] = rv.canonical_instrument
     return _no_store(payload)
-
-
-@router.post("/proposals")
-async def create_proposal(request: Request, body: StrategyProposalRequest) -> JSONResponse:
-    try:
-        proposal = _rt(request).strategies.create_proposal(
-            body.scope,
-            body.profile_key,
-            body.markdown,
-            rationale=body.rationale,
-            created_by=body.created_by or "mcp",
-        )
-    except ValueError as exc:
-        return _problem(422, "invalid_strategy_proposal", "Usulan tidak valid", str(exc))
-    return _no_store(proposal, status=201)
-
-
-def _resolve(request: Request, proposal_id: str, *, accept: bool, by: str | None) -> JSONResponse:
-    try:
-        proposal, doc = _rt(request).strategies.resolve_proposal(
-            proposal_id, accept=accept, resolved_by=by or "owner"
-        )
-    except StrategyNotFound:
-        return _problem(404, "strategy_proposal_not_found", "Usulan tidak ditemukan")
-    except ProposalNotPending as exc:
-        return _problem(409, "strategy_proposal_resolved", "Usulan sudah diproses", str(exc))
-    except ValueError as exc:
-        return _problem(422, "invalid_strategy_proposal", "Usulan tidak valid", str(exc))
-    return _no_store({"proposal": proposal, "document": doc.to_dict() if doc else None})
-
-
-@router.post("/proposals/{proposal_id}/accept")
-async def accept_proposal(
-    request: Request, proposal_id: str, body: StrategyResolveRequest | None = None
-) -> JSONResponse:
-    return _resolve(request, proposal_id, accept=True, by=body.resolved_by if body else None)
-
-
-@router.post("/proposals/{proposal_id}/reject")
-async def reject_proposal(
-    request: Request, proposal_id: str, body: StrategyResolveRequest | None = None
-) -> JSONResponse:
-    return _resolve(request, proposal_id, accept=False, by=body.resolved_by if body else None)
 
 
 @router.post("/import")

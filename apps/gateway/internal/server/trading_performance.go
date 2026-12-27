@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
@@ -33,11 +32,6 @@ func (f *Features) TradingPerformanceHandler() http.Handler {
 		}
 		path := "/v1/trading/performance/summary"
 		q := url.Values{}
-		if raw := strings.TrimSpace(r.URL.Query().Get("seasonId")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 10000 {
-				q.Set("seasonId", strconv.Itoa(n))
-			}
-		}
 		if origin := strings.TrimSpace(r.URL.Query().Get("origin")); origin == "all" || origin == "ai" || origin == "manual" {
 			q.Set("origin", origin)
 		}

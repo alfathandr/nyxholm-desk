@@ -40,7 +40,6 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/indicator-settings":                     trader,
 	"/v1/trading/orderbook":                              trader,
 	"/v1/trading/performance/":                           trader,
-	"/v1/trading/season/":                                trader,
 	"/v1/trading/accounts":                               member, // the first account is what starts an engine
 	"/v1/trading/accounts/":                              member,
 	"GET /v1/users/trading":                              admin,
@@ -92,8 +91,8 @@ func botPath(r *http.Request) []string {
 
 // memberBotReads are the engine-wide reads a user may make about their own engine.
 var memberBotReads = []string{
-	"audit", "blocked-signals", "capabilities", "chart-activity", "coordination", "health", "history", "instruments",
-	"pause-status", "quote-stats", "telemetry", "trades", "watch-chart",
+	"audit", "capabilities", "chart-activity", "coordination", "health", "history", "instruments",
+	"pause-status", "trades", "watch-chart",
 }
 
 // botRule picks the rule of a python-bots request. A user reaches single bots and plain reads. Writes that cover

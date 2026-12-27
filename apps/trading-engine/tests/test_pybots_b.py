@@ -1,4 +1,4 @@
-"""Python bots, spec part B: safety, observability, mandates, experiments, backtest, presets."""
+"""Python bots, spec part B: safety, observability, backtest."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from tests.test_execution_and_momentum_hardening import _settings, _tick
 from tests.test_pybots import (
     _capture_notifications,
     _flat_bars,
-    _insert_loss,
     _open_demo,
     _open_side,
     _rt,
@@ -202,7 +201,7 @@ def test_history_all_merges_bot_and_coordination_revisions(tmp_path: Path) -> No
 
 
 # ---------------------------------------------------------------------------------------------
-# B2 trades, telemetry, audit
+# trades and audit
 # ---------------------------------------------------------------------------------------------
 
 
@@ -308,44 +307,6 @@ def test_trades_rest_validates_input(tmp_path: Path) -> None:
         assert ok["items"] == [] and ok["nextCursor"] is None
 
 
-def test_telemetry_breakdowns_custom_window_and_sample_flags(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    _closed(rt, "mm_hunter", 1.0, 25)
-    _closed(rt, "mm_hunter", -1.0, 3, side="sell", reason="x")
-    out = rt.pybots.telemetry("mm_hunter", None, "24h", breakdown=True, min_sample=20)
-    head = out["items"][0]
-    bd = head["breakdowns"]
-    assert set(bd) >= {
-        "session",
-        "hourWib",
-        "regimeAdx",
-        "regimeAtrRatio",
-        "direction",
-        "exitReason",
-        "skipReason",
-    }
-    assert bd["direction"]["buy"]["sufficientSample"] is True
-    assert bd["direction"]["sell"]["sufficientSample"] is False
-    assert "jangan menyimpulkan" in bd["direction"]["sell"]["note"]
-    ci = bd["direction"]["buy"]["winRateCI95"]
-    assert ci and 0 < ci[0] <= bd["direction"]["buy"]["winRate"] <= ci[1] <= 1
-    assert bd["regimeAdx"]["adx_low"]["n"] == 28
-    # custom window: nothing happened in the future
-    since = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
-    empty = rt.pybots.telemetry("mm_hunter", None, "24h", since=since)
-    assert empty["window"] == "custom" and empty["items"][0]["totalTrades"] == 0
-    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    until = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
-    assert (
-        rt.pybots.telemetry("mm_hunter", None, "24h", since=past, until=until)["items"][0][
-            "totalTrades"
-        ]
-        == 0
-    )
-    with pytest.raises(LifecycleError):
-        rt.pybots.telemetry("mm_hunter", None, "24h", since="nonsense")
-
-
 def test_audit_pagination_filters_and_summary(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
     st = rt.pybots.store
@@ -401,60 +362,8 @@ def test_audit_rest_endpoints(tmp_path: Path) -> None:
         assert c.get(f"{BASE}/audit?since=bad").status_code == 422
 
 
-@pytest.mark.asyncio
-async def test_blocked_signals_resolve_with_hypothetical_outcome(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    await rt.market_data.publish_tick(_tick("3650.000"))
-    q = await eng.hub.quote("XAUUSD")
-    assert q is not None
-    win = EntrySignal("buy", q.ask, q.ask - 2.0, q.ask + 4.0, "t", bar_ts=11)
-    lose = EntrySignal("buy", q.ask, q.ask - 2.0, q.ask + 4.0, "t", bar_ts=12)
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", win, "BLOCKED_SPREAD_RATIO")
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", win, "BLOCKED_SPREAD_RATIO")  # dupe
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", lose, "BLOCKED_SPREAD_RATIO")
-    rows = eng.store.virtual_rows(kind="blocked")
-    assert len(rows) == 2
-    # price runs to the TP: both hypothetical trades win
-    await rt.market_data.publish_tick(_tick("3660.000"))
-    await eng.hub.quote("XAUUSD")
-    assert lab.resolve_virtual(eng) == 2
-    rep = lab.blocked_report(
-        eng, bot_id="mm_hunter", skip_reason=None, since=None, limit=10, min_sample=1
-    )
-    [s] = rep["summary"]
-    assert s["skipReason"] == "BLOCKED_SPREAD_RATIO" and s["n"] == 2 and s["winRate"] == 1.0
-    assert s["expectancyR"] == pytest.approx(2.0, rel=0.05)
-    assert s["verdict"] == "filter ini membuang sinyal yang untung"
-    assert rep["items"][0]["wouldHaveProfited"] is True
-    small = lab.blocked_report(
-        eng, bot_id=None, skip_reason=None, since=None, limit=10, min_sample=50
-    )
-    assert small["summary"][0]["verdict"] == "belum cukup data"
-
-
-@pytest.mark.asyncio
-async def test_blocked_signal_sl_outcome(tmp_path: Path) -> None:
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    await rt.market_data.publish_tick(_tick("3650.000"))
-    q = await eng.hub.quote("XAUUSD")
-    assert q is not None
-    sig = EntrySignal("sell", q.bid, q.bid + 2.0, q.bid - 4.0, "t", bar_ts=21)
-    lab.record_blocked(
-        eng, "trend_runner", "XAUUSD", "live", sig, "BLOCKED_CONFLICT_DIRECTION"
-    )
-    await rt.market_data.publish_tick(_tick("3655.000"))
-    await eng.hub.quote("XAUUSD")
-    assert lab.resolve_virtual(eng) == 1
-    v = eng.store.virtual_rows(kind="blocked")[0]
-    assert v["outcome"] == "sl" and v["r_multiple"] == pytest.approx(-1.0, abs=0.01)
-
-
-def test_blocked_signals_rest_and_health(tmp_path: Path) -> None:
+def test_health(tmp_path: Path) -> None:
     with _client(tmp_path) as c:
-        r = c.get(f"{BASE}/blocked-signals")
-        assert r.status_code == 200 and r.json()["summary"] == []
         h = c.get(f"{BASE}/health").json()
         assert h["status"] in ("ok", "degraded") and len(h["bots"]) == 2
         b = h["bots"][0]
@@ -502,22 +411,6 @@ def test_notifications_name_the_bot_for_halt_and_error(tmp_path: Path) -> None:
     assert all(p["botName"] != "python_bot" for p in sent)
 
 
-def test_quote_stats_report_age_percentiles_and_stale_pct(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    for age, stale in ((100, False), (200, False), (3000, True), (150, False)):
-        eng._count_quote(
-            "trend_runner",
-            "XAUUSD",  # noqa: SLF001
-            SimpleNamespace(stale=stale, quote=object(), quoteAgeMs=age),
-        )
-    [s] = insights.quote_stats(eng)["items"]
-    assert s["cycles"] == 4 and s["staleBlocked"] == 1 and s["staleBlockedPct"] == 25.0
-    assert s["ageMsMax"] == 3000 and s["ageMsP50"] in (150, 200) and s["maxQuoteAgeMs"]
-
-
 # ---------------------------------------------------------------------------------------------
 # B7 sizing + UTC
 # ---------------------------------------------------------------------------------------------
@@ -531,7 +424,10 @@ async def test_sizing_warning_explains_level_and_survives_restart(tmp_path: Path
     q = await eng.hub.quote("XAUUSD")
     assert q is not None
     sig = EntrySignal("buy", q.ask, q.ask - 5.0, q.ask + 8.0, "t", bar_ts=31)  # needs $5 at 0.01
-    lab.record_blocked(eng, "mm_hunter", "XAUUSD", "live", sig, "BLOCKED_MIN_LOT_RISK")
+    for _ in range(2):  # the bot looks at the same bar again: still one refusal
+        eng.store.add_blocked(
+            "mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", sig.side, sig.entry, sig.stop_loss, 31
+        )
     eng.store.count_skip("mm_hunter", "XAUUSD", "BLOCKED_MIN_LOT_RISK", "live")
     eng._min_lot_block.clear()  # noqa: SLF001 - as after a restart
     cfg, _ = eng.config("mm_hunter")
@@ -540,7 +436,7 @@ async def test_sizing_warning_explains_level_and_survives_restart(tmp_path: Path
     assert w["lastRequiredRiskUsd"] == pytest.approx(5.0, rel=0.01)
     assert w["lastBlockedAt"] and w["lastBlockedAt"].endswith("+00:00")
     assert "lot minimum" in w["levelReason"]
-    assert w["suggestedRiskPerTradeUsd"] >= 5.0 - 1e-6
+    assert w["suggestedRiskPerTradeUsd"] >= 5.0 - 1e-6 and w["signals24h"] == 1
 
 
 def test_stamp_normalises_naive_and_adds_wib() -> None:
@@ -678,277 +574,6 @@ def test_weekday_sessions_and_rollover_blackout_windows() -> None:
     assert validate_config("mm_hunter", raw).filters.blackoutWindowsWib[0] == "04:55-05:10"
 
 
-def test_manual_blackout_calendar_crud_and_matching(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        now = datetime.now(UTC)
-        body = {
-            "label": "NFP",
-            "startAt": (now - timedelta(minutes=5)).isoformat(),
-            "endAt": (now + timedelta(minutes=30)).isoformat(),
-            "botIds": ["trend_runner"],
-            "instruments": ["XAUUSD"],
-            "updatedBy": "owner",
-        }
-        r = c.post(f"{BASE}/blackouts", json=body)
-        assert r.status_code == 200, r.text
-        bid = r.json()["id"]
-        eng = c.app.state.runtime.pybots
-        assert insights.active_manual_blackout(eng, "trend_runner", "XAUUSD")["label"] == "NFP"
-        assert insights.active_manual_blackout(eng, "mm_hunter", "XAUUSD") is None
-        assert insights.active_manual_blackout(eng, "trend_runner", "EURUSD") is None
-        bad = c.post(f"{BASE}/blackouts", json={**body, "endAt": body["startAt"]})
-        assert bad.status_code == 422
-        assert len(c.get(f"{BASE}/blackouts").json()["items"]) == 1
-        assert c.delete(f"{BASE}/blackouts/{bid}").status_code == 200
-        assert c.delete(f"{BASE}/blackouts/{bid}").status_code == 404
-        assert insights.active_manual_blackout(eng, "trend_runner", "XAUUSD") is None
-
-
-# ---------------------------------------------------------------------------------------------
-# B3 mandates
-# ---------------------------------------------------------------------------------------------
-
-
-def _mandate(c: Any, **over: Any) -> dict[str, Any]:
-    body = {
-        "botIds": ["mm_hunter"],
-        "parameters": [
-            {"path": "strategy.maxAdx", "min": 15, "max": 30},
-            {"path": "risk.maxTradesPerHour", "min": 2, "max": 8},
-        ],
-        "maxChangesPerDay": 3,
-        "minIntervalSeconds": 0,
-        "expiresAt": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
-        "approvedBy": "owner",
-        **over,
-    }
-    r = c.post(f"{BASE}/mandates", json=body)
-    assert r.status_code == 200, r.text
-    return r.json()
-
-
-def _agent_put(c: Any, bot: str, config: dict[str, Any], **extra: Any) -> Any:
-    return c.put(
-        f"{BASE}/{bot}/config",
-        json={
-            "updatedBy": "hermes",
-            "reason": "tuning",
-            "config": config,
-            "viaAgent": True,
-            **extra,
-        },
-    )
-
-
-def test_mandates_default_off_agent_unchanged_until_policy_on(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        assert c.get(f"{BASE}/mandates").json() == {
-            "policy": {"requireMandateForAgent": False},
-            "items": [],
-        }
-        assert _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 20}}).status_code == 200
-        r = c.put(f"{BASE}/mandates/policy", json={"requireMandateForAgent": True})
-        assert r.json()["requireMandateForAgent"] is True
-        denied = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 21}})
-        assert denied.status_code == 403 and denied.json()["code"] == "mandate_required"
-        # a human (viaAgent false) is never blocked by the policy
-        human = c.put(
-            f"{BASE}/mm_hunter/config",
-            json={"updatedBy": "owner", "reason": "manual", "config": {"strategy": {"maxAdx": 22}}},
-        )
-        assert human.status_code == 200
-
-
-def test_mandate_bounds_expiry_pace_and_pause(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        m = _mandate(c, maxChangesPerDay=2)
-        mid = m["id"]
-        assert m["status"] == "active" and m["expiresAtWib"].endswith("+07:00")
-        ok = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 20}}, mandateId=mid)
-        assert ok.status_code == 200 and ok.json()["mandateId"] == mid
-        out = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 40}}, mandateId=mid)
-        assert out.status_code == 403 and "batas atas" in out.json()["title"]
-        unknown = _agent_put(c, "mm_hunter", {"strategy": {"minSweepAtr": 0.2}}, mandateId=mid)
-        assert unknown.status_code == 403 and "tidak termasuk" in unknown.json()["title"]
-        wrong_bot = _agent_put(c, "trend_runner", {"risk": {"maxTradesPerHour": 5}}, mandateId=mid)
-        assert wrong_bot.status_code == 403 and "tidak mencakup" in wrong_bot.json()["title"]
-        assert (
-            _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 21}}, mandateId=mid).status_code
-            == 200
-        )
-        limit = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 22}}, mandateId=mid)
-        assert limit.status_code == 403 and "24 jam" in limit.json()["title"]
-        got = c.get(f"{BASE}/mandates/{mid}").json()
-        assert got["usage"]["changes24h"] == 2
-        # denials and changes are audited with the mandate id
-        rows = c.get(f"{BASE}/audit?eventType=MANDATE_DENIED&botId=mm_hunter").json()["items"]
-        assert rows and rows[0]["payload"]["mandateId"] == mid
-        chg = c.get(f"{BASE}/audit?eventType=MANDATE_CHANGE").json()["items"]
-        assert len(chg) == 2
-        cfg_audit = c.get(f"{BASE}/audit?eventType=CONFIG_CHANGED&botId=mm_hunter").json()["items"]
-        assert any((r["payload"] or {}).get("mandateId") == mid for r in cfg_audit)
-        # pausing stops it and is persisted
-        assert (
-            c.post(f"{BASE}/mandates/{mid}/pause", json={"updatedBy": "hermes"}).status_code == 200
-        )
-        paused = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 19}}, mandateId=mid)
-        assert paused.status_code == 403 and "paused" in paused.json()["title"]
-        assert c.post(f"{BASE}/mandates/{mid}/resume", json={}).json()["status"] == "active"
-        assert c.post(f"{BASE}/mandates/pause-all", json={}).json()["paused"] == [mid]
-        assert c.get(f"{BASE}/mandates/{mid}").json()["status"] == "paused"
-        assert c.post(f"{BASE}/mandates/{mid}/revoke", json={}).json()["status"] == "revoked"
-
-
-def test_mandate_expiry_forbidden_paths_and_dry_run(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        r = c.post(
-            f"{BASE}/mandates",
-            json={
-                "botIds": ["mm_hunter"],
-                "parameters": [{"path": "strategy.maxAdx", "min": 1, "max": 9}],
-                "expiresAt": past,
-            },
-        )
-        assert r.status_code == 422
-        far = (datetime.now(UTC) + timedelta(days=90)).isoformat()
-        r = c.post(
-            f"{BASE}/mandates",
-            json={
-                "botIds": ["mm_hunter"],
-                "parameters": [{"path": "strategy.maxAdx", "min": 1, "max": 9}],
-                "expiresAt": far,
-            },
-        )
-        assert r.status_code == 422
-        for path in (
-            "risk.requireSL",
-            "filters.allowPendingOrders",
-            "risk.enableDailyLossHalt",
-            "executionMode",
-        ):
-            r = c.post(
-                f"{BASE}/mandates",
-                json={
-                    "botIds": ["mm_hunter"],
-                    "parameters": [{"path": path, "allowed": [True]}],
-                    "expiresAt": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
-                },
-            )
-            assert r.status_code == 422, path
-        m = _mandate(c)
-        eng = c.app.state.runtime.pybots
-        body = next(x for x in eng.store.mandates() if x["id"] == m["id"])
-        eng.store.save_mandate(
-            m["id"],
-            {
-                **{
-                    k: v
-                    for k, v in body.items()
-                    if k not in ("id", "status", "approvedBy", "createdAt", "updatedAt")
-                },
-                "expiresAt": past,
-            },
-            "active",
-            "owner",
-        )
-        exp = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 20}}, mandateId=m["id"])
-        assert exp.status_code == 403 and "expired" in exp.json()["title"]
-        assert c.get(f"{BASE}/mandates/{m['id']}").json()["status"] == "expired"
-        extended = c.post(
-            f"{BASE}/mandates/{m['id']}/extend",
-            json={"expiresAt": (datetime.now(UTC) + timedelta(days=1)).isoformat()},
-        ).json()
-        assert extended["status"] == "active"
-        dry = c.put(
-            f"{BASE}/mm_hunter/config/validate",
-            json={
-                "updatedBy": "hermes",
-                "reason": "x",
-                "config": {"strategy": {"maxAdx": 24}},
-                "viaAgent": True,
-                "mandateId": m["id"],
-            },
-        )
-        assert dry.status_code == 200 and dry.json()["mandate"]["violations"] == []
-        assert c.get(f"{BASE}/mm_hunter?fields=configRevision").json()["configRevision"] == 1
-
-
-def test_mandate_trigger_min_trades_and_batch(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        m = _mandate(
-            c,
-            minTradesSinceLastChange=3,
-            botIds=["mm_hunter", "trend_runner"],
-            parameters=[{"path": "risk.maxTradesPerHour", "min": 2, "max": 8}],
-        )
-        mid = m["id"]
-        rt = c.app.state.runtime
-        assert (
-            _agent_put(c, "mm_hunter", {"risk": {"maxTradesPerHour": 5}}, mandateId=mid).status_code
-            == 403
-        )  # no closed trades yet
-        _closed(rt, "mm_hunter", 1.0, 3, minutes_ago=-2)
-        ok = _agent_put(c, "mm_hunter", {"risk": {"maxTradesPerHour": 5}}, mandateId=mid)
-        assert ok.status_code == 200, ok.text
-        # batch by the agent is gated per item and stays atomic
-        batch = {
-            "items": [
-                {"botId": "mm_hunter", "config": {"risk": {"maxTradesPerHour": 5}}},
-                {"botId": "trend_runner", "config": {"risk": {"maxTradesPerHour": 5}}},
-            ],
-            "reason": "b",
-            "viaAgent": True,
-            "mandateId": mid,
-        }
-        r = c.post(f"{BASE}/config/batch", json=batch)
-        assert r.status_code == 422  # mm_hunter needs 3 more trades since the last change
-        assert c.get(f"{BASE}/trend_runner?fields=configRevision").json()["configRevision"] == 1
-
-
-def test_mandate_stop_condition_pauses_on_losses(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        m = _mandate(c, stopIfNetPnlBelowUsd=-2.0)
-        rt = c.app.state.runtime
-        _insert_loss(rt, "mm_hunter", "live", -3.0)
-        r = _agent_put(c, "mm_hunter", {"strategy": {"maxAdx": 20}}, mandateId=m["id"])
-        assert r.status_code == 403 and "syarat berhenti" in r.json()["title"]
-        assert c.get(f"{BASE}/mandates/{m['id']}").json()["status"] == "paused"
-
-
-def test_mandate_covers_coordination_paths(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        m = _mandate(
-            c,
-            parameters=[
-                {
-                    "path": "coordination.oppositeDirectionPolicy",
-                    "allowed": ["block_same_symbol", "allow_different_bot"],
-                }
-            ],
-        )
-        r = c.put(
-            f"{BASE}/coordination",
-            json={
-                "oppositeDirectionPolicy": "allow_independent",
-                "viaAgent": True,
-                "mandateId": m["id"],
-                "reason": "x",
-            },
-        )
-        assert r.status_code == 403 and "diizinkan" in r.json()["title"]
-        r = c.put(
-            f"{BASE}/coordination",
-            json={
-                "oppositeDirectionPolicy": "allow_different_bot",
-                "viaAgent": True,
-                "mandateId": m["id"],
-                "reason": "x",
-            },
-        )
-        assert r.status_code == 200 and r.json()["revision"] >= 2
-
-
 # ---------------------------------------------------------------------------------------------
 # B6 experiments, presets, backtest
 # ---------------------------------------------------------------------------------------------
@@ -961,124 +586,6 @@ def _fake_entry(ctx: Any) -> EntrySignal | Skip:
     q = ctx.regime.quote
     px = q.ask
     return EntrySignal("buy", px, px - 0.4, px + 0.8, "fake", int(ctx.now_ts // 60))
-
-
-@pytest.mark.asyncio
-async def test_experiment_runs_candidate_next_to_active(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from app.pybots.strategies import StrategyContext
-
-    monkeypatch.setitem(lab.ENTRY, "mm_hunter", _fake_entry)
-    rt = _rt(tmp_path)
-    eng = rt.pybots
-    exp = lab.create_experiment(
-        eng, "mm_hunter", "adx lebih longgar", {"strategy": {"maxAdx": 40}}, "hermes"
-    )
-    assert exp["status"] == "running" and exp["variants"]["candidate"]["signals"] == 0
-    await rt.market_data.publish_tick(_tick("3650.000"))
-    regime = await eng.regime.snapshot("XAUUSD")
-    cfg, _ = eng.config("mm_hunter")
-    from app.pybots.config import effective_config
-
-    for i in range(3):
-        ctx = StrategyContext(
-            "XAUUSD",
-            effective_config(cfg, "XAUUSD", None),
-            regime,
-            now_ts=1000.0 + 60 * i,
-            positions=[],
-        )
-        active = _fake_entry(ctx)  # active config (maxAdx 26) -> Skip
-        assert isinstance(active, Skip)
-        lab.run_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)
-        lab.run_experiments(eng, "mm_hunter", "XAUUSD", ctx, active)  # deduped per bar
-    rep = lab.experiment_report(eng, exp["id"], min_sample=1)
-    assert rep["variants"]["active"]["signals"] == 0
-    assert rep["variants"]["candidate"]["signals"] == 3
-    q = await eng.hub.quote("XAUUSD")
-    assert q is not None
-    await rt.market_data.publish_tick(_tick("3652.000"))  # +2.0: candidate TP (0.8) hit
-    await eng.hub.quote("XAUUSD")
-    assert lab.resolve_virtual(eng) == 3
-    rep = lab.experiment_report(eng, exp["id"], min_sample=1)
-    c = rep["variants"]["candidate"]
-    assert c["n"] == 3 and c["winRate"] == 1.0 and c["expectancyR"] > 1.0
-    assert rep["comparison"]["ready"] is False  # active has no sample: not comparable yet
-    stopped = lab.stop_experiment(eng, exp["id"], "hermes")
-    assert stopped["status"] == "stopped"
-    assert (
-        lab.experiment_report(eng, exp["id"])["variants"]["candidate"]["sufficientSample"] is False
-    )
-
-
-def test_experiments_rest_validates_candidate_and_limits(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        bad = c.post(
-            f"{BASE}/mm_hunter/experiments",
-            json={"name": "x", "config": {"strategy": {"maxAdx": "banyak"}}},
-        )
-        assert bad.status_code == 422 and bad.json()["errors"]
-        ok = c.post(
-            f"{BASE}/mm_hunter/experiments",
-            json={"name": "x", "config": {"strategy": {"maxAdx": 20}}},
-        )
-        assert ok.status_code == 200, ok.text
-        eid = ok.json()["id"]
-        lst = c.get(f"{BASE}/mm_hunter/experiments").json()["items"]
-        assert [e["id"] for e in lst] == [eid]
-        assert c.get(f"{BASE}/mm_hunter/experiments").json()["items"][0]["note"]
-        assert c.post(f"{BASE}/mm_hunter/experiments/{eid}/stop").json()["status"] == "stopped"
-        assert c.post(f"{BASE}/mm_hunter/experiments/nope/stop").status_code == 404
-
-
-def test_presets_versioning_apply_and_delete(tmp_path: Path) -> None:
-    with _client(tmp_path) as c:
-        p1 = c.post(
-            f"{BASE}/presets",
-            json={
-                "name": "conservative",
-                "botId": "mm_hunter",
-                "config": {"strategy": {"maxAdx": 18}},
-                "description": "ketat",
-            },
-        ).json()
-        p2 = c.post(
-            f"{BASE}/presets",
-            json={
-                "name": "conservative",
-                "botId": "mm_hunter",
-                "config": {"strategy": {"maxAdx": 16}},
-            },
-        ).json()
-        assert (p1["version"], p2["version"]) == (1, 2)
-        listed = c.get(f"{BASE}/presets").json()["items"]
-        assert len(listed) == 1 and listed[0]["version"] == 2
-        assert len(c.get(f"{BASE}/presets?allVersions=true").json()["items"]) == 2
-        bad = c.post(
-            f"{BASE}/presets",
-            json={"name": "rusak", "botId": "mm_hunter", "config": {"strategy": {"maxAdx": 9999}}},
-        )
-        assert bad.status_code == 422
-        r = c.post(
-            f"{BASE}/presets/conservative/apply",
-            json={"botId": "mm_hunter", "version": 1, "updatedBy": "hermes", "reason": "pakai v1"},
-        )
-        assert r.status_code == 200 and r.json()["preset"] == {"name": "conservative", "version": 1}
-        assert r.json()["activeConfig"]["strategy"]["maxAdx"] == 18
-        wrong = c.post(
-            f"{BASE}/presets/conservative/apply", json={"botId": "trend_runner", "reason": "x"}
-        )
-        assert wrong.status_code == 422
-        assert (
-            c.post(
-                f"{BASE}/presets/ghost/apply", json={"botId": "mm_hunter", "reason": "x"}
-            ).status_code
-            == 404
-        )
-        assert c.delete(f"{BASE}/presets/conservative").status_code == 200
-        assert c.get(f"{BASE}/presets").json()["items"] == []
-        assert c.delete(f"{BASE}/presets/conservative").status_code == 404
 
 
 def _history_bars(n: int, tf: int, start: float, drift: float = 0.0) -> list[Bar]:
@@ -1179,20 +686,13 @@ def test_capabilities_lists_new_surface(tmp_path: Path) -> None:
             "/trades",
             "/health",
             "/audit/summary",
-            "/blocked-signals",
-            "/mandates",
-            "/presets",
-            "/blackouts",
             "/instruments/specs",
             "/backtest",
-            "/experiments",
             "/coordination/exposure",
             "/pause-status",
             "/resume-all",
             "/effective-config",
             "/history",
-            "/quote-stats",
         ):
             assert needle in text, needle
-        assert cap["features"]["mandates"]["defaultEnabled"] is False
         _ = _flat_bars, _signal, _open_demo

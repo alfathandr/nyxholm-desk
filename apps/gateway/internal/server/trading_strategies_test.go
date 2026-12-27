@@ -21,18 +21,13 @@ func TestTradingStrategiesHandler(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/trading/strategies":
-			_ = json.NewEncoder(w).Encode(map[string]any{"general": map[string]any{"version": 1}, "profiles": map[string]any{}, "proposals": []any{}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"general": map[string]any{"version": 1}, "profiles": map[string]any{}})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/trading/strategies/general":
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": "Versi berubah", "status": 409, "code": "strategy_version_conflict"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/trading/strategies/proposals":
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "p1", "status": "pending"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/trading/strategies/preview":
 			_ = json.NewEncoder(w).Encode(map[string]any{"compiledPrompt": "x", "profileKey": "zero"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/trading/strategies/proposals/p1/accept":
-			_ = json.NewEncoder(w).Encode(map[string]any{"proposal": map[string]any{"id": "p1", "status": "accepted"}, "document": nil})
 		default:
 			http.NotFound(w, r)
 		}
@@ -70,23 +65,13 @@ func TestTradingStrategiesHandler(t *testing.T) {
 		t.Fatalf("PUT general conflict: got %d %s", res.status, res.body)
 	}
 
-	res = h.do("POST", "/v1/trading/strategies/proposals", map[string]any{"scope": "general", "markdown": "# y"}, auth)
-	if res.status != http.StatusCreated || res.json(t)["id"] != "p1" {
-		t.Fatalf("POST proposal: %d %s", res.status, res.body)
-	}
-
-	res = h.do("POST", "/v1/trading/strategies/proposals/p1/accept", nil, auth)
-	if res.status != http.StatusOK {
-		t.Fatalf("accept: %d %s", res.status, res.body)
-	}
-
 	if r := h.do("PUT", "/v1/trading/strategies/profiles/vip", map[string]any{"markdown": "x"}, auth); r.status != http.StatusNotFound {
 		t.Fatalf("unknown profile: got %d", r.status)
 	}
 	if r := h.do("DELETE", "/v1/trading/strategies/general", nil, auth); r.status != http.StatusMethodNotAllowed || r.header.Get("Allow") != "PUT" {
 		t.Fatalf("DELETE general: got %d allow=%q", r.status, r.header.Get("Allow"))
 	}
-	if r := h.do("GET", "/v1/trading/strategies/proposals/../../x", nil, auth); r.status == http.StatusOK {
+	if r := h.do("GET", "/v1/trading/strategies/profiles/../../x", nil, auth); r.status == http.StatusOK {
 		t.Fatalf("traversal path must not proxy")
 	}
 

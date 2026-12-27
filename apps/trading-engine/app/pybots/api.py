@@ -20,9 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.instruments import normalize_instrument
 from app.pybots import custom_guide, insights, lab, rules
-from app.pybots.config import BOT_IDS, ConfigError, config_schema
+from app.pybots.config import ConfigError, config_schema
 from app.pybots.execution import OwnershipViolation
-from app.pybots.mandates import MandateBody, MandatePolicy
 from app.pybots.orchestrator import LifecycleError, PyBotsEngine
 
 _TS_KEY = re.compile(r"(At|Until|Ts)$")
@@ -73,10 +72,6 @@ router = APIRouter(prefix="/v1/trading/python-bots", tags=["python-bots"], route
 
 def _engine(request: Request) -> PyBotsEngine:
     return request.app.state.runtime.pybots
-
-
-def _agent(body: Any) -> dict[str, Any]:
-    return {"viaAgent": bool(body.viaAgent), "mandateId": body.mandateId}
 
 
 def _problem(status: int, code: str, title: str, detail: Any = None) -> JSONResponse:
@@ -169,17 +164,6 @@ class ConfigUpdate(_Body):
     config: dict[str, Any]
     replace: bool = False
     confirmLive: bool = False
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")
-    mandateId: str | None = Field(None, max_length=40)
-
-
-class Rollback(_Body):
-    revision: int = Field(..., ge=1)
-    updatedBy: str = Field("user", min_length=1, max_length=40)
-    reason: str = Field("rollback", max_length=500)
-    confirmLive: bool = False
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")
-    mandateId: str | None = Field(None, max_length=40)
 
 
 class ResetDailyBody(_Body):
@@ -220,17 +204,6 @@ class CoordinationBody(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)
     reason: str = Field("", max_length=500)
     confirmLive: bool = False
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")
-    mandateId: str | None = Field(None, max_length=40)
-
-
-class CoordinationRollback(_Body):
-    revision: int = Field(..., ge=1)
-    updatedBy: str = Field("user", min_length=1, max_length=40)
-    reason: str = Field("rollback", max_length=500)
-    confirmLive: bool = False
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")
-    mandateId: str | None = Field(None, max_length=40)
 
 
 @router.get("")
@@ -249,8 +222,6 @@ class ConfigBatch(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)
     reason: str = Field("", max_length=500)
     confirmLive: bool = False
-    viaAgent: bool = False
-    mandateId: str | None = Field(None, max_length=40)
 
 
 @router.get("/capabilities")
@@ -263,7 +234,6 @@ class LiveMultiBody(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)
     reason: str = Field("", max_length=500)
     confirmLive: bool = False
-    viaAgent: bool = False
 
 
 def _live_multi_view(rt: Any) -> dict[str, Any]:
@@ -298,7 +268,7 @@ async def put_live_multi_instrument(request: Request, body: LiveMultiBody) -> An
     rt = request.app.state.runtime
     rt.set_live_multi_instrument(
         True,
-        by=("hermes:" if body.viaAgent else "") + (body.updatedBy or "user"),
+        by=body.updatedBy or "user",
         reason=body.reason,
     )
     return _live_multi_view(rt)
@@ -317,7 +287,6 @@ async def config_batch(
             reason=body.reason,
             confirm_live=body.confirmLive,
             dry_run=dryRun,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -337,7 +306,7 @@ async def put_coordination(
     try:
         patch = body.model_dump(
             exclude_unset=True,
-            exclude={"updatedBy", "reason", "confirmLive", "viaAgent", "mandateId"},
+            exclude={"updatedBy", "reason", "confirmLive"},
         )
         return _engine(request).set_coordination(
             patch,
@@ -345,7 +314,6 @@ async def put_coordination(
             reason=body.reason,
             dry_run=dryRun,
             confirm_live=body.confirmLive,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -354,20 +322,6 @@ async def put_coordination(
 @router.get("/coordination/history")
 async def coordination_history(request: Request, limit: int = Query(50, ge=1, le=200)) -> Any:
     return {"items": _engine(request).coordination_history(limit)}
-
-
-@router.post("/coordination/rollback")
-async def coordination_rollback(request: Request, body: CoordinationRollback) -> Any:
-    try:
-        return _engine(request).coordination_rollback(
-            body.revision,
-            updated_by=body.updatedBy,
-            reason=body.reason,
-            confirm_live=body.confirmLive,
-            agent=_agent(body),
-        )
-    except Exception as exc:
-        return _handle(exc)
 
 
 @router.post("/pause-all")
@@ -433,33 +387,6 @@ async def audit_summary(
         return _handle(exc)
 
 
-@router.get("/telemetry")
-async def telemetry(
-    request: Request,
-    botId: str | None = Query(None, max_length=32),  # noqa: N803
-    mode: str | None = Query(None, max_length=16),
-    window: str = Query("24h", max_length=4),
-    since: str | None = Query(None, max_length=40),
-    until: str | None = Query(None, max_length=40),
-    breakdown: bool = Query(False),
-    minSample: int = Query(insights.MIN_SAMPLE_DEFAULT, ge=1, le=1000),  # noqa: N803
-) -> Any:
-    """``breakdown=true`` adds per session (WIB), hour, regime, direction, exit reason and skip
-    reason, each with n, win rate (95% CI) and ``sufficientSample``."""
-    try:
-        return _engine(request).telemetry(
-            botId,
-            mode,
-            window,
-            since=since,
-            until=until,
-            breakdown=breakdown,
-            min_sample=minSample,
-        )
-    except Exception as exc:
-        return _handle(exc)
-
-
 @router.get("/trades")
 async def trades(
     request: Request,
@@ -489,11 +416,6 @@ async def trades(
 @router.get("/health")
 async def health(request: Request) -> Any:
     return insights.health(_engine(request))
-
-
-@router.get("/quote-stats")
-async def quote_stats(request: Request) -> Any:
-    return insights.quote_stats(_engine(request))
 
 
 @router.get("/instruments/specs")
@@ -536,29 +458,6 @@ async def resume_all(request: Request, body: ResumeAllBody) -> Any:
             reason=body.reason,
             confirm=body.confirm,
             confirm_live=body.confirmLive,
-        )
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.get("/blocked-signals")
-async def blocked_signals(
-    request: Request,
-    botId: str | None = Query(None, max_length=32),  # noqa: N803
-    skipReason: str | None = Query(None, max_length=40),  # noqa: N803
-    since: str | None = Query(None, max_length=40),
-    limit: int = Query(50, ge=1, le=500),
-    minSample: int = Query(insights.MIN_SAMPLE_DEFAULT, ge=1, le=1000),  # noqa: N803
-) -> Any:
-    """whatIfBlocked: hypothetical outcome of signals the filters refused, per skipReason."""
-    try:
-        return lab.blocked_report(
-            _engine(request),
-            bot_id=botId,
-            skip_reason=skipReason,
-            since=insights.require_ts(since, "since"),
-            limit=limit,
-            min_sample=minSample,
         )
     except Exception as exc:
         return _handle(exc)
@@ -661,199 +560,6 @@ async def delete_custom_bot(request: Request, bot_id: str) -> Any:
         return _handle(exc)
 
 
-# -- blackout calendar ---------------------------------------------------------------------------
-
-
-class BlackoutBody(_Body):
-    label: str = Field(..., min_length=1, max_length=80)
-    startAt: str = Field(..., max_length=40)  # noqa: N815
-    endAt: str = Field(..., max_length=40)  # noqa: N815
-    botIds: list[str] = Field(default_factory=list, max_length=3)  # noqa: N815
-    instruments: list[str] = Field(default_factory=list, max_length=8)
-    updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
-
-
-@router.get("/blackouts")
-async def list_blackouts(request: Request) -> Any:
-    return {"items": _engine(request).store.blackouts()}
-
-
-@router.post("/blackouts")
-async def add_blackout(request: Request, body: BlackoutBody) -> Any:
-    try:
-        eng = _engine(request)
-        s, e = insights.parse_ts(body.startAt), insights.parse_ts(body.endAt)
-        if s is None or e is None or e <= s:
-            raise LifecycleError(422, "invalid_range", "startAt/endAt ISO-8601 dan endAt > startAt")
-        if (e - s).total_seconds() > 7 * 86400:
-            raise LifecycleError(422, "invalid_range", "blackout maksimal 7 hari")
-        from app.instruments import normalize_instrument
-
-        for b in body.botIds:
-            eng._check_bot(b)  # noqa: SLF001
-        insts = [normalize_instrument(i) for i in body.instruments]
-        bid = eng.store.add_blackout(
-            body.label, s.isoformat(), e.isoformat(), body.botIds, insts, body.updatedBy
-        )
-        for b in body.botIds or list(BOT_IDS):
-            eng.store.audit(
-                b, "LIFECYCLE", f"blackout '{body.label}' {s.isoformat()} - {e.isoformat()}"
-            )
-        return next(x for x in eng.store.blackouts() if x["id"] == bid)
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.delete("/blackouts/{blackout_id}")
-async def delete_blackout(request: Request, blackout_id: str) -> Any:
-    if not _engine(request).store.delete_blackout(blackout_id):
-        return _problem(404, "blackout_not_found", "Not Found", "blackout tidak ada")
-    return {"deleted": blackout_id}
-
-
-# -- presets -------------------------------------------------------------------------------------
-
-
-class PresetBody(_Body):
-    name: str = Field(..., pattern=r"^[A-Za-z0-9_.-]{1,40}$")
-    botId: str = Field(..., max_length=40)  # noqa: N815
-    config: dict[str, Any]
-    description: str = Field("", max_length=300)
-    updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
-
-
-class PresetApply(_Body):
-    botId: str = Field(..., max_length=40)  # noqa: N815
-    version: int | None = Field(None, ge=1)
-    updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
-    reason: str = Field("", max_length=500)
-    confirmLive: bool = False  # noqa: N815
-    viaAgent: bool = False  # noqa: N815
-    mandateId: str | None = Field(None, max_length=40)  # noqa: N815
-
-
-@router.get("/presets")
-async def list_presets(request: Request, allVersions: bool = Query(False)) -> Any:  # noqa: N803
-    return {"items": _engine(request).store.presets(all_versions=allVersions)}
-
-
-@router.post("/presets")
-async def save_preset(request: Request, body: PresetBody) -> Any:
-    try:
-        return lab.save_preset(
-            _engine(request), body.name, body.botId, body.config, body.description, body.updatedBy
-        )
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.post("/presets/{name}/apply")
-async def apply_preset(request: Request, name: str, body: PresetApply) -> Any:
-    try:
-        eng = _engine(request)
-        eng._check_bot(body.botId)  # noqa: SLF001
-        found = [
-            p
-            for p in eng.store.presets(name, all_versions=True)
-            if (body.version is None or p["version"] == body.version) and not p["deleted"]
-        ]
-        if not found:
-            raise LifecycleError(404, "preset_not_found", f"preset tidak ada: {name}")
-        preset = found[0]
-        if preset["botId"] != body.botId:
-            raise LifecycleError(
-                422, "preset_bot_mismatch", f"preset {name} untuk {preset['botId']}"
-            )
-        out = eng.update_config(
-            body.botId,
-            preset["config"],
-            updated_by=body.updatedBy,
-            reason=f"preset {name} v{preset['version']}"
-            + (f": {body.reason}" if body.reason.strip() else ""),
-            confirm_live=body.confirmLive,
-            agent=_agent(body),
-        )
-        out["preset"] = {"name": name, "version": preset["version"]}
-        return out
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.delete("/presets/{name}")
-async def delete_preset(request: Request, name: str) -> Any:
-    if not _engine(request).store.delete_preset(name):
-        return _problem(404, "preset_not_found", "Not Found", "preset tidak ada")
-    return {"deleted": name}
-
-
-# -- tuning mandates (owner only through the gateway; the agent may read and pause) -------------
-
-
-class MandateExtend(_Body):
-    expiresAt: str = Field(..., max_length=40)  # noqa: N815
-    updatedBy: str = Field("owner", min_length=1, max_length=40)  # noqa: N815
-
-
-class MandateReason(_Body):
-    updatedBy: str = Field("owner", min_length=1, max_length=40)  # noqa: N815
-    reason: str = Field("", max_length=300)
-
-
-@router.get("/mandates")
-async def list_mandates(request: Request) -> Any:
-    return _engine(request).mandates.list()
-
-
-@router.put("/mandates/policy")
-async def set_mandate_policy(request: Request, body: MandatePolicy) -> Any:
-    return _engine(request).mandates.set_policy(body)
-
-
-@router.post("/mandates/pause-all")
-async def pause_all_mandates(request: Request, body: MandateReason | None = None) -> Any:
-    b = body or MandateReason()
-    return _engine(request).mandates.pause_all(b.updatedBy, b.reason)
-
-
-@router.post("/mandates")
-async def create_mandate(request: Request, body: MandateBody) -> Any:
-    try:
-        return _engine(request).mandates.create(body)
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.get("/mandates/{mandate_id}")
-async def get_mandate(request: Request, mandate_id: str) -> Any:
-    try:
-        return _engine(request).mandates.get(mandate_id)
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.post("/mandates/{mandate_id}/extend")
-async def extend_mandate(request: Request, mandate_id: str, body: MandateExtend) -> Any:
-    try:
-        return _engine(request).mandates.extend(mandate_id, body.expiresAt, body.updatedBy)
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.post("/mandates/{mandate_id}/{action}")
-async def mandate_action(
-    request: Request,
-    mandate_id: str,
-    action: Literal["pause", "resume", "revoke"],
-    body: MandateReason | None = None,
-) -> Any:
-    b = body or MandateReason()
-    status = {"pause": "paused", "resume": "active", "revoke": "revoked"}[action]
-    try:
-        return _engine(request).mandates.set_status(mandate_id, status, b.updatedBy, b.reason)
-    except Exception as exc:
-        return _handle(exc)
-
-
 @router.get("/chart-activity")
 async def chart_activity(
     request: Request,
@@ -898,12 +604,6 @@ async def watch_chart(
     }
 
 
-class ExperimentBody(_Body):
-    name: str = Field(..., min_length=1, max_length=60)
-    config: dict[str, Any]
-    updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
-
-
 class BacktestBody(_Body):
     config: dict[str, Any] = Field(default_factory=dict)
     replace: bool = False
@@ -912,39 +612,6 @@ class BacktestBody(_Body):
     toTs: str | None = Field(None, max_length=40)  # noqa: N815
     assumedSpread: float | None = Field(None, gt=0, le=100)  # noqa: N815
     maxHoldMinutes: int = Field(240, ge=1, le=1440)  # noqa: N815
-
-
-@router.get("/{bot_id}/experiments")
-async def list_experiments(
-    request: Request,
-    bot_id: str,
-    minSample: int = Query(insights.MIN_SAMPLE_DEFAULT, ge=1, le=1000),  # noqa: N803
-) -> Any:
-    try:
-        eng = _engine(request)
-        eng._check_bot(bot_id)  # noqa: SLF001
-        return lab.list_experiments(eng, bot_id, minSample)
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.post("/{bot_id}/experiments")
-async def create_experiment(request: Request, bot_id: str, body: ExperimentBody) -> Any:
-    try:
-        return lab.create_experiment(
-            _engine(request), bot_id, body.name, body.config, body.updatedBy
-        )
-    except Exception as exc:
-        return _handle(exc)
-
-
-@router.post("/{bot_id}/experiments/{experiment_id}/stop")
-async def stop_experiment(request: Request, bot_id: str, experiment_id: str) -> Any:
-    try:
-        _engine(request)._check_bot(bot_id)  # noqa: SLF001
-        return lab.stop_experiment(_engine(request), experiment_id, "api")
-    except Exception as exc:
-        return _handle(exc)
 
 
 @router.post("/{bot_id}/backtest")
@@ -971,8 +638,6 @@ class InstrumentBody(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
     reason: str = Field("", max_length=500)
     confirmLive: bool = False  # noqa: N815
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")  # noqa: N815
-    mandateId: str | None = Field(None, max_length=40)  # noqa: N815
 
 
 class InstrumentSettingsBody(_Body):
@@ -981,16 +646,12 @@ class InstrumentSettingsBody(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
     reason: str = Field("", max_length=500)
     confirmLive: bool = False  # noqa: N815
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")  # noqa: N815
-    mandateId: str | None = Field(None, max_length=40)  # noqa: N815
 
 
 class InstrumentSettingsReset(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
     reason: str = Field("", max_length=500)
     confirmLive: bool = False  # noqa: N815
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")  # noqa: N815
-    mandateId: str | None = Field(None, max_length=40)  # noqa: N815
 
 
 @router.put("/{bot_id}/instrument")
@@ -1009,7 +670,6 @@ async def put_instrument(
             reason=body.reason,
             confirm_live=body.confirmLive,
             dry_run=dryRun,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1020,8 +680,6 @@ class InstrumentToggleBody(_Body):
     updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815
     reason: str = Field("", max_length=500)
     confirmLive: bool = False  # noqa: N815
-    viaAgent: bool = Field(False, description="diisi gateway untuk panggilan Hermes")  # noqa: N815
-    mandateId: str | None = Field(None, max_length=40)  # noqa: N815
 
 
 @router.put("/{bot_id}/instruments/{instrument}")
@@ -1042,7 +700,6 @@ async def put_instrument_toggle(
             reason=body.reason,
             confirm_live=body.confirmLive,
             dry_run=dryRun,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1075,7 +732,6 @@ async def put_instrument_settings(
             reason=body.reason,
             confirm_live=body.confirmLive,
             dry_run=dryRun,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1100,7 +756,6 @@ async def delete_instrument_settings(
             reason=b.reason,
             confirm_live=b.confirmLive,
             dry_run=dryRun,
-            agent=_agent(b),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1188,7 +843,6 @@ async def put_config(
             replace=body.replace,
             confirm_live=body.confirmLive,
             dry_run=dryRun,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1206,7 +860,6 @@ async def validate_config_route(request: Request, bot_id: str, body: ConfigUpdat
             replace=body.replace,
             confirm_live=body.confirmLive,
             dry_run=True,
-            agent=_agent(body),
         )
     except Exception as exc:
         return _handle(exc)
@@ -1222,21 +875,6 @@ async def config_history(
     except Exception as exc:
         return _handle(exc)
     return {"items": eng.store.config_history(bot_id, limit)}
-
-
-@router.post("/{bot_id}/config/rollback")
-async def rollback(request: Request, bot_id: str, body: Rollback) -> Any:
-    try:
-        return _engine(request).rollback(
-            bot_id,
-            body.revision,
-            updated_by=body.updatedBy,
-            reason=body.reason,
-            confirm_live=body.confirmLive,
-            agent=_agent(body),
-        )
-    except Exception as exc:
-        return _handle(exc)
 
 
 @router.post("/{bot_id}/start")

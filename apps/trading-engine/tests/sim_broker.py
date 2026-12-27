@@ -1088,68 +1088,19 @@ class DemoSimulatorAdapter:
         }
 
     @staticmethod
-    def _season_baseline(conn: Any) -> tuple[datetime, Decimal] | None:
-        """(timestamp, balance in account units) of the latest Reset Season baseline (season 2+)."""
-        row = conn.execute(
-            "SELECT baseline_timestamp, baseline_balance FROM desk_baselines "
-            "WHERE season_id > 1 ORDER BY season_id DESC LIMIT 1"
-        ).fetchone()
-        if row is None:
-            return None
-        ts = parse_ts(row["baseline_timestamp"])
-        try:
-            bal = parse_decimal(str(row["baseline_balance"]))
-        except ValueError:
-            return None
-        if ts is None or bal <= ZERO:
-            return None
-        return ts, bal
-
-    def _season_day_start(
-        self, conn: Any, wib_day: str
-    ) -> tuple[datetime, Decimal | None]:
-        """Start of the daily-loss window: WIB midnight, or the season baseline when later.
-
-        A Reset Season in the middle of a WIB day starts a fresh daily-loss budget: deals and
-        equity before the baseline no longer count against ``maxDailyLossUsd``. Returns the
-        window start and, when the baseline wins, its balance in account units.
-        """
-        start, _ = wib_day_bounds_utc(wib_day)
-        base = self._season_baseline(conn)
-        if base is not None and base[0] > start:
-            start, units = base[0], base[1]
-        else:
-            units = None
-        reset_at = self._loss_reset_at(conn)
-        if reset_at is not None and reset_at > start:
-            # Halt Reset: the loss window restarts now; the day-start balance stays as it was.
-            return reset_at, None if units is None else units
-        return start, units
-
-    @staticmethod
     def _loss_reset_at(conn: Any) -> datetime | None:
         row = conn.execute("SELECT loss_reset_at FROM app_state WHERE id = 1").fetchone()
         return parse_ts(row["loss_reset_at"]) if row and row["loss_reset_at"] else None
 
-    def _profile_for_day(self, conn: Any, profile: dict[str, Any], wib_day: str) -> dict[str, Any]:
-        """Profile copy whose ``day_start_equity`` is the season baseline when it is later."""
-        _, base_units = self._season_day_start(conn, wib_day)
-        if base_units is None:
-            return profile
-        rate = parse_decimal(str(profile.get("account_units_per_usd") or "1"))
-        if rate <= ZERO:
-            return profile
-        out = dict(profile)
-        out["day_start_equity"] = fmt_ledger_money(base_units / rate)
-        return out
-
     def _realized_pnl_today(self, conn: Any, wib_day: str) -> Decimal:
         """Sum of deal balance deltas since the daily-loss window start of `wib_day`.
 
-        The window starts at WIB midnight, or at the Reset Season baseline when that is later.
+        The window starts at WIB midnight, or at the last Halt Reset when that is later.
         """
-        _, end = wib_day_bounds_utc(wib_day)
-        start, _ = self._season_day_start(conn, wib_day)
+        start, end = wib_day_bounds_utc(wib_day)
+        reset_at = self._loss_reset_at(conn)
+        if reset_at is not None and reset_at > start:
+            start = reset_at  # Halt Reset: the loss window restarts now
         rows = conn.execute(
             "SELECT balance_delta, timestamp FROM demo_deals "
             "WHERE timestamp >= ? AND timestamp < ?",
@@ -1207,7 +1158,7 @@ class DemoSimulatorAdapter:
                     self._rollover_day_if_needed(conn, profile, metrics["equity"])
                     metrics = self._compute_metrics(profile, open_pos, quote, realized_today)
         with self._store.connect() as conn:
-            day_profile = self._profile_for_day(conn, profile, today)
+            day_profile = profile
         if day_profile is not profile:
             # Daily drawdown % starts from the Reset Season baseline when it is later today.
             metrics = self._compute_metrics(day_profile, open_pos, quote, realized_today)

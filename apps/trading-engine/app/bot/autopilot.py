@@ -3125,10 +3125,6 @@ class AIAutopilotRunner:
             self._rt.settings, system_prompt, user_payload, task_role=task_role
         )
 
-    async def _invoke_ai(self, system_prompt: str, user_payload: str) -> tuple[str, str]:
-        meta = await self._invoke_ai_detailed(system_prompt, user_payload)
-        return str(meta["providerLabel"]), str(meta["content"])
-
     async def _desk_entry_check(
         self, act: dict[str, Any], open_positions: list[Any]
     ) -> tuple[dict[str, Any] | None, str | None]:

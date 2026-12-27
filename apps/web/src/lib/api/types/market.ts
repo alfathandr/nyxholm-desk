@@ -97,7 +97,6 @@ export interface OriginKpis {
 export interface PerformanceSummary {
   mode: "none" | "real";
   currency: string;
-  seasonId: number;
   periodStartAt: string;
   equity: string;
   deposits: string;

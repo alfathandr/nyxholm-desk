@@ -1,4 +1,4 @@
-"""Desk events (accountId/severity/category), read-only quote, season daily loss, audit origin.
+"""Desk events (accountId/severity/category), read-only quote, audit origin.
 
 Every order goes to the demo simulator; the quote endpoint never sends an order.
 """
@@ -18,7 +18,6 @@ from fastapi import FastAPI
 from app.api.router import router as trading_router
 from app.config import Settings
 from app.domain import TickSnapshot
-from app.ledger import season as season_ledger
 from app.notifications import (
     EVENT_DEFAULTS,
     TradeNotifier,
@@ -278,7 +277,7 @@ async def test_quote_endpoint_is_read_only_and_404_for_usdidr(tmp_path: Path):
 
 
 # ------------------------------------------------------------------------------------------------
-# Butir G: simulator daily loss counted from the season baseline
+# Halt reset restarts the daily loss window
 # ------------------------------------------------------------------------------------------------
 
 
@@ -293,43 +292,6 @@ async def _losing_trade(rt: TradingRuntime) -> None:
     assert decision.allowed and ack is not None and ack.position_id
     await rt.market_data.publish_tick(_tick("3498.80"))  # -$1.40 incl. spread
     await rt.close_position_guarded(ack.position_id, quote=rt.market_data.latest_tick)
-
-
-@pytest.mark.asyncio
-async def test_simulator_daily_loss_restarts_from_season_baseline(tmp_path: Path):
-    rt = _runtime(tmp_path, max_daily_loss_usd="1.00")
-    await _losing_trade(rt)
-    acct = await rt.demo.get_account(rt.market_data.latest_tick)
-    assert Decimal(acct.realized_pnl_today or "0") <= Decimal("-1.00")
-    blocked, ack = await rt.open_position_guarded(
-        TradingOpenPositionRequest(
-            instrument="XAUUSD", side="buy", volume="0.01", stopLoss="3495.00"
-        ),
-        source="proposal",
-    )
-    assert ack is None
-    assert any(r.startswith("DAILY_LOSS_LIMIT_REACHED") for r in blocked.reasons)
-
-    result = await season_ledger.reset_season(rt)
-    assert result["seasonId"] == 2
-
-    acct = await rt.demo.get_account(rt.market_data.latest_tick)
-    assert Decimal(acct.realized_pnl_today or "1") == Decimal("0")
-    assert Decimal(acct.daily_drawdown_pct) == Decimal("0")
-    allowed, ack = await rt.open_position_guarded(
-        TradingOpenPositionRequest(
-            instrument="XAUUSD", side="buy", volume="0.01", stopLoss="3495.00"
-        ),
-        source="proposal",
-    )
-    assert allowed.allowed and ack is not None, allowed.reasons
-
-    # A loss after the baseline counts again in the same WIB day.
-    await rt.market_data.publish_tick(_tick("3497.60"))
-    await rt.close_position_guarded(ack.position_id or "", quote=rt.market_data.latest_tick)
-    acct = await rt.demo.get_account(rt.market_data.latest_tick)
-    assert Decimal(acct.realized_pnl_today or "0") < Decimal("-1.00")
-    assert Decimal(acct.daily_drawdown_pct) > Decimal("0")
 
 
 @pytest.mark.asyncio

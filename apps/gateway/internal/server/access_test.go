@@ -103,7 +103,6 @@ var routeAccess = map[string]map[string]who{
 	"/v1/trading/indicator-settings": {"GET /v1/trading/indicator-settings": onEngine, "PUT /v1/trading/indicator-settings": onEngine},
 	"/v1/trading/orderbook":          {"GET /v1/trading/orderbook": onEngine},
 	"/v1/trading/performance/":       {"GET /v1/trading/performance/summary": onEngine},
-	"/v1/trading/season/":            {"POST /v1/trading/season/reset": onEngine, "GET /v1/trading/season/archives": onEngine},
 	"/v1/trading/accounts":           {"GET /v1/trading/accounts": signedIn, "POST /v1/trading/accounts": signedIn},
 	"/v1/trading/accounts/": {
 		"PUT /v1/trading/accounts/x": signedIn, "DELETE /v1/trading/accounts/x": signedIn, "POST /v1/trading/accounts/x/activate": signedIn,
@@ -145,21 +144,19 @@ func botAccess() map[string]who {
 			out[method+" /v1/trading/python-bots/"+path] = w
 		}
 	}
-	add(onEngine, "POST pause-all", "GET audit", "GET audit/summary", "GET telemetry", "GET watch-chart", "GET chart-activity", "GET capabilities",
+	add(onEngine, "POST pause-all", "GET audit", "GET audit/summary", "GET watch-chart", "GET chart-activity", "GET capabilities",
 		"GET coordination", "GET coordination/history", "GET coordination/exposure", "GET health", "GET history", "GET pause-status", "GET trades",
-		"GET quote-stats", "GET blocked-signals", "GET instruments/specs", "POST mm_hunter/backtest")
+		"GET instruments/specs", "POST mm_hunter/backtest")
 	add(needsBot, "GET mm_hunter", "PUT mm_hunter/config", "PUT mm_hunter/config/validate", "GET mm_hunter/config/schema", "GET mm_hunter/config/history",
-		"POST mm_hunter/config/rollback", "POST mm_hunter/start", "POST mm_hunter/stop", "POST mm_hunter/pause", "POST mm_hunter/resume",
+		"POST mm_hunter/start", "POST mm_hunter/stop", "POST mm_hunter/pause", "POST mm_hunter/resume",
 		"POST mm_hunter/reset-cooldown", "POST mm_hunter/reset-daily-state", "POST mm_hunter/close-positions", "POST mm_hunter/run-once",
-		"POST mm_hunter/release-unknown-orders", "GET mm_hunter/health", "GET mm_hunter/effective-config", "GET mm_hunter/experiments",
-		"POST mm_hunter/experiments", "POST mm_hunter/experiments/x/stop", "PUT mm_hunter/instrument", "PUT mm_hunter/instruments/XAUUSD",
+		"POST mm_hunter/release-unknown-orders", "GET mm_hunter/health", "GET mm_hunter/effective-config",
+		"PUT mm_hunter/instrument", "PUT mm_hunter/instruments/XAUUSD",
 		"GET mm_hunter/instrument-settings", "PUT mm_hunter/instrument-settings/XAUUSD", "DELETE mm_hunter/instrument-settings/XAUUSD",
 		"GET custom", "POST custom", "GET custom/guide", "POST custom/check", "DELETE custom/custom_0a1b2c3d",
 		"GET custom_0a1b2c3d", "POST custom_0a1b2c3d/start", "PUT custom_0a1b2c3d/config")
-	add(adminEngine, "PUT mm_hunter/ai-autopilot", "PUT custom_0a1b2c3d/ai-autopilot", "PUT coordination", "POST coordination/rollback", "POST reset-daily-state-all", "POST config/batch",
-		"GET live-multi-instrument", "PUT live-multi-instrument", "POST resume-all", "GET blackouts", "POST blackouts", "DELETE blackouts/x",
-		"GET presets", "POST presets", "DELETE presets/x", "POST presets/x/apply", "GET mandates", "POST mandates", "PUT mandates/policy",
-		"POST mandates/pause-all", "GET mandates/x", "POST mandates/x/pause", "POST mandates/x/extend", "POST mandates/x/resume", "POST mandates/x/revoke")
+	add(adminEngine, "PUT mm_hunter/ai-autopilot", "PUT custom_0a1b2c3d/ai-autopilot", "PUT coordination", "POST reset-daily-state-all", "POST config/batch",
+		"GET live-multi-instrument", "PUT live-multi-instrument", "POST resume-all")
 	return out
 }
 

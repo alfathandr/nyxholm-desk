@@ -148,12 +148,6 @@ class EconomicCalendar:
         schedule = await self.snapshot(now)
         return find_active_blackout(schedule.events, now)
 
-    def cached_active_blackout(self, now: datetime) -> TradingCalendarEvent | None:
-        """Use the last calendar refresh on the price path without waiting on network I/O."""
-        return find_active_blackout(
-            [event for entries in self._events.values() for event in entries], now,
-        )
-
     async def snapshot(self, now: datetime) -> TradingEconomicCalendar:
         async with self._lock:
             if self._enabled and monotonic() >= self._retry_at:

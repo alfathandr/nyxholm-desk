@@ -2,7 +2,7 @@
 
 Tables:
   python_bot_configs            current config JSON + revision per bot
-  python_bot_config_revisions   every revision (snapshot, diff, who, why) for history/rollback
+  python_bot_config_revisions   every revision (snapshot, diff, who, why) for the change history
   python_bot_runtime_state      enabled / mode / paused / cooldown / day halt (survives restarts)
   python_bot_positions          every bot position with ownership and
                                 entry metadata; closed rows are the trade history
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -178,73 +177,23 @@ CREATE TABLE IF NOT EXISTS python_bot_coordination_revisions (
     reason TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS python_bot_virtual_signals (
+CREATE TABLE IF NOT EXISTS python_bot_blocked_signals (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    kind TEXT NOT NULL,
-    variant TEXT NOT NULL DEFAULT '',
-    experiment_id TEXT,
     bot_id TEXT NOT NULL,
     instrument TEXT NOT NULL,
-    mode TEXT,
-    skip_reason TEXT,
+    skip_reason TEXT NOT NULL,
     side TEXT NOT NULL,
     entry DOUBLE PRECISION NOT NULL,
     sl DOUBLE PRECISION NOT NULL,
-    tp DOUBLE PRECISION,
     bar_ts BIGINT,
-    created_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open',
-    outcome TEXT,
-    exit_price DOUBLE PRECISION,
-    r_multiple DOUBLE PRECISION,
-    best_r DOUBLE PRECISION NOT NULL DEFAULT 0,
-    worst_r DOUBLE PRECISION NOT NULL DEFAULT 0,
-    closed_at TEXT
+    created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_pybot_virtual ON python_bot_virtual_signals(status, bot_id, kind);
-CREATE TABLE IF NOT EXISTS python_bot_experiments (
-    id TEXT PRIMARY KEY,
-    bot_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    candidate_json TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'running',
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    ended_at TEXT
-);
-CREATE TABLE IF NOT EXISTS python_bot_tuning_mandates (
-    id TEXT PRIMARY KEY,
-    body_json TEXT NOT NULL,
-    status TEXT NOT NULL,
-    approved_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
+CREATE INDEX IF NOT EXISTS idx_pybot_blocked
+    ON python_bot_blocked_signals(bot_id, instrument, created_at);
 CREATE TABLE IF NOT EXISTS python_bot_settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS python_bot_presets (
-    name TEXT NOT NULL,
-    version BIGINT NOT NULL,
-    bot_id TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    config_json TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    deleted BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (name, version)
-);
-CREATE TABLE IF NOT EXISTS python_bot_blackouts (
-    id TEXT PRIMARY KEY,
-    label TEXT NOT NULL,
-    start_at TEXT NOT NULL,
-    end_at TEXT NOT NULL,
-    bot_ids_json TEXT NOT NULL,
-    instruments_json TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL
 );
 CREATE OR REPLACE VIEW python_bot_trades AS
     SELECT * FROM python_bot_positions WHERE status = 'closed';
@@ -393,15 +342,6 @@ class PyBotStore:
             }
             for r in rows
         ]
-
-    def config_revision(self, bot_id: str, revision: int) -> dict[str, Any] | None:
-        with self._store.connect() as conn:
-            row = conn.execute(
-                "SELECT config_json FROM python_bot_config_revisions WHERE bot_id = ? AND "
-                "revision = ?",
-                (bot_id, revision),
-            ).fetchone()
-        return json.loads(row["config_json"]) if row is not None else None
 
     # -- runtime state --------------------------------------------------------------------------
 
@@ -722,13 +662,6 @@ class PyBotStore:
 
     # -- orders (idempotency) -------------------------------------------------------------------
 
-    def order_exists(self, client_order_id: str) -> dict[str, Any] | None:
-        with self._store.connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM python_bot_orders WHERE client_order_id = ?", (client_order_id,)
-            ).fetchone()
-        return dict(row) if row is not None else None
-
     def record_order(
         self,
         client_order_id: str,
@@ -986,162 +919,45 @@ class PyBotStore:
             for r in rows
         ]
 
-    def coordination_snapshot(self, revision: int) -> dict[str, Any] | None:
-        with self._store.connect() as conn:
-            row = conn.execute(
-                "SELECT config_json FROM python_bot_coordination_revisions WHERE revision = ?",
-                (revision,),
-            ).fetchone()
-        return json.loads(row["config_json"]) if row is not None else None
+    # -- signals the filters refused, for the minimum lot warning --------------------------------
 
-    # -- virtual signals (whatIfBlocked, experiments) -----------------------------------------
-
-    def add_virtual(self, row: dict[str, Any]) -> int:
-        with self._store.transaction() as conn:
-            cur = conn.execute(
-                "INSERT INTO python_bot_virtual_signals (kind, variant, experiment_id, bot_id, "
-                "instrument, mode, skip_reason, side, entry, sl, tp, bar_ts, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                (
-                    row["kind"],
-                    row.get("variant", ""),
-                    row.get("experiment_id"),
-                    row["bot_id"],
-                    row["instrument"],
-                    row.get("mode"),
-                    row.get("skip_reason"),
-                    row["side"],
-                    row["entry"],
-                    row["sl"],
-                    row.get("tp"),
-                    row.get("bar_ts"),
-                    _now(),
-                ),
-            )
-            return int(cur.fetchone()["id"])
-
-    def virtual_exists(
-        self, kind: str, bot_id: str, instrument: str, bar_ts: int | None, key: str, ref: str
-    ) -> bool:
-        col = "skip_reason" if kind == "blocked" else "variant"
-        extra = "" if kind == "blocked" else " AND experiment_id = ?"
-        args: list[Any] = [kind, bot_id, instrument, bar_ts, key]
-        if kind != "blocked":
-            args.append(ref)
-        with self._store.connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM python_bot_virtual_signals WHERE kind = ? AND bot_id = ? AND "  # noqa: S608
-                f"instrument = ? AND bar_ts IS NOT DISTINCT FROM ? AND {col} = ?{extra} LIMIT 1",
-                args,
-            ).fetchone()
-        return row is not None
-
-    def open_virtual(self, instrument: str | None = None) -> list[dict[str, Any]]:
-        q = "SELECT * FROM python_bot_virtual_signals WHERE status = 'open'"
-        args: list[Any] = []
-        if instrument:
-            q += " AND instrument = ?"
-            args.append(instrument)
-        with self._store.connect() as conn:
-            return [dict(r) for r in conn.execute(q + " ORDER BY id", args).fetchall()]
-
-    def update_virtual(self, vid: int, **fields: Any) -> None:
-        allowed = {
-            "status",
-            "outcome",
-            "exit_price",
-            "r_multiple",
-            "best_r",
-            "worst_r",
-            "closed_at",
-        }
-        bad = set(fields) - allowed
-        if bad:
-            raise KeyError(f"unknown virtual fields {bad}")
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        with self._store.transaction() as conn:
-            conn.execute(
-                f"UPDATE python_bot_virtual_signals SET {sets} WHERE id = ?",  # noqa: S608
-                [*fields.values(), vid],
-            )
-
-    def virtual_rows(
+    def add_blocked(
         self,
-        *,
-        kind: str,
-        bot_id: str | None = None,
-        skip_reason: str | None = None,
-        experiment_id: str | None = None,
-        since: str | None = None,
-        limit: int = 200,
-    ) -> list[dict[str, Any]]:
-        q = "SELECT * FROM python_bot_virtual_signals WHERE kind = ?"
-        args: list[Any] = [kind]
-        for col, val in (
-            ("bot_id", bot_id),
-            ("skip_reason", skip_reason),
-            ("experiment_id", experiment_id),
-        ):
-            if val:
-                q += f" AND {col} = ?"
-                args.append(val)
-        if since:
-            q += " AND created_at >= ?"
-            args.append(since)
-        q += " ORDER BY id DESC LIMIT ?"
-        args.append(max(1, min(limit, 5000)))
-        with self._store.connect() as conn:
-            return [dict(r) for r in conn.execute(q, args).fetchall()]
-
-    # -- experiments ----------------------------------------------------------------------------
-
-    def add_experiment(self, bot_id: str, name: str, candidate: dict[str, Any], by: str) -> str:
-        eid = uuid.uuid4().hex[:12]
+        bot_id: str,
+        instrument: str,
+        reason: str,
+        side: str,
+        entry: float,
+        sl: float,
+        bar_ts: int | None,
+    ) -> None:
+        """One row per signal and reason: a bot looks at the same bar several times."""
         with self._store.transaction() as conn:
+            if conn.execute(
+                "SELECT 1 FROM python_bot_blocked_signals WHERE bot_id = ? AND instrument = ? "
+                "AND skip_reason = ? AND bar_ts IS NOT DISTINCT FROM ? LIMIT 1",
+                (bot_id, instrument, reason, bar_ts),
+            ).fetchone():
+                return
             conn.execute(
-                "INSERT INTO python_bot_experiments (id, bot_id, name, candidate_json, created_by, "
-                "created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (eid, bot_id, name, json.dumps(candidate), by, _now()),
+                "INSERT INTO python_bot_blocked_signals (bot_id, instrument, skip_reason, side, "
+                "entry, sl, bar_ts, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (bot_id, instrument, reason, side, entry, sl, bar_ts, _now()),
             )
-        return eid
 
-    def experiments(
-        self, bot_id: str | None = None, *, status: str | None = None
-    ) -> list[dict[str, Any]]:
-        q = "SELECT * FROM python_bot_experiments WHERE 1 = 1"
-        args: list[Any] = []
-        if bot_id:
-            q += " AND bot_id = ?"
-            args.append(bot_id)
-        if status:
-            q += " AND status = ?"
-            args.append(status)
+    def blocked_signals(self, bot_id: str, instrument: str, since: str) -> list[dict[str, Any]]:
+        """Newest first."""
         with self._store.connect() as conn:
-            rows = conn.execute(q + " ORDER BY created_at DESC", args).fetchall()
-        return [
-            {
-                "id": r["id"],
-                "botId": r["bot_id"],
-                "name": r["name"],
-                "candidate": json.loads(r["candidate_json"]),
-                "status": r["status"],
-                "createdBy": r["created_by"],
-                "createdAt": _utc(r["created_at"]),
-                "endedAt": _utc(r["ended_at"]),
-            }
-            for r in rows
-        ]
+            return [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM python_bot_blocked_signals WHERE bot_id = ? AND instrument = ? "
+                    "AND created_at >= ? ORDER BY id DESC LIMIT 5000",
+                    (bot_id, instrument, since),
+                ).fetchall()
+            ]
 
-    def end_experiment(self, eid: str) -> bool:
-        with self._store.transaction() as conn:
-            cur = conn.execute(
-                "UPDATE python_bot_experiments SET status = 'stopped', ended_at = ? "
-                "WHERE id = ? AND status = 'running'",
-                (_now(), eid),
-            )
-            return cur.rowcount > 0
-
-    # -- settings, mandates, presets, blackouts ----------------------------------------------
+    # -- settings --------------------------------------------------------------------------------
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         with self._store.connect() as conn:
@@ -1159,143 +975,4 @@ class PyBotStore:
                 (key, json.dumps(value), _now()),
             )
 
-    def save_mandate(self, mid: str, body: dict[str, Any], status: str, approved_by: str) -> None:
-        now = _now()
-        with self._store.transaction() as conn:
-            conn.execute(
-                "INSERT INTO python_bot_tuning_mandates (id, body_json, status, approved_by, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                "body_json = excluded.body_json, status = excluded.status, "
-                "updated_at = excluded.updated_at",
-                (mid, json.dumps(body), status, approved_by, now, now),
-            )
 
-    def mandates(self) -> list[dict[str, Any]]:
-        with self._store.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM python_bot_tuning_mandates ORDER BY created_at DESC"
-            ).fetchall()
-        return [
-            {
-                **json.loads(r["body_json"]),
-                "id": r["id"],
-                "status": r["status"],
-                "approvedBy": r["approved_by"],
-                "createdAt": _utc(r["created_at"]),
-                "updatedAt": _utc(r["updated_at"]),
-            }
-            for r in rows
-        ]
-
-    def add_preset(
-        self, name: str, bot_id: str, config: dict[str, Any], description: str, by: str
-    ) -> int:
-        with self._store.transaction() as conn:
-            row = conn.execute(
-                "SELECT MAX(version) AS v FROM python_bot_presets WHERE name = ?", (name,)
-            ).fetchone()
-            ver = int(row["v"] or 0) + 1
-            conn.execute(
-                "INSERT INTO python_bot_presets (name, version, bot_id, description, config_json, "
-                "created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (name, ver, bot_id, description, json.dumps(config), by, _now()),
-            )
-        return ver
-
-    def presets(
-        self, name: str | None = None, *, all_versions: bool = False
-    ) -> list[dict[str, Any]]:
-        q = "SELECT * FROM python_bot_presets WHERE 1 = 1"
-        args: list[Any] = []
-        if name:
-            q += " AND name = ?"
-            args.append(name)
-        with self._store.connect() as conn:
-            rows = [dict(r) for r in conn.execute(q + " ORDER BY name, version DESC", args)]
-        out: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for r in rows:
-            if not all_versions:
-                if r["name"] in seen:
-                    continue
-                seen.add(r["name"])
-                if r["deleted"]:
-                    continue
-            out.append(
-                {
-                    "name": r["name"],
-                    "version": r["version"],
-                    "botId": r["bot_id"],
-                    "description": r["description"],
-                    "config": json.loads(r["config_json"]),
-                    "createdBy": r["created_by"],
-                    "createdAt": _utc(r["created_at"]),
-                    "deleted": bool(r["deleted"]),
-                }
-            )
-        return out
-
-    def delete_preset(self, name: str) -> bool:
-        with self._store.transaction() as conn:
-            cur = conn.execute(
-                "UPDATE python_bot_presets SET deleted = 1 WHERE name = ? AND version = "
-                "(SELECT MAX(version) FROM python_bot_presets WHERE name = ?) AND deleted = 0",
-                (name, name),
-            )
-            return cur.rowcount > 0
-
-    def add_blackout(
-        self,
-        label: str,
-        start_at: str,
-        end_at: str,
-        bot_ids: list[str],
-        instruments: list[str],
-        by: str,
-    ) -> str:
-        bid = uuid.uuid4().hex[:10]
-        with self._store.transaction() as conn:
-            conn.execute(
-                "INSERT INTO python_bot_blackouts (id, label, start_at, end_at, bot_ids_json, "
-                "instruments_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    bid,
-                    label,
-                    start_at,
-                    end_at,
-                    json.dumps(bot_ids),
-                    json.dumps(instruments),
-                    by,
-                    _now(),
-                ),
-            )
-        return bid
-
-    def blackouts(self) -> list[dict[str, Any]]:
-        with self._store.connect() as conn:
-            rows = conn.execute("SELECT * FROM python_bot_blackouts ORDER BY start_at").fetchall()
-        return [
-            {
-                "id": r["id"],
-                "label": r["label"],
-                "startAt": _utc(r["start_at"]),
-                "endAt": _utc(r["end_at"]),
-                "botIds": json.loads(r["bot_ids_json"]),
-                "instruments": json.loads(r["instruments_json"]),
-                "createdBy": r["created_by"],
-                "createdAt": _utc(r["created_at"]),
-            }
-            for r in rows
-        ]
-
-    def delete_blackout(self, bid: str) -> bool:
-        with self._store.transaction() as conn:
-            cur = conn.execute("DELETE FROM python_bot_blackouts WHERE id = ?", (bid,))
-            return cur.rowcount > 0
-
-
-def rows_by_bot(rows: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    out: dict[str, list[dict[str, Any]]] = {}
-    for r in rows:
-        out.setdefault(str(r["bot_id"]), []).append(r)
-    return out

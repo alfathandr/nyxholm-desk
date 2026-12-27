@@ -1,7 +1,7 @@
-"""Read models for Hermes and the UI: trades, breakdowns, audit paging/summary, health, exposure,
-quote statistics, contract specs and blackout windows (spec B2, B4, B5, B7).
+"""Read models for Hermes and the UI: trades, audit paging/summary, health, exposure and
+contract specs.
 
-Everything here is read-only except the blackout registry helpers. Timestamps leave the API as
+Everything here is read-only. Timestamps leave the API as
 ISO-8601 UTC with an explicit ``+00:00`` offset; a ``...Wib`` companion carries ``+07:00``.
 """
 
@@ -12,7 +12,6 @@ import json
 import logging
 import math
 import time
-from collections import defaultdict
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +21,6 @@ from app.pybots.config import (
     BOT_IDS,
     BOT_NAMES,
     CONFIG_SCHEMA_VERSION,
-    effective_config,
     schema_fingerprint,
 )
 
@@ -143,18 +141,6 @@ def exit_category(row: dict[str, Any]) -> str:
     if "stop" in text or "manual" in text or "kill" in text:
         return "manual"
     return "other"
-
-
-def wib_session(dt: datetime) -> str:
-    """WIB trading session bucket used by the breakdowns."""
-    h = dt.astimezone(WIB).hour
-    if 7 <= h < 14:
-        return "ASIA_WIB_07_14"
-    if 14 <= h < 19:
-        return "LONDON_WIB_14_19"
-    if 19 <= h < 24:
-        return "NEWYORK_WIB_19_24"
-    return "LATE_WIB_00_07"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -298,62 +284,6 @@ def trades(
 # ---------------------------------------------------------------------------------------------
 # telemetry breakdowns
 # ---------------------------------------------------------------------------------------------
-
-
-def _regime_bucket(r: dict[str, Any]) -> tuple[str, str]:
-    try:
-        reg = json.loads(r["regime_json"]) if r["regime_json"] else {}
-    except ValueError:
-        reg = {}
-    adx, ratio = reg.get("adxM15"), reg.get("atrRatioM5")
-    if adx is None:
-        a = "adx_unknown"
-    elif adx < 20:
-        a = "adx_low"
-    elif adx < 30:
-        a = "adx_mid"
-    else:
-        a = "adx_high"
-    b = (
-        "atr_unknown"
-        if ratio is None
-        else "atr_calm"
-        if ratio < 0.9
-        else "atr_normal"
-        if ratio < 1.3
-        else "atr_expanded"
-    )
-    return a, b
-
-
-def breakdowns(
-    rows: list[dict[str, Any]], skips: dict[str, int], min_sample: int
-) -> dict[str, Any]:
-    groups: dict[str, dict[str, list[float]]] = {
-        "session": defaultdict(list),
-        "hourWib": defaultdict(list),
-        "regimeAdx": defaultdict(list),
-        "regimeAtrRatio": defaultdict(list),
-        "direction": defaultdict(list),
-        "exitReason": defaultdict(list),
-    }
-    for r in rows:
-        net = float(r["net_pnl_usd"] or 0.0)
-        opened = parse_ts(r["opened_at"])
-        if opened:
-            groups["session"][wib_session(opened)].append(net)
-            groups["hourWib"][f"{opened.astimezone(WIB).hour:02d}"].append(net)
-        adx_b, atr_b = _regime_bucket(r)
-        groups["regimeAdx"][adx_b].append(net)
-        groups["regimeAtrRatio"][atr_b].append(net)
-        groups["direction"][r["side"]].append(net)
-        groups["exitReason"][exit_category(r)].append(net)
-    out: dict[str, Any] = {
-        name: {k: bucket_stats(v, min_sample) for k, v in sorted(g.items())}
-        for name, g in groups.items()
-    }
-    out["skipReason"] = dict(sorted(skips.items(), key=lambda kv: -kv[1]))
-    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -851,46 +781,6 @@ async def exposure(eng: PyBotsEngine) -> dict[str, Any]:
     }
 
 
-def quote_stats(eng: PyBotsEngine) -> dict[str, Any]:
-    out = []
-    for (bot, inst), s in sorted(eng.quote_counters.items()):
-        ages = sorted(s["ages"])
-        n = len(ages)
-        cycles = int(s["cycles"])
-
-        def pct(p: float, ages: list[int] = ages, n: int = n) -> int | None:
-            return ages[min(n - 1, int(p * n))] if n else None
-
-        try:
-            limit = int(effective_config(eng.config(bot)[0], inst, None).filters.maxQuoteAgeMs)
-        except Exception:
-            limit = None
-        out.append(
-            {
-                "botId": bot,
-                "botName": BOT_NAMES[bot],
-                "instrument": inst,
-                "cycles": cycles,
-                "staleBlocked": int(s["stale"]),
-                "staleBlockedPct": round(100 * s["stale"] / cycles, 2) if cycles else None,
-                "maxQuoteAgeMs": limit,
-                "ageMsSamples": n,
-                "ageMsP50": pct(0.5),
-                "ageMsP90": pct(0.9),
-                "ageMsP99": pct(0.99),
-                "ageMsMax": ages[-1] if ages else None,
-                "since": utc_iso(s["since"]),
-            }
-        )
-    return {
-        "items": out,
-        "note": (
-            "Statistik in-memory sejak engine start (reset saat restart). Naikkan "
-            "filters.maxQuoteAgeMs hanya bila P90 umur quote jauh di atas ambangnya."
-        ),
-    }
-
-
 # ---------------------------------------------------------------------------------------------
 # contract specs
 # ---------------------------------------------------------------------------------------------
@@ -950,24 +840,3 @@ def contract_specs(eng: PyBotsEngine, instrument: str | None = None) -> dict[str
         "items": items,
         "note": "Nilai dari profil instrumen engine; konfirmasi kontrak broker aktif sebelum live.",
     }
-
-
-# ---------------------------------------------------------------------------------------------
-# blackout calendar
-# ---------------------------------------------------------------------------------------------
-
-
-def active_manual_blackout(
-    eng: PyBotsEngine, bot: str, inst: str, now: datetime | None = None
-) -> dict[str, Any] | None:
-    now = now or datetime.now(UTC)
-    for b in eng.store.blackouts():
-        s, e = parse_ts(b["startAt"]), parse_ts(b["endAt"])
-        if s is None or e is None or not (s <= now < e):
-            continue
-        if b["botIds"] and bot not in b["botIds"]:
-            continue
-        if b["instruments"] and inst not in b["instruments"]:
-            continue
-        return b
-    return None

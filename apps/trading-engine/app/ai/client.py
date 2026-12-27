@@ -417,20 +417,3 @@ async def invoke_ai_detailed(
     )
 
 
-async def invoke_ai(
-    settings: Settings,
-    system_prompt: str,
-    user_payload: str,
-    *,
-    transport: httpx.AsyncBaseTransport | None = None,
-    temperature: float = 0.2,
-) -> tuple[str, str]:
-    """Call Gateway AI Bridge first, falling back to direct Hermes OpenAI-compatible endpoint."""
-    res = await invoke_ai_detailed(
-        settings,
-        system_prompt,
-        user_payload,
-        transport=transport,
-        temperature=temperature,
-    )
-    return res["providerLabel"], res["content"]

@@ -634,7 +634,7 @@ async def test_position_on_an_instrument_that_is_not_the_desks(tmp_path: Path) -
 
 def test_old_guardian_block_is_dropped_and_the_config_kept(tmp_path: Path) -> None:
     rt = _rt(tmp_path)
-    raw, rev = PyBotStore(rt.store).get_config(BOT)  # type: ignore[misc]
+    raw, _ = PyBotStore(rt.store).get_config(BOT)  # type: ignore[misc]
     old = {"mode": "active", "limits": {"maxCallsPerHour": 7}}
     raw["risk"]["riskPerTradeUsd"] = 0.77
     raw["aiGuardian"] = old
@@ -652,10 +652,6 @@ def test_old_guardian_block_is_dropped_and_the_config_kept(tmp_path: Path) -> No
     assert cfg.instrumentOverrides == {"XAUUSD": {"riskPerTradeUsd": 0.66}}
     assert cfg.accountProfileOverrides == {"pro": {"riskPerTradeUsd": 0.55}}
     assert eng.guard.enabled(BOT) is False  # the old mode does not switch the AI on
-    # a stored revision that carries the block can still be restored
-    eng.update_config(BOT, {"risk": {"riskPerTradeUsd": 0.5}}, updated_by="t", reason="")
-    eng.rollback(BOT, rev, updated_by="t", reason="")
-    assert eng.config(BOT)[0].risk.riskPerTradeUsd == 0.77
     assert "uardian" not in json.dumps(config_schema(BOT))
     assert validate_config(BOT, {**default_config(BOT), "aiGuardian": 5})
 
