@@ -316,12 +316,12 @@ func TestPythonBotInstrumentRoutes(t *testing.T) {
 
 func TestPythonBotInstrumentAgentInjection(t *testing.T) {
 	var seenMethod, seenPath, seenBody string
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engine := engineServer(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		seenMethod, seenPath, seenBody = r.Method, r.URL.Path, string(raw)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-	}))
+	})
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
 	access := h.onboard()
@@ -410,14 +410,14 @@ func TestPythonBotMandateOwnerOnly(t *testing.T) {
 func TestTradingSparseSettingBodies(t *testing.T) {
 	var seen []string
 	var mu sync.Mutex
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engine := engineServer(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(raw))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-	}))
+	})
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
 	access := h.onboard()
@@ -458,12 +458,12 @@ func TestPythonBotDefaultReason(t *testing.T) {
 
 func TestPythonBotAiAutopilotRoute(t *testing.T) {
 	var seen, seenBody string
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	engine := engineServer(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		seen, seenBody = r.Method+" "+r.URL.RequestURI(), string(raw)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-	}))
+	})
 	defer engine.Close()
 	h := newTradingHarness(t, engine.URL)
 	access := h.onboard()
@@ -491,4 +491,16 @@ func TestPythonBotAiAutopilotRoute(t *testing.T) {
 			t.Errorf("%s %s: got %d seen=%q body=%q want %d %q", c.method, c.path, r.status, seen, seenBody, c.want, c.wantSeen)
 		}
 	}
+}
+
+// engineServer answers only what a test sends. The gateway also asks the engine for the exchange rate on its own, at any
+// moment, and a test that records requests must not mistake that for its own.
+func engineServer(h http.HandlerFunc) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/trading/quote" && r.URL.Query().Get("symbol") == "USDIDR" {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	}))
 }
