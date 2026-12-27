@@ -44,8 +44,11 @@ export function useHintBox({
   /* Menyalakan lagi tombolnya selalu menampilkan kotaknya. */
   const forget = main && !on && closed[sym] !== undefined;
   useEffect(() => {
-    if (forget) mark(null);
-  });
+    if (!forget) return;
+    const { set, read } = alertStore(space);
+    const { [sym]: _, ...rest } = read().closed;
+    set({ closed: rest });
+  }, [forget, space, sym]);
 
   const layer = (g: ChartGeometry) => {
     if (!live || !hidden || g.focused) return null;

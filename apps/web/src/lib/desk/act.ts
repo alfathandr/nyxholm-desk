@@ -32,13 +32,14 @@ export const useBusy = (): ReadonlySet<string> =>
  */
 const REUSE = 120_000;
 /** Jawaban bisa datang lebih cepat daripada klik kedua dari klik ganda. */
-const HOLD = 800;
+const HOLD = 350;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** Penolakan pasti yang memakai status 502, jadi bukan jawaban yang hilang. */
-const DEFINITE = /^(broker_auth_error|trading_engine_rejected|account_|invalid_credentials)/;
-/** 500 datang setelah engine mulai bekerja, jadi hasilnya juga tidak diketahui. */
+/** Penolakan pasti yang memakai status 502/503, jadi bukan jawaban yang hilang. */
+const DEFINITE =
+  /^(broker_auth_error|trading_engine_rejected|trading_not_configured|engine_no_memory|engine_starting|exness_not_configured|no_market_quote|account_|invalid_credentials)/;
+/** 500 dan 503 tak terduga bisa datang setelah engine mulai bekerja, jadi hasilnya tidak diketahui. */
 const lost = (e: unknown) =>
-  e instanceof ApiError && (e instanceof NoAnswerError || e.status === 500) && !DEFINITE.test(e.code ?? "");
+  e instanceof ApiError && (e instanceof NoAnswerError || e.status === 500 || e.status === 503) && !DEFINITE.test(e.code ?? "");
 const unsure = new Map<string, { sig: string; key: string; at: number }>();
 
 export type Outcome<T> =

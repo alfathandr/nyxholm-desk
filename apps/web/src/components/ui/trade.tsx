@@ -15,7 +15,7 @@ const Side = ({ side }: { side: "buy" | "sell" }) => (
   <span className={cx("nx-side", side === "buy" ? "is-buy" : "is-sell")}>{side === "buy" ? "Buy" : "Sell"}</span>
 );
 
-export function QuickOrder({ bid, ask, spread, lot, maxLot = 200, lotStep = 0.01, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
+export function QuickOrder({ bid, ask, spread, lot, minLot, maxLot = 200, lotStep = 0.01, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
   return (
     <div className="nx-quick" role="group" aria-label="Order cepat">
       <button type="button" className="nx-order nx-order-sell" disabled={disabled} onClick={onSell}>
@@ -23,7 +23,7 @@ export function QuickOrder({ bid, ask, spread, lot, maxLot = 200, lotStep = 0.01
         <span className="num-md nx-num">{bid}</span>
       </button>
       <div className="nx-quick-lot">
-        <Stepper label="Lot" value={lot} onChange={onLot} min={lotStep} max={maxLot} step={lotStep} digits={2} />
+        <Stepper label="Lot" value={lot} onChange={onLot} min={minLot ?? lotStep} max={maxLot} step={lotStep} digits={2} />
         <span className="caption nx-muted nx-num">Spread {spread}</span>
       </div>
       <button type="button" className="nx-order nx-order-buy" disabled={disabled} onClick={onBuy}>
@@ -48,6 +48,7 @@ export function OrderTicket({
   type = "market",
   onType,
   lot,
+  minLot,
   maxLot = 200,
   lotStep = 0.01,
   onLot,
@@ -108,7 +109,7 @@ export function OrderTicket({
       {type !== "market" ? (
         <Stepper label="Harga entry" value={price ?? 0} onChange={onPrice} max={1e6} step={step} digits={digits} />
       ) : null}
-      <Stepper label="Lot" value={lot} onChange={onLot} min={sized ? 0 : lotStep} max={maxLot} step={lotStep} digits={2} disabled={sized} />
+      <Stepper label="Lot" value={lot} onChange={onLot} min={sized ? 0 : (minLot ?? lotStep)} max={maxLot} step={lotStep} digits={2} disabled={sized} />
       {sizing}
       <div className="nx-two">
         {levels}
@@ -250,7 +251,7 @@ export function PositionCard({
  * Kolom aksi menempel di kanan, jadi tabel yang lebih lebar dari wadahnya akan tertutup olehnya. Di sini tabel
  * dirapatkan bertahap sampai muat: jarak kolom, kolom tambahan, lalu ukuran huruf. Bila tetap tidak muat, kolom aksi ikut bergulir.
  */
-function useFit() {
+function useFit(key: string) {
   const ref = useRef<HTMLDivElement>(null);
   const fit = useRef(() => {
     const el = ref.current;
@@ -260,7 +261,7 @@ function useFit() {
       if (el.scrollWidth <= el.clientWidth) return;
     }
   });
-  useLayoutEffect(() => fit.current());
+  useLayoutEffect(() => fit.current(), [key]);
   useLayoutEffect(() => {
     const ro = new ResizeObserver(() => fit.current());
     ro.observe(ref.current!);
@@ -281,7 +282,7 @@ export function PositionTable({
 }: PositionTableProps) {
   const modes = rows.some((p) => p.mode);
   const off = typeof locked === "function" ? locked : () => !!locked;
-  const wrap = useFit();
+  const wrap = useFit(`${rows.length}:${modes ? 1 : 0}:${readOnly ? 1 : 0}:${onShare ? 1 : 0}`);
   return (
     <div ref={wrap} className="nx-tablewrap" tabIndex={0} role="region" aria-label="Posisi terbuka">
       <table className="nx-table">

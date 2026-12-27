@@ -2,7 +2,15 @@
 import type { BotId, Candle, ChartLevel, ChartOrder } from "./types";
 import { botOf, groupOf } from "./bot-id";
 
-export const nf = (n: number, d: number) => n.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
+const NUM_FMT = new Map<number, Intl.NumberFormat>();
+export const nf = (n: number, d: number) => {
+  let fmt = NUM_FMT.get(d);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
+    NUM_FMT.set(d, fmt);
+  }
+  return fmt.format(n);
+};
 
 /** Harga bulat di dalam rentang: kelipatan 1, 2, atau 5. */
 export function priceTicks(lo: number, hi: number, about: number): number[] {

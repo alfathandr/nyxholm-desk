@@ -63,9 +63,23 @@ export function useActions() {
   const { say, open, close } = useUi();
   const admin = useAdmin();
   return useMemo(() => {
+    const FAST_KEYS = [keys.positions, keys.orders, keys.account, keys.status] as const;
     /* Dibatasi supaya tombol tidak terkunci lama saat jaringan lambat. */
     const reload = (all?: boolean) =>
       Promise.race([qc.invalidateQueries(all ? {} : { queryKey: keys.live }), sleep(5000)]).catch(() => undefined);
+    const reloadFast = (only?: readonly (readonly unknown[])[], all?: boolean) => {
+      if (only) {
+        if (!only.length) return Promise.resolve();
+        return Promise.race([
+          Promise.all(only.map((queryKey) => qc.invalidateQueries({ queryKey }))),
+          sleep(1500),
+        ]).catch(() => undefined);
+      }
+      const fast = Promise.all(FAST_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })));
+      /* Riwayat multi-halaman dan data sekunder diperbarui di latar agar dialog langsung menutup. */
+      void qc.invalidateQueries(all ? {} : { queryKey: keys.live }).catch(() => undefined);
+      return Promise.race([fast, sleep(1500)]).catch(() => undefined);
+    };
 
     /**
      * Kirim satu aksi, muat ulang data, lalu laporkan hasilnya. `seen` memeriksa apakah aksi yang
@@ -79,21 +93,26 @@ export function useActions() {
       unsure: string;
       seen?: () => boolean;
       all?: boolean;
+      only?: readonly (readonly unknown[])[];
       failed?: (e: unknown) => boolean;
       quick?: boolean;
     }): Promise<boolean> {
       let found = false;
       const out: Outcome<R> = await submit(o.slot, o.sig ?? o.slot, o.send, async (r) => {
-        await reload(o.all);
+        await reloadFast(o.only, o.all);
         /* Engine bisa masih memegang daftar lama sesaat setelah broker mengeksekusi, jadi diperiksa beberapa kali. */
         for (let i = 0; r.state === "unsure" && o.seen && !(found = o.seen()) && i < RECHECKS; i++) {
           await sleep(1200);
-          await reload(o.all);
+          await reloadFast(o.only, o.all);
         }
         return found;
       }, o.quick);
       if (out.state === "ok") {
-        void sleep(1500).then(() => reload());
+        if (!o.only) {
+          void sleep(1500).then(() =>
+            Promise.all([...FAST_KEYS, keys.history].map((queryKey) => qc.invalidateQueries({ queryKey }))).catch(() => undefined),
+          );
+        }
         const text = typeof o.done === "string" ? o.done : o.done(out.value);
         /* Teks kosong menghapus peringatan lama yang sudah tidak berlaku. */
         say(text, text.length > 80);
@@ -414,7 +433,7 @@ export function useActions() {
               title: `Aktifkan ${sym} di ${nameOf(bot)}?`,
               body: "Bot sedang berjalan dan akan mengirim order instrumen ini ke akun Exness tanpa bertanya lagi.",
               facts: [{ label: "Instrumen", value: sym }],
-              acknowledge: "Saya paham order ini memakai uang sungguhan.",
+              ...(onDemo() ? {} : { acknowledge: "Saya paham order ini memakai uang sungguhan." }),
               confirmLabel: "Aktifkan",
               back,
               run: () => send(true),
@@ -526,6 +545,8 @@ export function useActions() {
     const addAlarm = (sym: Symbol4, price: string) =>
       act({
         slot: slots.alarm("baru"),
+        quick: true,
+        only: [keys.alarms],
         sig: `alarm:${sym}:${price}`,
         send: (key) => tradingApi.addAlarm(sym, price, key),
         done: "",
@@ -535,6 +556,7 @@ export function useActions() {
       act({
         slot: slots.alarm(id),
         quick: true,
+        only: [keys.alarms],
         sig: `alarm:${id}:${price}`,
         send: (key) => tradingApi.moveAlarm(id, price, key),
         done: "",
@@ -544,6 +566,7 @@ export function useActions() {
       act({
         slot: slots.alarm(id),
         quick: true,
+        only: [keys.alarms],
         sig: `hapus-alarm:${id}`,
         send: (key) => tradingApi.removeAlarm(id, key),
         done: "",
@@ -552,6 +575,8 @@ export function useActions() {
     const setMarginAlarm = (level: number | null) =>
       act({
         slot: slots.marginAlarm,
+        quick: true,
+        only: [keys.alarms],
         sig: `margin:${level}`,
         send: (key) => tradingApi.setMarginAlarm(level, key),
         done: level === null ? "Peringatan margin dimatikan." : `Peringatan dikirim saat level margin turun ke ${level}%.`,
@@ -560,6 +585,8 @@ export function useActions() {
     const startReplay = (bot: PythonBotId, instrument: Symbol4, days: ReplayDays) =>
       act({
         slot: slots.replay,
+        quick: true,
+        only: [],
         sig: `uji:${bot}:${instrument}:${days}`,
         send: async (key) => qc.setQueryData(keys.replay(bot), await botsApi.startReplay(bot, { instrument, days }, key)),
         done: "",
@@ -568,6 +595,8 @@ export function useActions() {
     const cancelReplay = (bot: PythonBotId) =>
       act({
         slot: slots.replay,
+        quick: true,
+        only: [],
         sig: `batal-uji:${bot}`,
         send: async (key) => qc.setQueryData(keys.replay(bot), await botsApi.cancelReplay(bot, key)),
         done: "",

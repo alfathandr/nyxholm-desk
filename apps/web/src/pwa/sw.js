@@ -64,4 +64,11 @@ self.addEventListener("fetch", (event) => {
   if (method !== "GET" || origin !== self.location.origin || pathname.startsWith("/v1/")) return;
   if (mode === "navigate") event.respondWith(navigate(event));
   else if (pathname.startsWith(`${ROOT}_next/static/`) || FILES.includes(pathname)) event.respondWith(cacheFirst(event));
+  else if (pathname.endsWith("/figtree.woff2"))
+    event.respondWith(
+      caches
+        .open(CACHE)
+        .then((c) => c.match(`${ROOT}figtree.woff2`, { ignoreVary: true }))
+        .then((hit) => hit ?? fetch(event.request)),
+    );
 });

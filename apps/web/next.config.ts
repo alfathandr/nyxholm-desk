@@ -46,7 +46,10 @@ const config: NextConfig = {
     },
   ],
   /* Isi halaman tidak memuat data, jadi hasil prefetch boleh dipakai lama. Pindah layar tetap bisa saat offline. */
-  experimental: { staleTimes: { dynamic: 86_400, static: 86_400 } },
+  experimental: {
+    staleTimes: { dynamic: 86_400, static: 86_400 },
+    optimizePackageImports: ["@tabler/icons-react"],
+  },
   ...(gateway
     ? { rewrites: async () => [{ source: "/v1/:path*", destination: `${gateway}/v1/:path*`, basePath: false as const }] }
     : {}),

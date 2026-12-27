@@ -9,10 +9,14 @@ describe("contractSize", () => {
     expect(contractSize(spec("XAUUSD"), { contractSize: "100", currency: "USD" })).toBe(100);
     /* Akun mengirim kontrak XAUUSD, tetapi yang dihitung BTCUSD. */
     expect(contractSize(spec("BTCUSD"), { contractSize: "100", currency: "USD" })).toBe(1);
+    /* Akun USD dengan instrumen aktif BTCUSD (kontrak 1): melihat XAUUSD tetap memakai 100, bukan kontrak sen 1. */
+    expect(contractSize(spec("XAUUSD"), { contractSize: "1", currency: "USD" })).toBe(100);
   });
   it("memakai kontrak sen untuk akun sen", () => {
     expect(contractSize(spec("EURUSD"), { contractSize: "1", currency: "USC" })).toBe(1000);
     expect(contractSize(spec("XAUUSD"), { contractSize: "1", currency: "USC" })).toBe(1);
+    /* Akun sen dengan instrumen aktif XAUUSD (kontrak 1): melihat BTCUSD tetap memakai kontrak sen 0.01, bukan standar 1. */
+    expect(contractSize(spec("BTCUSD"), { contractSize: "1", currency: "USC" })).toBe(0.01);
   });
   it("mengubah gerak yen menjadi dolar dengan harga keluar", () => {
     const usd = { contractSize: "625", currency: "USD" };

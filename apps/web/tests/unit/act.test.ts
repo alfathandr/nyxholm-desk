@@ -108,6 +108,24 @@ describe("pengiriman aksi", () => {
     expect(await done(submit("order", "beli", no, never))).toMatchObject({ state: "failed" });
   });
 
+  test("503 tak terduga menjaga Idempotency-Key, sedangkan 503 pra-eksekusi pasti adalah kegagalan", async () => {
+    const { problem } = await import("@/lib/api/errors");
+    const keys: string[] = [];
+    const transient503 = async (key: string) => {
+      keys.push(key);
+      throw problem(503, { error: "service_unavailable" });
+    };
+    const ok = async (key: string) => void keys.push(key);
+    expect(await done(submit("order", "beli-503", transient503, never))).toMatchObject({ state: "unsure" });
+    expect(await done(submit("order", "beli-503", ok, never))).toMatchObject({ state: "ok" });
+    expect(keys[1]).toBe(keys[0]);
+
+    const definite503 = async () => {
+      throw problem(503, { code: "trading_not_configured", title: "Not configured" });
+    };
+    expect(await done(submit("order", "beli-503-def", definite503, never))).toMatchObject({ state: "failed" });
+  });
+
   test("202 berisi penolakan broker adalah kegagalan", async () => {
     const ack = { operationId: "1", mode: "real", status: "rejected", reasonCode: "REQUOTE" } as const;
     const e = await accepted(Promise.resolve(ack)).catch((x: unknown) => x);

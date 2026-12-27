@@ -446,7 +446,8 @@ export interface QuickOrderProps {
   ask: string;
   spread: string;
   lot: number;
-  /** Lot terbesar dan kelipatannya dari spesifikasi broker. */
+  /** Lot terkecil, terbesar, dan kelipatannya dari spesifikasi broker. */
+  minLot?: number;
   maxLot?: number;
   lotStep?: number;
   onLot?: (v: number) => void;
@@ -468,6 +469,7 @@ export interface OrderTicketProps {
   price?: number;
   onPrice?: (v: number) => void;
   lot: number;
+  minLot?: number;
   maxLot?: number;
   lotStep?: number;
   onLot?: (v: number) => void;

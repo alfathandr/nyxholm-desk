@@ -37,12 +37,18 @@ export const makeClient = () =>
 /** Selama WebSocket terbuka, REST hanya menjadi pemeriksaan berkala. */
 const useBeat = (open: number, closed: number) => (useLink().socket === "open" ? open : closed);
 
-export const useStatus = () =>
-  useQuery({ queryKey: keys.status, queryFn: ({ signal }) => tradingApi.status(signal), refetchInterval: useBeat(15_000, 5000) });
+const statusQuery = {
+  queryKey: keys.status,
+  queryFn: ({ signal }: { signal: AbortSignal }) => tradingApi.status(signal),
+} as const;
+
+export const useStatus = () => useQuery({ ...statusQuery, refetchInterval: useBeat(15_000, 5000) });
+const useHasAccount = () =>
+  useQuery({ ...statusQuery, refetchInterval: useBeat(15_000, 5000), select: (d) => d.mode !== "none" }).data ?? true;
 /** Tanpa akun Exness tidak ada saldo untuk ditanyakan, dan server menolaknya. */
 export const useAccount = () =>
   useQuery({
-    enabled: useStatus().data?.mode !== "none",
+    enabled: useHasAccount(),
     queryKey: keys.account,
     queryFn: ({ signal }) => tradingApi.account(signal),
     refetchInterval: useBeat(15_000, 5000),
@@ -55,21 +61,22 @@ export const usePositions = (background = false) =>
       const r = await tradingApi.positions(signal);
       return { ...r, items: await nameOpen(r.items, signal) };
     },
-    refetchInterval: 5000,
+    refetchInterval: useBeat(20_000, 5000),
   });
 export const useOrders = () =>
-  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: 5000 });
+  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: useBeat(20_000, 5000) });
 /** AI Autopilot hanya untuk admin. Untuk pengguna lain datanya null, tanpa bertanya ke server. */
 export const useAutopilot = () => {
   const admin = useAdmin();
+  const beat = useBeat(15_000, 5000);
   return useQuery({
     queryKey: keys.autopilot,
     queryFn: ({ signal }): Promise<TradingAutopilotState | null> => (admin ? autopilotApi.state(50, signal) : Promise.resolve(null)),
-    refetchInterval: admin ? 5000 : false,
+    refetchInterval: admin ? beat : false,
   });
 };
 export const useBots = () =>
-  useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: 5000 });
+  useQuery({ queryKey: keys.bots, queryFn: ({ signal }) => botsApi.overview(signal), refetchInterval: useBeat(10_000, 5000) });
 
 const PYTHON = new Set<BotId>(["mm_hunter", "trend_runner", "custom"]);
 const PAGE = 100;
@@ -107,10 +114,10 @@ export const useConditions = (s: Symbol4) =>
 /** Alarm berbunyi di server. `background`: tetap diperiksa saat tab tidak terlihat, untuk notifikasi. */
 export const useAlarms = (background = false) =>
   useQuery({
-    enabled: useStatus().data?.mode !== "none",
+    enabled: useHasAccount(),
     queryKey: keys.alarms,
     queryFn: ({ signal }) => tradingApi.alarms(signal),
-    refetchInterval: 5000,
+    refetchInterval: useBeat(10_000, 5000),
     refetchIntervalInBackground: background,
   });
 /** Uji data lampau berjalan di server. Selama berjalan, kemajuannya ditanyakan setiap detik. */
@@ -155,7 +162,12 @@ export const useBook = (symbol: Symbol4, enabled: boolean) =>
     enabled,
   });
 
-export const useActiveSymbol = (): Symbol4 | null => symbolOf(useStatus().data?.instrument);
+export const useActiveSymbol = (): Symbol4 | null =>
+  useQuery({
+    ...statusQuery,
+    refetchInterval: useBeat(15_000, 5000),
+    select: (d) => symbolOf(d.instrument),
+  }).data ?? null;
 
 /** Data dasar untuk semua hitungan uang dan digit. */
 export function useDesk(): Desk {
@@ -165,16 +177,17 @@ export function useDesk(): Desk {
   return useMemo(() => ({ specs: specs ?? [], account, demo }), [specs, account, demo]);
 }
 
-const activityQuery = (s: Symbol4) => ({
+const activityQuery = (s: Symbol4, beat: number) => ({
   queryKey: keys.activity(s),
   queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.chartActivity(s, signal),
-  refetchInterval: 5000,
+  refetchInterval: beat,
 });
-export const useActivity = (s: Symbol4) => useQuery(activityQuery(s));
+export const useActivity = (s: Symbol4) => useQuery(activityQuery(s, useBeat(15_000, 5000)));
 export function useActivities(symbols: Symbol4[]): Partial<Record<Symbol4, BotChartActivity>> {
+  const beat = useBeat(15_000, 5000);
   const list = SYMBOLS.filter((s) => symbols.includes(s));
   return useQueries({
-    queries: list.map(activityQuery),
+    queries: list.map((s) => activityQuery(s, beat)),
     combine: (r) =>
       Object.fromEntries(list.flatMap((s, i) => (r[i]?.data ? [[s, r[i].data]] : []))) as Partial<
         Record<Symbol4, BotChartActivity>

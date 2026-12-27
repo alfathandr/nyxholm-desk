@@ -15,7 +15,7 @@ const POLL = 5000;
 const retry = (n: number, e: Error) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500);
 
 export function GuestData({ children }: { children: ReactNode }) {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry, refetchInterval: POLL } } }));
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { staleTime: 2000, retry, refetchInterval: POLL } } }));
   return (
     <QueryClientProvider client={client}>
       {children}

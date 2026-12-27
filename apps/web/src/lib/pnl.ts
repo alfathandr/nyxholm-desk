@@ -20,7 +20,7 @@ export function contractSize(spec: InstrumentSpec, account: Pick<TradingAccount,
   }
   const sent = toNumber(account.contractSize);
   const near = (n: number | null) => sent !== null && n !== null && Math.abs(sent - n) <= n * 0.01;
-  if (near(spec.contractSize) || near(spec.centContractSize)) return sent;
+  if (near(own)) return sent;
   return own;
 }
 

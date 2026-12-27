@@ -273,6 +273,7 @@ export function ShareCard({
   cb.current = onImage;
   useEffect(() => {
     let on = true;
+    let objectUrl: string | null = null;
     const f = (getComputedStyle(document.documentElement).getPropertyValue("--font-sans") || "Figtree").trim();
     Promise.all([500, 600, 700].map((w) => document.fonts.load(`${w} 40px ${f}`)))
       .catch(() => {})
@@ -282,12 +283,16 @@ export function ShareCard({
         c.width = W;
         c.height = H;
         paint(c.getContext("2d")!, W, H, kind, data as Data, { money: showMoney, levels: showLevels });
-        const u = c.toDataURL("image/png");
-        setUrl(u);
-        c.toBlob((blob) => on && cb.current && cb.current({ url: u, blob }), "image/png");
+        c.toBlob((blob) => {
+          if (!on) return;
+          const u = blob ? (objectUrl = URL.createObjectURL(blob)) : c.toDataURL("image/png");
+          setUrl(u);
+          cb.current?.({ url: u, blob });
+        }, "image/png");
       });
     return () => {
       on = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
     /* `key` memuat semua masukan gambar. */
     // eslint-disable-next-line react-hooks/exhaustive-deps

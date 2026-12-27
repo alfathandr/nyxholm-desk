@@ -107,26 +107,43 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       /* Teks mentah disimpan terpisah: penanda yang terpotong di tengah baru bisa dibersihkan setelah utuh. */
       let whole = "";
+      let frame = 0;
+      const flush = () => {
+        frame = 0;
+        if (!ctrl.signal.aborted) edit(id, (m) => ({ ...m, text: plain(whole) }));
+      };
       void streamChat(
         text,
         before,
         (part) => {
           if (ctrl.signal.aborted) return;
           whole += part;
-          edit(id, (m) => ({ ...m, text: plain(whole) }));
+          if (!frame) frame = requestAnimationFrame(flush);
         },
         ctrl.signal,
       )
-        .then(() => edit(id, (m) => ({ ...m, text: m.text || "Agent tidak mengirim jawaban." })))
+        .then(() => {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          edit(id, (m) => ({ ...m, text: plain(whole) || m.text || "Agent tidak mengirim jawaban." }));
+        })
         .catch((e: unknown) => {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
           if (ctrl.signal.aborted) return;
           const why =
             e instanceof NoAnswerError
               ? "Jawaban terputus. Bila Anda meminta order, periksa posisi sebelum mengirim ulang."
               : explain(e);
-          edit(id, (m) => ({ ...m, text: [m.text, why].filter(Boolean).join("\n\n") }));
+          const partial = plain(whole);
+          edit(id, (m) => ({ ...m, text: [partial || m.text, why].filter(Boolean).join("\n\n") }));
         })
         .finally(() => {
+          if (frame) cancelAnimationFrame(frame);
           /* Agent bisa membuka atau menutup order. */
           void qc.invalidateQueries({ queryKey: keys.live });
           if (running.current !== ctrl) return;

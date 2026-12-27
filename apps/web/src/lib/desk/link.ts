@@ -21,7 +21,8 @@ function set(next: Partial<Link>): void {
   listeners.forEach((l) => l());
 }
 /** Pindah tab sebentar tidak perlu menyambung ulang. */
-const AWAY = 5000;
+const AWAY = 30_000;
+const CRITICAL_KEYS = [keys.status, keys.account, keys.positions, keys.orders] as const;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
@@ -68,10 +69,12 @@ export function startLink(qc: QueryClient): () => void {
     set({ socket, synced: false });
     if (socket !== "open") return;
     const mine = ++run;
-    /* Selama terputus, posisi dan order bisa berubah. Tombol baru boleh terbuka setelah snapshot ini. */
-    void qc
-      .invalidateQueries({ queryKey: keys.live })
-      .then(() => mine === run && state.socket === "open" && set({ synced: true }));
+    /* Selama terputus, posisi dan order bisa berubah. Tombol dibuka segera setelah snapshot kritis selesai, sementara riwayat diperbarui di latar. */
+    void Promise.all(CRITICAL_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })))
+      .then(() => {
+        if (mine === run && state.socket === "open") set({ synced: true });
+        void qc.invalidateQueries({ queryKey: keys.live }).catch(() => undefined);
+      });
   };
 
   let stop = openSocket({ onMessage, onState });

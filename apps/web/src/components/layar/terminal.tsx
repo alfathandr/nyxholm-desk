@@ -69,8 +69,9 @@ import { riskReward } from "@/lib/pnl";
 import { useAlarmLayer } from "./alarm-layer";
 import { Alarms } from "./alarms";
 import { AlertSettings } from "./alerts";
+import dynamic from "next/dynamic";
 import { slots, useActions } from "./actions";
-import { Monitor } from "./monitor";
+const Monitor = dynamic(() => import("./monitor").then((m) => m.Monitor));
 import { Feed, Plan, usePlan } from "./ai-parts";
 import { BotRows, Calendar, CloseMany, History, Pending, Positions, Trades } from "./cards";
 import { ChartGuide } from "./chart-guide";
@@ -332,7 +333,7 @@ function useQuick(t: T) {
         : "Tanpa SL dan TP. Pasang dari label di chart."),
     send: (side: "buy" | "sell") =>
       raw && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...(levels ? levels[side] : {}) }),
-    size: { maxLot: spec?.volumeMax ?? 200, lotStep: spec?.volumeStep ?? 0.01 },
+    size: { minLot: spec?.volumeMin ?? 0.01, maxLot: spec?.volumeMax ?? 200, lotStep: spec?.volumeStep ?? 0.01 },
     /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
     activate: active && sym !== active ? { disabled: !!offline || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
@@ -388,10 +389,13 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   const { blocked } = q;
   const up = (o: Partial<Draft>) => set({ ...v, ...o });
   const d = v.side === "buy" ? 1 : -1;
+  const quoteFor = (side: Draft["side"]) =>
+    (side === "buy" ? q.raw?.ask : q.raw?.bid) ?? fixed((side === "buy" ? t.i.quote?.ask : t.i.quote?.bid) ?? 0, digits);
   const seen = v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid;
-  const now = (v.side === "buy" ? q.raw?.ask : q.raw?.bid) ?? fixed(seen ?? 0, digits);
+  const now = quoteFor(v.side);
   /** Limit menunggu di harga yang lebih baik, stop di harga yang lebih buruk. */
-  const wait = (side: Draft["side"], type: Draft["type"]) => q.away(now, (side === "buy" ? 1 : -1) * (type === "stop" ? 1 : -1));
+  const wait = (side: Draft["side"], type: Draft["type"]) =>
+    q.away(quoteFor(side), (side === "buy" ? 1 : -1) * (type === "stop" ? 1 : -1));
   const entry = v.type === "market" ? now : (v.price ?? wait(v.side, v.type));
   const sl = v.sl === undefined ? q.away(entry, -d) : v.sl;
   const tp = v.tp === undefined ? q.away(entry, 2 * d) : v.tp;

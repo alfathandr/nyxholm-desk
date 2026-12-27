@@ -14,15 +14,21 @@ import type { PositionView } from "@/lib/desk/orders";
 import { useBotViews, useCondition, useLock, useOffline, usePending, usePositionViews } from "@/lib/desk/views";
 import { clock, lot } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
+import dynamic from "next/dynamic";
 import { slots, useActions } from "./actions";
-import { BotRules, ImportBot } from "./custom-bots";
-import { AccountLimits, BotLimits } from "./limits";
-import { BotNews } from "./news";
-import { Replay } from "./replay";
-import { BotSchedule } from "./schedule";
 import { CardHead, Dialog, Load } from "./parts";
-import { SharePortfolio, SharePosition, ShareTrade } from "./share";
 import { useUi, type Confirm } from "./ui-state";
+
+const BotRules = dynamic(() => import("./custom-bots").then((m) => m.BotRules));
+const ImportBot = dynamic(() => import("./custom-bots").then((m) => m.ImportBot));
+const AccountLimits = dynamic(() => import("./limits").then((m) => m.AccountLimits));
+const BotLimits = dynamic(() => import("./limits").then((m) => m.BotLimits));
+const BotNews = dynamic(() => import("./news").then((m) => m.BotNews));
+const Replay = dynamic(() => import("./replay").then((m) => m.Replay));
+const BotSchedule = dynamic(() => import("./schedule").then((m) => m.BotSchedule));
+const SharePortfolio = dynamic(() => import("./share").then((m) => m.SharePortfolio));
+const SharePosition = dynamic(() => import("./share").then((m) => m.SharePosition));
+const ShareTrade = dynamic(() => import("./share").then((m) => m.ShareTrade));
 
 export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }) {
   const views = useBotViews();

@@ -55,17 +55,30 @@ export function useGuestChat(instrument: Symbol4) {
     running.current = ctrl;
     setBusy(true);
     let whole = "";
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      if (!ctrl.signal.aborted) edit({ text: plain(whole) });
+    };
     try {
       await publicApi.chat(
         { instrument, message, history },
         (part) => {
           whole += part;
-          if (!ctrl.signal.aborted) edit({ text: plain(whole) });
+          if (!ctrl.signal.aborted && !frame) frame = requestAnimationFrame(flush);
         },
         ctrl.signal,
       );
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       if (!ctrl.signal.aborted) edit({ streaming: false, text: plain(whole) || "Tidak ada jawaban.", failed: !whole.trim() });
     } catch (e) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       if (ctrl.signal.aborted) return;
       const why =
         e instanceof ApiError && e.status === 429

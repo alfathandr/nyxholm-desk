@@ -26,8 +26,20 @@ function read(): Screen {
 export const useScreen = () =>
   useSyncExternalStore(
     (l) => {
-      window.addEventListener("resize", l);
-      return () => window.removeEventListener("resize", l);
+      let frame = 0;
+      const onResize = () => {
+        if (!frame) {
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            l();
+          });
+        }
+      };
+      window.addEventListener("resize", onResize, { passive: true });
+      return () => {
+        cancelAnimationFrame(frame);
+        window.removeEventListener("resize", onResize);
+      };
     },
     read,
     () => SERVER,

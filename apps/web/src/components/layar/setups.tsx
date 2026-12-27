@@ -74,7 +74,7 @@ export function useSetups({
   const ready = !!picked && p?.state === "ok" && !setups[picked];
   useEffect(() => {
     if (ready && p) frozen(space, picked, candles, p, levels, spread);
-  });
+  }, [ready, p, space, picked, candles, levels, spread]);
   const setup = picked && p?.state === "ok" ? setups[picked] : undefined;
   const shown = useMemo<ShownSetup | null>(() => (setup ? { ...setup, ...outcomeOf(setup, candles) } : null), [setup, candles]);
 

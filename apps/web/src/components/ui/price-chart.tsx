@@ -19,7 +19,6 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import { cx, Icon, IconButton, useWidth } from "./base";
 import {
   botVar,
@@ -234,22 +233,34 @@ function Chart({
       const next = { n: span, end: r.from + span };
       const cur = latest.current.view;
       if (Math.abs(next.n - cur.n) < 0.01 && Math.abs(next.end - cur.end) < 0.01) return;
-      flushSync(() => {
-        setTip(null);
-        setView(next);
-      });
+      setTip(null);
+      setView(next);
     };
     const grab = () => {
       byHand.current = true;
     };
     el.addEventListener("pointerdown", grab, true);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    let hoverFrame = 0;
+    let pendingHover: { i: number; x: number; y: number } | null = null;
     chart.subscribeCrosshairMove((m) => {
-      setHover(m.point && m.logical != null ? { i: Math.round(m.logical), x: m.point.x, y: m.point.y } : null);
+      pendingHover = m.point && m.logical != null ? { i: Math.round(m.logical), x: m.point.x, y: m.point.y } : null;
+      if (!hoverFrame) {
+        hoverFrame = requestAnimationFrame(() => {
+          hoverFrame = 0;
+          const next = pendingHover;
+          setHover((cur) => {
+            if (!next && !cur) return cur;
+            if (next && cur && cur.i === next.i && cur.x === next.x && cur.y === next.y) return cur;
+            return next;
+          });
+        });
+      }
     });
     const theme = new MutationObserver(() => s.applyOptions(palette(el)));
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
+      cancelAnimationFrame(hoverFrame);
       theme.disconnect();
       el.removeEventListener("pointerdown", grab, true);
       api.current = null;
@@ -293,12 +304,17 @@ function Chart({
 
   useLayoutEffect(() => {
     const a = api.current;
-    if (!a || P <= 0 || H <= 0) return;
-    if (latest.current.width !== W) byHand.current = false;
-    latest.current = { applying: true, view: { n, end }, share: P / W, width: W };
+    if (!a || W <= 0 || H <= 0) return;
     /* Skala lightweight-charts berakhir satu piksel sebelum tepi. Kanvasnya dibuat satu piksel lebih tinggi
        dan digeser satu piksel ke kanan supaya posisinya sama persis dengan X dan Y di atas. */
     a.chart.resize(W, H + 1);
+  }, [W, H]);
+
+  useLayoutEffect(() => {
+    const a = api.current;
+    if (!a || P <= 0 || H <= 0) return;
+    if (latest.current.width !== W) byHand.current = false;
+    latest.current = { applying: true, view: { n, end }, share: P / W, width: W };
     /* Rentang harga diberikan lewat skala otomatis. Skala manual membuat candle ikut tergeser naik turun. */
     a.series.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: lo, maxValue: hi } }) });
     a.series.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: top / (H + 1), bottom: 0 } });

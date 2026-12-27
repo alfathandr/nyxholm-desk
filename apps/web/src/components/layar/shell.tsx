@@ -172,12 +172,10 @@ function NewVersion() {
 }
 
 const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/jurnal": "Jurnal", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi" };
-function Topbar() {
-  const at = usePathname();
-  const title = at.startsWith("/pengguna/") ? (at.endsWith("/jurnal") ? "Jurnal pengguna" : "Akun pengguna") : TITLES[at];
+function TopbarInstruments({ at }: { at: string }) {
   const router = useRouter();
   const items = useInstruments();
-  const { sym, setSym, screen } = useUi();
+  const { sym, setSym } = useUi();
   const tabs = useMemo(
     () => items.map((i) => ({ symbol: i.symbol, price: i.price, change: i.day.change, tone: i.day.tone, loading: i.loading })),
     [items],
@@ -189,22 +187,31 @@ function Topbar() {
     router.push("/terminal");
   };
   return (
+    <>
+      <h1 className="nx-sr">{at === "/terminal" ? "Terminal" : "Beranda"}</h1>
+      <div style={{ display: "contents" }} onClickCapture={go}>
+        {at === "/terminal" ? (
+          <InstrumentTabs items={tabs} value={sym} onChange={setSym} />
+        ) : (
+          <InstrumentTabs items={tabs} href={`${BASE_PATH}/terminal`} onChange={setSym} />
+        )}
+      </div>
+    </>
+  );
+}
+
+function Topbar() {
+  const at = usePathname();
+  const title = at.startsWith("/pengguna/") ? (at.endsWith("/jurnal") ? "Jurnal pengguna" : "Akun pengguna") : TITLES[at];
+  const { screen } = useUi();
+  return (
     <header className="nx-topbar">
       {title ? (
         <h1 className="title" style={{ paddingLeft: 8 }}>
           {title}
         </h1>
       ) : (
-        <>
-          <h1 className="nx-sr">{at === "/terminal" ? "Terminal" : "Beranda"}</h1>
-          <div style={{ display: "contents" }} onClickCapture={go}>
-            {at === "/terminal" ? (
-              <InstrumentTabs items={tabs} value={sym} onChange={setSym} />
-            ) : (
-              <InstrumentTabs items={tabs} href={`${BASE_PATH}/terminal`} onChange={setSym} />
-            )}
-          </div>
-        </>
+        <TopbarInstruments at={at} />
       )}
       <span className="nx-grow" />
       <Profile />
