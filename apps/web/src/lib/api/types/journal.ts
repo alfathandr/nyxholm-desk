@@ -66,6 +66,39 @@ export interface JournalGroup {
   wins: number;
   net: string;
   averageR: number | null;
+  winRate?: number | null;
+  profitFactor?: number | null;
+  expectancy?: string | null;
+  maxDrawdown?: string;
+}
+export interface JournalHeatCell {
+  weekday: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+  hour: string;
+  trades: number;
+  wins: number;
+  net: string;
+}
+export interface JournalExcursionPoint {
+  positionId: string;
+  instrument: string;
+  side: "buy" | "sell";
+  net: string;
+  r: number | null;
+  maeR: number | null;
+  mfeR: number | null;
+  maeMoney: string | null;
+  mfeMoney: string | null;
+}
+export interface JournalExcursion {
+  count: number;
+  countR: number;
+  avgMaeWinR: number | null;
+  avgMfeWinR: number | null;
+  avgMaeLossR: number | null;
+  avgMfeLossR: number | null;
+  avgCapturePct: number | null;
+  gaveBackCount: number;
+  points: JournalExcursionPoint[];
 }
 export interface JournalSummary {
   trades: number;
@@ -90,6 +123,8 @@ export interface JournalSummary {
   averageSecondsWin: number | null;
   averageSecondsLoss: number | null;
   curve: number[];
+  heatmap?: JournalHeatCell[];
+  excursion?: JournalExcursion;
   groups: Record<GroupName, JournalGroup[]>;
 }
 export type JournalInsight = { good: boolean } & (

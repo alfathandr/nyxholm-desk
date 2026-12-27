@@ -39,6 +39,7 @@ import { keys } from "@/lib/desk/keys";
 import { explain } from "@/lib/desk/reasons";
 import { useNow } from "@/lib/desk/views";
 import { clock, lot, money, rMultiple, tone } from "@/lib/format";
+import { BotCompareCard, ExcursionCard, HeatmapCard } from "./analytics";
 import { JournalTradeDialog } from "./trade";
 
 type Range = "week" | "month" | "all";
@@ -112,6 +113,19 @@ export function JournalScreen({ user }: { user?: { id: string; name: string } })
           <>
             <Summary journal={first} title={day ? dayText(day) : range === "month" ? monthText(month) : range === "week" ? "7 hari terakhir" : "Semua trade"} />
             <Insights journal={first} />
+            <ExcursionCard journal={first} items={items} onOpen={setOpen} />
+            <HeatmapCard journal={first} items={items} />
+            <BotCompareCard
+              journal={first}
+              items={items}
+              {...(filter.bot ? { activeBot: filter.bot } : {})}
+              onFilterBot={(botId) =>
+                setFilter((cur) => {
+                  const { bot: _, ...rest } = cur;
+                  return botId ? { ...rest, bot: botId } : rest;
+                })
+              }
+            />
             <Groups journal={first} />
           </>
         ) : null}

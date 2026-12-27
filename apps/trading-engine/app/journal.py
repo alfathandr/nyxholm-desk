@@ -266,6 +266,29 @@ def _sum(trades: Iterable[dict[str, Any]]) -> Decimal:
     return sum((_net(t) for t in trades), ZERO)
 
 
+def _group_stats(v: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    nets = [_net(t) for t in v]
+    wins_list = [n for n in nets if n > 0]
+    losses_list = [n for n in nets if n < 0]
+    won, lost = sum(wins_list, ZERO), -sum(losses_list, ZERO)
+    total = peak = drop = ZERO
+    for n in nets:
+        total += n
+        peak = max(peak, total)
+        drop = max(drop, peak - total)
+    count = len(nets)
+    return {
+        "trades": count,
+        "wins": len(wins_list),
+        "net": fmt_money(total),
+        "winRate": round(len(wins_list) / count, 4) if count else None,
+        "profitFactor": round(float(won / lost), 2) if lost else None,
+        "expectancy": fmt_money(total / count) if count else None,
+        "maxDrawdown": fmt_money(drop),
+        "averageR": _mean([t["r"] for t in v if t["r"] is not None]),
+    }
+
+
 def group(
     trades: Iterable[dict[str, Any]], key: Callable[[dict[str, Any]], str | None]
 ) -> list[dict[str, Any]]:
@@ -273,16 +296,7 @@ def group(
     for t in trades:
         if (k := key(t)) is not None:
             by[k].append(t)
-    out = [
-        {
-            "key": k,
-            "trades": len(v),
-            "wins": sum(1 for t in v if _net(t) > 0),
-            "net": fmt_money(_sum(v)),
-            "averageR": _mean([t["r"] for t in v if t["r"] is not None]),
-        }
-        for k, v in by.items()
-    ]
+    out = [{"key": k, **_group_stats(v)} for k, v in by.items()]
     return sorted(out, key=lambda g: _dec(g["net"]) or ZERO, reverse=True)
 
 
@@ -299,6 +313,87 @@ def _hours(t: dict[str, Any]) -> str | None:
 def _weekday(t: dict[str, Any]) -> str | None:
     at = _opened(t)
     return WEEKDAYS[at.weekday()] if at else None
+
+
+def _heatmap(trades: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    cells: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for t in trades:
+        wd, hr = _weekday(t), _hours(t)
+        if wd is not None and hr is not None:
+            cells[(wd, hr)].append(t)
+    out = [
+        {
+            "weekday": wd,
+            "hour": hr,
+            "trades": len(v),
+            "wins": sum(1 for t in v if _net(t) > 0),
+            "net": fmt_money(_sum(v)),
+        }
+        for (wd, hr), v in cells.items()
+    ]
+    return sorted(out, key=lambda c: (WEEKDAYS.index(c["weekday"]), c["hour"]))
+
+
+def _excursion(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """MAE/MFE summary and scatter points (capped at latest 200 trades with recorded excursion)."""
+    points: list[dict[str, Any]] = []
+    mae_win_r: list[float] = []
+    mfe_win_r: list[float] = []
+    mae_loss_r: list[float] = []
+    mfe_loss_r: list[float] = []
+    captures: list[float] = []
+    gave_back = 0
+    count_r = 0
+    for t in trades:
+        best, worst = t.get("best"), t.get("worst")
+        if best is None and worst is None:
+            continue
+        mae_r = worst["r"] if worst and worst.get("r") is not None else None
+        mfe_r = best["r"] if best and best.get("r") is not None else None
+        mae_m = worst["money"] if worst and worst.get("money") is not None else None
+        mfe_m = best["money"] if best and best.get("money") is not None else None
+        if mae_r is None and mfe_r is None and mae_m is None and mfe_m is None:
+            continue
+        net_val = _net(t)
+        if mae_r is not None and mfe_r is not None:
+            count_r += 1
+            if net_val > 0:
+                mae_win_r.append(float(mae_r))
+                mfe_win_r.append(float(mfe_r))
+            elif net_val < 0:
+                mae_loss_r.append(float(mae_r))
+                mfe_loss_r.append(float(mfe_r))
+        if net_val < 0 and mfe_r is not None and float(mfe_r) >= 1.0:
+            gave_back += 1
+        if net_val > 0 and mfe_m is not None:
+            mfe_dec = _dec(mfe_m)
+            if mfe_dec is not None and mfe_dec > 0:
+                pct = float(min(Decimal("100"), max(ZERO, (net_val / mfe_dec) * Decimal("100"))))
+                captures.append(pct)
+        points.append(
+            {
+                "positionId": t["positionId"],
+                "instrument": t["instrument"],
+                "side": t["side"],
+                "net": t["net"],
+                "r": t["r"],
+                "maeR": mae_r,
+                "mfeR": mfe_r,
+                "maeMoney": mae_m,
+                "mfeMoney": mfe_m,
+            }
+        )
+    return {
+        "count": len(points),
+        "countR": count_r,
+        "avgMaeWinR": _mean(mae_win_r),
+        "avgMfeWinR": _mean(mfe_win_r),
+        "avgMaeLossR": _mean(mae_loss_r),
+        "avgMfeLossR": _mean(mfe_loss_r),
+        "avgCapturePct": round(sum(captures) / len(captures), 1) if captures else None,
+        "gaveBackCount": gave_back,
+        "points": points[-200:],
+    }
 
 
 def summarize(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -355,6 +450,8 @@ def summarize(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "averageSecondsWin": held(1),
         "averageSecondsLoss": held(-1),
         "curve": [float(v) for v in (*curve[:-1:step], curve[-1])] if count else [],
+        "heatmap": _heatmap(trades),
+        "excursion": _excursion(trades),
         "groups": {
             "bot": group(trades, lambda t: t["botId"]),
             "instrument": group(trades, lambda t: t["instrument"]),

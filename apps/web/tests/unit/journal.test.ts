@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { changeText, headline, insightText, lead, monthDays, monthText, moveMonth, shortMoney, story, toCsv, today } from "@/lib/desk/journal";
+import { botBoardOf, excursionNotes, excursionOf, heatmapOf } from "@/lib/desk/journal-analytics";
 import { journal, readJournal } from "../mock/journal";
 
 const [good, bad, , bot, old] = journal().trades as ReturnType<typeof journal>["trades"];
-const summary = readJournal(journal(), new URLSearchParams()).summary;
+const fullJournal = readJournal(journal(), new URLSearchParams());
+const summary = fullJournal.summary;
 
 describe("cerita satu trade", () => {
   it("menyebut masuk, perjalanan, dan hasil", () => {
@@ -51,4 +53,32 @@ it("CSV aman dibuka di Excel dan memuat semua kolom", () => {
   expect(lines[0]!.split(",")).toHaveLength(26);
   expect(lines[1]).toContain(`'+1,"'=HYPERLINK(""x""), lalu\nbaris dua"`);
   expect(lines[2]).toContain("-8.00,USD,-1.6");
+});
+
+describe("analitik lanjutan jurnal (MAE/MFE, heatmap WIB, perbandingan pembuat)", () => {
+  it("menghitung MAE/MFE, efisiensi profit, dan catatan diagnostik", () => {
+    const ex = excursionOf(summary, fullJournal.items);
+    expect(ex.count).toBe(5);
+    expect(ex.countR).toBe(5);
+    expect(ex.avgMaeWinR).toBe(0.5);
+    expect(ex.avgMfeWinR).toBe(2.2);
+    expect(ex.gaveBackCount).toBe(1);
+    expect(ex.avgCapturePct).toBeCloseTo(90.9, 1);
+    const hints = excursionNotes({ ...ex, avgCapturePct: 42, gaveBackCount: 3 });
+    expect(hints.some((h) => h.includes("42%"))).toBe(true);
+    expect(hints.some((h) => h.includes("3 trade rugi"))).toBe(true);
+  });
+
+  it("membentuk heatmap WIB dan papan perbandingan pembuat", () => {
+    const heat = heatmapOf(summary, fullJournal.items);
+    expect(heat.totalTrades).toBe(6);
+    expect(heat.maxAbs).toBeGreaterThan(0);
+
+    const board = botBoardOf(summary, fullJournal.items);
+    expect(board.map((b) => b.botId)).toEqual(["manual", "mm_hunter"]);
+    const manual = board[0]!;
+    expect(manual.trades).toBe(5);
+    expect(manual.profitFactor).toBeGreaterThan(4);
+    expect(manual.maxDrawdown).toBe("8.00");
+  });
 });

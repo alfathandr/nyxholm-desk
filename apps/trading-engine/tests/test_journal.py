@@ -83,6 +83,19 @@ def test_figures_and_what_stands_out() -> None:
     assert (s["maxDrawdown"], s["longestWins"], s["longestLosses"]) == ("120.00", 6, 6)
     assert (s["curve"][0], s["curve"][-1], s["averageWin"]) == (0.0, -60.0, "10.00")
     assert [g["key"] for g in s["groups"]["session"]] == ["asia", "ny"]
+    # Per-group extended metrics, WIB heatmap, and MAE/MFE excursion
+    bot_row = s["groups"]["bot"][0]
+    assert (bot_row["winRate"], bot_row["profitFactor"], bot_row["maxDrawdown"]) == (
+        0.5, 0.5, "120.00",
+    )  # fmt: skip
+    assert {(c["weekday"], c["hour"]): c["trades"] for c in s["heatmap"]} == {
+        ("mon", "06"): 6,
+        ("mon", "21"): 6,
+    }
+    ex = s["excursion"]
+    assert (ex["count"], ex["countR"], ex["gaveBackCount"]) == (12, 6, 3)
+    assert (ex["avgMaeWinR"], ex["avgMfeWinR"]) == (0.5, 2.2)
+    assert ex["avgCapturePct"] == 90.9
     found = {(i["code"], i.get("by"), i["good"]): i for i in insights(trades, s)}
     assert found["PAYOFF", None, False]["needed"] == 0.6667
     assert ("HOLDS_LOSERS", None, False) in found and ("NO_STOP", None, False) in found
