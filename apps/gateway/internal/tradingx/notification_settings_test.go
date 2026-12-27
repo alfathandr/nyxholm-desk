@@ -77,7 +77,7 @@ func TestEventCategoryAndSeverity(t *testing.T) {
 		"audit_loss": CategoryAuditCooldown, "cooldown_started": CategoryAuditCooldown, "reevaluation": CategoryAuditCooldown,
 		"feed_stale": CategorySystemHealth, "order_rejected": CategorySystemHealth, "requote": CategorySystemHealth,
 		"llm_timeout": CategorySystemHealth, "router_fallback": CategorySystemHealth, "bucket_low": CategorySystemHealth,
-		"daily_journal": CategoryDailyReport,
+		"daily_journal": CategoryDailyReport, "price_alarm": CategoryAlarm, "margin_low": CategoryAlarm,
 	}
 	for ev, c := range want {
 		if got, ok := EventCategory(ev); !ok || got != c {

@@ -70,6 +70,25 @@ def _parse_ts(raw: Any) -> int:
     return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
 
 
+def parse_bars(raw: list[dict[str, Any]]) -> list[Bar]:
+    """Candles of the Exness API, oldest first; rows it sent incomplete are left out."""
+    by_t: dict[int, Bar] = {}
+    for c in raw:
+        try:
+            t = _parse_ts(c.get("time") if "time" in c else c.get("timestamp"))
+            by_t[t] = Bar(
+                t,
+                float(c["open"]),
+                float(c["high"]),
+                float(c["low"]),
+                float(c["close"]),
+                float(c.get("volume") or c.get("tickVolume") or 0.0),
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return [by_t[t] for t in sorted(by_t)]
+
+
 class _InstrumentFeed:
     def __init__(self) -> None:
         self.ticks: deque[tuple[float, float, float]] = deque()  # (ts, bid, ask)
@@ -247,21 +266,7 @@ class MarketDataHub:
         raw = await real.rest.get_candles(
             broker_symbol, timeframe, from_ts=frm, to_ts=now, price_type="bid"
         )
-        by_t: dict[int, Bar] = {}
-        for c in raw:
-            try:
-                t = _parse_ts(c.get("time") if "time" in c else c.get("timestamp"))
-                by_t[t] = Bar(
-                    t,
-                    float(c["open"]),
-                    float(c["high"]),
-                    float(c["low"]),
-                    float(c["close"]),
-                    float(c.get("volume") or c.get("tickVolume") or 0.0),
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-        return [by_t[t] for t in sorted(by_t)][-count:]
+        return parse_bars(raw)[-count:]
 
     def seed_candles(self, instrument: str, timeframe: str, bars: list[Bar]) -> None:
         """Test seam: pin candles for an instrument/timeframe."""

@@ -157,6 +157,10 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 			r.bodyRequired = true
 			return r, true
 		}
+	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "replay":
+		r := mk("/"+parts[0]+"/replay", []string{http.MethodGet, http.MethodPost, http.MethodDelete}, "")
+		r.bodyRequired = true
+		return r, true
 	case n == 2 && pythonBotIDRe.MatchString(parts[0]) && parts[1] == "instrument":
 		r := mk("/"+parts[0]+"/instrument", []string{http.MethodPut}, "trading.pybots.instrument.set")
 		r.bodyRequired = true

@@ -636,7 +636,8 @@ async def test_backtest_replays_candidate_without_side_effects(
         max_hold_minutes=30,
     )
     assert res["trades"] > 5 and res["summary"]["n"] == res["trades"]
-    assert set(res["outcomes"]) == {"tp", "sl", "timeout"}
+    assert set(res["outcomes"]) == {"tp", "sl", "timeout", "bot", "open"}
+    assert not res["outcomes"]["bot"] and not res["outcomes"]["open"]
     assert sum(res["outcomes"].values()) == res["trades"]
     assert res["limitations"] and res["coverage"]["m1Bars"] == 400
     assert res["assumedSpread"] == 0.2 and res["candidatePatch"] == {"strategy": {"maxAdx": 40}}

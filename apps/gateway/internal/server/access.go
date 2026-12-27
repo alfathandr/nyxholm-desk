@@ -43,6 +43,7 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/accounts":                               member, // the first account is what starts an engine
 	"/v1/trading/accounts/":                              member,
 	"GET /v1/users/trading":                              admin,
+	"DELETE /v1/users/{id}":                              admin,
 	"/v1/users/{id}/trading/":                            admin,
 	"GET /v1/trading/fx":                                 member,
 	"/v1/public/trading/chart":                           guest,
@@ -65,6 +66,11 @@ var routeRules = map[string]auth.Rule{
 	"PUT /v1/trading/exness-account/leverage":             trader,
 	"PUT /v1/trading/exness-account/execution-type":       trader,
 	"POST /v1/trading/exness-account/deposit":             trader,
+	"GET /v1/trading/alarms":                              trader,
+	"POST /v1/trading/alarms":                             trader,
+	"PUT /v1/trading/alarms/margin":                       trader,
+	"PUT /v1/trading/alarms/{id}":                         trader,
+	"DELETE /v1/trading/alarms/{id}":                      trader,
 }
 
 // guard puts the access rule of pattern in front of h. A route without a rule stops the gateway from starting.

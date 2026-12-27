@@ -28,6 +28,11 @@ var forwarded = map[string]string{
 	"PUT /v1/trading/exness-account/leverage":             "trading.exness.leverage",
 	"PUT /v1/trading/exness-account/execution-type":       "trading.exness.execution_type",
 	"POST /v1/trading/exness-account/deposit":             "trading.exness.deposit",
+	"GET /v1/trading/alarms":                              "",
+	"POST /v1/trading/alarms":                             "",
+	"PUT /v1/trading/alarms/margin":                       "trading.alarms.margin",
+	"PUT /v1/trading/alarms/{id}":                         "",
+	"DELETE /v1/trading/alarms/{id}":                      "",
 }
 
 // forwardHandler sends the request to the caller's own engine as it is.

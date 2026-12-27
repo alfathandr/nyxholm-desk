@@ -65,6 +65,10 @@ type TradeNotificationEvent struct {
 	RiskAmount     FlexString `json:"riskAmount,omitempty"`     // bucket_low: sizing target of the bucket (account currency)
 	MaxRiskAmount  FlexString `json:"maxRiskAmount,omitempty"`  // bucket_low: hard per-trade cap the skip compares against
 	RiskAtMinLot   FlexString `json:"riskAtMinLot,omitempty"`   // bucket_low: all-in risk of the broker minimum lot
+	AlarmPrice     FlexString `json:"alarmPrice,omitempty"`     // price_alarm: the price the user asked for
+	MarginLevel    FlexString `json:"marginLevel,omitempty"`    // margin_low: equity / margin in percent
+	StopOutLevel   FlexString `json:"stopOutLevel,omitempty"`   // margin_low: level at which the broker closes positions
+	MarginCall     bool       `json:"marginCall,omitempty"`     // margin_low: the broker's own margin call level is reached
 	Model          FlexString `json:"model,omitempty"`          // llm_timeout / router events
 	TimeoutSeconds FlexString `json:"timeoutSeconds,omitempty"` // llm_timeout: engine wait (router timeout x attempts + margin)
 	// RouterTimeoutSeconds is the router's per-model timeoutSeconds behind TimeoutSeconds.

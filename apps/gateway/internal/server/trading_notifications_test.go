@@ -113,7 +113,7 @@ func TestNotificationsReachOnlyTheOwnerOfTheAccount(t *testing.T) {
 	budi, budiAccess := h.friend("budi@example.com")
 	dewiHdr, budiHdr := bearer(dewiAccess), bearer(budiAccess)
 
-	all := []string{"execution", "ratchet", "audit_cooldown", "system_health", "daily_report"}
+	all := []string{"execution", "ratchet", "audit_cooldown", "system_health", "daily_report", "alarm"}
 	h.notify(adminHdr, "081100000001", all...)
 	dewi.notify(dewiHdr, "0811-0000-0002", "execution", "system_health")
 	budi.notify(budiHdr, "+62 811 0000 0003", "execution")
@@ -186,7 +186,7 @@ func TestNotificationsReachOnlyTheOwnerOfTheAccount(t *testing.T) {
 		if json.Unmarshal(events.body, &list); len(list.Events) != map[string]int{"admin": 1, "dewi": 2, "budi": 2}[who] {
 			t.Errorf("%s sees %d events: %s", who, len(list.Events), events.body)
 		}
-		if got := strings.Contains(string(cfg.body), `"available":["execution","ratchet","audit_cooldown","system_health","daily_report"]`); got != (who == "admin") {
+		if got := strings.Contains(string(cfg.body), `"available":["execution","ratchet","audit_cooldown","system_health","daily_report","alarm"]`); got != (who == "admin") {
 			t.Errorf("%s: only the AI Autopilot writes a daily report: %s", who, cfg.body)
 		}
 	}

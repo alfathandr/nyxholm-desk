@@ -124,11 +124,13 @@ NEWS_BLACKOUT_AFTER = timedelta(minutes=10)
 def find_active_blackout(
     events: list[TradingCalendarEvent],
     now: datetime,
+    before: timedelta = NEWS_BLACKOUT_BEFORE,
+    after: timedelta = NEWS_BLACKOUT_AFTER,
 ) -> TradingCalendarEvent | None:
-    """Return the high-impact USD event if `now` is within 15m before to 10m after release."""
+    """The high-impact USD event whose release is close: from ``before`` it to ``after`` it."""
     now_ts = now.timestamp()
-    before_s = NEWS_BLACKOUT_BEFORE.total_seconds()
-    after_s = NEWS_BLACKOUT_AFTER.total_seconds()
+    before_s = before.total_seconds()
+    after_s = after.total_seconds()
     for event in events:
         if (event.time - before_s) <= now_ts <= (event.time + after_s):
             return event
@@ -144,9 +146,14 @@ class EconomicCalendar:
         self._events: dict[str, list[TradingCalendarEvent]] = {}
         self._fresh: set[str] = set()
 
-    async def active_blackout(self, now: datetime) -> TradingCalendarEvent | None:
+    async def active_blackout(
+        self,
+        now: datetime,
+        before: timedelta = NEWS_BLACKOUT_BEFORE,
+        after: timedelta = NEWS_BLACKOUT_AFTER,
+    ) -> TradingCalendarEvent | None:
         schedule = await self.snapshot(now)
-        return find_active_blackout(schedule.events, now)
+        return find_active_blackout(schedule.events, now, before, after)
 
     async def snapshot(self, now: datetime) -> TradingEconomicCalendar:
         async with self._lock:

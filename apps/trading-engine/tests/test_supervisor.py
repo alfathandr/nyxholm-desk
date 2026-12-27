@@ -49,6 +49,7 @@ class Gateway:
         self.reports: list[dict[str, Any]] = []
         self.tokens: list[str | None] = []
         self.status = 200
+        self.removed: list[str] = []
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -58,7 +59,8 @@ class Gateway:
                 outer.reports.append(json.loads(self.rfile.read(size)))
                 self.send_response(outer.status)
                 self.end_headers()
-                self.wfile.write(json.dumps({"engines": outer.engines}).encode())
+                body = {"engines": outer.engines, "removed": outer.removed}
+                self.wfile.write(json.dumps(body).encode())
 
             def log_message(self, *_a: Any) -> None:
                 pass
@@ -177,6 +179,17 @@ def test_a_removed_engine_stops_and_a_changed_one_restarts(
     until(sup, lambda: running(sup) == {"b"})
     assert a.poll() is not None and b.poll() is not None  # type: ignore[union-attr]
     assert "('NYX_AI_ENABLED', '1')" in child_env(gateway.engines[0]["port"])
+
+
+def test_the_files_of_a_deleted_user_go(sup: Supervisor, gateway: Gateway, tmp_path: Path) -> None:
+    for name in ("a", "b"):
+        gateway.add(name)
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "audit.jsonl").write_text("x")
+    gateway.engines = gateway.engines[:1]
+    gateway.removed = ["b", "a", "..", "../" + tmp_path.name]  # "a" runs again, the rest is no id
+    sup.step()
+    assert not (tmp_path / "b").exists() and (tmp_path / "a" / "audit.jsonl").exists()
 
 
 def test_no_engine_starts_without_memory(sup: Supervisor, gateway: Gateway) -> None:

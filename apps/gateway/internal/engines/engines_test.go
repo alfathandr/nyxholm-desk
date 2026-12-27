@@ -17,6 +17,7 @@ import (
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/pgtest"
 )
 
@@ -159,6 +160,62 @@ func TestEachEngineReachesOnlyItsSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.provisioned = map[string]bool{specs[0].ID: true, specs[1].ID: true}
+}
+
+func TestTheHistoryOfADeletedUserGoes(t *testing.T) {
+	r, st := newRegistry(t)
+	addUser(t, st, "admin")
+	gone := addUser(t, st, "user")
+	addAccount(t, st, gone, "1001")
+	call := func(engines string) string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"engines":{`+engines+`}}`))
+		req.Header.Set("Authorization", "Bearer "+supervisorToken)
+		w := httptest.NewRecorder()
+		if r.ServeHTTP(w, req); w.Code != 200 {
+			t.Fatalf("sync: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	call("")
+	specs, _ := r.Sync(t.Context(), Report{})
+	if len(specs) != 2 || specs[1].ID != gone {
+		t.Fatalf("specs: %+v", specs)
+	}
+	conn, err := pgx.Connect(t.Context(), specs[1].DatabaseURL) // the engine still has its connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(t.Context(), `CREATE TABLE t (v TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Tx(t.Context(), func(q *db.Queries) error {
+		return errors.Join(q.RetireEngine(t.Context(), gone), q.DeleteUser(t.Context(), gone))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	left := func() (n int) {
+		if err := st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM pg_roles WHERE rolname = $1) + (SELECT COUNT(*) FROM pg_namespace WHERE nspname = $1)`, SchemaName(gone)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if body := call(`"` + gone + `":{"state":"running"}`); strings.Contains(body, r.Token(gone)) || left() != 2 {
+		t.Fatalf("while the engine still runs its history stays: %d %s", left(), body)
+	}
+	next := addUser(t, st, "user")
+	addAccount(t, st, next, "1002")
+	specs2, _ := r.Sync(t.Context(), Report{})
+	if specs2[1].Port == specs[1].Port {
+		t.Fatal("the port of a running engine was given away")
+	}
+	if body := call(""); !strings.Contains(body, `"removed":["`+gone+`"]`) || left() != 0 {
+		t.Fatalf("after it stopped: %d %s", left(), body)
+	}
+	if body := call(""); !strings.Contains(body, `"removed":[]`) {
+		t.Fatalf("only once: %s", body)
+	}
 }
 
 func TestTokensAndSupervisor(t *testing.T) {

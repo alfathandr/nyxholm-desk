@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -152,14 +153,17 @@ class Supervisor:
         }
         return {"engines": engines, "availableBytes": self._available()}
 
-    def fetch(self) -> list[Spec]:
+    def fetch(self) -> tuple[list[Spec], list[str]]:
+        """The engines to run, and the ids of deleted users whose files can go."""
         request = urllib.request.Request(  # noqa: S310
             f"http://{self._gateway}{SYNC_PATH}",
             data=json.dumps(self.report()).encode(),
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
         )
         with self._http.open(request, timeout=30) as resp:
-            return [Spec.parse(raw) for raw in json.load(resp)["engines"]]
+            answer = json.load(resp)
+        removed = [str(x) for x in answer.get("removed") or []]
+        return [Spec.parse(raw) for raw in answer["engines"]], removed
 
     # One engine
 
@@ -279,7 +283,7 @@ class Supervisor:
 
     def step(self) -> bool:
         try:
-            specs = self.fetch()
+            specs, removed = self.fetch()
         except Exception as exc:  # noqa: BLE001 - any doubt keeps the running engines
             logger.warning(
                 "gateway not reachable, keeping %d engines (%s)",
@@ -289,6 +293,9 @@ class Supervisor:
             self.tend()
             return False
         self.apply(specs)
+        for engine_id in removed:
+            if _ID.match(engine_id) and engine_id not in self._engines:
+                shutil.rmtree(self._data / engine_id, ignore_errors=True)
         self.tend()
         return True
 

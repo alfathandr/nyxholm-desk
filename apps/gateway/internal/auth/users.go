@@ -302,6 +302,23 @@ func (u *Users) Update(ctx context.Context, id string, c Change) error {
 	})
 }
 
+// Delete removes a user with everything the gateway holds about them: sessions, bots, WhatsApp number, events and
+// Exness keys. The engine stops at the next call of the supervisor, and its history is dropped after that.
+func (u *Users) Delete(ctx context.Context, id string) (*db.User, error) {
+	user, err := u.managed(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return user, u.st.Tx(ctx, func(q *db.Queries) error {
+		for _, step := range []func(context.Context, string) error{q.RetireEngine, q.DeleteDeskEventsOf, q.DeleteUser} {
+			if err := step(ctx, id); err != nil {
+				return err
+			}
+		}
+		return q.ClearLoginAttempt(ctx, emailKey(user.Email))
+	})
+}
+
 // EnsureAdmin creates an admin, or gives an existing admin a new password and enables it. It is only reachable
 // from the command line on the server.
 func (u *Users) EnsureAdmin(ctx context.Context, email, name, password string) (created bool, err error) {

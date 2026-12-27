@@ -126,12 +126,30 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, 
 	return result.RowsAffected()
 }
 
+const deleteDeskEventsOf = `-- name: DeleteDeskEventsOf :exec
+DELETE FROM desk_events WHERE user_id = $1
+`
+
+func (q *Queries) DeleteDeskEventsOf(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, deleteDeskEventsOf, userID)
+	return err
+}
+
 const deletePasswordCode = `-- name: DeletePasswordCode :exec
 DELETE FROM password_codes WHERE user_id = $1
 `
 
 func (q *Queries) DeletePasswordCode(ctx context.Context, userID string) error {
 	_, err := q.db.ExecContext(ctx, deletePasswordCode, userID)
+	return err
+}
+
+const deleteUser = `-- name: DeleteUser :exec
+DELETE FROM users WHERE id = $1
+`
+
+func (q *Queries) DeleteUser(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteUser, id)
 	return err
 }
 
@@ -571,6 +589,15 @@ type PutPasswordCodeParams struct {
 
 func (q *Queries) PutPasswordCode(ctx context.Context, arg PutPasswordCodeParams) error {
 	_, err := q.db.ExecContext(ctx, putPasswordCode, arg.UserID, arg.CodeHash, arg.ExpiresAt)
+	return err
+}
+
+const retireEngine = `-- name: RetireEngine :exec
+INSERT INTO removed_engines (user_id, port) SELECT e.user_id, e.port FROM engines e WHERE e.user_id = $1
+`
+
+func (q *Queries) RetireEngine(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, retireEngine, userID)
 	return err
 }
 

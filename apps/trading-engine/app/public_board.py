@@ -241,6 +241,7 @@ _SKIP_TEXT = {
     "BLOCKED_SESSION": "Di luar jam sesi strategi.",
     "BLOCKED_SCHEDULE": "Di luar jadwal bot.",
     "BLOCKED_BLACKOUT": "Menunggu jendela rilis berita selesai.",
+    "BLOCKED_NEWS": "Menunggu rilis berita selesai.",
     "BLOCKED_STALE_QUOTE": "Harga belum segar.",
     "BLOCKED_NO_DATA": "Data harga belum cukup.",
     "BLOCKED_CONFLICT_DIRECTION": "Arahnya berlawanan dengan posisi yang ada.",

@@ -148,6 +148,11 @@ type RememberedSession struct {
 	ExpiresAt int64
 }
 
+type RemovedEngine struct {
+	UserID string
+	Port   int64
+}
+
 type Session struct {
 	ID          string
 	UserID      string

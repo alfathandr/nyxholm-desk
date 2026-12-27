@@ -221,6 +221,10 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	removed, err := r.dropRemoved(req.Context(), rep)
+	if err != nil {
+		r.log.Error("history of a deleted user not dropped yet", "err", err) // the next call tries again
+	}
 	specs, err := r.Sync(req.Context(), rep)
 	if err != nil {
 		r.log.Error("engine list failed", "err", err)
@@ -229,7 +233,7 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"engines": specs})
+	_ = json.NewEncoder(w).Encode(map[string]any{"engines": specs, "removed": removed})
 }
 
 // Sync stores a report and returns the engines that should run. Any error means "keep what is running": the
@@ -269,6 +273,39 @@ func (r *Registry) Sync(ctx context.Context, rep Report) ([]Spec, error) {
 	return specs, nil
 }
 
+// dropRemoved deletes the history of deleted users once the supervisor reports that their engine is gone. It returns
+// their ids, and the supervisor deletes the files of those engines.
+func (r *Registry) dropRemoved(ctx context.Context, rep Report) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT user_id FROM removed_engines`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	gone, dropped := []string{}, []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if _, running := rep.Engines[id]; !running {
+			gone = append(gone, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if err := deprovision(ctx, r.provisionURL, SchemaName(id)); err != nil {
+			return dropped, err
+		}
+		if _, err := r.db.ExecContext(ctx, `DELETE FROM removed_engines WHERE user_id = $1`, id); err != nil {
+			return dropped, err
+		}
+		dropped = append(dropped, id)
+	}
+	return dropped, nil
+}
+
 // assignPorts gives every engine a fixed port. A port is never reused, so an old address cannot reach a new user.
 func (r *Registry) assignPorts(ctx context.Context) (map[string]int, error) {
 	var missing bool
@@ -282,7 +319,7 @@ func (r *Registry) assignPorts(ctx context.Context) (map[string]int, error) {
 		}
 		defer func() { _ = tx.Rollback() }()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO engines (user_id, port, created_at)
- SELECT w.id, (SELECT COALESCE(MAX(port), $1) FROM engines) + ROW_NUMBER() OVER (ORDER BY w.role, w.id), $2
+ SELECT w.id, (SELECT COALESCE(MAX(port), $1) FROM (SELECT port FROM engines UNION ALL SELECT port FROM removed_engines) p) + ROW_NUMBER() OVER (ORDER BY w.role, w.id), $2
  FROM (`+wanted+`) w WHERE w.id NOT IN (SELECT user_id FROM engines)`, firstPort-1, r.now().Unix()); err != nil {
 			return nil, err
 		}

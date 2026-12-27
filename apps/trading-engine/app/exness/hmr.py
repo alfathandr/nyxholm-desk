@@ -34,6 +34,21 @@ def period_active(period: dict[str, Any], now: datetime) -> bool:
     return first <= at < last if first <= last else at >= first or at < last
 
 
+def period_window(period: dict[str, Any], now: datetime) -> tuple[datetime, datetime]:
+    """When the period starts and ends: the one that runs at ``now``, else the next one."""
+    start, end = str(period.get("start_time") or ""), str(period.get("end_time") or "")
+    if period.get("event_type") != "periodic":
+        begin, until = (datetime.fromisoformat(x).replace(tzinfo=UTC) for x in (start, end))
+        return begin, until
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    first, last = _in_week(start), _in_week(end)
+    length = last - first if first <= last else last - first + timedelta(days=7)
+    begin = midnight - timedelta(days=now.weekday() + 7) + first
+    while begin + length <= now:
+        begin += timedelta(days=7)
+    return begin, begin + length
+
+
 class HmrPeriods:
     def __init__(self) -> None:
         self._periods: dict[str, dict[str, Any]] = {}
@@ -59,14 +74,20 @@ class HmrPeriods:
             for p in self._periods.values()
         )
 
-    def of(self, instrument: str) -> list[dict[str, Any]]:
+    def of(self, instrument: str, now: datetime) -> list[dict[str, Any]]:
+        """Periods of the instrument that run or are still to come, the first one first."""
         canon = normalize_instrument(instrument)
-        return [
-            {
-                "eventType": p.get("event_type"),
-                "startTime": p.get("start_time"),
-                "endTime": p.get("end_time"),
-            }
+        found = [
+            (*period_window(p, now), p)
             for p in self._periods.values()
             if canon in {normalize_instrument(str(s)) for s in p.get("instruments") or []}
+        ]
+        return [
+            {
+                "startsAt": begin.isoformat(),
+                "endsAt": until.isoformat(),
+                "leverage": str(p["leverage"]) if p.get("leverage") else None,
+            }
+            for begin, until, p in sorted(found, key=lambda x: x[:2])
+            if until > now
         ]

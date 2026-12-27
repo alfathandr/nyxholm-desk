@@ -108,6 +108,7 @@ var routeAccess = map[string]map[string]who{
 		"PUT /v1/trading/accounts/x": signedIn, "DELETE /v1/trading/accounts/x": signedIn, "POST /v1/trading/accounts/x/activate": signedIn,
 		"POST /v1/trading/accounts/x/enable": signedIn, "POST /v1/trading/accounts/x/test": signedIn,
 	},
+	"DELETE /v1/users/{id}": {"DELETE /v1/users/" + someID: adminOnly},
 	"GET /v1/users/trading": {"GET /v1/users/trading": adminOnly},
 	"/v1/users/{id}/trading/": {
 		"GET /v1/users/" + someID + "/trading/account": adminOnly, "GET /v1/users/" + someID + "/trading/performance/summary": adminOnly,
@@ -133,6 +134,11 @@ var routeAccess = map[string]map[string]who{
 	"GET /v1/trading/exness-account":                      {"GET /v1/trading/exness-account": onEngine},
 	"PUT /v1/trading/exness-account/leverage":             {"PUT /v1/trading/exness-account/leverage": onEngine},
 	"PUT /v1/trading/exness-account/execution-type":       {"PUT /v1/trading/exness-account/execution-type": onEngine},
+	"GET /v1/trading/alarms":                              {"GET /v1/trading/alarms": onEngine},
+	"POST /v1/trading/alarms":                             {"POST /v1/trading/alarms": onEngine},
+	"PUT /v1/trading/alarms/margin":                       {"PUT /v1/trading/alarms/margin": onEngine},
+	"PUT /v1/trading/alarms/{id}":                         {"PUT /v1/trading/alarms/1": onEngine},
+	"DELETE /v1/trading/alarms/{id}":                      {"DELETE /v1/trading/alarms/1": onEngine},
 	"POST /v1/trading/exness-account/deposit":             {"POST /v1/trading/exness-account/deposit": onEngine},
 }
 
@@ -151,6 +157,7 @@ func botAccess() map[string]who {
 		"POST mm_hunter/start", "POST mm_hunter/stop", "POST mm_hunter/pause", "POST mm_hunter/resume",
 		"POST mm_hunter/reset-cooldown", "POST mm_hunter/reset-daily-state", "POST mm_hunter/close-positions", "POST mm_hunter/run-once",
 		"POST mm_hunter/release-unknown-orders", "GET mm_hunter/health", "GET mm_hunter/effective-config",
+		"GET mm_hunter/replay", "POST mm_hunter/replay", "DELETE mm_hunter/replay",
 		"PUT mm_hunter/instrument", "PUT mm_hunter/instruments/XAUUSD",
 		"GET mm_hunter/instrument-settings", "PUT mm_hunter/instrument-settings/XAUUSD", "DELETE mm_hunter/instrument-settings/XAUUSD",
 		"GET custom", "POST custom", "GET custom/guide", "POST custom/check", "DELETE custom/custom_0a1b2c3d",

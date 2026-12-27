@@ -21,6 +21,15 @@ FROM users ORDER BY users.role, users.created_at, users.id;
 -- name: UpdateUser :exec
 UPDATE users SET name = $1, disabled_at = $2 WHERE id = $3;
 
+-- name: RetireEngine :exec
+INSERT INTO removed_engines (user_id, port) SELECT e.user_id, e.port FROM engines e WHERE e.user_id = $1;
+
+-- name: DeleteDeskEventsOf :exec
+DELETE FROM desk_events WHERE user_id = $1;
+
+-- name: DeleteUser :exec
+DELETE FROM users WHERE id = $1;
+
 -- name: SetUserPassword :exec
 UPDATE users SET password_hash = $1 WHERE id = $2;
 

@@ -20,6 +20,7 @@ from app.accounts import (
     GatewayCredentialSource,
     env_credentials,
 )
+from app.alerts import AlertDesk
 from app.bot.autopilot import AIAutopilotRunner
 from app.bot.quant import compute_fibonacci_pivots
 from app.chat.hermes import HermesTradingChat
@@ -381,6 +382,7 @@ class TradingRuntime:
         # WhatsApp/desk events name the bot that owns the position or acted (botId/botName).
         self.notifier.bot_fields_fn = self._notification_bot_fields
         self.manual = ManualDesk(self)
+        self.alerts = AlertDesk(self)
         self.journal = Journal(self)
         # Autopilot LLM calls run one at a time.
         self.llm_gate = asyncio.Semaphore(1)
@@ -502,7 +504,7 @@ class TradingRuntime:
         return self._hmr_periods.active(instrument or self.active_instrument, utc_now())
 
     def hmr_periods(self, instrument: str) -> list[dict[str, Any]]:
-        return self._hmr_periods.of(instrument)
+        return self._hmr_periods.of(instrument, utc_now())
 
     def contract_size(self) -> Decimal:
         """Contract size of the active instrument on the connected account."""
@@ -870,6 +872,7 @@ class TradingRuntime:
         )
 
     async def _on_tick(self, tick: TickSnapshot) -> None:
+        self.alerts.on_quote(tick)
         # Wake the AI on urgent position events and enforce daily-loss / wind-down transitions
         await self.autopilot.on_tick(tick)
         await self._poll_real_positions_for_closes(tick)
@@ -1374,6 +1377,7 @@ class TradingRuntime:
         self.autopilot.start_background_loop()
         await self.pybots.start()
         self.manual.start()
+        self.alerts.start()
         self.journal.start()
         if self.real is None:
             logger.info("No Exness account connected yet")
@@ -1403,6 +1407,7 @@ class TradingRuntime:
                 pass
             self._exness_connect_task = None
         await self.manual.stop()
+        await self.alerts.stop()
         await self.journal.stop()
         await self.autopilot.stop_background_loop()
         await self.pybots.stop()
@@ -1861,6 +1866,7 @@ class TradingRuntime:
         if prev is not None and not self._quote_supersedes(prev, tick):
             return
         self._instrument_quotes[canon] = tick
+        self.alerts.on_quote(tick)
         if streamed:
             try:
                 self.pybots.hub.on_tick(tick)

@@ -76,6 +76,10 @@ func genericTitle(event string) string {
 		return "⏱️ *AI TIMEOUT*"
 	case "router_fallback":
 		return "🔀 *ROUTER AI BERALIH KE CADANGAN*"
+	case "price_alarm":
+		return "⏰ *HARGA TERCAPAI*"
+	case "margin_low":
+		return "⚠️ *MARGIN MENIPIS*"
 	case "bucket_low":
 		return "🪫 *KUOTA AI MENIPIS*"
 	case "llm_all_failed":
@@ -135,6 +139,18 @@ func formatGenericNotification(ev TradeNotificationEvent, fx IDRConverter) strin
 		}
 		if ev.CurrentPrice != "" {
 			lines = append(lines, fmt.Sprintf("• Harga baru broker: *%s*", ev.CurrentPrice))
+		}
+	}
+	if ev.AlarmPrice != "" {
+		lines = append(lines, fmt.Sprintf("• Alarm: *%s*", ev.AlarmPrice), fmt.Sprintf("• Harga sekarang: *%s*", ev.CurrentPrice))
+	}
+	if ev.MarginLevel != "" {
+		lines = append(lines, fmt.Sprintf("• Level margin: *%s%%*", ev.MarginLevel))
+		if ev.StopOutLevel != "" {
+			lines = append(lines, fmt.Sprintf("• Stop out di: %s%%. Broker menutup posisi pada level itu.", ev.StopOutLevel))
+		}
+		if ev.MarginCall {
+			lines = append(lines, "• Sudah di level margin call broker.")
 		}
 	}
 	if ev.AgeSeconds != "" {

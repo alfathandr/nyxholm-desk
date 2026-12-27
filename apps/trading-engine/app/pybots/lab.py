@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from bisect import bisect_right
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -19,8 +21,15 @@ from app.pybots.config import (
 )
 from app.pybots.insights import MIN_SAMPLE_DEFAULT, bucket_stats, utc_iso
 from app.pybots.market import TF_SECONDS, Quote
-from app.pybots.regime import compute_regime
-from app.pybots.strategies import ENTRY, EntrySignal, Skip, StrategyContext, reverse_signal
+from app.pybots.regime import RegimeSnapshot, compute_regime
+from app.pybots.strategies import (
+    ENTRY,
+    EntrySignal,
+    Skip,
+    StrategyContext,
+    manage_actions,
+    reverse_signal,
+)
 
 if TYPE_CHECKING:
     from app.pybots.orchestrator import PyBotsEngine
@@ -104,9 +113,8 @@ async def backtest(
 
 
 def _slice(bars: list[ind.Bar], tf: str, now: float, keep: int) -> list[ind.Bar]:
-    sec = TF_SECONDS[tf]
-    out = [b for b in bars if b.t + sec <= now]
-    return out[-keep:]
+    end = bisect_right(bars, now - TF_SECONDS[tf], key=lambda b: b.t)
+    return bars[max(0, end - keep) : end]
 
 
 def _replay(
@@ -120,13 +128,39 @@ def _replay(
     cs: float,
     max_hold_minutes: int,
     eng: PyBotsEngine,
+    *,
+    managed: bool = False,
+    step: Callable[[float], None] = lambda _now: None,
 ) -> dict[str, Any]:
+    """Every M1 close in ``lo..hi``. ``managed`` also runs the bot's own exit rules (BE+, trailing,
+    partial, time stop); without it a trade ends at its first SL or TP."""
     m1 = bars["M1"]
     prof = get_instrument_profile(inst)
     windows = eff.sessions()
     trades: list[dict[str, Any]] = []
     skips: dict[str, int] = {}
     closes: list[dict[str, Any]] = []
+
+    def look(bar: ind.Bar) -> RegimeSnapshot:
+        now = bar.t + 60.0
+        step(now)
+        return compute_regime(
+            inst,
+            {tf: _slice(b, tf, now, 320) for tf, b in bars.items()},
+            Quote(
+                instrument=inst,
+                bid=bar.c,
+                ask=bar.c + spread,
+                observed_at=now,
+                point_digits=prof.point_digits,
+                live=False,
+            ),
+            tick_mids=[],
+            median_spread=spread,
+            max_quote_age_ms=10**9,
+            now=datetime.fromtimestamp(now, UTC),
+        )
+
     i = 60
     while i < len(m1) - 1:
         bar = m1[i]
@@ -134,26 +168,12 @@ def _replay(
         if now < lo or now > hi:
             i += 1
             continue
-        raw = {tf: _slice(b, tf, now, 320) for tf, b in bars.items()}
-        close = bar.c
-        quote = Quote(
-            instrument=inst,
-            bid=close,
-            ask=close + spread,
-            observed_at=now,
-            point_digits=prof.point_digits,
-            live=False,
-        )
-        regime = compute_regime(
-            inst,
-            raw,
-            quote,
-            tick_mids=[],
-            median_spread=spread,
-            max_quote_age_ms=10**9,
-            now=datetime.fromtimestamp(now, UTC),
-        )
-        if windows and not _in_session(regime.wibMinute, windows):
+        regime = look(bar)
+        minute, weekday = regime.wibMinute, regime.wibWeekday
+        closed = eff.filters.blackoutWindowsWib
+        if (windows and not in_windows(minute, windows, weekday)) or (
+            closed and in_windows(minute, closed, weekday)
+        ):
             skips["BLOCKED_SESSION"] = skips.get("BLOCKED_SESSION", 0) + 1
             i += 1
             continue
@@ -186,20 +206,17 @@ def _replay(
             skips["BLOCKED_MIN_LOT_RISK"] = skips.get("BLOCKED_MIN_LOT_RISK", 0) + 1
             i += 1
             continue
-        trade, end_i = _simulate(sig, m1, i + 1, spread, max_hold_minutes, vol, cs)
+        if managed:
+            trade, end_i = _follow(bot, eff, sig, m1, i + 1, spread, vol, cs, look)
+        else:
+            trade, end_i = _simulate(sig, m1, i + 1, spread, max_hold_minutes, vol, cs)
         trade["openedAt"] = datetime.fromtimestamp(now, UTC).isoformat()
         trades.append(trade)
         closed_ts = m1[min(end_i, len(m1)) - 1].t + 60.0
+        trade["closedAt"] = datetime.fromtimestamp(closed_ts, UTC).isoformat()
         closes.insert(0, {"side": sig.side, "exit": trade["outcome"], "ts": closed_ts})
         i = max(end_i, i + 1)
     return _summarise(trades, skips)
-
-
-def _in_session(minute: int, windows: list[str]) -> bool:
-    try:
-        return in_windows(minute, windows)
-    except Exception:
-        return True
 
 
 def _simulate(
@@ -258,6 +275,112 @@ def _simulate(
     )
 
 
+def _follow(
+    bot: str,
+    eff: Any,
+    sig: EntrySignal,
+    m1: list[ind.Bar],
+    start: int,
+    spread: float,
+    vol: float,
+    cs: float,
+    look: Callable[[ind.Bar], RegimeSnapshot],
+) -> tuple[dict[str, Any], int]:
+    """Hold the position bar by bar: SL and TP inside the bar, the bot's own rules at its close."""
+    prof = get_instrument_profile(eff.instrument)
+    d = 1 if sig.side == "buy" else -1
+    ask = 0.0 if d > 0 else spread  # candles are bid; a sell closes at the ask
+    risk = abs(sig.entry - sig.stop_loss)
+    pos: dict[str, Any] = {
+        "position_id": "uji",
+        "side": sig.side,
+        "open_price": sig.entry,
+        "initial_sl": sig.stop_loss,
+        "stop_loss": sig.stop_loss,
+        "initial_tp": sig.take_profit,
+        "take_profit": sig.take_profit,
+        "initial_volume": vol,
+        "volume": vol,
+        "contract_size": cs,
+        "partial_done": 0,
+        "sl_state": "initial",
+        "best_price": sig.entry,
+        "layer": 1,
+        "opened_at": datetime.fromtimestamp(m1[start].t, UTC).isoformat(),
+    }
+    pnl = best = worst = 0.0
+    outcome, exit_px, why, j = "open", sig.entry, "", start
+
+    def book(price: float, volume: float) -> float:
+        return (price - sig.entry) * d * volume * cs
+
+    for j in range(start, len(m1)):
+        b = m1[j]
+        good, bad = (b.h, b.l) if d > 0 else (b.l + ask, b.h + ask)
+        best = max(best, (good - sig.entry) * d / risk)
+        worst = min(worst, (bad - sig.entry) * d / risk)
+        exit_px = b.c + ask
+        if (bad - pos["stop_loss"]) * d <= 0:  # SL first when both are inside the same bar
+            # A bar that opens past the stop fills at its open, not at the stop.
+            exit_px = min(pos["stop_loss"] * d, (b.o + ask) * d) * d
+            outcome = "sl"
+            break
+        if pos["take_profit"] is not None and (good - pos["take_profit"]) * d >= 0:
+            exit_px, outcome = float(pos["take_profit"]), "tp"
+            break
+        pos["best_price"] = max(pos["best_price"] * d, good * d) * d
+        regime = look(b)
+        ctx = StrategyContext(
+            instrument=eff.instrument,
+            cfg=eff,
+            regime=regime,
+            now_ts=b.t + 60.0,
+            positions=[pos],
+            lot_step=float(prof.volume_step),
+            min_lot=float(prof.volume_min),
+            min_stop_distance=float(prof.sl_plus_buffer),
+            point_digits=int(prof.point_digits),
+            live_bid=b.c,
+            live_ask=b.c + spread,
+        )
+        for action in manage_actions(bot, ctx, pos):
+            if action.kind == "close":
+                outcome, why = "bot", action.reason
+                break
+            if action.kind == "partial_close":
+                part = pos["volume"] * float(action.close_fraction or 0)
+                pnl += book(exit_px, part)
+                pos["volume"] = round(pos["volume"] - part, 8)
+            if action.new_sl is not None:
+                pos["stop_loss"] = action.new_sl
+            if action.sl_state:
+                pos["sl_state"] = action.sl_state
+            if action.mark_partial:
+                pos["partial_done"] = 1
+        if outcome == "bot":
+            break
+    pnl += book(exit_px, pos["volume"])
+    return (
+        {
+            "side": sig.side,
+            "entry": sig.entry,
+            "stopLoss": sig.stop_loss,
+            "takeProfit": sig.take_profit,
+            "exitPrice": exit_px,
+            "outcome": outcome,
+            "volume": vol,
+            "rMultiple": round(pnl / (risk * vol * cs), 4),
+            "pnlUsd": round(pnl, 4),
+            "mfeR": round(best, 3),
+            "maeR": round(worst, 3),
+            "heldMinutes": j - start + 1,
+            "reason": sig.reason,
+            "exitReason": why,
+        },
+        j + 1,
+    )
+
+
 def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str, Any]:
     rs = [t["rMultiple"] for t in trades]
     nets = [t["pnlUsd"] for t in trades]
@@ -275,14 +398,23 @@ def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str,
         peak = max(peak, cum)
         mdd = max(mdd, peak - cum)
     s["maxDrawdownUsd"] = round(mdd, 2)
+    daily: list[dict[str, Any]] = []
+    for t in trades:
+        day = insights.wib_iso(t["openedAt"])[:10]
+        if not daily or daily[-1]["day"] != day:
+            daily.append({"day": day, "trades": 0, "pnlUsd": 0.0})
+        daily[-1]["trades"] += 1
+        daily[-1]["pnlUsd"] = round(daily[-1]["pnlUsd"] + t["pnlUsd"], 4)
     return {
         "trades": len(trades),
         "summary": {"n": len(trades), **s},
         "outcomes": {
-            k: len([t for t in trades if t["outcome"] == k]) for k in ("tp", "sl", "timeout")
+            k: len([t for t in trades if t["outcome"] == k])
+            for k in ("tp", "sl", "timeout", "bot", "open")
         },
         "skipReasonBreakdown": dict(sorted(skips.items(), key=lambda kv: -kv[1])),
-        "sample": trades[:50],
+        "daily": daily,
+        "sample": trades[-50:],
         "durationOk": True,
         "generatedAt": (datetime.now(UTC) + timedelta(0)).isoformat(),
     }

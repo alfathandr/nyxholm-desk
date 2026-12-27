@@ -633,6 +633,36 @@ async def run_backtest(request: Request, bot_id: str, body: BacktestBody) -> Any
         return _handle(exc)
 
 
+class ReplayBody(_Body):
+    instrument: str | None = Field(None, max_length=40)
+    days: Literal[7, 14, 30] = 7
+
+
+@router.get("/{bot_id}/replay")
+async def replay_view(request: Request, bot_id: str) -> Any:
+    try:
+        return _engine(request).replay.view(bot_id)
+    except Exception as exc:
+        return _handle(exc)
+
+
+@router.post("/{bot_id}/replay")
+async def start_replay(request: Request, bot_id: str, body: ReplayBody) -> Any:
+    """Test the stored settings on the candles of the last days, in the background."""
+    try:
+        return _engine(request).replay.start(bot_id, body.instrument, body.days)
+    except Exception as exc:
+        return _handle(exc)
+
+
+@router.delete("/{bot_id}/replay")
+async def stop_replay(request: Request, bot_id: str) -> Any:
+    try:
+        return await _engine(request).replay.cancel(bot_id)
+    except Exception as exc:
+        return _handle(exc)
+
+
 class InstrumentBody(_Body):
     instrument: str = Field(..., max_length=40)
     updatedBy: str = Field("user", min_length=1, max_length=40)  # noqa: N815

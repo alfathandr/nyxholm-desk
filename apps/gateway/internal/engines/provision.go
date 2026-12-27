@@ -57,6 +57,37 @@ func provision(ctx context.Context, adminURL, name, password string) error {
 	})
 }
 
+// deprovision drops the schema and the database user of one engine. It is safe to repeat.
+func deprovision(ctx context.Context, adminURL, name string) error {
+	conn, err := pgx.Connect(ctx, adminURL)
+	if err != nil {
+		return errors.New("engines: cannot connect to drop a schema") // the error may quote the URL
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	role := pgx.Identifier{name}.Sanitize()
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('nyxholm-provision', 0))`); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, name).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		for i, sql := range []string{
+			"SET LOCAL lock_timeout = '3s'", // a session of the engine that still ends must not hold up the supervisor
+			fmt.Sprintf("GRANT %s TO CURRENT_USER WITH INHERIT TRUE", role),
+			fmt.Sprintf("DROP SCHEMA IF EXISTS %s CASCADE", role),
+			fmt.Sprintf("DROP OWNED BY %s", role),
+			fmt.Sprintf("DROP ROLE %s", role),
+		} {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return fmt.Errorf("engines: removal step %d of %s: %w", i, name, err)
+			}
+		}
+		return nil
+	})
+}
+
 // scramVerifier hashes a password the way PostgreSQL stores it, so the password itself never reaches a server log.
 func scramVerifier(password string) (string, error) {
 	const rounds = 4096

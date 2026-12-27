@@ -21,10 +21,11 @@ const (
 	CategoryAuditCooldown = "audit_cooldown"
 	CategorySystemHealth  = "system_health"
 	CategoryDailyReport   = "daily_report"
+	CategoryAlarm         = "alarm"
 )
 
 // AllWACategories lists every valid category in display order.
-var AllWACategories = []string{CategoryExecution, CategoryRatchet, CategoryAuditCooldown, CategorySystemHealth, CategoryDailyReport}
+var AllWACategories = []string{CategoryExecution, CategoryRatchet, CategoryAuditCooldown, CategorySystemHealth, CategoryDailyReport, CategoryAlarm}
 
 var (
 	// ErrInvalidNotificationConfig marks settings the user has to correct.
@@ -176,6 +177,8 @@ func EventCategory(event string) (string, bool) {
 		return CategoryRatchet, true
 	case "feed_stale", "order_rejected", "requote", "llm_timeout", "router_fallback", "llm_all_failed", "bucket_low", "bot_error":
 		return CategorySystemHealth, true
+	case "price_alarm", "margin_low":
+		return CategoryAlarm, true
 	case "daily_journal":
 		return CategoryDailyReport, true
 	}

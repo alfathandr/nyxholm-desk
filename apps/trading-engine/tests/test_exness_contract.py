@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.domain import InstrumentSpec, TickSnapshot
 from app.exness.client import ExnessRealAdapter, ExnessRestClient
-from app.exness.hmr import HmrPeriods, period_active
+from app.exness.hmr import HmrPeriods, period_active, period_window
 from app.exness.requote import is_requote_ack
 from app.ledger.origins import ORIGIN_PYTHON_BOT
 from app.ledger.pairing import pair_trades
@@ -290,6 +290,21 @@ def test_hmr_periods_follow_the_clock() -> None:
         {"event_type": "hmr_update", "upserted_periods": [news], "removed_period_ids": ["1"]}
     )
     assert hmr.active("BTCUSD", friday) and not hmr.active("XAUUSD", friday)
+    [period] = hmr.of("BTCUSD", friday)
+    assert (period["startsAt"], period["endsAt"], period["leverage"]) == (
+        "2026-05-01T17:00:00+00:00", "2026-05-01T19:00:00+00:00", "200"
+    )  # fmt: skip
+    assert hmr.of("BTCUSD", friday + timedelta(hours=1)) == []  # over
+    # A weekly period: the one that runs, then the next one.
+    start = friday.isoformat()
+    monday = friday + timedelta(days=2, hours=7)
+    for now, begin in (
+        (friday - timedelta(days=2), start),
+        (monday - timedelta(hours=1), start),
+        (monday, "2026-05-08T18:00:00+00:00"),
+    ):
+        assert period_window(weekend, now)[0].isoformat() == begin
+    assert period_window(weekend, friday)[1].isoformat() == "2026-05-04T01:00:00+00:00"
 
 
 def test_a_swap_booked_as_its_own_deal_belongs_to_the_trade() -> None:

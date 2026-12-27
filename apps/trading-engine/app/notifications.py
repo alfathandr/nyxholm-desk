@@ -22,6 +22,7 @@ CATEGORY_RATCHET = "ratchet"
 CATEGORY_AUDIT_COOLDOWN = "audit_cooldown"
 CATEGORY_SYSTEM_HEALTH = "system_health"
 CATEGORY_DAILY_REPORT = "daily_report"
+CATEGORY_ALARM = "alarm"
 CATEGORIES: frozenset[str] = frozenset(
     {
         CATEGORY_EXECUTION,
@@ -29,6 +30,7 @@ CATEGORIES: frozenset[str] = frozenset(
         CATEGORY_AUDIT_COOLDOWN,
         CATEGORY_SYSTEM_HEALTH,
         CATEGORY_DAILY_REPORT,
+        CATEGORY_ALARM,
     }
 )
 # Default (category, severity) per event name; mirrors tradingx.EventCategory in the gateway.
@@ -48,6 +50,8 @@ EVENT_DEFAULTS: dict[str, tuple[str, str]] = {
     "llm_timeout": (CATEGORY_SYSTEM_HEALTH, "warning"),
     "router_fallback": (CATEGORY_SYSTEM_HEALTH, "warning"),
     "llm_all_failed": (CATEGORY_SYSTEM_HEALTH, "critical"),
+    "price_alarm": (CATEGORY_ALARM, "warning"),
+    "margin_low": (CATEGORY_ALARM, "critical"),
     "bucket_low": (CATEGORY_SYSTEM_HEALTH, "warning"),
 }
 _PREFIX_DEFAULTS: tuple[tuple[str, tuple[str, str]], ...] = (

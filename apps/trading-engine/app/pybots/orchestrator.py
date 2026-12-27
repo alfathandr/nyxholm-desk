@@ -70,6 +70,7 @@ from app.pybots.execution import ExecutionBridge, OwnershipViolation, pnl_usd
 from app.pybots.exit_plan import exit_plan
 from app.pybots.market import MarketDataHub, Quote
 from app.pybots.regime import RegimeSnapshot, SharedRegimeEngine
+from app.pybots.replay import ReplayDesk
 from app.pybots.rules import Program
 from app.pybots.store import PyBotStore
 from app.pybots.strategies import (
@@ -210,6 +211,7 @@ class PyBotsEngine:
         self.store = PyBotStore(runtime.store)
         self.custom = CustomBots(runtime.store)
         self.hub = MarketDataHub(runtime)
+        self.replay = ReplayDesk(self)
         self.regime = SharedRegimeEngine(self.hub)
         self.bridge = ExecutionBridge(runtime, self.store)
         self._configs: dict[str, tuple[BotConfig, int]] = {}
@@ -465,6 +467,7 @@ class PyBotsEngine:
                 "PUT /{botId}/config/validate",
                 "GET /{botId}/config/history",
                 "POST /{botId}/backtest",
+                "GET|POST|DELETE /{botId}/replay",
                 "PUT /{botId}/instrument?dryRun= {instrument}",
                 "PUT /{botId}/instruments/{instrument}?dryRun= {enabled}",
                 "GET /{botId}/instrument-settings",
@@ -717,6 +720,7 @@ class PyBotsEngine:
 
     async def stop(self) -> None:
         self._running = False
+        await self.replay.stop()
         tasks = list(self._tasks.values())
         for t in tasks:
             t.cancel()
@@ -868,6 +872,7 @@ class PyBotsEngine:
         self._check_idle(bot, "dihapus")
         self.store.audit(bot, "LIFECYCLE", f"bot dihapus oleh {by}")
         self.guard.set_enabled(bot, False)
+        self.replay.forget(bot)
         self.custom.remove(bot)
 
     def reset_daily_state(
@@ -1480,14 +1485,17 @@ class PyBotsEngine:
                 f"spread {regime.spreadPrice} > {eff.filters.maxSpreadPrice}",
                 regime,
             )
-        try:
-            blackout = await self._rt.economic_calendar.active_blackout(datetime.now(UTC))
-        except Exception:
-            blackout = None
-        if blackout is not None:
-            return skip(
-                "BLOCKED_HOSTILE_REGIME", f"news blackout {getattr(blackout, 'name', '')}", regime
-            )
+        if eff.filters.pauseOnNews:
+            try:
+                news = await self._rt.economic_calendar.active_blackout(
+                    datetime.now(UTC),
+                    timedelta(minutes=eff.filters.newsMinutesBefore),
+                    timedelta(minutes=eff.filters.newsMinutesAfter),
+                )
+            except Exception:
+                news = None
+            if news is not None:
+                return skip("BLOCKED_NEWS", f"rilis {news.name}", regime, {"event": news.name})
 
         mine_all = self.store.open_positions(
             bot_id=bot, mode=mode, account_key=self._account_key_for(mode)

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from app import db
 from app.access import AccessMiddleware
 from app.api.accounts import router as accounts_router
+from app.api.alerts import router as alerts_router
 from app.api.journal import router as journal_router
 from app.api.manual import router as manual_router
 from app.api.public import router as public_router
@@ -178,6 +179,7 @@ def create_app(
     application.include_router(trading_router)
     application.include_router(manual_router)
     application.include_router(journal_router)
+    application.include_router(alerts_router)
     application.include_router(public_router)
     application.include_router(strategies_router)
     return application

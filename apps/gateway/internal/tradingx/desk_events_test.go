@@ -184,6 +184,10 @@ func TestDeterministicDeskMessages(t *testing.T) {
 		"Cek ulang: *2026-12-12 11:00:00 WIB*": {Event: "cooldown_started", Reason: "3 loss", RecheckAt: "2026-12-12T04:00:00Z"},
 		"Umur harga terakhir: *75 detik*":      {Event: "feed_stale", AgeSeconds: "75"},
 		"Alasan broker: Not enough money":      {Event: "order_rejected", Reason: "Not enough money"},
+		"Alarm: *2655.00*":                     {Event: "price_alarm", AlarmPrice: "2655.00", CurrentPrice: "2656.10"},
+		"Harga sekarang: *2656.10*":            {Event: "price_alarm", AlarmPrice: "2655.00", CurrentPrice: "2656.10"},
+		"Stop out di: 0%. Broker":              {Event: "margin_low", MarginLevel: "149.00", StopOutLevel: "0"},
+		"Sudah di level margin call":           {Event: "margin_low", MarginLevel: "29.00", MarginCall: true},
 		"Lot minimum broker: *0.01*":           {Event: "bucket_low", MinLot: "0.01", RiskAmount: "50"},
 		"Batas waktu: 4 detik":                 {Event: "llm_timeout", TimeoutSeconds: "4"},
 	}

@@ -202,6 +202,19 @@ class FiltersConfig(_Section):
             'mis. ["04:55-05:10", "Mon-Fri 19:25-19:40"]. Default kosong (tidak aktif).'
         ),
     )
+    pauseOnNews: bool = Field(
+        True,
+        description=(
+            "true (default): bot tidak membuka posisi di sekitar rilis data besar AS (CPI, PPI, "
+            "NFP, JOLTS, GDP, PCE, FOMC). Posisi yang terbuka tetap dikelola."
+        ),
+    )
+    newsMinutesBefore: int = Field(
+        15, ge=0, le=240, description="Jeda mulai sekian menit sebelum rilis."
+    )
+    newsMinutesAfter: int = Field(
+        10, ge=0, le=240, description="Jeda berakhir sekian menit setelah rilis."
+    )
     activeHoursWib: list[str] = Field(
         default_factory=list,
         max_length=10,
