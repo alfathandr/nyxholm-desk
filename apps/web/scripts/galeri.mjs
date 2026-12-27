@@ -40,7 +40,7 @@ export async function buildGallery() {
   });
 }
 
-/** Desain masih memuat bot dan mode yang sudah dihapus. Pilihan mode di pengaturan bot juga sudah tidak ada. */
+/** Desain masih memuat bot dan mode yang sudah dihapus. Pilihan mode di pengaturan bot juga sudah tidak ada. XAUUSD kini menerima Limit dan Stop. */
 const current = (html) =>
   html
     .replace(/hyper_scalper:(\{[^}]*\}|\[[^\]]*\]|"[^"]*"),/g, "")
@@ -48,6 +48,7 @@ const current = (html) =>
     .replaceAll('"shadow","demo_sim",', "")
     .replaceAll("hyper_scalper", "mm_hunter")
     .replaceAll('"demo_sim"', '"live"')
+    .replaceAll('types:["market"],', "")
     .replace("</head>", '<style>.nx-field:has([aria-label="Jenis aktif"]){display:none}</style></head>');
 /** Bundel desain: tanpa bot itu di saringan chart dan tanpa ikonnya di daftar ikon. Label akun real sekarang "Real". */
 const currentBundle = (js) => js.replace('"hyper_scalper",', "").replace(/,scalper:\w+/, "").replaceAll('live:"Live"', 'live:"Real"');

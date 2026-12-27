@@ -463,7 +463,7 @@ for (const w of [390, 1440])
     await page.getByRole("button", { name: /buka rencana order MM Hunter/ }).click();
     const chart = page.locator(".nx-chartbox").first();
     const pill = (await chart.locator(".nx-otag").first().boundingBox())!;
-    const tags = await chart.locator(".nx-ltag:not(:has-text('Wall'))").all();
+    const tags = await chart.locator(".nx-ltag:not(:has-text('Wall')), .nx-lvl").all();
     expect(tags.length).toBeGreaterThanOrEqual(3);
     const boxes = await Promise.all(tags.map(async (t) => (await t.boundingBox())!));
     for (const b of boxes) expect(b.x + b.width).toBeLessThan(pill.x);

@@ -29,6 +29,9 @@ async function serve(answer: (path: string) => unknown): Promise<Fake> {
 }
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
+/** Posisi ditutup broker karena Stop Loss atau Take Profit kena, bukan oleh pengguna. */
+const hit = async (account: string, position: string, reason: "sl" | "tp") =>
+  expect((await fetch(`http://127.0.0.1:4600/__uji/close/${account}/${position}/${reason}`, { method: "POST" })).status).toBe(200);
 const close = (page: Page, id: string) =>
   expect.poll(async () => (await call(page, "DELETE", `/trading/positions/${id}`)).status, { timeout: 30_000, intervals: [2000] }).toBe(202);
 
@@ -110,14 +113,74 @@ test("admin menyambungkan OpenWA dan Hermes, lalu notifikasi hanya sampai ke pem
     expect(sent().map(([to]) => to)).toEqual([friendChat]);
   });
 
-  let opened = "";
-  await test.step("order pengguna memberi tahu pengguna itu saja, tanpa memanggil Hermes", async () => {
+  await test.step("daftar sendiri menjadi pengguna biasa, lalu password diganti dengan kode dari WhatsApp", async () => {
+    const theirs = await open(browser);
+    const page = await theirs.newPage();
+    await page.goto(at("/daftar"));
+    await page.getByLabel("Nama").fill("Sari");
+    await page.getByLabel("Email").fill("sari@example.com");
+    await page.getByLabel("Nomor WhatsApp").fill("0811 0000 0003");
+    await page.getByLabel("Password", { exact: true }).fill("password-pertama-sari");
+    await page.getByRole("button", { name: "Daftar" }).click();
+    await expect(waiting(page)).toBeVisible();
+    const { body } = await call<{ items: { email: string; role: string }[] }>(admin, "GET", "/users");
+    expect(body.items.find((u) => u.email === "sari@example.com")?.role).toBe("user");
+    expect((await call(page, "GET", "/users")).status).toBe(403);
+
+    const other = await open(browser);
+    const forgot = await other.newPage();
+    await forgot.goto(at("/lupa-password"));
+    await forgot.getByLabel("Email").fill("sari@example.com");
+    const before = sent().length;
+    await forgot.getByRole("button", { name: "Kirim kode" }).click();
+    await expect.poll(() => sent().length, { timeout: 20_000 }).toBe(before + 1);
+    const [to, text] = sent()[before]!;
+    expect(to).toBe("6281100000003@c.us");
+    const code = /\b\d{6}\b/.exec(text.replace(to, ""))![0];
+    await forgot.getByLabel("Kode dari WhatsApp").fill(code);
+    await forgot.getByLabel("Password baru").fill("password-kedua-sari");
+    await forgot.getByRole("button", { name: "Simpan dan masuk" }).click();
+    await expect(waiting(forgot)).toBeVisible();
+    /* Perangkat yang masuk dengan password lama ikut keluar. */
+    await page.goto(at());
+    await expect(page.getByRole("heading", { name: "Masuk" })).toBeVisible();
+    for (const c of [theirs, other]) await c.close();
+  });
+
+  await test.step("order manual pengguna tidak mengirim pesan, Stop Loss yang kena baru mengirim, tanpa memanggil Hermes", async () => {
     const calls = hermes.seen.length;
     const before = sent().length;
-    opened = await buy(friend);
+    const opened = await buy(friend);
+    const levels = async () => {
+      const p = (await call<{ items: { id: string; stopLoss?: string | null; takeProfit?: string | null }[] }>(friend, "GET", "/trading/positions")).body.items.find((x) => x.id === opened);
+      return [Number(p?.stopLoss ?? 0), Number(p?.takeProfit ?? 0)];
+    };
+    expect(await levels()).toEqual([0, 0]);
+    const put = { instrument: "BTCUSD", orderType: "sltp", positionId: opened };
+    expect((await call(friend, "POST", "/trading/orders", { ...put, stopLoss: "90000" })).status).toBe(202);
+    await expect.poll(levels).toEqual([90000, 0]);
+    const order = async () => (await items(friend, "/trading/orders")).find((x) => x.positionId === opened)?.id;
+    await expect.poll(order).toBeTruthy();
+    const level = async (body: unknown) => expect((await call(friend, "PATCH", `/trading/orders/${await order()}`, body)).status).toBe(202);
+    await level({ takeProfit: "99000" });
+    await expect.poll(levels).toEqual([90000, 99000]);
+    await level({ stopLoss: "90500" });
+    await expect.poll(levels).toEqual([90500, 99000]);
+    await level({ stopLoss: null, takeProfit: null });
+    await expect.poll(levels).toEqual([0, 0]);
+    expect((await call(friend, "POST", "/trading/orders", { ...put, stopLoss: "90000" })).status).toBe(202);
+    const second = await buy(friend);
+    const all = await call<unknown>(friend, "POST", "/trading/positions/close-many", { which: "all" });
+    expect(all.status, JSON.stringify(all.body)).toBeLessThan(300);
+    await expect.poll(() => items(friend, "/trading/positions")).toEqual([]);
+    expect(second).not.toBe(opened);
+    const kept = await buy(friend);
+    await friend.waitForTimeout(5_000);
+    expect(sent().length).toBe(before);
+    await hit("10010004", kept, "sl");
     await expect.poll(() => sent().length, { timeout: 60_000 }).toBeGreaterThan(before);
     expect(sent().slice(before).map(([to]) => to)).toEqual([friendChat]);
-    expect(sent()[before]![1]).toContain("BTCUSD");
+    expect(sent()[before]![1]).toMatch(/Manual Kena (Stop Loss|SL\+|Break Even) Buy BTC\/USD/); // tergantung harga saat itu
     expect(hermes.seen.length).toBe(calls);
     for (const path of ["/wa/connection", "/wa/sessions", "/hermes/profiles", "/trading/ai/config", "/trading/events/settings"])
       expect((await call(friend, "GET", path)).status, path).toBe(403);
@@ -127,7 +190,7 @@ test("admin menyambungkan OpenWA dan Hermes, lalu notifikasi hanya sampai ke pem
 
   await test.step("order admin memberi tahu admin saja, dan lonceng masing-masing berbeda", async () => {
     const before = sent().length;
-    await buy(admin);
+    await hit("10010001", await buy(admin), "tp");
     await expect.poll(() => sent().length, { timeout: 60_000 }).toBeGreaterThan(before);
     expect(new Set(sent().slice(before).map(([to]) => to))).toEqual(new Set([ownerChat]));
     /* Kontrol: Hermes tiruan memang mencatat panggilan dari akun admin. */
@@ -139,10 +202,12 @@ test("admin menyambungkan OpenWA dan Hermes, lalu notifikasi hanya sampai ke pem
   });
 
   await test.step("OpenWA mati: posisi tetap bisa ditutup, dan kegagalannya tercatat", async () => {
+    const [opened, last] = [await buy(friend), await buy(friend)];
     wa.server.closeAllConnections();
     await new Promise((done) => wa.server.close(done));
     await close(friend, opened);
-    expect(await items(friend, "/trading/positions")).toEqual([]);
+    await hit("10010004", last, "sl");
+    await expect.poll(() => items(friend, "/trading/positions"), { timeout: 40_000 }).toEqual([]);
     await expect
       .poll(async () => (await call<{ events: { waDeliveryStatus?: string }[] }>(friend, "GET", "/trading/events")).body.events.some((e) => e.waDeliveryStatus === "failed"), {
         timeout: 60_000,

@@ -78,7 +78,8 @@ export async function connect(page: Page, number: string): Promise<void> {
   await form.getByLabel("API secret", { exact: true }).fill(pem);
   await form.getByRole("button", { name: "Hubungkan" }).click();
 }
-export async function buy(page: Page): Promise<string> {
+/** Order manual tanpa Stop Loss, seperti bawaan tombol Buy cepat, kecuali diminta. */
+export async function buy(page: Page, stopLoss = false): Promise<string> {
   expect((await call(page, "PUT", "/trading/instrument", { instrument: "BTCUSD" })).status).toBe(200);
   let bid = 0;
   await expect
@@ -92,7 +93,7 @@ export async function buy(page: Page): Promise<string> {
     instrument: "BTCUSD",
     side: "buy",
     volume: "0.01",
-    stopLoss: (bid - 200).toFixed(2),
+    ...(stopLoss ? { stopLoss: (bid - 200).toFixed(2) } : {}),
   });
   expect(r, JSON.stringify(r.body)).toMatchObject({ status: 202, body: { status: "confirmed" } });
   return r.body.positionId;

@@ -113,6 +113,7 @@ test("Hermes: ubah model tanpa menghapus setelan lain atau kunci, pilih profil, 
     isDefault: true,
   });
   /* Kunci baru yang salah: perubahannya sudah tersimpan, jadi pesannya harus mengatakan itu. */
+  await expect(one.getByRole("button", { name: "Ubah" })).toBeVisible();
   mock.edit((s) => (s.badHermes = true));
   await one.getByRole("button", { name: "Ubah" }).click();
   await one.getByLabel("API key", { exact: true }).fill("salah");

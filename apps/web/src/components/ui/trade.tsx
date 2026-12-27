@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
-import { Icon, IconButton, Button, Segmented, Stepper, Switch, BotBadge, ModeTag, Delta, InstrumentMark, cx } from "./base";
+import { Icon, IconButton, Button, Segmented, Stepper, BotBadge, ModeTag, Delta, InstrumentMark, cx } from "./base";
 import type {
   OrderBookProps,
   OrderTicketProps,
@@ -66,6 +66,7 @@ export function OrderTicket({
   action,
   busy,
   info,
+  levels,
 }: OrderTicketProps) {
   const step = 10 ** -digits * 10;
   return (
@@ -107,8 +108,7 @@ export function OrderTicket({
       ) : null}
       <Stepper label="Lot" value={lot} onChange={onLot} min={lotStep} max={maxLot} step={lotStep} digits={2} />
       <div className="nx-two">
-        <Switch label="Pasang SL" checked={sl !== null} onChange={(on) => onSl?.(on ? NaN : null)} />
-        <Switch label="Pasang TP" checked={tp !== null} onChange={(on) => onTp?.(on ? NaN : null)} />
+        {levels}
         {sl === null ? (
           tp === null ? null : <span />
         ) : (

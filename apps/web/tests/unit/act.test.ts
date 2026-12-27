@@ -41,7 +41,7 @@ describe("alasan penolakan", () => {
     expect(explainText("SPREAD_TOO_WIDE:unknown")).toBe("SPREAD_TOO_WIDE:unknown");
   });
   test("batas permintaan dan kode gateway", () => {
-    expect(explain(new ApiError("Coba lagi dalam 42 detik.", 429, "trading_write_rate_limited", [], 42))).toBe(
+    expect(explain(new ApiError("Coba lagi dalam 42 detik.", 429, "password_code_limited", [], 42))).toBe(
       "Coba lagi dalam 42 detik.",
     );
     expect(explain(new ApiError("Exness API rate limit exceeded", 429, "broker_rate_limited", [], 7))).toContain("7 detik");

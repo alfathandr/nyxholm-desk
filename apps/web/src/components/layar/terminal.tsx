@@ -410,6 +410,12 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       onSl={(n) => up({ sl: level(n) })}
       tp={tp === null ? null : Number(tp)}
       onTp={(n) => up({ tp: level(n) })}
+      levels={
+        <>
+          <Switch label="Pasang SL" checked={sl !== null} onChange={(on) => up({ sl: level(on ? NaN : null) })} />
+          <Switch label="Pasang TP" checked={tp !== null} onChange={(on) => up({ tp: level(on ? NaN : null) })} />
+        </>
+      }
       digits={digits}
       risk={cash(t.desk, at(sl))}
       target={cash(t.desk, at(tp))}

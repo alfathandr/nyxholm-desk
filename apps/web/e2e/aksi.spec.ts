@@ -553,6 +553,8 @@ for (const [name, size] of [["ponsel", PHONE], ["desktop", DESK]] as const)
     });
     await open(page, "/terminal", size);
     const bar = page.getByRole("group", { name: "Tutup banyak posisi" }).first();
+    await expect(bar).toBeVisible();
+    await expect(page.locator(".nx-sk")).toHaveCount(0);
     await page.screenshot({ path: `test-results/tutup-${name}.png` });
     for (const [label, which, left] of [["untung", "profit", 3], ["rugi", "loss", 1], ["semua", "all", 0]] as const) {
       await bar.getByRole("button", { name: `Tutup ${label}` }).click();

@@ -473,6 +473,8 @@ export interface OrderTicketProps {
   busy?: boolean;
   /** Di bawah judul, misalnya tautan ke syarat instrumen. */
   info?: ReactNode;
+  /** Pilihan memakai Stop Loss dan Take Profit atau tidak, di atas kedua kolomnya. */
+  levels?: ReactNode;
   onSubmit?: () => void;
 }
 export interface PositionCardProps {
