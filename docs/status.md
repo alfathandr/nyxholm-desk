@@ -233,12 +233,43 @@ Kode dibandingkan dengan dokumentasi resmi di `https://www.exness-api.com` (pand
 | `cocokkan` menganggap biaya swap sebagai selisih hasil | Dihitung sebagai biaya |
 | Host alternatif resmi `*.exness-api.com` ditolak gateway | Diizinkan |
 
-## Batas order manual
+## Order manual, daftar sendiri, dan kode WhatsApp
 
-| Aksi | Batas per sesi |
+Permintaan pemilik, 27 Desember 2026.
+
+| Fitur Exness | Di aplikasi |
 |---|---|
-| Buka posisi, pasang order, ubah order atau Stop Loss dan Take Profit | 10 per menit dan 60 per jam, dihitung bersama |
-| Tutup posisi, batalkan order, kill switch | Tidak dibatasi. Keputusan pemilik, 27 Desember 2026 |
+| Market, Limit, Stop, dengan atau tanpa Stop Loss dan Take Profit | Ya, di empat instrumen |
+| Ubah dan batalkan pending order | Panel, atau digeser di chart |
+| Pasang, geser, dan hapus Stop Loss serta Take Profit | Label di chart, atau panel |
+| Tutup sebagian, Close By | Panel tutup posisi |
+| Riwayat order | Riwayat, tab Order |
+| Syarat instrumen: jam, swap, margin, langkah lot | Tautan Syarat di tiket |
+| Leverage, tipe eksekusi, deposit demo, batas permintaan | Halaman Akun |
+| Tutup untung, tutup rugi, tutup semua | Tiga tombol di daftar posisi. Dikerjakan engine satu per satu, dan yang gagal dilaporkan |
+| Trailing Stop | Tidak ada di API Exness, jadi dijalankan engine. Berhenti bila server mati |
+| Stop limit, OCO, masa berlaku order | Tidak ada di API Exness, tidak ditampilkan |
+
+| Batas order manual | Keadaan |
+|---|---|
+| Jumlah order dan posisi, jam trading, jeda, rugi harian | Dihapus untuk order manual. Bot dan AI tetap memakainya |
+| Lot per order, total lot, spread, risiko bila ada Stop Loss | Tetap, dan diubah pengguna sendiri di Batas risiko |
+| Margin, lot minimum, jarak level, batas permintaan | Dari Exness, tidak bisa dilepas |
+| Kill switch | Tetap menahan order sampai direset |
+
+| Akun | Keadaan |
+|---|---|
+| Daftar | Halaman `/daftar`. Akun pertama di database menjadi admin, dikunci dalam satu transaksi supaya dua pendaftar bersamaan tidak sama-sama menjadi admin |
+| Lupa password | Halaman `/lupa-password`: kode 6 digit ke WhatsApp, berlaku 10 menit, lima percobaan |
+| Ganti password | Dengan kode WhatsApp atau password sekarang. Perangkat lain dikeluarkan |
+| Nomor WhatsApp | Diisi saat mendaftar, diganti di halaman Akun. Kepemilikannya tidak diverifikasi |
+| Batas | Daftar 5 per jam per IP. Kode 3 per jam dan 6 per hari per akun, 10 per jam per IP |
+
+Yang perlu diketahui:
+
+- Siapa pun yang tahu alamatnya bisa mendaftar, dan yang pertama menjadi admin. Pemilik mendaftar segera setelah pemasangan.
+- Kode hanya terkirim setelah admin menyambungkan OpenWA. Sebelum itu password admin direset dengan `gateway admin <email>`.
+- Order cepat bawaannya tanpa Stop Loss. Sakelar "SL dan TP otomatis di order cepat" ada di setelan Terminal.
 
 ## Belum diuji
 

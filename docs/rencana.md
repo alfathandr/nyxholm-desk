@@ -26,6 +26,8 @@ Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen da
 | D14 | Halaman koneksi Hermes dan OpenWA hanya untuk admin |
 | D15 | Halaman tamu tetap ada |
 | D16 | Repo terpisah, alamat uji terpisah |
+| D17 | Pengguna mendaftar sendiri. Akun pertama otomatis admin, berikutnya pengguna biasa. Lupa dan ganti password memakai kode lewat OpenWA |
+| D18 | Order manual tanpa batas jumlah, waktu, dan rugi harian, dan boleh tanpa Stop Loss. Aksi manual tidak memberi notifikasi, kecuali trigger yang kena |
 
 Anggapan yang belum dibantah pemilik: admin hanya melihat akun pengguna dan tidak bisa mengirim order di sana, halaman pengguna memberi tahu bahwa admin bisa melihat datanya, chart tamu mengambil data dari engine admin, dan riwayat dari Nyxholm lama tidak dipindahkan.
 
@@ -104,11 +106,11 @@ Diperiksa di gateway pada setiap permintaan. Layar hanya mengikuti hasilnya.
 
 ## 6. Login
 
-1. Pendaftaran tertutup. Admin membuat pengguna dari aplikasi. Admin pertama dibuat dengan satu perintah di server.
+1. Pendaftaran terbuka. Akun pertama otomatis menjadi admin, berikutnya pengguna biasa (D17). Admin juga bisa membuat pengguna dari aplikasi.
 2. Password minimal 12 karakter, disimpan dengan Argon2id.
 3. Sesi memakai kode lama: access token 15 menit di memori, cookie refresh `HttpOnly`, `Secure`, `SameSite=Strict`. Diperpanjang selama dipakai, 30 hari bila diingat.
 4. Percobaan gagal dibatasi per email dan per IP, dengan jeda yang makin lama. Pesan gagal tidak menyebut apakah emailnya terdaftar.
-5. Lupa password: admin membuat password baru untuk pengguna. Password admin direset dengan perintah di server.
+5. Lupa password: kode sekali pakai dikirim ke WhatsApp pengguna. Bila OpenWA tidak tersambung, admin membuat password baru untuk pengguna, dan password admin direset dengan perintah di server.
 6. Halaman akun menampilkan perangkat yang masuk dan tombol keluar dari semua perangkat.
 
 Password menjadi satu-satunya kunci ke akun uang sungguhan. Risiko ini diterima pemilik (D5).
@@ -144,7 +146,7 @@ Backup: `pg_dump` terenkripsi setiap hari, disimpan di luar VPS. Pemulihannya di
 
 | Layar | Isi |
 |---|---|
-| Masuk | Email dan password, tautan ke halaman tamu |
+| Masuk, Daftar, Lupa password | Email dan password, nomor WhatsApp, kode, tautan ke halaman tamu |
 | Belum ada akun Exness | Langkah menghubungkan akun. Order dan bot nonaktif. Menggantikan demo sim |
 | Pengguna (admin) | Buat, nonaktifkan, reset password, pilih bot, saldo dan PnL ringkas, status engine, pemakaian memori |
 | Detail pengguna (admin) | Posisi, riwayat, dan performa, lihat saja |

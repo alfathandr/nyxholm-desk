@@ -47,7 +47,11 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Mode `demo_sim` dan `shadow` sudah dihapus dan tidak dikembalikan. Mode engine hanya `none` (belum ada akun) dan `real`, mode bot hanya `off` dan `live`. Tanpa akun, order, chat, dan bot terkunci, sedangkan chart dan Rekomendasi Entry tetap jalan. Label Demo atau Real mengikuti jenis akun Exness dan selalu terlihat.
 - `confirmLive: true` hanya dikirim setelah konfirmasi eksplisit dari pengguna di layar.
 - Buy dan Sell cepat langsung terkirim saat ditekan, juga di akun `real`. Ini keputusan pemilik, jangan ditambah konfirmasi atau tekan-tahan.
-- Buka posisi wajib menyertakan `stopLoss`, dan nilainya terlihat sebelum tombol ditekan.
+- Order manual boleh tanpa `stopLoss`. Bot dan AI tetap wajib menyertakannya. Level yang ikut terkirim selalu terlihat sebelum tombol ditekan.
+- Order manual tidak dibatasi jumlah, jam, atau rugi harian. Jangan menambahkannya lagi. Batas lot, total lot, dan spread adalah setelan pengguna sendiri.
+- Aksi manual yang berhasil tidak memunculkan pesan di layar dan tidak mengirim WhatsApp. Yang diberitahukan hanya trigger yang kena (Stop Loss, Take Profit, pending order terisi, stop out), kegagalan, dan aksi bot atau AI.
+- Trailing Stop tidak ada di API Exness dan dijalankan engine. Teks di layar harus mengatakan bahwa ia berhenti bila server mati.
+- Fitur order mengikuti API Exness. Jangan menampilkan jenis order yang tidak ada di sana (stop limit, OCO, masa berlaku).
 - Satu `Idempotency-Key` per niat, dipakai ulang saat dicoba lagi. Jangan retry order secara otomatis. Hasil tidak pasti: muat ulang posisi dan order.
 - `POST /v1/trading/chat/stream` bisa mengeksekusi order di server. Itu aturan yang sengaja ditetapkan pemilik di backend: jangan dibatasi, jangan ditambah konfirmasi, dan jangan diusulkan untuk diubah. Chat berfungsi di akun Exness demo maupun real. Seperti aksi lain, chat nonaktif saat offline.
 - Kill switch menutup semua posisi dan membatalkan pending order. Teks di layar harus mengatakan itu.
@@ -58,9 +62,11 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 
 ## Login dan hak akses
 
-- Login hanya email dan password. Pendaftaran tertutup. Admin dibuat dan direset lewat `gateway admin <email>` di server, dan aplikasi hanya bisa membuat role `user`.
+- Login hanya email dan password. Pendaftaran terbuka di `/daftar`. Akun pertama di database menjadi `admin`, berikutnya selalu `user`. `gateway admin <email>` di server tetap ada sebagai jalan darurat.
+- Lupa dan ganti password memakai kode sekali pakai yang dikirim lewat OpenWA milik admin ke nomor pengguna. Kode disimpan sebagai hash dan tidak masuk log.
+- OpenWA diatur admin dan dipakai semua pengguna. Penerimanya selalu nomor pemilik akun, ditentukan gateway.
 - Setiap rute gateway punya aturan di `internal/auth/gates.go` atau `internal/server/access.go`. Rute tanpa aturan membuat gateway menolak menyala. Rute baru juga masuk tabel di `access_test.go`, yang memanggilnya sebagai admin, pengguna, dan tamu.
-- Pesan login gagal harus sama untuk email yang terdaftar dan tidak.
+- Pesan login gagal dan jawaban permintaan kode harus sama untuk email yang terdaftar dan tidak. Pendaftaran memang memberi tahu bila email sudah dipakai.
 - Layar milik `user` tidak meminta rute khusus admin sama sekali. `useAdmin()` hanya untuk tampilan.
 
 ## Offline dan PWA

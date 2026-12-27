@@ -89,13 +89,15 @@ sudo tail -n +1 secrets/kek secrets/app_database_url secrets/penyedia_database_u
 
 GitHub, Actions, **deploy**, **Run workflow**, dengan **Pasang di VPS** menyala. Bila ada container yang tidak sehat, skrip kembali ke versi sebelumnya dan workflow menjadi merah.
 
-Lalu buat akun admin di VPS. Password diketik dua kali dan tidak terlihat:
+**Segera** buka `https://trade-uji.alfathandr.tech/daftar` dan buat akun Anda. Akun pertama yang terdaftar menjadi admin, dan pendaftaran terbuka untuk siapa pun yang tahu alamatnya. Setelah masuk, pastikan menu **Pengguna** tampil.
+
+Bila ingin admin sudah ada sebelum halaman dibuka orang lain, buat lewat VPS. Password diketik dua kali dan tidak terlihat:
 
 ```bash
 docker compose exec desk-gateway /gateway admin <email Anda> <nama>
 ```
 
-Perintah yang sama mengganti password admin bila lupa.
+Perintah yang sama mengganti password admin bila lupa dan OpenWA belum tersambung.
 
 ## 6. Akun Exness demo
 
@@ -108,8 +110,9 @@ Jangan memasukkan akun real sebelum Fase 8.
 ## 7. OpenWA, Hermes, dan pengguna lain
 
 - Halaman **Koneksi**: isi alamat dan API key OpenWA dan Hermes, lalu tekan Tes. Bila OpenWA berjalan di VPS yang sama dan terhubung ke `proxy_net`, alamatnya `http://<nama container>:<port>` dengan **Jaringan privat** dinyalakan.
+- OpenWA itu dipakai semua pengguna, dan setiap pesan dikirim ke nomor pemilik akunnya. Kode lupa password juga lewat sini, jadi sambungkan sebelum mengundang orang lain.
 - Halaman **Akun**: isi nomor WhatsApp Anda, lalu kirim pesan uji.
-- Halaman **Pengguna**: buat akun teman dan pilih botnya. Mereka mengisi akun Exness dan nomor WhatsApp sendiri.
+- Teman mendaftar sendiri di `/daftar` dan mengisi akun Exness sendiri. Di halaman **Pengguna** Anda memilih bot yang muncul untuk mereka, atau menonaktifkan akun yang tidak dikenal.
 
 ## 8. Cadangan harian
 
