@@ -116,11 +116,13 @@ test("lima bot tersimpan mengunci impor, dan tanpa izin bagian ini tidak ada", a
   await expect(card(page)).toContainText("Hapus salah satu untuk menambah yang baru.");
   await shot(page, "bot-impor-desktop");
 
+  /* Halaman lama ditinggalkan dulu. Permintaan berkalanya bisa tiba setelah catatan dikosongkan. */
+  await page.goto("about:blank");
   mock.edit((s) => {
     Object.assign(s.user, { role: "user", bots: ["mm_hunter"] });
     s.calls.length = 0;
   });
-  await page.reload();
+  await page.goto(at("/bot"));
   await expect(page.getByRole("switch", { name: "Matikan MM Hunter" }).first()).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   await expect(page.getByText("Satu A")).toHaveCount(0);
