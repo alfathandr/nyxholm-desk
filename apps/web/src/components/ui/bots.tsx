@@ -436,6 +436,7 @@ export function ConfirmSheet({
   onCancel,
   busy,
   blocked,
+  children,
 }: ConfirmSheetProps) {
   const [ok, setOk] = useState(!acknowledge);
   return (
@@ -453,6 +454,7 @@ export function ConfirmSheet({
           ))}
         </dl>
       ) : null}
+      {children}
       {acknowledge ? (
         <label className="nx-ack">
           <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />

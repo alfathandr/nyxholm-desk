@@ -263,15 +263,108 @@ test.describe("akun sendiri", () => {
     await page.goto(at("/akun"));
     const form = page.getByRole("form", { name: "Ganti password" });
     const save = form.getByRole("button", { name: "Simpan password baru" });
-    await form.getByLabel("Password sekarang").fill("bukan-password-saya");
+    await form.getByRole("radio", { name: "Password sekarang" }).click();
+    await form.getByLabel("Password sekarang", { exact: true }).last().fill("bukan-password-saya");
     await form.getByLabel("Password baru").fill("password-baru-saya");
     await save.click();
     await expect(form.getByRole("alert")).toHaveText("Password sekarang salah.");
-    await form.getByLabel("Password sekarang").fill("password-contoh");
+    await form.getByLabel("Password sekarang", { exact: true }).last().fill("password-contoh");
     await save.click();
     await expect(form.getByRole("status")).toContainText("Password diganti.");
     await expect(form.getByLabel("Password baru")).toHaveValue("");
     await expect(card(page, "Perangkat yang masuk")).not.toContainText("Safari di iPhone");
+  });
+});
+
+test.describe("daftar dan kode WhatsApp", () => {
+  test("daftar sendiri lalu langsung masuk, dan emailnya tidak bisa dipakai dua kali", async ({ page, mock }) => {
+    mock.scenario("belum-masuk");
+    await page.goto(at("/login"));
+    await page.getByRole("link", { name: "Buat akun" }).click();
+    await expect(page).toHaveURL(url("/daftar"));
+    const go = page.getByRole("button", { name: "Daftar" });
+    await expect(go).toBeDisabled();
+    await page.getByLabel("Nama").fill("Teman Baru");
+    await page.getByLabel("Email").fill("teman@example.com");
+    await page.getByLabel("Nomor WhatsApp").fill("0812 3456 7890");
+    await page.getByLabel("Password", { exact: true }).fill("password-saya-1");
+    await axe(page);
+    await page.screenshot({ path: "test-results/daftar.png" });
+    await go.click();
+    await expect(page.locator("main").getByRole("alert")).toHaveText("Email ini sudah dipakai.");
+    await page.getByLabel("Email").fill("baru@example.com");
+    await go.click();
+    await expect(page).toHaveURL(url());
+    expect(mock.calls().filter((c) => c.path === "/auth/register").at(-1)!.body).toEqual({
+      name: "Teman Baru",
+      email: "baru@example.com",
+      phone: "0812 3456 7890",
+      password: "password-saya-1",
+    });
+  });
+
+  test("lupa password: kode dari WhatsApp, lalu masuk dengan password baru", async ({ page, mock }) => {
+    mock.scenario("belum-masuk");
+    await page.goto(at("/login"));
+    await page.getByRole("link", { name: "Lupa password" }).click();
+    await page.getByLabel("Email").fill("pemilik@example.com");
+    await page.getByRole("button", { name: "Kirim kode" }).click();
+    await expect(page.getByRole("status")).toContainText("Bila email ini terdaftar");
+    await page.getByLabel("Kode dari WhatsApp").fill("000000");
+    await page.getByLabel("Password baru").fill("password-baru-saya");
+    await axe(page);
+    const save = page.getByRole("button", { name: "Simpan dan masuk" });
+    await save.click();
+    await expect(page.locator("main").getByRole("alert")).toContainText("Kode salah");
+    await page.getByLabel("Kode dari WhatsApp").fill("123456");
+    await save.click();
+    await expect(page).toHaveURL(url());
+    expect(mock.calls().find((c) => c.path === "/auth/password/code")!.body).toEqual({ email: "pemilik@example.com" });
+  });
+
+  test("di halaman akun: ganti password dengan kode, dan ganti nomor", async ({ page, mock }) => {
+    await page.goto(at("/akun"));
+    const form = page.getByRole("form", { name: "Ganti password" });
+    await form.getByRole("button", { name: "Kirim kode ke WhatsApp" }).click();
+    await expect(form.getByRole("status")).toContainText("Kode dikirim ke WhatsApp •••••••7890.");
+    await form.getByLabel("Kode dari WhatsApp").fill("123456");
+    await form.getByLabel("Password baru").fill("password-baru-saya");
+    await form.getByRole("button", { name: "Simpan password baru" }).click();
+    await expect(form.getByRole("status")).toContainText("Password diganti.");
+    expect(mock.calls().filter((c) => c.path === "/auth/password").at(-1)!.body).toEqual({ code: "123456", newPassword: "password-baru-saya" });
+    const phone = page.getByRole("form", { name: "Nomor WhatsApp" });
+    await phone.getByLabel("Nomor baru").fill("081299998888");
+    await phone.getByLabel("Password sekarang").fill("password-baru-saya");
+    await phone.getByRole("button", { name: "Simpan nomor" }).click();
+    await expect(phone).toContainText("•••••••8888");
+  });
+
+  test("pengaturan akun Exness: leverage, tipe eksekusi, dan deposit demo", async ({ page, mock }) => {
+    await page.goto(at("/akun"));
+    await page.getByRole("button", { name: "Pengaturan akun Exness" }).click();
+    const box = card(page, "Pengaturan akun Exness");
+    await expect(box).toContainText("1:500");
+    await expect(box.getByRole("textbox", { name: /^Deposit demo/ })).toHaveCount(0);
+    await box.getByLabel("Leverage baru").fill("200");
+    await box.getByRole("button", { name: "Simpan leverage" }).click();
+    await expect(box).toContainText("1:200");
+    await box.getByRole("radio", { name: "Instant" }).click();
+    await expect(box.getByRole("radio", { name: "Instant" })).toBeChecked();
+    await box.getByText("Batas permintaan dari Exness").click();
+    await expect(box).toContainText("10 per 1 detik");
+    await axe(page);
+    mock.edit((s) => void (s.exness.isDemo = true));
+    await page.reload();
+    await page.getByRole("button", { name: "Pengaturan akun Exness" }).click();
+    await box.getByRole("textbox", { name: /^Deposit demo/ }).fill("100,25");
+    await page.screenshot({ path: "test-results/akun-setelan.png", fullPage: true });
+    await box.getByRole("button", { name: "Tambah saldo demo" }).click();
+    await expect(box.getByRole("status")).toContainText("Deposit demo 100,25");
+    expect(mock.calls().filter((c) => c.method !== "GET" && c.path.includes("exness-account")).map((c) => c.body)).toEqual([
+      { leverage: 200 },
+      { executionType: "INSTANT" },
+      { amount: "100.25" },
+    ]);
   });
 });
 

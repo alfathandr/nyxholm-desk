@@ -13,6 +13,10 @@ import type {
   TradingOrderBookResponse,
 } from "./types/market";
 import type {
+  CloseManyResult,
+  CloseWhich,
+  ExnessAccountInfo,
+  InstrumentConditions,
   TradingAccount,
   TradingCandlesWithStructures,
   TradingHistoryResponse,
@@ -21,6 +25,7 @@ import type {
   TradingOpenPositionRequest,
   TradingOperationAck,
   TradingOrdersResponse,
+  TradingPastOrders,
   TradingPlaceOrderRequest,
   TradingPositionsResponse,
   TradingRiskLimits,
@@ -50,6 +55,9 @@ export const tradingApi = {
   events: (q: { limit?: number; cursor?: string }, s?: Signal) =>
     get<{ events: DeskEvent[]; nextCursor: string }>("/events", s, q),
   specs: (s?: Signal) => get<InstrumentSpecsResponse>("/python-bots/instruments/specs", s),
+  pastOrders: (q: { limit?: number; cursor?: string }, s?: Signal) => get<TradingPastOrders>("/history/orders", s, q),
+  conditions: (instrument: string, s?: Signal) => get<InstrumentConditions>(`/instruments/${id(instrument)}/conditions`, s),
+  exnessAccount: (s?: Signal) => get<ExnessAccountInfo>("/exness-account", s),
   wsTicket: () => request<TradingWsTicket>(`${T}/ws-ticket`, { method: "POST" }),
 
   /* Aksi. `key` adalah Idempotency-Key milik satu niat pengguna. */
@@ -61,6 +69,26 @@ export const tradingApi = {
     request<TradingOperationAck>(`${T}/positions`, { method: "POST", body, idempotencyKey: key }),
   closePosition: (position: string, key: string, volume?: string) =>
     request<TradingOperationAck>(`${T}/positions/${id(position)}`, { method: "DELETE", query: { volume }, idempotencyKey: key }),
+  /** Menutup banyak posisi sekaligus. Bot tetap jalan dan pending order tetap menunggu. */
+  closeMany: (which: CloseWhich, key: string) =>
+    request<CloseManyResult>(`${T}/positions/close-many`, { method: "POST", body: { which }, idempotencyKey: key }),
+  closeBy: (position: string, other: string, key: string) =>
+    request<TradingOperationAck>(`${T}/positions/${id(position)}/close-by`, {
+      method: "POST",
+      body: { positionId: other },
+      idempotencyKey: key,
+    }),
+  setTrailing: (position: string, distance: string, key: string) =>
+    request<unknown>(`${T}/positions/${id(position)}/trailing`, { method: "PUT", body: { distance }, idempotencyKey: key }),
+  clearTrailing: (position: string, key: string) =>
+    request<unknown>(`${T}/positions/${id(position)}/trailing`, { method: "DELETE", idempotencyKey: key }),
+  setLeverage: (leverage: number, key: string) =>
+    request<ExnessAccountInfo>(`${T}/exness-account/leverage`, { method: "PUT", body: { leverage }, idempotencyKey: key }),
+  setExecutionType: (executionType: "INSTANT" | "MARKET", key: string) =>
+    request<ExnessAccountInfo>(`${T}/exness-account/execution-type`, { method: "PUT", body: { executionType }, idempotencyKey: key }),
+  /** Hanya akun demo. */
+  deposit: (amount: string, key: string) =>
+    request<unknown>(`${T}/exness-account/deposit`, { method: "POST", body: { amount }, idempotencyKey: key }),
   placeOrder: (body: TradingPlaceOrderRequest, key: string) =>
     request<TradingOperationAck>(`${T}/orders`, { method: "POST", body, idempotencyKey: key }),
   modifyOrder: (order: string, body: TradingModifyOrderRequest, key: string) =>

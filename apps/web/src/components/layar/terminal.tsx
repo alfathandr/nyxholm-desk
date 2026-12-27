@@ -47,7 +47,7 @@ import {
   useDesk,
   useHistory,
   useInstruments,
-  useLimits,
+  useOrders,
   usePositions,
   useSignal,
   useStatus,
@@ -66,17 +66,19 @@ import { slots, useActions } from "./actions";
 import { Monitor } from "./monitor";
 import { SYMBOL_OPTIONS } from "./ai";
 import { Feed, Plan, usePlan } from "./ai-parts";
-import { BotRows, Calendar, Pending, Positions, Trades } from "./cards";
+import { BotRows, Calendar, CloseMany, History, Pending, Positions, Trades } from "./cards";
 import { ChartGuide } from "./chart-guide";
 import { useChartTools } from "./chart-tools";
 import { Dialog, Empty, Head, Load } from "./parts";
 import { useRoom } from "./room";
 import { useHintBox } from "./hint-box";
+import { useLevelLayer } from "./level-layer";
 import { useSetups } from "./setups";
 import { LiveTag } from "./shell";
 import { ALL_BOTS, useUi } from "./ui-state";
 
 type Extra = "indicator" | "calendar" | "settings";
+const NONE: never[] = [];
 const NO_POSITION = <Empty>Tidak ada posisi terbuka. Buka dari tombol Buy atau Sell.</Empty>;
 const NO_ORDER = <Empty>Tidak ada order limit atau stop yang menunggu.</Empty>;
 const BOOK_NOTE = "Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness.";
@@ -127,6 +129,18 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const times = useMemo(() => timeLabels(candles, prefs.tf), [candles, prefs.tf]);
   const layers = useMemo(() => layersOf(full, candles, on, prefs.tf), [full, candles, on, prefs.tf]);
   const volume = candles.some((c) => c.v);
+  const levels = useLevelLayer({
+    sym,
+    on: !only && !setups.shown,
+    desk,
+    digits: i.digits,
+    quote: i.quote && { bid: fixed(i.quote.bid, i.digits), ask: fixed(i.quote.ask, i.digits) },
+    positions: positions ?? NONE,
+    orders: useOrders().data?.items ?? NONE,
+    shown: new Set(orders.map((o) => o.id)),
+    focus: sel?.id ?? null,
+    candles,
+  });
   const lines: NonNullable<PriceChartProps["lines"]> = sel
     ? []
     : [
@@ -134,7 +148,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           ? plan.entries.map((e) => ({ kind: "ai" as const, price: e.price, label: e.side === "buy" ? "AI Buy" : "AI Sell" }))
           : []),
         ...pending
-          .filter((o) => o.symbol === sym && o.price !== null)
+          .filter((o) => o.symbol === sym && o.price !== null && !levels.handles.has(o.id))
           .map((o) => ({ kind: "pending" as const, price: o.price!, label: o.text.split(" ").slice(0, 2).join(" ") })),
       ];
 
@@ -157,7 +171,9 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           vpvr={on.vpvr && volume}
           walls={on.wall ? wallsOf(i.active ? book.data : undefined) : []}
           lines={lines}
-          orders={orders}
+          orders={orders.map((o) => ({ ...o, ...levels.live(o.id) }))}
+          handles={levels.handles}
+          axis={levels.axis}
           markers={setups.shown ? [] : markers}
           focus={sel?.id ?? null}
           onFocus={setFocus}
@@ -172,7 +188,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          fit={setups.shown ? setups.fit : box.fit}
+          fit={setups.shown ? setups.fit : [...box.fit, ...levels.fit]}
           overlay={(g) => (
             <>
               {draw.layer(g, {
@@ -190,6 +206,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               })}
               {setups.layer(g)}
               {setups.shown ? null : box.layer(g)}
+              {levels.layer(g)}
               {tf || setups.shown || g.focused ? null : (
                 <ChartGuide
                   g={g}
@@ -244,7 +261,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
 }
 type T = ReturnType<typeof useTerminal>;
 
-/** Order cepat: SL dan TP dihitung dari harga yang tampil, dan nilai yang tampil itulah yang dikirim. */
+/** Order cepat. Bawaannya tanpa SL dan TP, yang lalu dipasang dari label di chart. */
 function useQuick(t: T) {
   const { sym, active } = useUi();
   const { offline, orderLock } = useCondition();
@@ -252,11 +269,12 @@ function useQuick(t: T) {
   const busy = useBusy();
   const act = useActions();
   const lot = t.size;
+  const spec = specOf(t.desk, sym);
   const { digits } = t.i;
   /* String asli dari backend, hanya untuk instrumen aktif. */
   const raw = t.i.active && status?.quote && symbolOf(status.quote.instrument) === sym ? status.quote : null;
   const away = (from: string, k: number) => shift(from, fixed(k * STOP[sym], digits), digits);
-  const levels = raw && {
+  const levels = raw && t.prefs.guard && {
     buy: { stopLoss: away(raw.ask, -1), takeProfit: away(raw.ask, 2) },
     sell: { stopLoss: away(raw.bid, 1), takeProfit: away(raw.bid, -2) },
   };
@@ -268,7 +286,7 @@ function useQuick(t: T) {
           ? "Kill switch aktif. Buka kunci trading dulu."
           : t.i.closed
             ? "Pasar sedang tutup."
-            : levels
+            : raw
               ? null
               : "Menunggu harga dari server."));
   const q = t.i.quote;
@@ -282,9 +300,13 @@ function useQuick(t: T) {
     blocked,
     busy: busy.has(slots.order),
     note:
-      blocked ?? `SL Sell ${price(levels!.sell.stopLoss, digits)} · Buy ${price(levels!.buy.stopLoss, digits)} · TP 2x jarak SL`,
+      blocked ??
+      (levels
+        ? `SL Sell ${price(levels.sell.stopLoss, digits)} · Buy ${price(levels.buy.stopLoss, digits)} · TP 2x jarak SL`
+        : "Tanpa SL dan TP. Pasang dari label di chart."),
     send: (side: "buy" | "sell") =>
-      levels && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...levels[side] }),
+      raw && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...(levels ? levels[side] : {}) }),
+    size: { maxLot: spec?.volumeMax ?? 200, lotStep: spec?.volumeStep ?? 0.01 },
     /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
     activate: active && sym !== active ? { disabled: !!offline || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
@@ -311,6 +333,7 @@ const Quick = ({ t, q }: { t: T; q: Quick }) => (
     spread={t.i.spread}
     lot={q.lot}
     onLot={q.setLot}
+    {...q.size}
     onBuy={() => q.send("buy")}
     onSell={() => q.send("sell")}
     disabled={!!q.blocked || q.busy}
@@ -319,29 +342,24 @@ const Quick = ({ t, q }: { t: T; q: Quick }) => (
   />
 );
 
-/** Nilai yang belum disentuh mengikuti harga. Yang sudah diubah pengguna tetap. */
+/** Nilai yang belum disentuh mengikuti harga. Yang sudah diubah pengguna tetap. Null berarti tanpa level itu. */
 interface Draft {
   sym: Symbol4;
   side: "buy" | "sell";
   type: "market" | "limit" | "stop";
   price?: string;
-  sl?: string;
-  tp?: string;
+  sl?: string | null | undefined;
+  tp?: string | null | undefined;
 }
 function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
-  const { sym } = useUi();
+  const { sym, open } = useUi();
   const act = useActions();
   const mode = useMode();
   const profiles = useProfiles();
-  const limits = useLimits().data;
   const { digits } = t.i;
   const [own, set] = useState<Draft>({ sym, side: "buy", type: "market" });
-  /* XAUUSD menolak limit dan stop di engine. */
-  const pending = sym !== "XAUUSD" && !!limits && limits.allowPendingOrders !== false;
   const v: Draft = own.sym === sym ? own : { sym, side: own.side, type: "market" };
-  /* Izin bisa berubah saat tiket terbuka. Tiket Limit tidak boleh diam-diam menjadi market, jadi tombolnya dikunci. */
-  const refused = v.type !== "market" && !pending ? `${sym} tidak menerima Limit dan Stop. Pilih Market.` : null;
-  const blocked = q.blocked ?? refused;
+  const { blocked } = q;
   const up = (o: Partial<Draft>) => set({ ...v, ...o });
   const d = v.side === "buy" ? 1 : -1;
   const seen = v.side === "buy" ? t.i.quote?.ask : t.i.quote?.bid;
@@ -349,13 +367,22 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   /** Limit menunggu di harga yang lebih baik, stop di harga yang lebih buruk. */
   const wait = (side: Draft["side"], type: Draft["type"]) => q.away(now, (side === "buy" ? 1 : -1) * (type === "stop" ? 1 : -1));
   const entry = v.type === "market" ? now : (v.price ?? wait(v.side, v.type));
-  const sl = v.sl ?? q.away(entry, -d);
-  const tp = v.tp ?? q.away(entry, 2 * d);
-  const at = (p: string) => (seen ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
-  const rr = seen ? riskReward(v.side, Number(entry), Number(sl), Number(tp)) : null;
+  const sl = v.sl === undefined ? q.away(entry, -d) : v.sl;
+  const tp = v.tp === undefined ? q.away(entry, 2 * d) : v.tp;
+  const at = (p: string | null) => (seen && p ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
+  const rr = seen && sl && tp ? riskReward(v.side, Number(entry), Number(sl), Number(tp)) : null;
   /* Harga tunggu dikunci saat dipilih, supaya tidak ikut bergerak dengan pasar. */
   const fresh = (side: Draft["side"], type: Draft["type"]) =>
-    set({ sym, side, type, ...(type === "market" ? {} : { price: wait(side, type) }) });
+    set({
+      sym,
+      side,
+      type,
+      ...(type === "market" ? {} : { price: wait(side, type) }),
+      ...(sl ? {} : { sl }),
+      ...(tp ? {} : { tp }),
+    });
+  /** NaN: dipasang di jarak bawaan, dan mengikuti harga sampai diubah. */
+  const level = (n: number | null) => (n === null ? null : Number.isNaN(n) ? undefined : fixed(n, digits));
   const submit = async () => {
     const order = { sym, side: v.side, type: v.type, volume: fixed(q.lot, 2), stopLoss: sl, takeProfit: tp };
     if (await act.order(v.type === "market" ? order : { ...order, price: entry })) onDone?.();
@@ -365,7 +392,11 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       symbol={sym}
       profile={profiles?.list.find((p) => p.id === profiles.value)?.name ?? "-"}
       {...(mode ? { mode } : {})}
-      types={pending || refused ? ["market", "limit", "stop"] : ["market"]}
+      info={
+        <button type="button" className="label ly-more" onClick={() => open({ kind: "conditions", sym })}>
+          Syarat {sym} <Icon name="right" size={16} />
+        </button>
+      }
       type={v.type}
       onType={(type) => fresh(v.side, type as Draft["type"])}
       side={v.side}
@@ -374,10 +405,11 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       onPrice={(p) => up({ price: fixed(p, digits) })}
       lot={q.lot}
       onLot={q.setLot}
-      sl={Number(sl)}
-      onSl={(n) => up({ sl: fixed(n, digits) })}
-      tp={Number(tp)}
-      onTp={(n) => up({ tp: fixed(n, digits) })}
+      {...q.size}
+      sl={sl === null ? null : Number(sl)}
+      onSl={(n) => up({ sl: level(n) })}
+      tp={tp === null ? null : Number(tp)}
+      onTp={(n) => up({ tp: level(n) })}
       digits={digits}
       risk={cash(t.desk, at(sl))}
       target={cash(t.desk, at(tp))}
@@ -470,7 +502,13 @@ const ChartSettings = ({ t }: { t: T }) => (
       checked={t.prefs.hint}
       onChange={(hint) => t.up({ hint })}
     />
-    <AlertSettings sound="Pola candle dan posisi yang terbuka atau ditutup" />
+    <Switch
+      label="SL dan TP otomatis di order cepat"
+      hint="Mati berarti order terkirim tanpa SL dan TP"
+      checked={t.prefs.guard}
+      onChange={(guard) => t.up({ guard })}
+    />
+    <AlertSettings sound="Pola candle, posisi bot, dan SL atau TP yang kena" />
   </>
 );
 
@@ -612,9 +650,14 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
           <>
             {prefs.plan && i.active && t.admin ? <Plan /> : null}
             <Segmented label="Isi panel" options={tabs} value={shown} onChange={setTab} />
-            {shown === "pos" ? <Positions first={sym} empty={NO_POSITION} /> : null}
+            {shown === "pos" ? (
+              <>
+                <CloseMany />
+                <Positions first={sym} empty={NO_POSITION} />
+              </>
+            ) : null}
             {shown === "ord" ? <Pending empty={NO_ORDER} /> : null}
-            {shown === "his" ? <Trades /> : null}
+            {shown === "his" ? <History /> : null}
             {shown === "book" ? <Book t={t} /> : null}
           </>
         )}
@@ -796,9 +839,13 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
     ai: <div className="ly-fill">{feed}</div>,
     pos: scroll(
       desktop ? (
-        <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
+        <>
+          <CloseMany />
+          <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
+        </>
       ) : (
         <>
+          <CloseMany />
           <Pending />
           <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
           <Head title="Riwayat hari ini" />
@@ -921,9 +968,12 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
                 value={list}
                 onChange={setList}
               />
-              <span className="label nx-num nx-muted" style={{ paddingRight: 8 }}>
-                Floating {cash(t.desk, account?.floatingPnl)}
-              </span>
+              <div className="nx-row">
+                {list === "pos" ? <CloseMany small /> : null}
+                <span className="label nx-num nx-muted" style={{ paddingRight: 8 }}>
+                  Floating {cash(t.desk, account?.floatingPnl)}
+                </span>
+              </div>
             </div>
             <div className="nx-scroll ly-fill">
               {list === "pos" ? (
@@ -959,7 +1009,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
                   <Pending wide empty={NO_ORDER} />
                 </div>
               ) : (
-                <Trades two />
+                <History two />
               )}
             </div>
           </section>

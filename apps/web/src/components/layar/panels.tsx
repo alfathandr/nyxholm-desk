@@ -3,16 +3,16 @@
 import { useState } from "react";
 import { BotSettings, Button, ConfirmSheet, IconButton, InstrumentMark, Stepper, Switch } from "@/components/ui";
 import { BOTS } from "@/components/ui/base";
-import type { AiSettings, PythonBotSettings } from "@/components/ui/types";
+import type { AiSettings, PythonBotSettings, Symbol4 } from "@/components/ui/types";
 import { fixed, sameDecimal } from "@/lib/decimal";
 import { notices, type BotKey } from "@/lib/desk/account";
 import { useBusy } from "@/lib/desk/act";
 import { auditText, logDecision, newest } from "@/lib/desk/ai";
-import { cash, digitsOf, STOP, SYMBOLS, valueAt } from "@/lib/desk/base";
-import { useAudit, useAutopilot, useBots, useDesk, useEvents, usePositions } from "@/lib/desk/data";
+import { cash, digitsOf, specOf, STOP, SYMBOLS, valueAt } from "@/lib/desk/base";
+import { useAudit, useAutopilot, useBots, useConditions, useDesk, useEvents, usePositions } from "@/lib/desk/data";
 import type { PositionView } from "@/lib/desk/orders";
 import { useBotViews, useCondition, useLock, useOffline, usePending, usePositionViews } from "@/lib/desk/views";
-import { clock } from "@/lib/format";
+import { clock, lot } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { AccountLimits, BotLimits } from "./limits";
@@ -159,11 +159,24 @@ function CloseSheet({ id }: { id: string }) {
   const lock = useLock();
   const act = useActions();
   const [busy, setBusy] = useState(false);
-  const live = usePositionViews().find((x) => x.id === id);
+  const all = usePositionViews();
+  const desk = useDesk();
+  const [part, setPart] = useState<number | null>(null);
+  const live = all.find((x) => x.id === id);
   /* Posisi hilang dari daftar sebelum jawaban datang. Isinya ditahan supaya dialog tidak berkedip. */
   const [last, setLast] = useState<PositionView | null>(null);
   const p = live ?? last;
   if (!p) return <Gone />;
+  const spec = specOf(desk, p.symbol);
+  const [full, min] = [Number(p.raw.volume), spec?.volumeMin ?? 0.01];
+  const size = part ?? full;
+  const some = size < full;
+  const against = all.filter((x) => x.symbol === p.symbol && x.side !== p.side);
+  const run = (task: Promise<unknown>) => {
+    setBusy(true);
+    setLast(p);
+    void task.then(close);
+  };
   return (
     <ConfirmSheet
       title={`Tutup posisi ${p.symbol}?`}
@@ -178,17 +191,32 @@ function CloseSheet({ id }: { id: string }) {
         { label: "Posisi", value: `${p.side === "buy" ? "Buy" : "Sell"} ${p.lot} lot` },
         { label: "PnL sekarang", value: p.pnl },
       ]}
-      confirmLabel="Tutup posisi"
+      confirmLabel={some ? `Tutup ${lot(size)} lot` : "Tutup posisi"}
       cancelLabel="Biarkan posisi"
       {...(lock ? { blocked: lock } : {})}
       busy={busy}
       onCancel={close}
-      onConfirm={() => {
-        setBusy(true);
-        setLast(p);
-        void act.closePosition(p).then(close);
-      }}
-    />
+      onConfirm={() => run(act.closePosition(p, some ? fixed(size, 2) : undefined))}
+    >
+      {full > min ? (
+        <Stepper
+          label="Lot yang ditutup"
+          value={size}
+          onChange={setPart}
+          min={min}
+          max={full}
+          step={spec?.volumeStep ?? 0.01}
+          digits={2}
+          {...(some ? { hint: `Sisa ${lot(full - size)} lot tetap terbuka.` } : {})}
+          disabled={busy}
+        />
+      ) : null}
+      {against.map((x) => (
+        <Button key={x.id} variant="neutral" block disabled={!!lock || busy} onClick={() => run(act.closeBy(p, x))}>
+          Close By {x.side === "buy" ? "Buy" : "Sell"} {x.lot} lot di {x.entry}
+        </Button>
+      ))}
+    </ConfirmSheet>
   );
 }
 function Gone() {
@@ -208,39 +236,42 @@ function Levels({ id }: { id: string }) {
   const lock = useCondition().orderLock;
   const busy = useBusy().has(slots.position(id));
   const p = usePositionViews().find((x) => x.id === id);
-  const [own, setOwn] = useState<{ sl?: string; tp?: string | null }>({});
+  const [own, setOwn] = useState<{ sl?: string | null; tp?: string | null; trail?: string | null }>({});
   if (!p) return <Gone />;
   const { raw } = p;
+  const mine = p.bot === "manual" || p.bot === "unknown";
   const digits = digitsOf(desk, raw.instrument, raw.openPrice);
   const d = p.side === "buy" ? 1 : -1;
   const away = (k: number) => fixed(Number(raw.currentPrice) + k * d * STOP[p.symbol], digits);
-  const sl = own.sl ?? raw.stopLoss ?? away(-1);
+  const sl = own.sl === undefined ? (raw.stopLoss ?? (mine ? null : away(-1))) : own.sl;
   const tp = own.tp === undefined ? (raw.takeProfit ?? null) : own.tp;
-  const changed = !sameDecimal(sl, raw.stopLoss, digits) || (tp ?? "") !== (raw.takeProfit ?? "");
+  const trail = own.trail === undefined ? (raw.trailingDistance ?? null) : own.trail;
+  const moved = !sameDecimal(sl, raw.stopLoss, digits) || !sameDecimal(tp, raw.takeProfit, digits);
+  const trailed = !sameDecimal(trail, raw.trailingDistance, digits);
   const hint = (at: string) =>
     `Hasil bila tersentuh: ${cash(desk, valueAt(desk, { symbol: raw.instrument, side: p.side, entry: raw.openPrice, price: at, volume: raw.volume }))}`;
   const step = { max: 1e7, step: 10 ** -digits * 10, digits };
   const save = async () => {
-    if (await act.setLevels(raw, sl, tp, `SL dan TP ${p.symbol} tersimpan.`)) close();
+    if (moved && !(await act.setLevels(raw, sl, tp, `SL dan TP ${p.symbol} tersimpan.`))) return;
+    if (trailed && !(await act.setTrailing(raw, trail))) return;
+    close();
   };
   return (
     <section className="nx-card">
       <CardHead title={`Atur SL dan TP ${p.symbol}`} close={close} label="Tutup panel" />
-      <Stepper
-        label="Stop Loss"
-        value={Number(sl)}
-        onChange={(n) => setOwn({ ...own, sl: fixed(n, digits) })}
-        hint={hint(sl)}
-        {...step}
-      />
-      {raw.takeProfit ? null : (
-        <Switch
-          label="Pasang Take Profit"
-          hint="Posisi ini belum punya Take Profit."
-          checked={tp !== null}
-          onChange={(on) => setOwn({ ...own, tp: on ? away(2) : null })}
+      {mine ? (
+        <Switch label="Pasang Stop Loss" checked={sl !== null} onChange={(on) => setOwn({ ...own, sl: on ? (raw.stopLoss ?? away(-1)) : null })} />
+      ) : null}
+      {sl === null ? null : (
+        <Stepper
+          label="Stop Loss"
+          value={Number(sl)}
+          onChange={(n) => setOwn({ ...own, sl: fixed(n, digits) })}
+          hint={hint(sl)}
+          {...step}
         />
       )}
+      <Switch label="Pasang Take Profit" checked={tp !== null} onChange={(on) => setOwn({ ...own, tp: on ? (raw.takeProfit ?? away(2)) : null })} />
       {tp === null ? null : (
         <Stepper
           label="Take Profit"
@@ -250,13 +281,143 @@ function Levels({ id }: { id: string }) {
           {...step}
         />
       )}
+      {mine ? (
+        <>
+          <Switch
+            label="Trailing Stop"
+            hint="Dijalankan server aplikasi ini, bukan Exness. Berhenti bergerak bila servernya mati."
+            checked={trail !== null}
+            onChange={(on) => setOwn({ ...own, trail: on ? (raw.trailingDistance ?? fixed(STOP[p.symbol], digits)) : null })}
+          />
+          {trail === null ? null : (
+            <Stepper
+              label="Jarak Trailing Stop"
+              value={Number(trail)}
+              onChange={(n) => setOwn({ ...own, trail: fixed(n, digits) })}
+              hint="Mulai setelah untung sejauh ini. Stop Loss lalu mengikuti harga dan tidak pernah mundur."
+              min={10 ** -digits}
+              {...step}
+            />
+          )}
+        </>
+      ) : null}
       {lock ? <p className="caption nx-muted">{lock}</p> : null}
-      <Button size="l" block loading={busy} disabled={!!lock || !changed} onClick={() => void save()}>
-        Simpan SL dan TP
+      <Button size="l" block loading={busy} disabled={!!lock || !(moved || trailed)} onClick={() => void save()}>
+        Simpan
       </Button>
     </section>
   );
 }
+
+/** Harga tunggu, SL, dan TP satu pending order. */
+function EditOrder({ id }: { id: string }) {
+  const { close } = useUi();
+  const desk = useDesk();
+  const act = useActions();
+  const lock = useCondition().orderLock;
+  const busy = useBusy().has(slots.pending(id));
+  const o = usePending().find((x) => x.id === id);
+  const [own, setOwn] = useState<{ price?: string; sl?: string | null; tp?: string | null }>({});
+  if (!o || o.price === null)
+    return (
+      <section className="nx-card">
+        <CardHead title="Order sudah selesai" close={close} label="Tutup panel" />
+        <p className="body nx-muted">Order ini sudah tidak ada di daftar order yang menunggu.</p>
+      </section>
+    );
+  const { raw } = o;
+  const digits = digitsOf(desk, raw.instrument, raw.price);
+  const at = own.price ?? raw.price!;
+  const d = raw.side === "sell" ? -1 : 1;
+  const away = (k: number) => fixed(Number(at) + k * d * STOP[o.symbol], digits);
+  const sl = own.sl === undefined ? (raw.stopLoss ?? null) : own.sl;
+  const tp = own.tp === undefined ? (raw.takeProfit ?? null) : own.tp;
+  const changed =
+    !sameDecimal(at, raw.price, digits) || !sameDecimal(sl, raw.stopLoss, digits) || !sameDecimal(tp, raw.takeProfit, digits);
+  const step = { max: 1e7, step: 10 ** -digits * 10, digits };
+  const save = async () => {
+    if (await act.editOrder(raw, { price: at, stopLoss: sl, takeProfit: tp })) close();
+  };
+  return (
+    <section className="nx-card">
+      <CardHead title={`Ubah order ${o.symbol}`} close={close} label="Tutup panel" />
+      <p className="body nx-muted nx-num">{o.text}</p>
+      <Stepper label="Harga order" value={Number(at)} onChange={(n) => setOwn({ ...own, price: fixed(n, digits) })} {...step} />
+      <Switch label="Pasang Stop Loss" checked={sl !== null} onChange={(on) => setOwn({ ...own, sl: on ? (raw.stopLoss ?? away(-1)) : null })} />
+      {sl === null ? null : (
+        <Stepper label="Stop Loss" value={Number(sl)} onChange={(n) => setOwn({ ...own, sl: fixed(n, digits) })} {...step} />
+      )}
+      <Switch label="Pasang Take Profit" checked={tp !== null} onChange={(on) => setOwn({ ...own, tp: on ? (raw.takeProfit ?? away(2)) : null })} />
+      {tp === null ? null : (
+        <Stepper label="Take Profit" value={Number(tp)} onChange={(n) => setOwn({ ...own, tp: fixed(n, digits) })} {...step} />
+      )}
+      {lock ? <p className="caption nx-muted">{lock}</p> : null}
+      <Button size="l" block loading={busy} disabled={!!lock || !changed} onClick={() => void save()}>
+        Simpan
+      </Button>
+    </section>
+  );
+}
+
+const EXEC: Record<string, string> = { INSTANT: "Instant", MARKET: "Market" };
+/** Syarat instrumen dari Exness. Baris yang tidak dikirim broker tidak ditampilkan. */
+function Conditions({ sym }: { sym: Symbol4 }) {
+  const { close } = useUi();
+  const q = useConditions(sym);
+  const c = q.data;
+  const pay = c?.commission as { commission_type?: string; commission_value?: { amount?: string; currency?: string } } | null | undefined;
+  const PER: Record<string, string> = {
+    per_lot_per_side: "per lot per sisi",
+    per_lot_per_trade: "per lot per trade",
+    per_million_usd: "per juta USD",
+  };
+  const rows: [string, string | number | null | undefined][] = [
+    ["Simbol broker", c?.symbol],
+    ["Ukuran kontrak", c?.contractSize],
+    ["Lot minimal", c?.volumeMin],
+    ["Lot maksimal", c?.volumeMax],
+    ["Kelipatan lot", c?.volumeStep],
+    ["Swap Buy", c?.swapLong],
+    ["Swap Sell", c?.swapShort],
+    [
+      "Komisi",
+      pay?.commission_value?.amount
+        ? `${pay.commission_value.amount} ${pay.commission_value.currency ?? ""} ${PER[pay.commission_type ?? ""] ?? ""}`.trim()
+        : null,
+    ],
+    ["Tipe eksekusi", EXEC[c?.execMode?.toUpperCase() ?? ""]],
+    ["Persen margin", c?.marginPercent],
+    ["Mata uang margin", c?.marginCurrency],
+  ];
+  return (
+    <section className="nx-card">
+      <CardHead title={`Syarat ${sym}`} close={close} label="Tutup panel" />
+      <Load name="Syarat instrumen" as="lines" of={q}>
+        {c?.description ? <p className="body nx-muted">{c.description}</p> : null}
+        <dl className="nx-facts">
+          {rows.map(([k, v]) =>
+            v === null || v === undefined || v === "" ? null : (
+              <div key={k}>
+                <dt className="nx-muted">{k}</dt>
+                <dd className="nx-num">{v}</dd>
+              </div>
+            ),
+          )}
+        </dl>
+        {c?.higherMarginNow ? <p className="label nx-warn">Margin sedang dinaikkan Exness.</p> : null}
+        {(c?.higherMarginPeriods ?? []).map((h) =>
+          h.startTime && h.endTime ? (
+            <p key={h.startTime} className="caption nx-muted nx-num">
+              Margin naik {day(h.startTime)} sampai {day(h.endTime)}
+            </p>
+          ) : null,
+        )}
+      </Load>
+    </section>
+  );
+}
+const DAY = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
+const day = (iso: string) => `${DAY.format(new Date(iso))} WIB`;
 
 function Stop() {
   const { close } = useUi();
@@ -394,6 +555,18 @@ export function Panels() {
       return (
         <Dialog label="Atur SL dan TP" onClose={close}>
           <Levels id={panel.id} />
+        </Dialog>
+      );
+    case "order":
+      return (
+        <Dialog label="Ubah order" onClose={close}>
+          <EditOrder id={panel.id} />
+        </Dialog>
+      );
+    case "conditions":
+      return (
+        <Dialog label="Syarat instrumen" onClose={close}>
+          <Conditions sym={panel.sym} />
         </Dialog>
       );
     case "stop":

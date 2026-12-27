@@ -45,6 +45,8 @@ export interface ChartPrefs {
   /** Rekomendasi entry. */
   hint: boolean;
   magnet: boolean;
+  /** Order cepat langsung membawa SL dan TP. */
+  guard: boolean;
   /** Legenda simbol. Kosong berarti belum dipilih: tampil di desktop, tertutup di ponsel dan tablet. */
   guide: boolean | null;
 }
@@ -58,6 +60,7 @@ export const DEFAULTS: ChartPrefs = {
   plan: true,
   hint: true,
   magnet: true,
+  guard: false,
   guide: null,
 };
 const keyOf = (space: Space) => `nyxtrade.${space}chart`;
@@ -65,7 +68,7 @@ const keyOf = (space: Space) => `nyxtrade.${space}chart`;
 export function loadPrefs(space: Space = ""): ChartPrefs {
   try {
     const v = JSON.parse(localStorage.getItem(keyOf(space)) ?? "{}") as Partial<ChartPrefs>;
-    const flag = (k: "orders" | "history" | "plan" | "hint" | "magnet") => (typeof v[k] === "boolean" ? v[k] : DEFAULTS[k]);
+    const flag = (k: "orders" | "history" | "plan" | "hint" | "magnet" | "guard") => (typeof v[k] === "boolean" ? v[k] : DEFAULTS[k]);
     return {
       tf: TIMEFRAMES.includes(v.tf!) ? v.tf! : DEFAULTS.tf,
       series: SERIES.includes(v.series!) ? v.series! : DEFAULTS.series,
@@ -78,6 +81,7 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
       plan: flag("plan"),
       hint: flag("hint"),
       magnet: flag("magnet"),
+      guard: flag("guard"),
       guide: typeof v.guide === "boolean" ? v.guide : null,
     };
   } catch {

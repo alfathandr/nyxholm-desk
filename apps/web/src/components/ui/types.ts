@@ -241,6 +241,8 @@ export interface ConfirmSheetProps {
   busy?: boolean;
   /** Alasan tombol konfirmasi terkunci, misalnya sedang offline. */
   blocked?: string;
+  /** Pilihan tambahan di atas tombol. */
+  children?: ReactNode;
   onConfirm?: () => void;
   onCancel?: () => void;
 }
@@ -364,6 +366,10 @@ export interface PriceChartProps {
   times?: string[];
   /** Harga yang harus ikut terlihat, di luar candle dan garis. */
   fit?: number[];
+  /** Order yang TP dan SL utamanya digambar oleh `overlay`. */
+  handles?: ReadonlySet<string>;
+  /** Label harga tambahan di sumbu kanan. Tidak ikut menentukan skala. */
+  axis?: { price: number; v: string }[];
   /** Digambar di atas chart, misalnya alat gambar. */
   overlay?: (g: ChartGeometry) => ReactNode;
 }
@@ -427,6 +433,9 @@ export interface QuickOrderProps {
   ask: string;
   spread: string;
   lot: number;
+  /** Lot terbesar dan kelipatannya dari spesifikasi broker. */
+  maxLot?: number;
+  lotStep?: number;
   onLot?: (v: number) => void;
   onBuy?: () => void;
   onSell?: () => void;
@@ -446,11 +455,15 @@ export interface OrderTicketProps {
   price?: number;
   onPrice?: (v: number) => void;
   lot: number;
+  maxLot?: number;
+  lotStep?: number;
   onLot?: (v: number) => void;
-  sl: number;
-  onSl?: (v: number) => void;
-  tp: number;
-  onTp?: (v: number) => void;
+  /** Null berarti order dikirim tanpa level itu. */
+  sl: number | null;
+  /** NaN berarti dipasang di jarak bawaan. */
+  onSl?: (v: number | null) => void;
+  tp: number | null;
+  onTp?: (v: number | null) => void;
   digits?: number;
   risk: string;
   target: string;
@@ -458,7 +471,8 @@ export interface OrderTicketProps {
   blockedReason?: string;
   action?: ReactNode;
   busy?: boolean;
-  types?: ("market" | "limit" | "stop")[];
+  /** Di bawah judul, misalnya tautan ke syarat instrumen. */
+  info?: ReactNode;
   onSubmit?: () => void;
 }
 export interface PositionCardProps {
@@ -471,6 +485,8 @@ export interface PositionCardProps {
   current: string;
   sl: string;
   slLabel?: string;
+  /** Trailing Stop yang sedang berjalan, misalnya "Trailing 5,00". */
+  trailing?: string;
   tp: string;
   pnl: string;
   tone: Tone;

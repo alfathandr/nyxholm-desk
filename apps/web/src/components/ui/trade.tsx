@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
-import { Icon, IconButton, Button, Segmented, Stepper, BotBadge, ModeTag, Delta, InstrumentMark, cx } from "./base";
+import { Icon, IconButton, Button, Segmented, Stepper, Switch, BotBadge, ModeTag, Delta, InstrumentMark, cx } from "./base";
 import type {
   OrderBookProps,
   OrderTicketProps,
@@ -15,7 +15,7 @@ const Side = ({ side }: { side: "buy" | "sell" }) => (
   <span className={cx("nx-side", side === "buy" ? "is-buy" : "is-sell")}>{side === "buy" ? "Buy" : "Sell"}</span>
 );
 
-export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
+export function QuickOrder({ bid, ask, spread, lot, maxLot = 200, lotStep = 0.01, onLot, onBuy, onSell, disabled, note, action }: QuickOrderProps) {
   return (
     <div className="nx-quick" role="group" aria-label="Order cepat">
       <button type="button" className="nx-order nx-order-sell" disabled={disabled} onClick={onSell}>
@@ -23,7 +23,7 @@ export function QuickOrder({ bid, ask, spread, lot, onLot, onBuy, onSell, disabl
         <span className="num-md nx-num">{bid}</span>
       </button>
       <div className="nx-quick-lot">
-        <Stepper label="Lot" value={lot} onChange={onLot} min={0.01} max={50} step={0.01} digits={2} />
+        <Stepper label="Lot" value={lot} onChange={onLot} min={lotStep} max={maxLot} step={lotStep} digits={2} />
         <span className="caption nx-muted nx-num">Spread {spread}</span>
       </div>
       <button type="button" className="nx-order nx-order-buy" disabled={disabled} onClick={onBuy}>
@@ -48,6 +48,8 @@ export function OrderTicket({
   type = "market",
   onType,
   lot,
+  maxLot = 200,
+  lotStep = 0.01,
   onLot,
   sl,
   onSl,
@@ -63,7 +65,7 @@ export function OrderTicket({
   blockedReason,
   action,
   busy,
-  types = ["market", "limit", "stop"],
+  info,
 }: OrderTicketProps) {
   const step = 10 ** -digits * 10;
   return (
@@ -78,6 +80,7 @@ export function OrderTicket({
         </div>
         {mode ? <ModeTag mode={mode} /> : null}
       </header>
+      {info}
       <div className="nx-sidepick" role="radiogroup" aria-label="Arah order">
         {(["sell", "buy"] as const).map((s) => (
           <button
@@ -92,24 +95,26 @@ export function OrderTicket({
           </button>
         ))}
       </div>
-      {types.length > 1 ? (
-        <Segmented
-          variant="quiet"
-          label="Tipe order"
-          options={types.map((v) => ({ value: v, label: { market: "Market", limit: "Limit", stop: "Stop" }[v] }))}
-          value={type}
-          onChange={onType}
-        />
-      ) : (
-        <span className="caption nx-muted">Order market. Instrumen ini tidak menerima Limit dan Stop.</span>
-      )}
+      <Segmented
+        variant="quiet"
+        label="Tipe order"
+        options={(["market", "limit", "stop"] as const).map((v) => ({ value: v, label: { market: "Market", limit: "Limit", stop: "Stop" }[v] }))}
+        value={type}
+        onChange={onType}
+      />
       {type !== "market" ? (
         <Stepper label="Harga entry" value={price ?? 0} onChange={onPrice} max={1e6} step={step} digits={digits} />
       ) : null}
-      <Stepper label="Lot" value={lot} onChange={onLot} min={0.01} max={50} step={0.01} digits={2} />
+      <Stepper label="Lot" value={lot} onChange={onLot} min={lotStep} max={maxLot} step={lotStep} digits={2} />
       <div className="nx-two">
-        <Stepper label="Stop Loss" value={sl} onChange={onSl} max={1e6} step={step} digits={digits} />
-        <Stepper label="Take Profit" value={tp} onChange={onTp} max={1e6} step={step} digits={digits} />
+        <Switch label="Pasang SL" checked={sl !== null} onChange={(on) => onSl?.(on ? NaN : null)} />
+        <Switch label="Pasang TP" checked={tp !== null} onChange={(on) => onTp?.(on ? NaN : null)} />
+        {sl === null ? (
+          tp === null ? null : <span />
+        ) : (
+          <Stepper label="Stop Loss" value={sl} onChange={onSl} max={1e6} step={step} digits={digits} />
+        )}
+        {tp === null ? null : <Stepper label="Take Profit" value={tp} onChange={onTp} max={1e6} step={step} digits={digits} />}
       </div>
       <dl className="nx-facts nx-facts-3">
         <div>
@@ -163,6 +168,7 @@ export function PositionCard({
   entryAt,
   aiGuard,
   slLabel = "SL",
+  trailing,
   onEdit,
   onBreakeven,
   onClose,
@@ -185,6 +191,7 @@ export function PositionCard({
             <BotBadge bot={bot} />
             {aiGuard ? <BotBadge bot="ai_autopilot" compact /> : null}
             {mode ? <ModeTag mode={mode} /> : null}
+            {trailing ? <span className="caption nx-info nx-num">{trailing}</span> : null}
           </div>
         </div>
         <div className="nx-pos-pnl">

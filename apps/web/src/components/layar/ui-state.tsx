@@ -23,6 +23,8 @@ export type Panel =
   | { kind: "notif" }
   | { kind: "close"; id: string }
   | { kind: "levels"; id: string }
+  | { kind: "order"; id: string }
+  | { kind: "conditions"; sym: Symbol4 }
   | { kind: "stop" }
   | { kind: "install" }
   | { kind: "share"; of: "portfolio" }

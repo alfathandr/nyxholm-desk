@@ -147,6 +147,8 @@ export interface TradingPosition {
    * Who opened the position (origin registry). MANUAL and EXTERNAL are protected from AI changes.
    */
   origin?: "AI_AUTOPILOT" | "MANUAL" | "EXTERNAL_MCP" | "EXTERNAL" | "PYTHON_BOT" | null;
+  /** Jarak Trailing Stop yang dijalankan engine. Null bila tidak dipasang. */
+  trailingDistance?: string | null;
   /** Owner permission for the Python Ratchet to manage this MANUAL/EXTERNAL position. */
   manualRatchetAllowed?: boolean | null;
   /** Pemilik posisi menurut engine. Gateway membuangnya, lihat lib/desk/owners.ts. */
@@ -164,8 +166,8 @@ export interface TradingOpenPositionRequest {
   side: TradingSide;
   /** Lot XAU/USD (string desimal, mis. 0.05) */
   volume: string;
-  /** Wajib diisi (Hard Risk Guard) */
-  stopLoss: string;
+  /** Order manual boleh tanpa Stop Loss. */
+  stopLoss?: string | null;
   takeProfit?: string | null;
   deviationPoints?: number;
   comment?: string;
@@ -271,6 +273,68 @@ export type TradingExitReason =
   | "STOP_OUT"
   | "KILL_SWITCH"
   | "UNKNOWN";
+
+export type CloseWhich = "all" | "profit" | "loss";
+export interface CloseManyResult {
+  which: CloseWhich;
+  closed: string[];
+  failed: { positionId: string; reason: string }[];
+  /** Posisi tanpa harga terkini, jadi untung ruginya tidak bisa dipastikan dan tidak ikut ditutup. */
+  unpriced: string[];
+}
+export interface TradingPastOrder {
+  id: string;
+  positionId?: string | null;
+  orderType: "market" | "limit" | "stop" | "sltp";
+  state: string;
+  side?: TradingSide | null;
+  instrument?: string | null;
+  volume?: string | null;
+  price?: string | null;
+  stopLoss?: string | null;
+  takeProfit?: string | null;
+  reason?: string | null;
+  createdAt?: string | null;
+  finishedAt?: string | null;
+}
+export interface TradingPastOrders {
+  items: TradingPastOrder[];
+  nextCursor?: string | null;
+}
+/** Syarat instrumen dari Exness. Kolom yang tidak dikirim broker bernilai null. */
+export interface InstrumentConditions {
+  instrument: string;
+  symbol: string;
+  description: string | null;
+  marginCurrency: string | null;
+  execMode: string | null;
+  tradeMode: string | null;
+  marginPercent: string | number | null;
+  contractSize: string | number | null;
+  volumeMin: string | number | null;
+  volumeMax: string | number | null;
+  volumeStep: string | number | null;
+  swapLong: string | number | null;
+  swapShort: string | number | null;
+  commission: unknown;
+  higherMarginNow: boolean | null;
+  higherMarginPeriods: { eventType: string | null; startTime: string | null; endTime: string | null }[];
+}
+/** Pengaturan akun Exness dari Account API. */
+export interface ExnessAccountInfo {
+  isDemo: boolean | null;
+  accountType: string | null;
+  accountName: string | null;
+  createdAt: string | null;
+  currency: string | null;
+  leverage: number | string | null;
+  marginCallLevel: number | string | null;
+  stopOutLevel: number | string | null;
+  tradeMode: string | null;
+  accountStatus: string | null;
+  executionMode: string | null;
+  requestLimits: { operation: string | null; limit: number | null; windowSeconds: number | null }[];
+}
 
 export interface TradingHistoryResponse {
   mode: TradingMode;

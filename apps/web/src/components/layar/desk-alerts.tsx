@@ -3,13 +3,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import { BOTS } from "@/components/ui/base";
 import { tradingApi } from "@/lib/api/trading";
-import { alertStore } from "@/lib/desk/alerts";
 import type { TradingPosition } from "@/lib/api/types/trading";
 import { cash, ownerOf, symbolOf } from "@/lib/desk/base";
 import { useChart, useDesk, useInstruments, usePositions, useSignal } from "@/lib/desk/data";
 import { EXIT } from "@/lib/desk/orders";
 import { settle } from "@/lib/desk/signal";
-import { play, type Tone } from "@/lib/desk/sound";
+import type { Tone } from "@/lib/desk/sound";
 import { price } from "@/lib/format";
 import { Alerts, type Push, type UseFeed, type UseHint } from "./alerts";
 
@@ -49,16 +48,13 @@ function PositionAlerts({ push }: { push: Push }) {
     if (!old) return;
     const of = (p: TradingPosition) => symbolOf(p.instrument) ?? p.instrument;
     for (const p of items) {
-      if (old.has(p.id) || !fresh(p.openedAt)) continue;
-      /* Order dari layar ini sudah punya pesannya sendiri, jadi cukup suaranya. */
-      if (ownerOf(p) === "manual") {
-        if (alertStore().read().sound) play("open");
-      } else
-        push({
-          tone: "open",
-          title: `${of(p)}: posisi ${p.side === "buy" ? "Buy" : "Sell"} terbuka`,
-          text: `${BOTS[ownerOf(p)].name} · Entry ${price(p.openPrice, p.openPrice.split(".")[1]?.length ?? 2)}`,
-        });
+      /* Posisi yang dibuka sendiri tidak diberitahukan. Yang diberitahukan hanya level yang kena. */
+      if (old.has(p.id) || !fresh(p.openedAt) || ownerOf(p) === "manual") continue;
+      push({
+        tone: "open",
+        title: `${of(p)}: posisi ${p.side === "buy" ? "Buy" : "Sell"} terbuka`,
+        text: `${BOTS[ownerOf(p)].name} · Entry ${price(p.openPrice, p.openPrice.split(".")[1]?.length ?? 2)}`,
+      });
     }
     const left = [...old.values()].filter((p) => Number(items.find((q) => q.id === p.id)?.volume ?? 0) < Number(p.volume));
     if (!left.length) return;

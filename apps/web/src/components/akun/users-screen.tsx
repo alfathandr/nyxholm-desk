@@ -11,7 +11,7 @@ import { Load } from "@/components/layar/parts";
 import { usersApi, type GrantedBot, type ManagedUser, type UserTrading } from "@/lib/api/auth";
 import { EMPTY as EMPTY_VALUE, money, price, tone, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
-import { goodLength, RULE } from "./akun-screen";
+import { goodLength, RULE } from "@/lib/password";
 import { Screen, useTask, when } from "./frame";
 
 export const KEY = ["akun", "pengguna"];

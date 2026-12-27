@@ -27,8 +27,24 @@ const writes = (m: MockServer) =>
 const num = (s: string) => Number(s.replaceAll(".", "").replace(",", "."));
 
 test.describe("akun Exness", () => {
-  test("klik ganda mengirim satu order dengan SL yang tampil di layar", async ({ page, mock }) => {
+  test("klik ganda mengirim satu order tanpa SL, tanpa pesan di layar", async ({ page, mock }) => {
     await open(page, "/terminal");
+    await expect(page.locator(".nx-quick-note")).toHaveText("Tanpa SL dan TP. Pasang dari label di chart.");
+    await quick(page, "Buy").dblclick();
+    const table = page.getByRole("region", { name: "Posisi terbuka" });
+    await expect(table.getByText("Manual")).toBeVisible();
+    const sent = writes(mock);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ path: "/trading/positions", body: { side: "buy", volume: "0.01", instrument: "XAUUSD" } });
+    expect(sent[0]!.body).not.toHaveProperty("stopLoss");
+    expect(sent[0]!.body).not.toHaveProperty("takeProfit");
+    await expect(toast(page)).toHaveCount(0);
+  });
+
+  test("SL dan TP otomatis di order cepat: nilai yang tampil itulah yang dikirim", async ({ page, mock }) => {
+    await open(page, "/terminal");
+    await page.getByRole("button", { name: "Pengaturan chart" }).click();
+    await page.getByRole("switch", { name: /SL dan TP otomatis/ }).click();
     await expect(quick(page, "Buy")).toBeEnabled();
     mock.scenario("basi");
     mock.edit((s) => void (s.observedAt = Date.now()));
@@ -36,14 +52,13 @@ test.describe("akun Exness", () => {
     const note = (await page.locator(".nx-quick-note").textContent())!;
     const shown = num(/Buy ([\d.,]+)/.exec(note)![1]!);
     await quick(page, "Buy").dblclick();
-    await expect(toast(page)).toHaveText("Buy 0,01 lot XAUUSD terisi.");
+    await expect(page.getByRole("region", { name: "Posisi terbuka" }).getByText("Manual")).toBeVisible();
     const sent = writes(mock);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ path: "/trading/positions", body: { side: "buy", volume: "0.01", instrument: "XAUUSD" } });
     expect(sent[0]!.key).toMatch(/^[0-9a-f-]{36}$/);
     expect(sent[0]!.body["stopLoss"]).toBe(shown.toFixed(2));
     expect(typeof sent[0]!.body["takeProfit"]).toBe("string");
-    await expect(page.getByRole("region", { name: "Posisi terbuka" }).getByText("Manual")).toBeVisible();
   });
 
   test("tutup posisi, ubah SL dan TP, SL ke entry, batalkan order", async ({ page, mock }) => {
@@ -54,8 +69,9 @@ test.describe("akun Exness", () => {
     expect(writes(mock).at(-1)).toMatchObject({
       method: "PATCH",
       path: "/trading/orders/sltp-5001",
-      body: { stopLoss: "4478.95", takeProfit: "4498.00" },
+      body: { stopLoss: "4478.95" },
     });
+    expect(writes(mock).at(-1)!.body).not.toHaveProperty("takeProfit");
     await expect(card).toContainText("BE");
     await card.getByRole("button", { name: "SL ke entry" }).click();
     await expect(toast(page)).toHaveText("SL XAUUSD sudah di titik entry.");
@@ -63,10 +79,10 @@ test.describe("akun Exness", () => {
 
     await card.getByRole("button", { name: "Atur SL/TP" }).click();
     const box = page.getByRole("dialog", { name: "Atur SL dan TP" });
-    await expect(box.getByRole("button", { name: "Simpan SL dan TP" })).toBeDisabled();
+    await expect(box.getByRole("button", { name: "Simpan" })).toBeDisabled();
     await box.getByLabel("Stop Loss", { exact: true }).fill("4.470,55");
     await box.getByLabel("Take Profit", { exact: true }).fill("4500,1");
-    await box.getByRole("button", { name: "Simpan SL dan TP" }).click();
+    await box.getByRole("button", { name: "Simpan" }).click();
     await expect(box).toHaveCount(0);
     expect(writes(mock).at(-1)!.body).toEqual({ stopLoss: "4470.55", takeProfit: "4500.10" });
 
@@ -81,7 +97,8 @@ test.describe("akun Exness", () => {
 
     await page.getByText("Order", { exact: true }).click();
     await page.getByRole("button", { name: "Batalkan" }).click();
-    await expect(toast(page)).toHaveText("Order BTCUSD dibatalkan.");
+    await expect(toast(page)).toHaveCount(0);
+    await expect(page.locator(".ly-order")).toHaveCount(0);
     expect(writes(mock).at(-1)).toMatchObject({ method: "DELETE", path: "/trading/orders/7001" });
   });
 
@@ -110,7 +127,7 @@ test.describe("akun Exness", () => {
     await box.getByLabel("Harga entry", { exact: true }).fill("96000");
     await expect(box.getByLabel("Stop Loss", { exact: true })).toHaveValue("95.840,00");
     await box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ }).click();
-    await expect(toast(page)).toHaveText("Buy Limit 0,01 lot BTCUSD dipasang.");
+    await expect(box).toHaveCount(0);
     expect(writes(mock).at(-1)).toMatchObject({
       path: "/trading/orders",
       body: { orderType: "limit", side: "buy", price: "96000.00", stopLoss: "95840.00", takeProfit: "96320.00" },
@@ -232,7 +249,7 @@ test("penolakan risk guard, broker, dan batas permintaan tampil jelas", async ({
   for (const [scenario, text] of [
     ["ditolak", "Risiko ke Stop Loss $15,50 melebihi sisa batas harian $10,00. Spread 0,42 melebihi batas 0,35."],
     ["requote", "Harga berubah sebelum order terisi. Coba lagi dengan harga baru."],
-    ["batas", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik."],
+    ["batas", /42 detik/],
   ] as const) {
     mock.scenario(scenario);
     await expect(quick(page, "Sell")).toBeEnabled();
@@ -272,8 +289,8 @@ test("jawaban hilang: tidak dikirim ulang, posisi dimuat ulang, dan niat yang sa
   expect(keys).toHaveLength(1);
   cut = false;
   await quick(page, "Sell").click();
-  await expect(toast(page)).toHaveText("Sell 0,01 lot XAUUSD terisi.");
-  expect(keys).toHaveLength(2);
+  await expect(toast(page)).toHaveCount(0);
+  await expect.poll(() => keys.length).toBe(2);
   expect(keys[1]).toBe(keys[0]);
 });
 
@@ -402,29 +419,203 @@ for (const [name, size] of [["ponsel", PHONE], ["desktop", undefined]] as const)
     expect(writes(mock).map((c) => c.path)).toEqual(["/trading/accounts/acc-raw/activate"]);
   });
 
-test("izin pending dicabut saat tiket Limit terbuka: tombol terkunci, tidak berubah menjadi market", async ({ page, mock }) => {
+/** Order XAUUSD manual tanpa SL dan TP, di harga yang diam. */
+async function naked(page: Page, mock: MockServer, size: readonly [number, number] = DESK, side: "Buy" | "Sell" = "Buy") {
   mock.edit((s) => {
     s.positions = [];
     s.orders = [];
-    s.instrument = "BTCUSD";
-    s.price = 96420.5;
   });
+  await open(page, "/terminal", size);
+  await quick(page, side).click();
+  await expect(page.getByRole("button", { name: "Pasang Stop Loss 0,01" })).toBeVisible();
+}
+const middle = async (l: ReturnType<Page["locator"]>) => {
+  const b = (await l.boundingBox())!;
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+const pullBy = async (page: Page, l: ReturnType<Page["locator"]>, dy: number, drop = true) => {
+  const p = await middle(l);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y + dy / 2, { steps: 4 });
+  await page.mouse.move(p.x, p.y + dy, { steps: 4 });
+  if (drop) await page.mouse.up();
+};
+
+test("SL dan TP di chart: digeser dari label entry, disesuaikan, lalu dihapus", async ({ page, mock }) => {
+  await naked(page, mock);
+  const sl = page.getByRole("slider", { name: "Stop Loss 0,01 lot" });
+  const tp = page.getByRole("slider", { name: "Take Profit 0,01 lot" });
+  await pullBy(page, page.getByRole("button", { name: "Pasang Stop Loss 0,01" }), 60, false);
+  await expect(sl).toContainText("-$");
+  await page.screenshot({ path: "test-results/level-geser.png" });
+  expect(writes(mock)).toHaveLength(1);
+  await page.mouse.up();
+  await expect.poll(() => writes(mock).length).toBe(2);
+  const first = writes(mock).at(-1)!;
+  expect(first).toMatchObject({ method: "POST", path: "/trading/orders", body: { orderType: "sltp", takeProfit: null } });
+  const from = Number(first.body["stopLoss"]);
+  expect(from).toBeLessThan(4482);
+
+  await expect(sl).toHaveAttribute("aria-disabled", "false");
+  await pullBy(page, page.getByRole("button", { name: "Pasang Take Profit 0,01" }), -50);
+  await expect.poll(() => writes(mock).length).toBe(3);
+  expect(writes(mock).at(-1)).toMatchObject({ method: "PATCH" });
+  expect(Object.keys(writes(mock).at(-1)!.body)).toEqual(["takeProfit"]);
+  await expect(tp).toContainText("+$");
+  await expect(sl).toHaveAttribute("aria-disabled", "false");
+
+  await pullBy(page, sl, 20);
+  await expect.poll(() => writes(mock).length).toBe(4);
+  expect(Number(writes(mock).at(-1)!.body["stopLoss"])).toBeLessThan(from);
+  await expect(toast(page)).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "test-results/level-desktop.png" });
+
+  await page.getByRole("button", { name: "Hapus Take Profit 0,01" }).click();
+  await expect(tp).toHaveCount(0);
+  expect(writes(mock).at(-1)!.body).toEqual({ takeProfit: null });
+  await page.getByRole("button", { name: "Hapus Stop Loss 0,01" }).click();
+  await expect(sl).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pasang Stop Loss 0,01" })).toBeVisible();
+});
+
+test("SL di sisi yang salah ditolak di layar, tidak dikirim", async ({ page, mock }) => {
+  await naked(page, mock);
+  await pullBy(page, page.getByRole("button", { name: "Pasang Stop Loss 0,01" }), -60);
+  await expect(toast(page)).toContainText("Stop Loss Buy harus di bawah");
+  await expect(page.getByRole("slider", { name: "Stop Loss 0,01 lot" })).toHaveCount(0);
+  expect(writes(mock)).toHaveLength(1);
+});
+
+test("ponsel: chip TP ditekan memunculkan garis, lalu dipasang atau dibatalkan", async ({ page, mock }) => {
+  await naked(page, mock, PHONE, "Sell");
+  const chip = page.getByRole("button", { name: "Pasang Take Profit 0,01" });
+  await chip.click();
+  await page.getByRole("button", { name: "Batal mengatur Take Profit" }).click();
+  await expect(chip).toBeVisible();
+  await chip.click();
+  const line = page.getByRole("slider", { name: "Take Profit 0,01 lot" });
+  await line.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.screenshot({ path: "test-results/level-ponsel.png" });
+  expect(writes(mock)).toHaveLength(1);
+  await page.getByRole("button", { name: "Pasang", exact: true }).click();
+  await expect.poll(() => writes(mock).length).toBe(2);
+  expect(Number(writes(mock).at(-1)!.body["takeProfit"])).toBeLessThan(4482);
+  await expect(page.getByRole("button", { name: "Hapus Take Profit 0,01" })).toBeVisible();
+});
+
+test("posisi bot: SL tampil saat dipilih dan tidak punya tombol hapus", async ({ page }) => {
+  await open(page, "/terminal");
+  await expect(page.getByRole("slider")).toHaveCount(0);
+  await page.getByRole("region", { name: "Posisi terbuka" }).getByText("XAUUSD").click();
+  await expect(page.getByRole("slider", { name: /^Stop Loss/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Hapus Stop Loss/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Hapus Take Profit/ })).toBeVisible();
+  await page.screenshot({ path: "test-results/level-bot.png" });
+});
+
+test("pending order: digeser di chart, diubah dari panel, lalu dibatalkan", async ({ page, mock }) => {
+  mock.edit((s) => {
+    s.positions = [];
+    s.orders = s.orders.map((o) => ({ ...o, instrument: "XAUUSD", side: "buy", orderType: "limit", price: "4478.00", stopLoss: null, takeProfit: null }));
+  });
+  await open(page, "/terminal");
+  await pullBy(page, page.getByRole("slider", { name: "Harga order" }), 15);
+  await expect.poll(() => writes(mock).length).toBe(1);
+  expect(writes(mock)[0]).toMatchObject({ method: "PATCH", path: "/trading/orders/7001" });
+  expect(Number(writes(mock)[0]!.body["price"])).toBeLessThan(4478);
+  await page.getByText("Order", { exact: true }).last().click();
+  await page.locator("[aria-label='Isi panel bawah']").getByText("Order").click();
+  await page.getByRole("button", { name: "Ubah", exact: true }).click();
+  const box = page.getByRole("dialog", { name: "Ubah order" });
+  await box.getByLabel("Harga order", { exact: true }).fill("4470");
+  await box.getByRole("switch", { name: "Pasang Stop Loss" }).click();
+  await box.getByRole("button", { name: "Simpan" }).click();
+  await expect(box).toHaveCount(0);
+  expect(writes(mock).at(-1)!.body).toEqual({ price: "4470.00", stopLoss: "4462.00" });
+  await page.getByRole("button", { name: /^Batalkan Buy Limit/ }).click();
+  await expect(page.getByRole("slider")).toHaveCount(0);
+  expect(writes(mock).at(-1)).toMatchObject({ method: "DELETE", path: "/trading/orders/7001" });
+});
+
+for (const [name, size] of [["ponsel", PHONE], ["desktop", DESK]] as const)
+  test(`tutup yang untung, yang rugi, dan semua, ${name}`, async ({ page, mock }) => {
+    mock.edit((s) => {
+      const [a, b] = s.positions;
+      s.positions = [
+        { ...a!, id: "1", floatingPnl: "7.53" },
+        { ...b!, id: "2", floatingPnl: "-6.30" },
+        { ...a!, id: "3", floatingPnl: "-1.00" },
+        { ...a!, id: "4", floatingPnl: "0.00" },
+      ];
+    });
+    await open(page, "/terminal", size);
+    const bar = page.getByRole("group", { name: "Tutup banyak posisi" }).first();
+    await page.screenshot({ path: `test-results/tutup-${name}.png` });
+    for (const [label, which, left] of [["untung", "profit", 3], ["rugi", "loss", 1], ["semua", "all", 0]] as const) {
+      await bar.getByRole("button", { name: `Tutup ${label}` }).click();
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toContainText("Bot tetap jalan dan pending order tetap menunggu.");
+      await ask.getByRole("button", { name: `Tutup ${label}` }).click();
+      await expect(ask).toHaveCount(0);
+      expect(writes(mock).at(-1)).toMatchObject({ path: "/trading/positions/close-many", body: { which } });
+      expect(await page.evaluate(() => document.querySelector(".ly-toast")?.textContent ?? "")).toBe("");
+      if (left) await expect(bar.getByRole("button", { name: "Tutup semua" })).toBeEnabled();
+    }
+    await expect(bar).toHaveCount(0);
+  });
+
+test("tutup sebagian, Close By, dan Trailing Stop", async ({ page, mock }) => {
+  mock.edit((s) => {
+    const a = { ...s.positions[0]!, origin: "MANUAL", botId: "manual", stopLoss: null, takeProfit: null, sltpOrderId: null, volume: "0.05" };
+    s.positions = [{ ...a, id: "1", side: "buy" }, { ...a, id: "2", side: "sell", volume: "0.02" }] as typeof s.positions;
+  });
+  await open(page, "/terminal", PHONE);
+  const card = page.locator("article.nx-pos").first();
+  await card.getByRole("button", { name: "Atur SL/TP" }).click();
+  const box = page.getByRole("dialog", { name: "Atur SL dan TP" });
+  await box.getByRole("switch", { name: /Trailing Stop/ }).click();
+  await box.getByLabel("Jarak Trailing Stop", { exact: true }).fill("5");
+  await page.screenshot({ path: "test-results/atur-ponsel.png" });
+  await box.getByRole("button", { name: "Simpan" }).click();
+  await expect(box).toHaveCount(0);
+  expect(writes(mock).at(-1)).toMatchObject({ method: "PUT", path: "/trading/positions/1/trailing", body: { distance: "5.00" } });
+  await expect(card).toContainText("Trailing 5,00");
+
+  await card.getByRole("button", { name: "Tutup", exact: true }).click();
+  const ask = page.getByRole("alertdialog");
+  await ask.getByLabel("Lot yang ditutup", { exact: true }).fill("0,02");
+  await page.screenshot({ path: "test-results/tutup-sebagian.png" });
+  await ask.getByRole("button", { name: "Tutup 0,02 lot" }).click();
+  await expect(card).toContainText("0,03");
+  await card.getByRole("button", { name: "Tutup", exact: true }).click();
+  await ask.getByRole("button", { name: /^Close By Sell 0,02 lot/ }).click();
+  await expect(page.locator("article.nx-pos")).toHaveCount(0);
+  expect(writes(mock).at(-1)).toMatchObject({ path: "/trading/positions/1/close-by", body: { positionId: "2" } });
+});
+
+test("tiket XAUUSD: Stop tanpa SL dan TP, syarat instrumen, dan riwayat order", async ({ page, mock }) => {
   await open(page, "/terminal", PHONE);
   await page.getByRole("button", { name: "Order lengkap" }).click();
   const box = page.getByRole("dialog", { name: "Order baru" });
-  await box.getByText("Limit", { exact: true }).click();
-  await expect(box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ })).toBeEnabled();
-  await page.route("**/v1/trading/risk-limits", async (r) => {
-    const res = await r.fetch({ url: `${mock.url}/v1/trading/risk-limits` });
-    await r.fulfill({ response: res, json: { ...((await res.json()) as object), allowPendingOrders: false } });
-  });
-  /* Setelah tersambung lagi, semua data dimuat ulang termasuk batas risiko. */
-  mock.scenario("putus");
-  await expect(box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ })).toBeDisabled();
-  mock.scenario("normal");
-  await expect(box.getByText("BTCUSD tidak menerima Limit dan Stop. Pilih Market.")).toBeVisible({ timeout: 20_000 });
-  await expect(box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ })).toBeDisabled();
-  await box.getByText("Market", { exact: true }).click();
-  await expect(box.getByRole("button", { name: /^Buy 0,01 lot BTCUSD/ })).toBeEnabled();
-  expect(writes(mock)).toHaveLength(0);
+  await box.getByText("Stop", { exact: true }).click();
+  await page.screenshot({ path: "test-results/tiket-ponsel.png" });
+  await box.getByRole("switch", { name: "Pasang SL" }).click();
+  await box.getByRole("switch", { name: "Pasang TP" }).click();
+  await box.getByRole("button", { name: /^Buy 0,01 lot XAUUSD/ }).click();
+  await expect(box).toHaveCount(0);
+  const sent = writes(mock).at(-1)!;
+  expect(sent).toMatchObject({ path: "/trading/orders", body: { orderType: "stop", side: "buy" } });
+  expect(sent.body).not.toHaveProperty("stopLoss");
+  await page.getByRole("button", { name: "Order lengkap" }).click();
+  await box.getByRole("button", { name: "Syarat XAUUSD" }).click();
+  await expect(page.getByRole("dialog", { name: "Syarat instrumen" })).toContainText("Swap Buy");
+  await page.getByRole("dialog", { name: "Syarat instrumen" }).getByRole("button", { name: "Tutup panel" }).click();
+  await box.getByRole("button", { name: "Tutup panel" }).click();
+  await page.getByText("Riwayat", { exact: true }).click();
+  await page.locator("[aria-label='Isi riwayat']").getByText("Order").click();
+  await expect(page.getByText("Margin tidak cukup")).toBeVisible();
+  await page.screenshot({ path: "test-results/riwayat-order.png" });
 });

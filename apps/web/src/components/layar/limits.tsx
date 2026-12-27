@@ -22,14 +22,14 @@ const SMALL = { ...MONEY, step: 0.5 };
 /** Engine membatasi posisi bot per instrumen sampai angka ini. */
 const BOT_SLOTS = 3;
 
-/** Batas akun berlaku untuk order manual dan semua bot. */
+/** Rugi harian dan jumlah posisi hanya menahan bot. Batas lot dan risiko per trade juga berlaku untuk order manual. */
 export function AccountLimits() {
   const { close } = useUi();
   const limits = useLimits();
   return (
     <section className="nx-card">
       <CardHead title="Batas risiko akun" close={close} label="Tutup panel" />
-      <p className="caption nx-muted">Berlaku untuk order manual dan semua bot di akun Exness ini.</p>
+      <p className="caption nx-muted">Rugi harian dan jumlah posisi hanya menahan bot. Batas lot dan risiko per trade juga berlaku untuk order manual.</p>
       <Load name="Batas risiko" of={limits}>
         <AccountMoney />
         <LotCaps />
@@ -69,12 +69,12 @@ function AccountMoney() {
         min={0}
         value={v.loss}
         onChange={(loss) => setOwn({ ...own, loss })}
-        hint={v.loss === 0 ? "0 berarti tanpa batas rugi harian." : "Entry baru ditolak setelah rugi hari ini mencapai angka ini."}
+        hint={v.loss === 0 ? "0 berarti tanpa batas rugi harian." : "Entry baru dari bot ditolak setelah rugi hari ini mencapai angka ini. Order manual tetap bisa."}
         disabled={off}
       />
       <Switch
         label="Batasi risiko per trade"
-        hint={v.risk === null ? "Mati. Risiko ke Stop Loss tidak dibatasi per order." : "Order yang risikonya ke Stop Loss lebih besar ditolak."}
+        hint={v.risk === null ? "Mati. Risiko ke Stop Loss tidak dibatasi per order." : "Order yang risikonya ke Stop Loss lebih besar ditolak. Order tanpa Stop Loss tidak ikut dihitung."}
         checked={v.risk !== null}
         onChange={(on) => setOwn({ ...own, risk: on ? (now.risk ?? 1) : null })}
         disabled={off}
@@ -94,7 +94,7 @@ function AccountMoney() {
         max={20}
         value={v.open}
         onChange={(open) => setOwn({ ...own, open })}
-        hint="Dihitung dari posisi manual dan semua bot."
+        hint="Batas untuk entry bot. Order manual tidak dibatasi jumlahnya."
         disabled={off}
       />
       {lock ? <p className="caption nx-muted">{lock}</p> : null}

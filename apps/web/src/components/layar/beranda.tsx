@@ -11,7 +11,7 @@ import { useAdmin } from "@/lib/session";
 import { slots } from "./actions";
 import { Connect } from "./akun";
 import { Hud, useDecisions } from "./ai-parts";
-import { BotTiles, Positions, Trades } from "./cards";
+import { BotTiles, CloseMany, Positions, Trades } from "./cards";
 import { Empty, Head, Load } from "./parts";
 import { Bell, Profile, Share } from "./shell";
 import { useUi } from "./ui-state";
@@ -129,6 +129,7 @@ export function Beranda() {
           <>
             <Hero />
             <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
+            <CloseMany />
             {tablet ? <Positions two empty={QUIET} /> : <Table />}
             <div className="t-late ly-col">
               <Performance />
@@ -178,6 +179,7 @@ function Mobile() {
         <>
           <Hero header />
           <Head title="Posisi berjalan" more="Buka chart" href="/terminal" />
+          <CloseMany />
           <Positions
             empty={
               <div className="ly-empty">

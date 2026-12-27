@@ -53,10 +53,12 @@ export async function submit<T>(
   sig: string,
   send: (key: string) => Promise<T>,
   after: (o: Outcome<T>) => Promise<boolean>,
+  /** Tanpa jeda klik ganda, untuk aksi yang aman ditekan beruntun seperti menggeser SL lalu TP. */
+  quick = false,
 ): Promise<Outcome<T>> {
   if (busy.has(slot)) return { state: "busy" };
   mark(slot, true);
-  const hold = sleep(HOLD);
+  const hold = sleep(quick ? 0 : HOLD);
   const old = unsure.get(slot);
   const key = old && old.sig === sig && Date.now() - old.at < REUSE ? old.key : crypto.randomUUID();
   let out: Outcome<T>;

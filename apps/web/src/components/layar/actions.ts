@@ -9,7 +9,7 @@ import { botsApi } from "@/lib/api/bots";
 import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
 import type { BotRiskPatch, PythonBotId } from "@/lib/api/types/bots";
-import type { TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
+import type { CloseWhich, TradingModifyOrderRequest, TradingOrder, TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
 import { isDemo, ownerOf, symbolOf } from "@/lib/desk/base";
@@ -28,8 +28,9 @@ export interface NewOrder {
   volume: string;
   /** Harga tunggu untuk limit dan stop. */
   price?: string;
-  stopLoss: string;
-  takeProfit: string;
+  /** Kosong berarti tanpa level itu. */
+  stopLoss?: string | null;
+  takeProfit?: string | null;
 }
 const SIDE = { buy: "Buy", sell: "Sell" } as const;
 const KILLED = "Kill switch aktif. Buka kunci trading dulu.";
@@ -45,6 +46,7 @@ export const slots = {
   position: (id: string) => `posisi:${id}`,
   pending: (id: string) => `order:${id}`,
   account: "akun",
+  many: "tutup-massal",
   bot: (b: BotKey) => `bot:${b}`,
   limits: "batas",
   scan: "scan",
@@ -63,7 +65,7 @@ export function useActions() {
 
     /**
      * Kirim satu aksi, muat ulang data, lalu laporkan hasilnya. `seen` memeriksa apakah aksi yang
-     * jawabannya hilang ternyata sudah berlaku. Menjawab true hanya bila aksi pasti berhasil.
+     * jawabannya hilang ternyata sudah berlaku. `done` kosong berarti berhasil tanpa pesan. Menjawab true hanya bila aksi pasti berhasil.
      */
     async function act<R>(o: {
       slot: string;
@@ -74,6 +76,7 @@ export function useActions() {
       seen?: () => boolean;
       all?: boolean;
       failed?: (e: unknown) => boolean;
+      quick?: boolean;
     }): Promise<boolean> {
       let found = false;
       const out: Outcome<R> = await submit(o.slot, o.sig ?? o.slot, o.send, async (r) => {
@@ -84,10 +87,11 @@ export function useActions() {
           await reload(o.all);
         }
         return found;
-      });
+      }, o.quick);
       if (out.state === "ok") {
         void sleep(1500).then(() => reload());
         const text = typeof o.done === "string" ? o.done : o.done(out.value);
+        /* Teks kosong menghapus peringatan lama yang sudah tidak berlaku. */
         say(text, text.length > 80);
       } else if (out.state === "unsure") {
         if (found) say("Jawaban server terputus, tetapi aksi ini sudah berlaku.", true);
@@ -105,10 +109,16 @@ export function useActions() {
     const status = () => qc.getQueryData<TradingStatus>(keys.status);
     const held = (id: string) => positions().find((p) => p.id === id);
 
+    /* Hasil aksi pada order sendiri sudah terlihat di chart dan daftar. Pesan hanya untuk order milik bot. */
+    const own = (p: Pick<TradingPosition, "botId" | "origin">) => ["manual", "unknown"].includes(ownerOf(p));
+
     const order = (o: NewOrder) => {
       const known = new Set([...positions(), ...pendings()].map((p) => p.id));
       const what = `${SIDE[o.side]}${o.type === "market" ? "" : o.type === "limit" ? " Limit" : " Stop"} ${lot(o.volume)} lot ${o.sym}`;
-      const levels = { stopLoss: o.stopLoss, takeProfit: o.takeProfit };
+      const levels = {
+        ...(o.stopLoss ? { stopLoss: o.stopLoss } : {}),
+        ...(o.takeProfit ? { takeProfit: o.takeProfit } : {}),
+      };
       return act({
         slot: slots.order,
         /* Harga tidak ikut: menekan tombol yang sama lagi adalah niat yang sama walaupun harganya sudah bergerak. */
@@ -122,12 +132,7 @@ export function useActions() {
                   key,
                 ),
           ),
-        done: (a) =>
-          a.status === "accepted"
-            ? `${what} terkirim. Menunggu konfirmasi broker.`
-            : o.type === "market"
-              ? `${what} terisi.`
-              : `${what} dipasang.`,
+        done: (a) => (a.status === "accepted" ? `${what} terkirim. Menunggu konfirmasi broker.` : ""),
         unsure: "Periksa daftar posisi dan order sebelum menekan lagi.",
         seen: () =>
           o.type === "market"
@@ -144,37 +149,115 @@ export function useActions() {
       });
     };
 
-    const closePosition = (p: PositionView) =>
+    /** Tanpa `volume`, seluruh posisi ditutup. */
+    const closePosition = (p: PositionView, volume?: string) =>
       act({
         slot: slots.position(p.id),
-        sig: `tutup:${p.id}`,
-        send: (key) => accepted(tradingApi.closePosition(p.id, key)),
-        done: (a) => (a.status === "accepted" ? `Penutupan ${p.symbol} terkirim.` : `Posisi ${p.symbol} ditutup.`),
+        sig: `tutup:${p.id}:${volume ?? ""}`,
+        send: (key) => accepted(tradingApi.closePosition(p.id, key, volume)),
+        done: (a) =>
+          a.status === "accepted"
+            ? `Penutupan ${p.symbol} terkirim.`
+            : own(p.raw)
+              ? ""
+              : `Posisi ${p.symbol} ditutup${volume ? ` ${lot(volume)} lot` : ""}.`,
         unsure: `Periksa apakah posisi ${p.symbol} masih terbuka.`,
-        seen: () => !held(p.id),
+        seen: () => {
+          const now = held(p.id);
+          return !now || (!!volume && Number(now.volume) < Number(p.raw.volume));
+        },
+      });
+    /** Menutup dua posisi berlawanan di instrumen yang sama dengan satu spread. */
+    const closeBy = (p: PositionView, other: PositionView) =>
+      act({
+        slot: slots.position(p.id),
+        sig: `lawan:${p.id}:${other.id}`,
+        send: (key) => accepted(tradingApi.closeBy(p.id, other.id, key)),
+        done: (a) => (a.status === "accepted" ? `Close By ${p.symbol} terkirim.` : own(p.raw) ? "" : `Close By ${p.symbol} selesai.`),
+        unsure: `Periksa posisi ${p.symbol} yang masih terbuka.`,
+        seen: () => !held(p.id) || !held(other.id),
+      });
+    const closeMany = (which: CloseWhich) =>
+      act({
+        slot: slots.many,
+        sig: `massal:${which}`,
+        send: (key) => tradingApi.closeMany(which, key),
+        done: (r) =>
+          [
+            r.closed.length || r.failed.length || r.unpriced.length ? "" : "Tidak ada posisi yang ditutup.",
+            r.failed.length
+              ? `${r.closed.length} posisi ditutup, ${r.failed.length} gagal: ${explainText([...new Set(r.failed.map((f) => f.reason))].join("; "))}`
+              : "",
+            r.unpriced.length ? `${r.unpriced.length} posisi belum punya harga terkini, jadi tidak ikut ditutup.` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        unsure: "Periksa daftar posisi sebelum menekan lagi.",
+        seen: () => which === "all" && !positions().length,
       });
 
-    const setLevels = (p: TradingPosition, stopLoss: string, takeProfit: string | null, done: string) =>
-      act({
+    const same = (a?: string | null, b?: string | null) => (a && b ? Number(a) === Number(b) : !a && !b);
+    /** Null menghapus level itu. Hanya yang berubah yang dikirim, supaya SL yang baru digeser Trailing Stop tidak mundur. */
+    const setLevels = async (p: TradingPosition, stopLoss: string | null, takeProfit: string | null, done: string) => {
+      const change: TradingModifyOrderRequest = {
+        ...(same(p.stopLoss, stopLoss) ? {} : { stopLoss }),
+        ...(same(p.takeProfit, takeProfit) ? {} : { takeProfit }),
+      };
+      if (!Object.keys(change).length) return true;
+      return act({
         slot: slots.position(p.id),
-        sig: `level:${p.id}:${stopLoss}:${takeProfit}`,
+        quick: true,
+        sig: `level:${p.id}:${JSON.stringify(change)}`,
         send: (key) =>
           accepted(
             p.sltpOrderId
-              ? tradingApi.modifyOrder(p.sltpOrderId, { stopLoss, takeProfit }, key)
+              ? tradingApi.modifyOrder(p.sltpOrderId, change, key)
               : tradingApi.placeOrder(
                   { instrument: p.instrument, orderType: "sltp", positionId: p.id, stopLoss, takeProfit },
                   key,
                 ),
           ),
-        done: (a) => (a.status === "accepted" ? "Perubahan SL dan TP terkirim." : done),
+        done: (a) => (a.status === "accepted" ? "Perubahan SL dan TP terkirim." : own(p) ? "" : done),
         unsure: "Periksa SL dan TP di kartu posisi.",
         seen: () => {
           const now = held(p.id);
-          const same = (a?: string | null, b?: string | null) => (a && b ? Number(a) === Number(b) : !a && !b);
-          return !!now && same(now.stopLoss, stopLoss) && same(now.takeProfit, takeProfit);
+          return (
+            !!now &&
+            (!("stopLoss" in change) || same(now.stopLoss, stopLoss)) &&
+            (!("takeProfit" in change) || same(now.takeProfit, takeProfit))
+          );
         },
       });
+    };
+    /** Jarak dari harga sekarang, atau null untuk mematikan. */
+    const setTrailing = (p: TradingPosition, distance: string | null) =>
+      act({
+        slot: slots.position(p.id),
+        sig: `trailing:${p.id}:${distance}`,
+        send: (key) => (distance ? tradingApi.setTrailing(p.id, distance, key) : tradingApi.clearTrailing(p.id, key)),
+        done: "",
+        unsure: "Periksa Trailing Stop di pengaturan posisi.",
+        seen: () => same(held(p.id)?.trailingDistance, distance),
+      });
+    /** Mengubah harga tunggu, SL, atau TP pending order. */
+    const editOrder = async (o: TradingOrder, change: TradingModifyOrderRequest) => {
+      const now = { price: o.price, stopLoss: o.stopLoss, takeProfit: o.takeProfit };
+      const moved = (Object.keys(change) as (keyof typeof now)[]).filter((k) => !same(now[k], change[k]));
+      if (!moved.length) return true;
+      const body: TradingModifyOrderRequest = Object.fromEntries(moved.map((k) => [k, change[k] ?? null]));
+      return act({
+        slot: slots.pending(o.id),
+        quick: true,
+        sig: `ubah:${o.id}:${JSON.stringify(body)}`,
+        send: (key) => accepted(tradingApi.modifyOrder(o.id, body, key)),
+        done: (a) => (a.status === "accepted" ? "Perubahan order terkirim." : ""),
+        unsure: "Periksa daftar order.",
+        seen: () => {
+          const x = pendings().find((q) => q.id === o.id);
+          return !!x && moved.every((k) => same(x[k], change[k]));
+        },
+      });
+    };
     const breakeven = (p: PositionView) => {
       const { openPrice, stopLoss, takeProfit, side } = p.raw;
       const past = stopLoss ? (Number(stopLoss) - Number(openPrice)) * (side === "buy" ? 1 : -1) : -1;
@@ -187,7 +270,7 @@ export function useActions() {
       act({
         slot: slots.pending(id),
         send: (key) => accepted(tradingApi.cancelOrder(id, key)),
-        done: `Order ${sym} dibatalkan.`,
+        done: (a) => (a.status === "accepted" ? `Pembatalan order ${sym} terkirim.` : ""),
         unsure: "Periksa daftar order.",
         seen: () => !pendings().some((o) => o.id === id),
       });
@@ -448,7 +531,11 @@ export function useActions() {
     return {
       order,
       closePosition,
+      closeBy,
+      closeMany,
       setLevels,
+      setTrailing,
+      editOrder,
       breakeven,
       cancel,
       activate,

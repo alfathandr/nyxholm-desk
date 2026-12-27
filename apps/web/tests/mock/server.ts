@@ -7,9 +7,9 @@
  * Skenario diganti dengan POST /__mock/scenario {"name": "..."}:
  *   normal, basi (harga berhenti), putus (WebSocket diputus), ditolak (risk guard menolak order),
  *   sesi-habis (semua 401), hilang (order diproses tetapi jawabannya tidak sampai),
- *   batas (429, terlalu banyak aksi), requote (202 dengan isi penolakan broker),
+ *   batas (429 dari Exness), requote (202 dengan isi penolakan broker),
  *   belum-masuk (cookie sesi tidak ada; login dengan password contoh berhasil).
- * Password contoh: "password-contoh". Role dan izin pengguna yang masuk diubah lewat POST /__mock/user {...}.
+ * Password contoh: "password-contoh". Kode WhatsApp contoh: "123456". Role dan izin pengguna yang masuk diubah lewat POST /__mock/user {...}.
  */
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -63,10 +63,13 @@ function asGateway<T extends { botId?: string | null; botName?: string | null }>
   return { ...rest, [field]: origin };
 }
 const PASSWORD = "password-contoh";
+/** Kode password yang selalu diterima mock. */
+export const CODE = "123456";
 const ADMIN: Me = {
   id: "u-admin",
   email: "pemilik@example.com",
   name: "Pemilik",
+  phone: "•••••••7890",
   role: "admin",
   bots: ["mm_hunter", "trend_runner"],
   tradingReady: true,
@@ -147,6 +150,7 @@ const fresh = () => ({
   /** Pengguna yang sedang masuk. */
   user: { ...ADMIN } as Me,
   password: PASSWORD,
+  exness: sample.exnessAccount(),
   sessions: sessions(),
   users: users(),
   /** Ringkasan akun Exness milik pengguna lain. */
@@ -220,6 +224,9 @@ export async function startMock(port = 0): Promise<MockServer> {
     const n = [...String(v ?? "")].length;
     if (n < 12 || n > 128) throw new Problem(422, "password_length", "Password harus 12 sampai 128 karakter.");
   };
+  const checkPhone = (v: unknown) => {
+    if (!/^\+?\d{8,15}$/.test(String(v ?? "").replace(/[\s()-]/g, ""))) throw new Problem(422, "invalid_phone", "Nomor WhatsApp tidak valid.");
+  };
   /** Ditolak sebelum sampai ke engine, sama seperti di gateway. */
   const access = (path: string) => {
     if (path.startsWith("/auth/") || path.startsWith("/public/")) return;
@@ -256,12 +263,40 @@ export async function startMock(port = 0): Promise<MockServer> {
         scenario("normal");
         return tokens();
       }
+      if (is("POST", "register")) {
+        const email = String(body["email"]).trim().toLowerCase();
+        checkPassword(body["password"]);
+        checkPhone(body["phone"]);
+        if (s.users.some((u) => u.email === email)) throw new Problem(409, "email_taken", "Email ini sudah dipakai.");
+        /* Pengguna pertama menjadi admin. */
+        const role = s.users.length ? "user" : "admin";
+        s.user = { ...ADMIN, id: randomUUID(), email, name: String(body["name"]), phone: "•••••••" + String(body["phone"]).slice(-4), role, bots: [], tradingReady: false };
+        s.password = String(body["password"]);
+        s.accounts = [];
+        s.mode = "none";
+        scenario("normal");
+        return tokens();
+      }
+      if (is("POST", "password/code")) return;
+      if (is("POST", "password/reset")) {
+        if (body["code"] !== CODE) throw new Problem(422, "wrong_code", "Kode salah atau sudah tidak berlaku.");
+        checkPassword(body["newPassword"]);
+        return void (s.password = String(body["newPassword"]));
+      }
+      if (is("PUT", "phone")) {
+        if (body["currentPassword"] !== s.password) throw new Problem(422, "wrong_password", "Password sekarang salah.");
+        checkPhone(body["phone"]);
+        s.user = { ...s.user, phone: "•••••••" + String(body["phone"]).slice(-4) };
+        return s.user;
+      }
       if (is("POST", "logout")) return scenario("belum-masuk");
       if (is("GET", "sessions")) return { items: s.sessions };
       if (is("DELETE", "sessions")) return void (s.sessions = s.sessions.filter((x) => x.current));
       if (is("DELETE", "sessions/*")) return void (s.sessions = s.sessions.filter((x) => x.id !== p[1]));
       if (is("PUT", "password")) {
-        if (body["currentPassword"] !== s.password) throw new Problem(422, "wrong_password", "Password sekarang salah.");
+        if ("code" in body && body["code"] !== CODE) throw new Problem(422, "wrong_code", "Kode salah atau sudah tidak berlaku.");
+        if (!("code" in body) && body["currentPassword"] !== s.password)
+          throw new Problem(422, "wrong_password", "Password sekarang salah.");
         checkPassword(body["newPassword"]);
         s.password = String(body["newPassword"]);
         return void (s.sessions = s.sessions.filter((x) => x.current));
@@ -467,8 +502,6 @@ export async function startMock(port = 0): Promise<MockServer> {
       }
       if (is("POST", "positions")) {
         guard();
-        if (typeof body["stopLoss"] !== "string" || !body["stopLoss"])
-          throw new Problem(422, "stop_loss_required", "Stop Loss wajib diisi");
         const id = String(6000 + s.calls.length);
         const pos: TradingPosition = {
           ...sample.positions()[0]!,
@@ -479,10 +512,10 @@ export async function startMock(port = 0): Promise<MockServer> {
           volume: String(body["volume"]),
           openPrice: body["side"] === "buy" ? quote().ask : quote().bid,
           currentPrice: body["side"] === "buy" ? quote().bid : quote().ask,
-          stopLoss: body["stopLoss"],
+          stopLoss: (body["stopLoss"] as string | undefined) ?? null,
           takeProfit: (body["takeProfit"] as string | undefined) ?? null,
           floatingPnl: "0.00",
-          sltpOrderId: `sltp-${id}`,
+          sltpOrderId: body["stopLoss"] || body["takeProfit"] ? `sltp-${id}` : null,
           openedAt: new Date().toISOString(),
           origin: "MANUAL",
           botId: "manual",
@@ -493,20 +526,46 @@ export async function startMock(port = 0): Promise<MockServer> {
       }
       if (is("DELETE", "positions/*")) {
         if (!s.positions.some((x) => x.id === p[1])) throw new Problem(404, "position_not_found", "Posisi tidak ditemukan");
-        s.positions = s.positions.filter((x) => x.id !== p[1]);
+        const part = Number(q.get("volume") ?? 0);
+        s.positions = s.positions.flatMap((x) =>
+          x.id !== p[1] ? [x] : part && part < Number(x.volume) ? [{ ...x, volume: (Number(x.volume) - part).toFixed(2) }] : [],
+        );
         return ack({ positionId: p[1] });
+      }
+      if (is("POST", "positions/close-many")) {
+        const which = String(body["which"]);
+        const hit = s.positions.filter((x) => which === "all" || Number(x.floatingPnl) * (which === "profit" ? 1 : -1) > 0);
+        s.positions = s.positions.filter((x) => !hit.includes(x));
+        return { which, closed: hit.map((x) => x.id), failed: [], unpriced: [] };
+      }
+      if (is("POST", "positions/*/close-by")) {
+        s.positions = s.positions.filter((x) => x.id !== p[1] && x.id !== body["positionId"]);
+        return ack({ positionId: p[1] });
+      }
+      if (is("PUT", "positions/*/trailing") || is("DELETE", "positions/*/trailing")) {
+        const trailingDistance = (body["distance"] as string | undefined) ?? null;
+        s.positions = s.positions.map((x) => (x.id === p[1] ? { ...x, trailingDistance } : x));
+        return { positionId: p[1], trailingDistance };
+      }
+      if (is("GET", "history/orders")) return { items: sample.pastOrders(), nextCursor: null };
+      if (is("GET", "instruments/*/conditions")) return sample.conditions(p[1] as sample.Sym);
+      if (p[0] === "exness-account") {
+        if (is("PUT", "exness-account/leverage")) s.exness.leverage = String(body["leverage"]);
+        if (is("PUT", "exness-account/execution-type")) s.exness.executionMode = String(body["executionType"]).toLowerCase();
+        if (is("POST", "exness-account/deposit")) return { amount: body["amount"], status: "accepted", at: new Date().toISOString() };
+        return s.exness;
       }
       if (is("POST", "orders")) {
         guard();
-        if (body["orderType"] !== "sltp" && s.instrument === "XAUUSD")
-          throw new Problem(422, "pending_orders_disabled", "Pending order tidak diizinkan untuk XAUUSD");
+        if (body["orderType"] === "sltp" && !body["stopLoss"] && !body["takeProfit"])
+          throw new Problem(422, "trading_rule_rejected", "Isi Stop Loss atau Take Profit.");
         const id = String(8000 + s.calls.length);
         if (body["orderType"] === "sltp")
           s.positions = s.positions.map((x) =>
             x.id === body["positionId"]
               ? {
                   ...x,
-                  stopLoss: body["stopLoss"] as string,
+                  stopLoss: (body["stopLoss"] as string) ?? null,
                   takeProfit: (body["takeProfit"] as string) ?? null,
                   sltpOrderId: id,
                 }
@@ -520,7 +579,12 @@ export async function startMock(port = 0): Promise<MockServer> {
         return ack({ orderId: id });
       }
       if (is("PATCH", "orders/*")) {
-        s.positions = s.positions.map((x) => (x.sltpOrderId === p[1] ? { ...x, ...body } : x));
+        s.positions = s.positions.map((x) => {
+          if (x.sltpOrderId !== p[1]) return x;
+          const next = { ...x, ...body };
+          /* Order SL/TP tanpa kedua levelnya dibatalkan di Exness. */
+          return next.stopLoss || next.takeProfit ? next : { ...next, sltpOrderId: null };
+        });
         s.orders = s.orders.map((x) => (x.id === p[1] ? { ...x, ...body } : x));
         return ack({ orderId: p[1] });
       }
@@ -680,7 +744,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       s.calls.push({ method, path, query: url.search, key, body });
       if (s.scenario === "sesi-habis") throw new Problem(401, "unauthorized", "Sesi berakhir");
       if (s.scenario === "batas" && method !== "GET" && path !== "/trading/ws-ticket" && path !== "/trading/kill-switch")
-        throw new Problem(429, "trading_write_rate_limited", "Terlalu banyak perintah trading. Coba lagi dalam 42 detik.", 42);
+        throw new Problem(429, "broker_rate_limited", "Exness API rate limit exceeded", 42);
       if (s.scenario === "requote" && method === "POST" && path === "/trading/positions")
         return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
       access(path);

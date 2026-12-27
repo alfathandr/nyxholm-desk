@@ -14,10 +14,13 @@ import type {
 } from "../../src/lib/api/types/bots.ts";
 import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
 import type {
+  ExnessAccountInfo,
+  InstrumentConditions,
   TradingAccount,
   TradingCandlesWithStructures,
   TradingHistoryItem,
   TradingOrder,
+  TradingPastOrder,
   TradingPosition,
   TradingQuote,
   TradingRiskLimits,
@@ -877,3 +880,41 @@ export function publicSignal(sym: Sym): PublicSignal {
     outcome: "open",
   };
 }
+
+export const pastOrders = (): TradingPastOrder[] => [
+  { id: "7101", positionId: "4901", orderType: "market", state: "filled", side: "buy", instrument: "XAUUSD", volume: "0.01", price: "4471.20", createdAt: ago(90), finishedAt: ago(90) },
+  { id: "7102", orderType: "limit", state: "cancelled", side: "sell", instrument: "BTCUSD", volume: "0.02", price: "97200.00", stopLoss: "97400.00", takeProfit: "96800.00", createdAt: ago(200), finishedAt: ago(120) },
+  { id: "7103", orderType: "stop", state: "rejected", side: "buy", instrument: "XAUUSD", volume: "0.50", price: "4490.00", reason: "margin_check_failed", createdAt: ago(1500), finishedAt: ago(1500) },
+];
+export const conditions = (s: Sym): InstrumentConditions => ({
+  instrument: s,
+  symbol: `${s}m`,
+  description: s,
+  marginCurrency: "USD",
+  execMode: "market",
+  tradeMode: "full",
+  marginPercent: "0.5",
+  contractSize: s === "XAUUSD" ? "100" : "1",
+  volumeMin: "0.01",
+  volumeMax: "200",
+  volumeStep: "0.01",
+  swapLong: "-0.52",
+  swapShort: "0",
+  commission: { commission_type: "per_lot_per_side", commission_value: { amount: "3.50", currency: "USD" } },
+  higherMarginNow: false,
+  higherMarginPeriods: [],
+});
+export const exnessAccount = (): ExnessAccountInfo => ({
+  isDemo: false,
+  accountType: "raw_spread",
+  accountName: "Exness Raw",
+  createdAt: ago(90_000),
+  currency: "USD",
+  leverage: "500",
+  marginCallLevel: "60",
+  stopOutLevel: "0",
+  tradeMode: "enabled",
+  accountStatus: "active",
+  executionMode: "market",
+  requestLimits: [{ operation: "open-position", limit: 10, windowSeconds: 1 }],
+});

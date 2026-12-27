@@ -134,6 +134,12 @@ export async function login(email: string, password: string, remember: boolean):
   tell("masuk");
 }
 
+/** Mendaftar sekaligus masuk. */
+export async function register(body: Parameters<typeof authApi.register>[0]): Promise<void> {
+  signIn(await exclusive(() => authApi.register(body)));
+  tell("masuk");
+}
+
 /** Gagal berarti sesi di server masih hidup. */
 export async function logout(): Promise<void> {
   try {

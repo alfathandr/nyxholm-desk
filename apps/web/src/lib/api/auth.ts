@@ -19,6 +19,8 @@ export interface Me {
   id: string;
   email: string;
   name: string;
+  /** Nomor WhatsApp yang disamarkan. Kosong bila belum diisi. */
+  phone: string;
   role: Role;
   bots: GrantedBot[];
   /** false: belum ada engine untuk akun ini, jadi semua endpoint trading menolak. */
@@ -73,6 +75,11 @@ const post = <T>(path: string, body?: unknown) =>
 export const authApi = {
   refresh: () => post<SessionTokens>("refresh"),
   login: (email: string, password: string, remember: boolean) => post<SessionTokens>("login", { email, password, remember }),
+  register: (body: { email: string; name: string; phone: string; password: string }) => post<SessionTokens>("register", body),
+  /** Kode dikirim ke WhatsApp. Jawabannya sama walaupun emailnya tidak terdaftar. */
+  sendCode: (email: string) => post<undefined>("password/code", { email }),
+  resetPassword: (email: string, code: string, newPassword: string) =>
+    post<undefined>("password/reset", { email, code, newPassword }),
   /** Memakai refresh biasa saat 401, supaya logout tetap berlaku walau access token sudah kedaluwarsa. */
   logout: () => request<undefined>("/auth/logout", { method: "POST" }),
   sessions: (signal?: AbortSignal) =>
@@ -80,8 +87,10 @@ export const authApi = {
   revoke: (id: string) => request<undefined>(`/auth/sessions/${id}`, { method: "DELETE" }),
   /** Semua perangkat selain yang sedang dipakai. */
   revokeOthers: () => request<undefined>("/auth/sessions", { method: "DELETE" }),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    request<undefined>("/auth/password", { method: "PUT", body: { currentPassword, newPassword } }),
+  changePassword: (proof: { code: string } | { currentPassword: string }, newPassword: string) =>
+    request<undefined>("/auth/password", { method: "PUT", body: { ...proof, newPassword } }),
+  changePhone: (phone: string, currentPassword: string) =>
+    request<Me>("/auth/phone", { method: "PUT", body: { phone, currentPassword } }),
 };
 
 /** Hanya diterima server dari admin. */

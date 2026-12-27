@@ -21,5 +21,6 @@ export const shift = (price: string, by: string, digits: number): string =>
   text(scaled(price, digits) + scaled(by, digits), digits);
 /** Nilai dari pengatur angka di layar. Yang dikirim sama persis dengan yang tampil. */
 export const fixed = (n: number, digits: number): string => n.toFixed(digits);
+/** Dua nilai kosong dianggap sama. */
 export const sameDecimal = (a: string | null | undefined, b: string | null | undefined, digits: number): boolean =>
-  !!a && !!b && scaled(a, digits) === scaled(b, digits);
+  a && b ? scaled(a, digits) === scaled(b, digits) : !a && !b;

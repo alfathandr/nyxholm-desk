@@ -65,6 +65,7 @@ export function positionView(
     r: rMultiple(active?.rMultiple),
     age: duration(Math.max(0, now - Date.parse(p.openedAt)) / 1000),
     aiGuard: guarded.has(bot),
+    ...(p.trailingDistance ? { trailing: `Trailing ${price(p.trailingDistance, digits)}` } : {}),
     ...(along(current) === undefined ? {} : { progress: along(current)!, entryAt: along(entry)! }),
   };
 }

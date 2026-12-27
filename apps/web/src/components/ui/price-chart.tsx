@@ -113,6 +113,8 @@ function Chart({
   times = [],
   bars,
   fit = [],
+  handles,
+  axis = [],
   overlay,
 }: PriceChartProps) {
   const [box, w] = useWidth(720);
@@ -138,7 +140,7 @@ function Chart({
   const H = height - rsiH - TIME;
   const N = candles.length;
   const so = orders.find((o) => o.id === sel) || null;
-  const lv = so ? orderLevels(so) : [];
+  const lv = so ? orderLevels(so).filter((l) => !l.main || !handles?.has(so.id)) : [];
   const chars = Math.max(
     0,
     ...lines.map((l) => (l.label || "").length),
@@ -470,6 +472,7 @@ function Chart({
   const right = stack(
     [
       ...lines.map((l) => ({ price: l.price, col: `var(${LINE[l.kind][0]})`, soft: false })),
+      ...axis.map((l) => ({ price: l.price, col: `var(${l.v})`, soft: false })),
       ...(so
         ? [
             { price: so.entry, col: botVar(so.bot), soft: false },

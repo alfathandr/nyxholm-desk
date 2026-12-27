@@ -99,6 +99,11 @@ export const useHistory = () =>
     queryFn: ({ signal }) => loadHistory(tradingApi.history, botsApi, signal),
   });
 
+export const usePastOrders = () =>
+  useQuery({ queryKey: keys.pastOrders, queryFn: ({ signal }) => tradingApi.pastOrders({ limit: 50 }, signal), refetchInterval: 30_000 });
+export const useConditions = (s: Symbol4) =>
+  useQuery({ queryKey: keys.conditions(s), queryFn: ({ signal }) => tradingApi.conditions(s, signal), staleTime: 60_000 });
+
 export const useLimits = () =>
   useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });
 export const useBotRisk = (bot: PythonBotId) =>
