@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { BASE_PATH } from "@/lib/config";
 import { useSession } from "@/lib/session";
 import { loginMessage, REFUSED } from "./login-message";
@@ -57,6 +57,21 @@ export function useSend() {
     </p>
   ) : null;
   return { send, wait, busy, alert };
+}
+
+const still = () => () => {};
+/** Isi form yang baru bisa diisi setelah skrip siap. Teks yang diketik sebelum itu akan terhapus. */
+export function Fields({ children }: { children: ReactNode }) {
+  const live = useSyncExternalStore(
+    still,
+    () => true,
+    () => false,
+  );
+  return (
+    <fieldset className={styles["group"]} disabled={!live}>
+      {children}
+    </fieldset>
+  );
 }
 
 /** Tautan biasa, supaya halaman masuk tetap bisa dibuka tanpa memuat kode aplikasi. */

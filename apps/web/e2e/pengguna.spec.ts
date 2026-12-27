@@ -307,6 +307,8 @@ test.describe("daftar dan kode WhatsApp", () => {
     mock.scenario("belum-masuk");
     await page.goto(at("/login"));
     await page.getByRole("link", { name: "Lupa password" }).click();
+    /* Halaman masuk juga punya kolom Email. */
+    await expect(page).toHaveURL(url("/lupa-password"));
     await page.getByLabel("Email").fill("pemilik@example.com");
     await page.getByRole("button", { name: "Kirim kode" }).click();
     await expect(page.getByRole("status")).toContainText("Bila email ini terdaftar");

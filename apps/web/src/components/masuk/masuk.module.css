@@ -170,3 +170,4 @@
   color: var(--text);
   text-underline-offset: 3px;
 }
+.group{display:contents}
