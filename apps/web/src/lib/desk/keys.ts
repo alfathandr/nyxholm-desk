@@ -26,6 +26,7 @@ export const keys = {
   customBots: [...live, "custom-bots"] as const,
   botGuide: ["bot-guide"] as const,
   limits: [...live, "limits"] as const,
+  journal: [...live, "journal"] as const,
   specs: ["specs"] as const,
   exposure: ["exposure"] as const,
   accounts: ["accounts"] as const,

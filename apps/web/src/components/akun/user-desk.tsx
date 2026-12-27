@@ -135,7 +135,7 @@ function UserDesk({ id }: { id: string }) {
       </Load>
       <Load name="Performa" space={276} of={history}>
         <PerformanceCard {...perf} curve={line(perf.curve)} range={range} ranges={[...PERIODS]} onRange={(r) => setRange(r as Period)} />
-        <Head title="Riwayat" />
+        <Head title="Riwayat" more="Buka jurnal" href={`/pengguna/${encodeURIComponent(id)}/jurnal`} />
         {byDay(closed, now).map((g) => (
           <section key={g.day} className="ly-day">
             <h3 className="caption nx-muted">{g.day}</h3>

@@ -135,7 +135,7 @@ export function Beranda() {
               <Performance />
             </div>
             <div className="t-late">
-              <Head title="Trade terakhir" />
+              <Head title="Trade terakhir" more="Buka jurnal" href="/jurnal" />
             </div>
             <div className="t-late">
               <Trades two max={2} flat />

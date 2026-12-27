@@ -85,6 +85,7 @@ import {
   IconLayoutSidebarRight,
   IconLayoutGrid,
   IconGripVertical,
+  IconNotebook,
   type Icon as TablerIcon,
 } from "@tabler/icons-react";
 import type {
@@ -189,6 +190,7 @@ const EXTRA: Record<string, TablerIcon> = {
   "main-side": IconLayoutSidebarRight,
   grid: IconLayoutGrid,
   move: IconGripVertical,
+  journal: IconNotebook,
 };
 export const iconNames = Object.keys(ICONS);
 export const cx = (...a: unknown[]) => a.filter(Boolean).join(" ");

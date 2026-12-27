@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { cx, IconButton } from "./base";
+import { cx, Icon, IconButton } from "./base";
 
 export interface TextFieldProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> {
   label: string;
@@ -47,6 +47,31 @@ export function TextField({ label, hint, what = "password", value, onChange, typ
         </span>
       ) : null}
     </div>
+  );
+}
+
+export function Select({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <span className="nx-select">
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <Icon name="down" size={16} />
+    </span>
   );
 }
 

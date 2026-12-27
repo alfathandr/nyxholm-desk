@@ -24,6 +24,7 @@ const NAV = [
   ["/pasar", "Pasar", "market"],
   ["/terminal", "Terminal", "terminal"],
   ["/bot", "Bot", "bot"],
+  ["/jurnal", "Jurnal", "journal"],
   ["/ai", "AI", "chat"],
 ] as const;
 
@@ -53,7 +54,8 @@ function Nav({ rail }: { rail?: boolean }) {
   const admin = useAdmin();
   return (
     <nav className={cx("nx-nav", rail ? "nx-nav-rail" : "nx-nav-bar ly-bar")} aria-label="Navigasi utama">
-      {NAV.filter(([href]) => admin || href !== "/ai").map(([href, label, icon]) => {
+      {/* Bilah bawah ponsel hanya muat lima. */}
+      {NAV.filter(([href]) => (href === "/ai" ? admin : href !== "/jurnal" || rail || !admin)).map(([href, label, icon]) => {
         const on = at === href;
         return (
           <Link
@@ -97,6 +99,7 @@ export function Profile({ hero }: { hero?: boolean }) {
       onChange={pick}
       onHero={!!hero}
       links={[
+        { icon: "journal", label: "Jurnal trading", onClick: () => router.push("/jurnal") },
         { icon: "user", label: "Akun dan perangkat", onClick: () => router.push("/akun") },
         ...(admin
           ? [
@@ -168,10 +171,10 @@ function NewVersion() {
   );
 }
 
-const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi" };
+const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/jurnal": "Jurnal", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi" };
 function Topbar() {
   const at = usePathname();
-  const title = at.startsWith("/pengguna/") ? "Akun pengguna" : TITLES[at];
+  const title = at.startsWith("/pengguna/") ? (at.endsWith("/jurnal") ? "Jurnal pengguna" : "Akun pengguna") : TITLES[at];
   const router = useRouter();
   const items = useInstruments();
   const { sym, setSym, screen } = useUi();

@@ -42,6 +42,8 @@ export function OrderLevels({ order, digits = 2 }: OrderLevelsProps) {
 }
 
 const ORDER: BotId[] = ["ai_autopilot", "mm_hunter", "trend_runner", "custom", "manual"];
+/** Bot impor tidak dipunyai semua orang, jadi tombolnya hanya ada bila halamannya memintanya. */
+const NO_IMPORTS: BotId[] = ["custom"];
 /** Pilih order milik siapa yang tampil di chart. Sekaligus legenda bentuk penanda. */
 export function ChartBotFilter({
   value = ORDER,
@@ -50,7 +52,7 @@ export function ChartBotFilter({
   history,
   onHistory,
   compact,
-  hide = [],
+  hide = NO_IMPORTS,
 }: ChartBotFilterProps) {
   return (
     <div className={cx("nx-botfilter", compact && "is-compact")} role="group" aria-label="Tampilkan order di chart">

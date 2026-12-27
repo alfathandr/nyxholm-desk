@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
+import { journal, readJournal } from "./journal.ts";
 import type { HermesProfile, WaConnection, WaSession } from "../../src/lib/api/connections.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
 import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot } from "../../src/lib/api/types/bots.ts";
@@ -133,6 +134,7 @@ const fresh = () => ({
   positions: sample.positions(),
   orders: sample.orders(),
   history: sample.history(),
+  journal: journal(),
   bots: sample.bots(),
   autopilot: sample.autopilot(),
   accounts: sample.accounts(),
@@ -244,6 +246,11 @@ export async function startMock(port = 0): Promise<MockServer> {
     if (errors.length)
       throw new Problem(422, "invalid_definition", "Aturan bot belum bisa dipakai", undefined, { errors, fixText: "Perbaiki JSON ini: nama dan stopLoss wajib diisi." });
     return d;
+  };
+  const journalTrade = (id: string | undefined) => {
+    const t = s.journal.trades.find((x) => x.positionId === id);
+    if (!t) throw new Problem(404, "trade_not_found", "Trade ini tidak ada di jurnal akun ini");
+    return t;
   };
   const custom = (id: string | undefined) => {
     const b = s.custom.find((x) => x.botId === id);
@@ -360,6 +367,8 @@ export async function startMock(port = 0): Promise<MockServer> {
         if (what === "python-bots")
           return { engineMode: "real", activeInstrument: "BTCUSD", killSwitchActive: false, items: s.bots.filter((b) => (u.bots as string[]).includes(b.custom ? "custom" : b.botId)) };
         if (what === "python-bots/custom") return customList();
+        if (what === "journal") return readJournal(s.journal, q);
+        if (p[2] === "journal") return journalTrade(p[3]);
         if (what === "python-bots/trades") return { items: sample.botTrades(), nextCursor: null, count: sample.botTrades().length };
         if (what === "python-bots/chart-activity") return sample.chartActivity("BTCUSD", s.positions);
         throw new Problem(404, "not_found", "Not Found");
@@ -596,6 +605,14 @@ export async function startMock(port = 0): Promise<MockServer> {
         s.positions = s.positions.map((x) => (x.id === p[1] ? { ...x, trailingDistance } : x));
         return { positionId: p[1], trailingDistance };
       }
+      if (is("GET", "journal")) return readJournal(s.journal, q);
+      if (is("PUT", "journal/days/*")) {
+        const [day, note] = [p[2]!, String(body["note"]).trim()];
+        s.journal.days = Object.fromEntries([...Object.entries(s.journal.days).filter(([d]) => d !== day), ...(note ? [[day, note]] : [])]);
+        return { day, note };
+      }
+      if (is("GET", "journal/*")) return journalTrade(p[1]);
+      if (is("PUT", "journal/*")) return Object.assign(journalTrade(p[1]), body, { note: String(body["note"]).trim() });
       if (is("GET", "history/orders")) return { items: sample.pastOrders(), nextCursor: null };
       if (is("GET", "instruments/*/conditions")) return sample.conditions(p[1] as sample.Sym);
       if (p[0] === "exness-account") {

@@ -863,7 +863,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
           <CloseMany />
           <Pending />
           <Positions empty={<Empty>Tidak ada posisi terbuka.</Empty>} />
-          <Head title="Riwayat hari ini" />
+          <Head title="Riwayat hari ini" more="Buka jurnal" href="/jurnal" />
           <Trades max={12} />
         </>
       ),

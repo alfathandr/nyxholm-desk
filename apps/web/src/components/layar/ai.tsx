@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChartBotFilter, Segmented } from "@/components/ui";
+import type { BotId } from "@/components/ui/types";
 import { SYMBOLS } from "@/lib/desk/base";
 import { useAdmin } from "@/lib/session";
 import { Feed, Hud, Logs, Plan } from "./ai-parts";
@@ -18,9 +19,10 @@ const TABS = [
   { value: "plan", label: "Rencana" },
 ] as const;
 
+const NONE: BotId[] = [];
 function Filter({ compact }: { compact?: boolean }) {
   const { logFilter, setLogFilter } = useUi();
-  return <ChartBotFilter compact={!!compact} value={logFilter} onChange={setLogFilter} />;
+  return <ChartBotFilter hide={NONE} compact={!!compact} value={logFilter} onChange={setLogFilter} />;
 }
 
 /** Fitur berbiaya AI hanya untuk admin. Server juga menolaknya. */
