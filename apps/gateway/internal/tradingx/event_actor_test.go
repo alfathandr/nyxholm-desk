@@ -96,6 +96,19 @@ func TestBotMessagesInFull(t *testing.T) {
 		"• ID: `p-1`")
 }
 
+func TestAManualPositionSaysWhatClosedItInTheTitle(t *testing.T) {
+	for trigger, want := range map[string]string{
+		"sl": "Manual Kena Stop Loss", "sl_plus": "Manual Kena SL+", "tp": "Manual Kena Take Profit",
+		"break_even": "Manual Kena Break Even", "stop_out": "Manual Kena Stop Out", "manual_close": "Manual Close Posisi",
+	} {
+		ev := botEvent("position_closed")
+		ev.BotID, ev.BotName, ev.Source, ev.PositionOrigin, ev.CloseTrigger = "", "", "manual", "MANUAL", trigger
+		if msg := FormatTradeNotificationMessage(ev); !strings.Contains(strings.SplitN(msg, "\n", 2)[0], " *"+want+" Sell BTC/USD*") {
+			t.Errorf("%s:\n%s", trigger, msg)
+		}
+	}
+}
+
 func TestMessagesNameWhoActedOnABotPosition(t *testing.T) {
 	cases := []struct {
 		name, source, actor, trigger, status string

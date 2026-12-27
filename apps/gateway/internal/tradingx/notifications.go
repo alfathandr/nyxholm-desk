@@ -428,7 +428,23 @@ func FormatTradeNotificationMessageFX(ev TradeNotificationEvent, fx IDRConverter
 			if b := closeBadge(trigger); b != "" {
 				badge = b
 			}
-			add("%s", tradeTitle(ev, badge, "Close Posisi", side))
+			action := "Close Posisi"
+			if EventOwnerLabel(ev) == "Manual" {
+				// "Manual Close Posisi" would read as closed by hand.
+				switch trigger {
+				case "sl":
+					action = "Kena Stop Loss"
+				case "sl_plus":
+					action = "Kena SL+"
+				case "tp":
+					action = "Kena Take Profit"
+				case "break_even":
+					action = "Kena Break Even"
+				case "stop_out":
+					action = "Kena Stop Out"
+				}
+			}
+			add("%s", tradeTitle(ev, badge, action, side))
 			add("• Status: *%s*", closeStatusLabel(ev, trigger))
 			if lot != "" {
 				add("• Lot: *%s*", lot)
