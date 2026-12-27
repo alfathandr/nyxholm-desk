@@ -22,6 +22,8 @@ var userTradingReads = map[string]bool{
 	"risk-limits": true, "performance/summary": true, "python-bots": true,
 	// The names of the bots behind the positions and the history.
 	"python-bots/chart-activity": true, "python-bots/trades": true,
+	// The rules of the bots the user imported.
+	"python-bots/custom": true,
 }
 
 // userTradingSummary is one row of the admin's user list. Values the engine did not send are null.

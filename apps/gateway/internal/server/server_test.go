@@ -221,7 +221,7 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("login: %d %s", r.status, r.body)
 	}
 	me := r.json(t)["user"].(map[string]any)
-	if me["email"] != email || me["role"] != "admin" || me["name"] != "Pemilik" || me["tradingReady"] != true || len(me["bots"].([]any)) != 2 {
+	if me["email"] != email || me["role"] != "admin" || me["name"] != "Pemilik" || me["tradingReady"] != true || len(me["bots"].([]any)) != 3 {
 		t.Fatalf("me: %v", me)
 	}
 	if strings.Contains(string(r.body), "hash") || h.cookie["nx_rt"] == "" {

@@ -104,7 +104,7 @@ func botRule(r *http.Request) auth.Rule {
 			return adminTrade
 		}
 		return trader
-	case parts[0] == "pause-all":
+	case parts[0] == "pause-all", parts[0] == auth.CustomBots:
 		return trader
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && slices.Contains(memberBotReads, parts[0]):
 		return trader
@@ -117,7 +117,12 @@ func botRule(r *http.Request) auth.Rule {
 func (f *Features) botGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
-		if parts := botPath(r); len(parts) > 0 && pythonBotIDRe.MatchString(parts[0]) && !p.MayUseBot(parts[0]) &&
+		parts := botPath(r)
+		if len(parts) > 0 && parts[0] == auth.CustomBots && !p.MayUseBot(auth.CustomBots) {
+			problem.Write(w, r, http.StatusForbidden, "bot_not_allowed", "Impor bot belum diizinkan untuk akun Anda.")
+			return
+		}
+		if len(parts) > 0 && pythonBotIDRe.MatchString(parts[0]) && !p.MayUseBot(parts[0]) &&
 			(len(parts) != 2 || parts[1] != "backtest") {
 			problem.Write(w, r, http.StatusForbidden, "bot_not_allowed", "Bot ini belum diizinkan untuk akun Anda.")
 			return

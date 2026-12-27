@@ -39,7 +39,7 @@ func TestFirstAccountIsTheAdminAndLaterOnesAreUsers(t *testing.T) {
 		t.Fatalf("register: %d %s", r.status, r.body)
 	}
 	me := r.json(t)["user"].(map[string]any)
-	if me["role"] != "admin" || me["email"] != "pertama@example.com" || len(me["bots"].([]any)) != 2 {
+	if me["role"] != "admin" || me["email"] != "pertama@example.com" || len(me["bots"].([]any)) != 3 {
 		t.Fatalf("first: %v", me)
 	}
 	if strings.Contains(string(r.body), "81234567890") || me["phone"] == "" || h.cookie["nx_rt"] == "" {

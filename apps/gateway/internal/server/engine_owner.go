@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/auth"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 )
 
@@ -66,14 +67,10 @@ func (f *Features) stopRevokedBots(ctx context.Context, userID string) error {
 	if err != nil || u.Role == string(api.Admin) {
 		return err
 	}
-	allowed := map[string]bool{}
+	var allowed []string
 	if !u.DisabledAt.Valid {
-		bots, err := f.St.ListUserBots(ctx, userID)
-		if err != nil {
+		if allowed, err = f.St.ListUserBots(ctx, userID); err != nil {
 			return err
-		}
-		for _, b := range bots {
-			allowed[b] = true
 		}
 	}
 	ctx, cancel := context.WithTimeout(owner.With(ctx, userID), botAccessTimeout)
@@ -89,7 +86,7 @@ func (f *Features) stopRevokedBots(ctx context.Context, userID string) error {
 	}
 	var errs []error
 	for _, b := range overview.Items {
-		if !b.Enabled || allowed[b.BotID] {
+		if !b.Enabled || auth.BotAllowed(allowed, b.BotID) {
 			continue
 		}
 		var out json.RawMessage

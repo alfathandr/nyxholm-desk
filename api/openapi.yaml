@@ -536,7 +536,8 @@ components:
       enum: [admin, user]
     BotId:
       type: string
-      enum: [mm_hunter, trend_runner]
+      description: A built-in bot, or `custom` for the right to import bots of one's own.
+      enum: [mm_hunter, trend_runner, custom]
     LoginRequest:
       type: object
       required: [email, password]

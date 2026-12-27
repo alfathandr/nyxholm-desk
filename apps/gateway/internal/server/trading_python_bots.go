@@ -21,12 +21,15 @@ const maxPythonBotBodyBytes = 128 << 10
 
 const pythonBotsBase = "/v1/trading/python-bots"
 
+// pythonBotID matches the built-in bots and the imported ones, whose ids the engine makes up.
+const pythonBotID = `(mm_hunter|trend_runner|custom_[0-9a-f]{8})`
+
 var (
-	pythonBotIDRe       = regexp.MustCompile(`^(mm_hunter|trend_runner)$`)
+	pythonBotIDRe       = regexp.MustCompile(`^` + pythonBotID + `$`)
 	pythonBotInstRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,20}$`)
 	pythonBotEventRe    = regexp.MustCompile(`^[A-Za-z_]{1,40}$`)
 	pythonBotSinceRe    = regexp.MustCompile(`^[0-9A-Za-z:.+\-]{1,40}$`)
-	pythonBotDetailRe   = regexp.MustCompile(`^` + pythonBotsBase + `/(mm_hunter|trend_runner)$`)
+	pythonBotDetailRe   = regexp.MustCompile(`^` + pythonBotsBase + `/` + pythonBotID + `$`)
 	pythonBotFieldsRe   = regexp.MustCompile(`^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,15}$`)
 	pythonBotTimeframes = map[string]bool{"M1": true, "M5": true, "M15": true, "H1": true, "H4": true}
 	pythonBotModes      = map[string]bool{"live": true}
@@ -116,6 +119,18 @@ func pythonBotRouteX(rest string) (pbRoute, bool) {
 	case n == 1 && (parts[0] == "health" || parts[0] == "history" || parts[0] == "pause-status" ||
 		parts[0] == "trades" || parts[0] == "quote-stats" || parts[0] == "blocked-signals"):
 		return mk("/"+parts[0], get, ""), true
+	case n == 1 && parts[0] == "custom":
+		r := mk("/custom", []string{http.MethodGet, http.MethodPost}, "trading.pybots.custom.import")
+		r.bodyRequired = true
+		return r, true
+	case n == 2 && parts[0] == "custom" && parts[1] == "guide":
+		return mk("/custom/guide", get, ""), true
+	case n == 2 && parts[0] == "custom" && parts[1] == "check":
+		r := mk("/custom/check", post, "")
+		r.bodyRequired = true
+		return r, true
+	case n == 2 && parts[0] == "custom" && pythonBotIDRe.MatchString(parts[1]):
+		return mk("/custom/"+parts[1], []string{http.MethodDelete}, "trading.pybots.custom.delete"), true
 	case n == 2 && parts[0] == "audit" && parts[1] == "summary":
 		return mk("/audit/summary", get, ""), true
 	case n == 2 && parts[0] == "coordination" && parts[1] == "exposure":

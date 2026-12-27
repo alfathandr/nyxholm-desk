@@ -86,8 +86,19 @@ func (p Principal) SessionID() string {
 // IsAdmin reports whether the caller has the admin role.
 func (p Principal) IsAdmin() bool { return p.User != nil && p.User.Role == string(api.Admin) }
 
+// CustomBots is the right to import bots. It covers every bot the user imported.
+const CustomBots = string(api.Custom)
+
+// BotAllowed reports whether the rights in granted cover bot.
+func BotAllowed(granted []string, bot string) bool {
+	if strings.HasPrefix(bot, CustomBots+"_") {
+		bot = CustomBots
+	}
+	return slices.Contains(granted, bot)
+}
+
 // MayUseBot reports whether the caller may see and control bot.
-func (p Principal) MayUseBot(bot string) bool { return p.User != nil && slices.Contains(p.Bots, bot) }
+func (p Principal) MayUseBot(bot string) bool { return p.User != nil && BotAllowed(p.Bots, bot) }
 
 type principalKey struct{}
 

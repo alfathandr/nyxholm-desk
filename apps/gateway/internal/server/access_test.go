@@ -149,8 +149,10 @@ func botAccess() map[string]who {
 		"POST mm_hunter/reset-cooldown", "POST mm_hunter/reset-daily-state", "POST mm_hunter/close-positions", "POST mm_hunter/run-once",
 		"POST mm_hunter/release-unknown-orders", "GET mm_hunter/health", "GET mm_hunter/effective-config", "GET mm_hunter/experiments",
 		"POST mm_hunter/experiments", "POST mm_hunter/experiments/x/stop", "PUT mm_hunter/instrument", "PUT mm_hunter/instruments/XAUUSD",
-		"GET mm_hunter/instrument-settings", "PUT mm_hunter/instrument-settings/XAUUSD", "DELETE mm_hunter/instrument-settings/XAUUSD")
-	add(adminEngine, "PUT mm_hunter/ai-autopilot", "PUT coordination", "POST coordination/rollback", "POST reset-daily-state-all", "POST config/batch",
+		"GET mm_hunter/instrument-settings", "PUT mm_hunter/instrument-settings/XAUUSD", "DELETE mm_hunter/instrument-settings/XAUUSD",
+		"GET custom", "POST custom", "GET custom/guide", "POST custom/check", "DELETE custom/custom_0a1b2c3d",
+		"GET custom_0a1b2c3d", "POST custom_0a1b2c3d/start", "PUT custom_0a1b2c3d/config")
+	add(adminEngine, "PUT mm_hunter/ai-autopilot", "PUT custom_0a1b2c3d/ai-autopilot", "PUT coordination", "POST coordination/rollback", "POST reset-daily-state-all", "POST config/batch",
 		"GET live-multi-instrument", "PUT live-multi-instrument", "POST resume-all", "GET blackouts", "POST blackouts", "DELETE blackouts/x",
 		"GET presets", "POST presets", "DELETE presets/x", "POST presets/x/apply", "GET mandates", "POST mandates", "PUT mandates/policy",
 		"POST mandates/pause-all", "GET mandates/x", "POST mandates/x/pause", "POST mandates/x/extend", "POST mandates/x/resume", "POST mandates/x/revoke")
@@ -322,7 +324,7 @@ func TestEveryEndpointForAdminUserAndGuest(t *testing.T) {
 		bots []string
 	}{
 		"user tanpa engine":            {"belum@example.com", []string{"mm_hunter", "trend_runner"}},
-		"user dengan engine dan bot":   {"punya@example.com", []string{"mm_hunter"}},
+		"user dengan engine dan bot":   {"punya@example.com", []string{"mm_hunter", "custom"}},
 		"user dengan engine tanpa bot": {"tanpa-bot@example.com", nil},
 	}
 	for _, u := range users {
@@ -392,6 +394,67 @@ func TestUnknownRoutesAreClosed(t *testing.T) {
 	w := httptest.NewRecorder()
 	if closed.ServeHTTP(w, req); w.Code != 403 {
 		t.Fatalf("closed route: %d", w.Code)
+	}
+}
+
+func TestImportedBotsNeedTheirOwnRight(t *testing.T) {
+	const bot = "custom_0a1b2c3d"
+	var mu sync.Mutex
+	var stopped []string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop") {
+			mu.Lock()
+			stopped = append(stopped, r.URL.Path)
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"items":[{"botId":"mm_hunter","enabled":true},{"botId":"` + bot + `","enabled":true}]}`))
+	}))
+	t.Cleanup(engine.Close)
+	h := newTradingHarness(t, engine.URL)
+	admin := h.onboard()
+	h.svc.HasEngine = func(context.Context, *db.User) (bool, error) { return true, nil }
+	friend, access := h.friend("teman@example.com", "mm_hunter")
+	const base = "/v1/trading/python-bots"
+	for _, path := range []string{base + "/custom", base + "/custom/guide", base + "/" + bot} {
+		if r := friend.do("GET", path, nil, bearer(access)); code(r) != "bot_not_allowed" {
+			t.Errorf("%s without the right: %d %s", path, r.status, r.body)
+		}
+	}
+	if r := friend.do("GET", base, nil, bearer(access)); strings.Contains(string(r.body), bot) {
+		t.Errorf("a bot without the right must stay hidden: %s", r.body)
+	}
+	id := userID(t, h, admin, "teman@example.com")
+	set := func(bots ...string) {
+		if r := h.do("PATCH", "/v1/users/"+id, map[string]any{"bots": bots}, bearer(admin)); r.status != 200 {
+			t.Fatalf("update: %d %s", r.status, r.body)
+		}
+	}
+	set("mm_hunter", "custom")
+	if r := friend.do("POST", base+"/"+bot+"/start", map[string]any{}, bearer(access)); r.status != 200 {
+		t.Errorf("with the right: %d %s", r.status, r.body)
+	}
+	if r := friend.do("POST", base+"/custom", map[string]any{"text": "{}"}, bearer(access)); r.status != 200 {
+		t.Errorf("import with the right: %d %s", r.status, r.body)
+	}
+	if r := friend.do("GET", base+"/custom_zz", nil, bearer(access)); r.status != 404 && r.status != 403 {
+		t.Errorf("an id the engine never makes up: %d", r.status)
+	}
+	mu.Lock()
+	stopped = nil
+	mu.Unlock()
+	set("mm_hunter")
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(stopped, []string{base + "/" + bot + "/stop"}) {
+		t.Errorf("taking the right away stops the imported bots only: %v", stopped)
+	}
+	// The admin reads the rules, and nothing else, of another user's bots.
+	if r := h.do("GET", "/v1/users/"+id+"/trading/python-bots/custom", nil, bearer(admin)); r.status != 200 {
+		t.Errorf("admin read: %d %s", r.status, r.body)
+	}
+	if r := h.do("DELETE", "/v1/users/"+id+"/trading/python-bots/custom/"+bot, nil, bearer(admin)); r.status != 405 {
+		t.Errorf("admin write: %d", r.status)
 	}
 }
 

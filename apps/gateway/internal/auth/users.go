@@ -39,7 +39,7 @@ type LockedError struct{ Until time.Time }
 func (*LockedError) Error() string { return "auth: locked" }
 
 // AllBots lists the bots an admin can hand out, which are also the bots every admin has.
-var AllBots = []string{string(api.MmHunter), string(api.TrendRunner)}
+var AllBots = []string{string(api.MmHunter), string(api.TrendRunner), CustomBots}
 
 // ipThreshold is higher than the per-email one, because people behind one connection share an address.
 const ipThreshold = 20
