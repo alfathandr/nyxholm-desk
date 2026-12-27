@@ -19,7 +19,8 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
 
-// Pengaman setelah step-up passkey dihapus (ADR-0023): batas laju aksi tulis order pada mode real dan
+// Pengaman setelah step-up passkey dihapus (ADR-0023): batas laju membuka dan mengubah order pada mode real
+// (menutup posisi, membatalkan order, dan kill switch tidak dibatasi) serta
 // notifikasi WhatsApp untuk setiap aksi order real dari sesi manual.
 const (
 	tradingWritePerMinute = 10
@@ -31,7 +32,7 @@ const (
 
 var tradingWriteLimiters sync.Map // *Features -> *middleware.WindowLimiter
 
-// tradingWriteLimiter returns the per-Features limiter (shared by every real-mode order write endpoint).
+// tradingWriteLimiter returns the per-Features limiter (shared by opening a position, placing and modifying an order).
 func (f *Features) tradingWriteLimiter() *middleware.WindowLimiter {
 	if v, ok := tradingWriteLimiters.Load(f); ok {
 		return v.(*middleware.WindowLimiter)
@@ -86,7 +87,7 @@ func (f *Features) tradingWriteGate(ctx context.Context, limited bool, action st
 	}
 	f.record(ctx, "trading.write.rate_limited", "failure", map[string]string{"action": action, "retryAfter": strconv.Itoa(secs)})
 	return true, problem.Err(http.StatusTooManyRequests, CodeTradingWriteRateLimited,
-		fmt.Sprintf("Terlalu banyak aksi order real dari sesi ini. Batasnya %d aksi per menit dan %d per jam. Coba lagi dalam %d detik.",
+		fmt.Sprintf("Terlalu banyak aksi order real dari sesi ini. Batasnya %d aksi per menit dan %d per jam. Coba lagi dalam %d detik. Menutup posisi dan membatalkan order tetap bisa.",
 			tradingWritePerMinute, tradingWritePerHour, secs))
 }
 

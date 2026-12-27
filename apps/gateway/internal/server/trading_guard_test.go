@@ -129,19 +129,22 @@ func TestTradingRealWriteRateLimitPerMinute(t *testing.T) {
 	if !strings.Contains(string(r.body), "Terlalu banyak aksi order real") {
 		t.Fatalf("message must be Indonesian: %s", r.body)
 	}
-	// Close, modify, cancel and place order share the same budget.
+	// Modify and place order share the same budget.
 	for _, c := range []struct{ method, path string }{
-		{"DELETE", "/v1/trading/positions/9001"},
 		{"PATCH", "/v1/trading/orders/77"},
-		{"DELETE", "/v1/trading/orders/77"},
 		{"POST", "/v1/trading/orders"},
 	} {
-		var body any
-		if c.method != "DELETE" {
-			body = map[string]any{"orderType": "sltp", "stopLoss": "2640.00"}
-		}
+		body := map[string]any{"orderType": "sltp", "stopLoss": "2640.00"}
 		if rr := h.do(c.method, c.path, body, hdr); rr.status != http.StatusTooManyRequests {
 			t.Fatalf("%s %s must be limited: %d %s", c.method, c.path, rr.status, rr.body)
+		}
+	}
+	// Leaving the market stays possible, however often.
+	for i := 0; i <= tradingWritePerMinute; i++ {
+		for _, path := range []string{"/v1/trading/positions/9001", "/v1/trading/orders/77"} {
+			if rr := h.do("DELETE", path, nil, hdr); rr.status != http.StatusAccepted {
+				t.Fatalf("DELETE %s must not be limited: %d %s", path, rr.status, rr.body)
+			}
 		}
 	}
 	// Reads and the kill switch stay available.
@@ -155,6 +158,22 @@ func TestTradingRealWriteRateLimitPerMinute(t *testing.T) {
 	clock = clock.Add(61 * time.Second)
 	if rr := h.do("POST", "/v1/trading/positions", guardOpenBody, hdr); rr.status != http.StatusAccepted {
 		t.Fatalf("after window: %d %s", rr.status, rr.body)
+	}
+}
+
+func TestTradingClosingDoesNotSpendTheOpenBudget(t *testing.T) {
+	h, hdr, _, _ := guardHarness(t)
+	clock := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+	h.feat.tradingWriteLimiter().SetClock(func() time.Time { return clock })
+	for i := 0; i < tradingWritePerMinute; i++ {
+		for _, path := range []string{"/v1/trading/positions/9001", "/v1/trading/orders/77"} {
+			if r := h.do("DELETE", path, nil, hdr); r.status != http.StatusAccepted {
+				t.Fatalf("DELETE %s: %d %s", path, r.status, r.body)
+			}
+		}
+	}
+	if r := h.do("POST", "/v1/trading/positions", guardOpenBody, hdr); r.status != http.StatusAccepted {
+		t.Fatalf("open after closing: %d %s", r.status, r.body)
 	}
 }
 

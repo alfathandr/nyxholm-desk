@@ -160,10 +160,8 @@ func (f *Features) CloseTradingPosition(ctx context.Context, req api.CloseTradin
 	if req.Params.Volume != nil && *req.Params.Volume != "" {
 		path += "?volume=" + url.QueryEscape(*req.Params.Volume)
 	}
-	real, gerr := f.tradingWriteGate(ctx, true, "close")
-	if gerr != nil {
-		return nil, gerr
-	}
+	// Leaving the market is never rate limited.
+	real, _ := f.tradingWriteGate(ctx, false, "close")
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodDelete, path, nil, requestIdempotencyKey(ctx), &out); err != nil {
 		f.record(ctx, "trading.position.close", "failure", map[string]string{"id": req.Id})
@@ -249,10 +247,8 @@ func (f *Features) CancelTradingOrder(ctx context.Context, req api.CancelTrading
 		return nil, err
 	}
 	path := "/v1/trading/orders/" + url.PathEscape(req.Id)
-	real, gerr := f.tradingWriteGate(ctx, true, "cancel_order")
-	if gerr != nil {
-		return nil, gerr
-	}
+	// Leaving the market is never rate limited.
+	real, _ := f.tradingWriteGate(ctx, false, "cancel_order")
 	var out api.TradingOperationAck
 	if _, err := f.Trading.ForwardJSON(ctx, http.MethodDelete, path, nil, requestIdempotencyKey(ctx), &out); err != nil {
 		return nil, mapTradingErr(err)

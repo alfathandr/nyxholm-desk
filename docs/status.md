@@ -233,6 +233,13 @@ Kode dibandingkan dengan dokumentasi resmi di `https://www.exness-api.com` (pand
 | `cocokkan` menganggap biaya swap sebagai selisih hasil | Dihitung sebagai biaya |
 | Host alternatif resmi `*.exness-api.com` ditolak gateway | Diizinkan |
 
+## Batas order manual
+
+| Aksi | Batas per sesi |
+|---|---|
+| Buka posisi, pasang order, ubah order atau Stop Loss dan Take Profit | 10 per menit dan 60 per jam, dihitung bersama |
+| Tutup posisi, batalkan order, kill switch | Tidak dibatasi. Keputusan pemilik, 27 Desember 2026 |
+
 ## Belum diuji
 
 - OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal.
