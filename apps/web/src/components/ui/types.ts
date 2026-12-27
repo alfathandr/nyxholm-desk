@@ -406,6 +406,8 @@ export interface ChartToolbarProps {
   aiPanel?: boolean;
   /** Tombol rekomendasi entry di samping rencana AI. */
   hint?: boolean;
+  /** Tombol "Alarm harga". Tamu tidak punya alarm. */
+  alarm?: boolean;
   /** Tombol yang tidak ditampilkan. */
   hide?: string[];
 }

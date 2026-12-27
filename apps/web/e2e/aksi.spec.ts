@@ -325,7 +325,7 @@ test("pengaturan bot: instrumen, AI Autopilot per bot, jeda, dan mati", async ({
   });
   await box.getByRole("switch", { name: "AI Autopilot" }).click();
   await expect(toast(page)).toHaveText("AI Autopilot mengawal posisi MM Hunter.");
-  await box.getByRole("button", { name: "Jeda" }).click();
+  await box.getByRole("button", { name: "Jeda", exact: true }).click();
   await expect(box.getByRole("button", { name: "Lanjut" })).toBeEnabled();
   await box.getByRole("switch", { name: "Matikan MM Hunter" }).click();
   await expect(toast(page)).toHaveText("MM Hunter dimatikan. Posisi terbuka tetap ada.");

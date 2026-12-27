@@ -714,6 +714,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
               onTimeframe={(tf) => t.up({ tf: tf as TradingTimeframe })}
               active={[...(draw ? ["draw"] : []), ...(prefs.plan ? ["plan"] : []), ...(prefs.hint ? ["hint"] : [])]}
               hint
+              alarm
               hide={t.admin ? ["camera"] : ["camera", "plan"]}
               onTool={use}
               indicatorCount={t.indicators}
@@ -1035,6 +1036,7 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
               aiPanel={full && t.admin}
               hide={t.admin ? [] : ["plan"]}
               hint
+              alarm
             />
           </div>
           {desktop ? <IconButton variant="ghost" icon="multi" label="Pantau beberapa instrumen" onClick={onMulti} /> : null}
