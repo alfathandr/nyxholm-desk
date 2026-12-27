@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from app import db
 from app.domain import fmt_lot, fmt_money, parse_decimal, utc_now
@@ -298,6 +298,8 @@ CREATE INDEX IF NOT EXISTS idx_autopilot_logs_session ON autopilot_logs(session_
     WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_autopilot_logs_mode_created
     ON autopilot_logs(mode, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_autopilot_logs_acct_created
+    ON autopilot_logs(account_key, created_at DESC, rowid DESC);
 
 CREATE TABLE IF NOT EXISTS chart_activity (
     mode TEXT NOT NULL,
@@ -823,51 +825,78 @@ class TradingStore:
         legacy_day = f"{day_str}:{account_key}" if account_key else day_str
         zero = Decimal("0")
         hundred = Decimal("100")
-        with self.transaction() as conn:
-            row = conn.execute(
-                "SELECT real_day_start_date, real_day_start_equity FROM app_state WHERE id = 1"
-            ).fetchone()
-            cur_date = row["real_day_start_date"] if row else None
-            cur_eq_raw = row["real_day_start_equity"] if row else None
+
+        # Fast read-only path: avoids acquiring pg_advisory_xact_lock on every tick/account poll.
+        day_start_eq: Decimal | None = None
+        with self.connect() as conn:
             if account_key:
-                # One baseline per broker account so switching accounts never resets another's
-                # day; the legacy single-row value is honoured once (migration).
                 acct_row = conn.execute(
                     "SELECT day, equity FROM real_day_baselines WHERE account_key = ?",
                     (account_key,),
                 ).fetchone()
-                if acct_row is not None:
-                    cur_date = f"{acct_row['day']}:{account_key}"
-                    cur_eq_raw = acct_row["equity"]
+                if acct_row is not None and acct_row["day"] == day_str and acct_row["equity"]:
+                    day_start_eq = Decimal(str(acct_row["equity"]))
+            else:
+                row = conn.execute(
+                    "SELECT real_day_start_date, real_day_start_equity FROM app_state WHERE id = 1"
+                ).fetchone()
+                if (
+                    row
+                    and row["real_day_start_date"] == legacy_day
+                    and row["real_day_start_equity"]
+                ):
+                    day_start_eq = Decimal(str(row["real_day_start_equity"]))
 
-            if cur_date != legacy_day or not cur_eq_raw:
-                now_iso = utc_now().isoformat()
-                start_value = equity
-                if balance is not None and realized_today is not None and realized_today != zero:
-                    start_value = balance - realized_today
-                eq_str = fmt_money(start_value)
-                conn.execute(
-                    """
-                    UPDATE app_state
-                    SET real_day_start_date = ?, real_day_start_equity = ?, updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (legacy_day, eq_str, now_iso),
-                )
+        if day_start_eq is None:
+            with self.transaction() as conn:
+                row = conn.execute(
+                    "SELECT real_day_start_date, real_day_start_equity FROM app_state WHERE id = 1"
+                ).fetchone()
+                cur_date = row["real_day_start_date"] if row else None
+                cur_eq_raw = row["real_day_start_equity"] if row else None
                 if account_key:
+                    # One baseline per broker account so switching accounts never resets another's
+                    # day; the legacy single-row value is honoured once (migration).
+                    acct_row = conn.execute(
+                        "SELECT day, equity FROM real_day_baselines WHERE account_key = ?",
+                        (account_key,),
+                    ).fetchone()
+                    if acct_row is not None:
+                        cur_date = f"{acct_row['day']}:{account_key}"
+                        cur_eq_raw = acct_row["equity"]
+
+                if cur_date != legacy_day or not cur_eq_raw:
+                    now_iso = utc_now().isoformat()
+                    start_value = equity
+                    if (
+                        balance is not None
+                        and realized_today is not None
+                        and realized_today != zero
+                    ):
+                        start_value = balance - realized_today
+                    eq_str = fmt_money(start_value)
                     conn.execute(
                         """
-                        INSERT INTO real_day_baselines (account_key, day, equity, updated_at)
-                        VALUES (?, ?, ?, ?)
-                        ON CONFLICT(account_key) DO UPDATE SET
-                            day = excluded.day, equity = excluded.equity,
-                            updated_at = excluded.updated_at
+                        UPDATE app_state
+                        SET real_day_start_date = ?, real_day_start_equity = ?, updated_at = ?
+                        WHERE id = 1
                         """,
-                        (account_key, day_str, eq_str, now_iso),
+                        (legacy_day, eq_str, now_iso),
                     )
-                day_start_eq = Decimal(eq_str)
-            else:
-                day_start_eq = Decimal(str(cur_eq_raw))
+                    if account_key:
+                        conn.execute(
+                            """
+                            INSERT INTO real_day_baselines (account_key, day, equity, updated_at)
+                            VALUES (?, ?, ?, ?)
+                            ON CONFLICT(account_key) DO UPDATE SET
+                                day = excluded.day, equity = excluded.equity,
+                                updated_at = excluded.updated_at
+                            """,
+                            (account_key, day_str, eq_str, now_iso),
+                        )
+                    day_start_eq = Decimal(eq_str)
+                else:
+                    day_start_eq = Decimal(str(cur_eq_raw))
 
         dd_pct = zero
         profit_pct = zero
@@ -1771,6 +1800,16 @@ class TradingStore:
                     (section, *scope_args, safe_limit),
                 ).fetchall()
         return [self._row_to_autopilot_log(r) for r in rows]
+
+    def get_autopilot_phase(self) -> Literal["off", "active", "winding_down"]:
+        """Return only the current autopilot phase without loading 50 autopilot_logs rows."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT enabled, wind_down_reason FROM autopilot_config WHERE id = 1"
+            ).fetchone()
+        if not row or not bool(row["enabled"]):
+            return "off"
+        return "winding_down" if row["wind_down_reason"] else "active"
 
     def get_autopilot_state(
         self,

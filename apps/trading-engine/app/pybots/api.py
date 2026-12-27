@@ -6,6 +6,7 @@ back the bots here; config changes are hot-reloaded on the next cycle without a 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -589,8 +590,10 @@ async def watch_chart(
             content={"code": "invalid_instrument", "title": "Instrumen tidak didukung"},
         )
     eng = _engine(request)
-    bars = await eng.hub.candles(canon, timeframe, count)
-    quote = await eng.hub.quote(canon)
+    bars, quote = await asyncio.gather(
+        eng.hub.candles(canon, timeframe, count),
+        eng.hub.quote(canon),
+    )
     return {
         "instrument": canon,
         "timeframe": timeframe,

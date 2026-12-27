@@ -230,10 +230,10 @@ class AlertDesk:
         call_text, out_text = margin_levels(
             dict(rt.real.rest._account_settings), rt.real.account_type
         )
-        call = min(Decimal(call_text), mine)
+        call = Decimal(call_text)
         now = 2 if level <= call else 1 if level <= mine else 0
         if now <= self._margin_told:
-            if level > mine * MARGIN_REARM:
+            if level > max(mine, call) * MARGIN_REARM:
                 self._margin_told = 0
             return
         self._margin_told = now

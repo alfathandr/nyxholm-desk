@@ -17,7 +17,9 @@ The database user owns one schema and finds it through its search_path.
 from __future__ import annotations
 
 import math
+import select
 import threading
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
@@ -31,7 +33,8 @@ IntegrityError = psycopg.IntegrityError
 
 CONNECT_TIMEOUT_SECONDS = 5
 LOCK_TIMEOUT_MS = 10_000
-MAX_IDLE = 4
+MAX_IDLE = 12
+IDLE_PING_AFTER_SECONDS = 30.0
 _BYTE_ORDER = frozenset({"C", "POSIX", "C.UTF-8", "C.utf8"})
 _WRITER_LOCK = (
     "SELECT pg_advisory_xact_lock(hashtextextended('nyxholm-engine:' || current_schema(), 0))"
@@ -147,6 +150,7 @@ class Database:
             raise ValueError("TRADING_DATABASE_URL is not set")
         self._url = url
         self._idle: list[psycopg.Connection[Any]] = []
+        self._released_at: dict[int, float] = {}
         self._mutex = threading.Lock()
         with self.connect() as conn:
             row = conn.execute(
@@ -172,12 +176,33 @@ class Database:
         raw.execute(f"SET lock_timeout = {LOCK_TIMEOUT_MS}; SET TimeZone = 'UTC'")
         return raw
 
+    @staticmethod
+    def _socket_has_pending_data(raw: psycopg.Connection[Any]) -> bool:
+        """Non-blocking check: an idle connection with readable bytes has a server FATAL/EOF."""
+        try:
+            fd = raw.fileno()
+            if fd < 0:
+                return True
+            readable, _, errored = select.select([fd], [], [fd], 0)
+            return bool(readable or errored)
+        except (OSError, ValueError, Error):
+            return True
+
     def _acquire(self) -> psycopg.Connection[Any]:
+        now = time.monotonic()
         while True:
             with self._mutex:
                 raw = self._idle.pop() if self._idle else None
+                released_at = self._released_at.pop(id(raw), 0.0) if raw is not None else 0.0
             if raw is None:
                 return self._open()
+            if raw.closed or raw.broken:
+                continue
+            if (
+                now - released_at < IDLE_PING_AFTER_SECONDS
+                and not self._socket_has_pending_data(raw)
+            ):
+                return raw
             try:
                 raw.execute("SELECT 1")  # the server may have restarted since the last use
                 return raw
@@ -191,8 +216,9 @@ class Database:
             except Error:
                 raw.close()
         with self._mutex:
-            if not raw.closed and len(self._idle) < MAX_IDLE:
+            if not raw.closed and not raw.broken and len(self._idle) < MAX_IDLE:
                 self._idle.append(raw)
+                self._released_at[id(raw)] = time.monotonic()
                 return
         raw.close()
 
@@ -207,5 +233,6 @@ class Database:
     def close(self) -> None:
         with self._mutex:
             idle, self._idle = self._idle, []
+            self._released_at.clear()
         for raw in idle:
             raw.close()

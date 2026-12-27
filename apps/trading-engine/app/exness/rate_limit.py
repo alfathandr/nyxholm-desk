@@ -123,10 +123,13 @@ class ExnessRateLimiter:
     async def acquire(
         self, api_operation_id: str, *, max_wait_seconds: float = 1.5
     ) -> None:
-        """Wait briefly for short sliding windows (e.g. 2/1.0s) instead of immediately failing."""
+        """Wait briefly for short sliding windows (e.g. 2/1.0s) without blocking other ops."""
         async with self._async_lock:
             now = float(self._clock())
             wait = self._wait_seconds_if_full(api_operation_id, now)
-            if 0.0 < wait <= max_wait_seconds:
-                await asyncio.sleep(wait + 0.02)
+            if wait <= 0.0 or wait > max_wait_seconds:
+                self.check_and_record(api_operation_id)
+                return
+        await asyncio.sleep(wait + 0.02)
+        async with self._async_lock:
             self.check_and_record(api_operation_id)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -73,12 +74,18 @@ def _rt(request: Request) -> TradingRuntime:
     return request.app.state.runtime
 
 
-def _bot_fields(rt: TradingRuntime, position_id: str, origin: str | None) -> dict[str, str]:
+def _bot_fields(
+    rt: TradingRuntime,
+    position_id: str,
+    origin: str | None,
+    *,
+    owners: dict[str, str] | None = None,
+) -> dict[str, str]:
     """botId/botName for a broker position: the Python bot whose ledger holds it, else by origin.
     A bot position whose owner is not booked yet says so instead of claiming ``manual``."""
     from app.pybots.config import BOT_NAMES
 
-    bot = rt.position_bot(position_id)
+    bot = owners.get(position_id) if owners is not None else rt.position_bot(position_id)
     if bot is None:
         bot = {"AI_AUTOPILOT": "ai_autopilot", "PYTHON_BOT": "python_bot"}.get(
             origin or "", "manual"
@@ -204,10 +211,15 @@ async def get_candles(
 ) -> TradingCandlesResponse:
     rt = _rt(request)
     now = utc_now()
+    ind_cfg = get_indicator_settings()
+
+    async def _maybe_pivot() -> Any:
+        return await rt.daily_pivot() if ind_cfg.daily_pivot_enabled else None
+
     if timeframe == "H1":
         candles, pivot, schedule = await asyncio.gather(
             rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
-            rt.daily_pivot(),
+            _maybe_pivot(),
             rt.economic_calendar.snapshot(now),
         )
         h1_items = list(candles.items)
@@ -215,10 +227,9 @@ async def get_candles(
         candles, h1_items, pivot, schedule = await asyncio.gather(
             rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
             _safe_h1_candles(rt),
-            rt.daily_pivot(),
+            _maybe_pivot(),
             rt.economic_calendar.snapshot(now),
         )
-    ind_cfg = get_indicator_settings()
     raw_structures = build_chart_structures(
         candles.items,
         timeframe,
@@ -275,12 +286,16 @@ async def list_positions(request: Request) -> TradingPositionsResponse:
         rt.origins.reconcile(items)
     except Exception as exc:
         logger.warning("Position origin reconcile skipped: %s", exc)
+    described = rt.origins.describe_many(items)
+    owners = rt.position_bots_map()
     items = [
         p.model_copy(
             update={
-                "origin": (info := rt.origins.describe(p.id, p.comment))["origin"],
+                "origin": (
+                    info := described.get(str(p.id)) or rt.origins.describe(p.id, p.comment)
+                )["origin"],
                 "manual_ratchet_allowed": info["manualRatchetAllowed"],
-                **_bot_fields(rt, str(p.id), info["origin"]),
+                **_bot_fields(rt, str(p.id), info["origin"], owners=owners),
                 "trailing_distance": rt.manual.trailing_distance(p.id),
             }
         )
@@ -518,6 +533,7 @@ async def list_history(
     items = list(page.items)
     next_cursor = page.next_cursor
     origins = rt.origins.origin_map()
+    owners = rt.position_bots_map()
     items = [
         i.model_copy(
             update={
@@ -526,7 +542,10 @@ async def list_history(
                 else None,
                 **(
                     _bot_fields(
-                        rt, str(i.position_id), origins.get(str(i.position_id), ORIGIN_EXTERNAL)
+                        rt,
+                        str(i.position_id),
+                        origins.get(str(i.position_id), ORIGIN_EXTERNAL),
+                        owners=owners,
                     )
                     if i.position_id
                     else {}
@@ -966,9 +985,19 @@ async def trading_ws(websocket: WebSocket) -> None:
         )
 
         async def _forward_ticks() -> None:
+            cached_limits: tuple[str, float, Any] | None = None
             while True:
                 tick = await tick_q.get()
-                limits = rt.store.get_risk_limits(instrument=tick.instrument)
+                now_m = time.monotonic()
+                if (
+                    cached_limits is not None
+                    and cached_limits[0] == tick.instrument
+                    and now_m - cached_limits[1] < 2.0
+                ):
+                    limits = cached_limits[2]
+                else:
+                    limits = rt.store.get_risk_limits(instrument=tick.instrument)
+                    cached_limits = (tick.instrument, now_m, limits)
                 # Prices keep streaming before an account is attached, without an account block.
                 acct = None if rt.real is None else await rt.active_adapter().get_account(tick)
                 eff_cs = None

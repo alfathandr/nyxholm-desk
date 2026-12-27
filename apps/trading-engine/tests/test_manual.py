@@ -67,7 +67,9 @@ async def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
     )  # fmt: skip
     await rest.bootstrap()
     limits = rt.store.get_risk_limits()
-    rt.store.update_risk_limits(limits.model_copy(update={"max_lot_per_trade": "0.10"}))
+    rt.store.update_risk_limits(
+        limits.model_copy(update={"max_lot_per_trade": "0.10", "max_total_lots": "0.50"})
+    )
     queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     acc.streams.add(queue)
 

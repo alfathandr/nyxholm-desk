@@ -145,6 +145,7 @@ class EconomicCalendar:
         self._retry_at = 0.0
         self._events: dict[str, list[TradingCalendarEvent]] = {}
         self._fresh: set[str] = set()
+        self._refresh_task: asyncio.Task[None] | None = None
 
     async def active_blackout(
         self,
@@ -155,33 +156,54 @@ class EconomicCalendar:
         schedule = await self.snapshot(now)
         return find_active_blackout(schedule.events, now, before, after)
 
-    async def snapshot(self, now: datetime) -> TradingEconomicCalendar:
+    async def _run_refresh(self, now: datetime) -> None:
         async with self._lock:
-            if self._enabled and monotonic() >= self._retry_at:
-                await self._refresh(now)
-                backoff = 600 if len(self._fresh) == len(_RELEASES) else 60
-                self._retry_at = monotonic() + backoff
+            if not self._enabled or monotonic() < self._retry_at:
+                return
+            await self._refresh(now)
+            backoff = 600 if len(self._fresh) == len(_RELEASES) else 60
+            self._retry_at = monotonic() + backoff
 
-            start = (now - HISTORY).timestamp()
-            end = (now + UPCOMING).timestamp()
-            events = {
-                (event.source, event.time, event.name): event
-                for entries in self._events.values()
-                for event in entries
-                if start <= event.time <= end
-            }
-            return TradingEconomicCalendar(
-                status=(
-                    "fresh"
-                    if len(self._fresh) == len(_RELEASES)
-                    else "partial"
-                    if self._fresh
-                    else "stale"
-                    if self._events
-                    else "unavailable"
-                ),
-                events=sorted(events.values(), key=lambda event: (event.time, event.name)),
-            )
+    def _schedule_background_refresh(self, now: datetime) -> None:
+        if self._refresh_task is not None and not self._refresh_task.done():
+            return
+        task = asyncio.create_task(self._run_refresh(now))
+        self._refresh_task = task
+
+        def _done(t: asyncio.Task[None]) -> None:
+            if not t.cancelled() and t.exception() is not None:
+                logger.warning("Background calendar refresh failed: %s", t.exception())
+
+        task.add_done_callback(_done)
+
+    async def snapshot(self, now: datetime) -> TradingEconomicCalendar:
+        if self._enabled and monotonic() >= self._retry_at:
+            if self._events:
+                # Warm cache: serve immediately and refresh in background to avoid 4s spikes.
+                self._schedule_background_refresh(now)
+            else:
+                await self._run_refresh(now)
+
+        start = (now - HISTORY).timestamp()
+        end = (now + UPCOMING).timestamp()
+        events = {
+            (event.source, event.time, event.name): event
+            for entries in list(self._events.values())
+            for event in entries
+            if start <= event.time <= end
+        }
+        return TradingEconomicCalendar(
+            status=(
+                "fresh"
+                if len(self._fresh) == len(_RELEASES)
+                else "partial"
+                if self._fresh
+                else "stale"
+                if self._events
+                else "unavailable"
+            ),
+            events=sorted(events.values(), key=lambda event: (event.time, event.name)),
+        )
 
     async def _refresh(self, now: datetime) -> None:
         async with httpx.AsyncClient(

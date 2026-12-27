@@ -101,6 +101,7 @@ class MarketDataHub:
         self._rt = runtime
         self._feeds: dict[str, _InstrumentFeed] = {}
         self._candles: dict[tuple[str, str], tuple[float, list[Bar]]] = {}
+        self._candle_buckets: dict[tuple[str, str], int] = {}
         self._asked: dict[tuple[str, str], int] = {}  # how many candles the cached read asked for
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
 
@@ -222,22 +223,22 @@ class MarketDataHub:
                 return cached[1][-count:]
             now_m = time.monotonic()
             tf_sec = TF_SECONDS[timeframe]
+            cur_bucket = int(time.time()) // tf_sec
             if (
                 cached is not None
                 and now_m - cached[0] < _CANDLE_TTL[timeframe]
                 and self._asked.get(key, 0) >= count
+                and self._candle_buckets.get(key) == cur_bucket
             ):
-                bars = cached[1]
-                # A new bar opened since the cache: refetch so closes are current.
-                if bars and int(time.time()) // tf_sec * tf_sec <= bars[-1].t:
-                    return bars[-count:]
+                return cached[1][-count:]
             try:
                 bars = await self._fetch(canon, timeframe, count)
             except Exception as exc:
                 logger.debug("candles %s %s failed: %s", canon, timeframe, exc)
                 bars = cached[1] if cached is not None else []
             if bars:
-                self._candles[key] = (now_m, bars)
+                self._candles[key] = (time.monotonic(), bars)
+                self._candle_buckets[key] = int(time.time()) // tf_sec
                 self._asked[key] = count
             return bars[-count:]
 

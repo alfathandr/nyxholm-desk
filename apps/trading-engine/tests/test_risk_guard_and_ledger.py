@@ -217,7 +217,10 @@ def test_hard_risk_guard_blocks_all_violation_scenarios_fail_closed(tmp_path: Pa
     )
     assert d.allowed, d.reasons
     d = guard.evaluate(
-        replace(manual, volume="0.25"), account=_account(), quote=_fresh_tick(), limits=limits
+        replace(manual, volume="0.25"),
+        account=_account(),
+        quote=_fresh_tick(),
+        limits=limits.model_copy(update={"max_total_lots": "0.50"}),
     )
     assert [r.split(":")[0] for r in d.reasons] == ["LOT_LIMIT_EXCEEDED"]
 

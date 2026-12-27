@@ -204,8 +204,13 @@ def build_performance_summary(
         if d.kind not in TRADING_KINDS:
             continue
         realized += net
-        commission += _money(d.commission)
-        swap += _money(d.swap)
+        if d.kind == "swap_fee":
+            swap += net
+        elif d.kind == "commission":
+            commission += abs(net)
+        else:
+            commission += _money(d.commission)
+            swap += _money(d.swap)
 
     # Balance path rebuilt backwards from the live balance so the last point always matches.
     total_delta = sum((_money(d.net_pnl) for d in period), ZERO)

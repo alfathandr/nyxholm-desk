@@ -309,6 +309,30 @@ class CryptoOrderBookClient:
         self._lock = asyncio.Lock()
         self._cache: dict[tuple[str, int], tuple[float, TradingOrderBookResponse]] = {}
         self._cooldowns: dict[str, float] = {}
+        self._http: httpx.AsyncClient | None = None
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            client_kwargs: dict[str, Any] = {
+                "proxy": self._proxy,
+                "trust_env": False,
+                "timeout": _PROVIDER_TIMEOUT_SECONDS,
+                "headers": _HTTP_HEADERS,
+                "follow_redirects": True,
+                "limits": httpx.Limits(
+                    max_connections=16,
+                    max_keepalive_connections=8,
+                    keepalive_expiry=60.0,
+                ),
+            }
+            if self._transport is not None:
+                client_kwargs["transport"] = self._transport
+            self._http = httpx.AsyncClient(**client_kwargs)
+        return self._http
+
+    async def aclose(self) -> None:
+        if self._http is not None and not self._http.is_closed:
+            await self._http.aclose()
 
     def _is_in_cooldown(self, provider: str, now_mono: float) -> bool:
         return now_mono < self._cooldowns.get(provider, 0.0)
@@ -368,49 +392,39 @@ class CryptoOrderBookClient:
                 ("kraken", _KRAKEN_SYMBOLS[canonical], self._fetch_kraken),
             )
 
-            client_kwargs: dict[str, Any] = {
-                "proxy": self._proxy,
-                "trust_env": False,
-                "timeout": _PROVIDER_TIMEOUT_SECONDS,
-                "headers": _HTTP_HEADERS,
-                "follow_redirects": True,
-            }
-            if self._transport is not None:
-                client_kwargs["transport"] = self._transport
+            client = self._client()
+            for source, source_symbol, fetcher in providers:
+                if self._is_in_cooldown(source, monotonic()):
+                    continue
+                try:
+                    raw_bids, raw_asks = await fetcher(client, source_symbol)
+                except httpx.HTTPStatusError as exc:
+                    self._mark_cooldown(source, f"HTTP {exc.response.status_code}")
+                    continue
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                    self._mark_cooldown(source, type(exc).__name__)
+                    continue
 
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                for source, source_symbol, fetcher in providers:
-                    if self._is_in_cooldown(source, monotonic()):
-                        continue
-                    try:
-                        raw_bids, raw_asks = await fetcher(client, source_symbol)
-                    except httpx.HTTPStatusError as exc:
-                        self._mark_cooldown(source, f"HTTP {exc.response.status_code}")
-                        continue
-                    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                        self._mark_cooldown(source, type(exc).__name__)
-                        continue
+                bids_sliced = raw_bids[:clamped_depth]
+                asks_sliced = raw_asks[:clamped_depth]
+                if not bids_sliced or not asks_sliced:
+                    self._mark_cooldown(source, "empty_book")
+                    continue
 
-                    bids_sliced = raw_bids[:clamped_depth]
-                    asks_sliced = raw_asks[:clamped_depth]
-                    if not bids_sliced or not asks_sliced:
-                        self._mark_cooldown(source, "empty_book")
-                        continue
-
-                    resp = self._assemble_response(
-                        canonical=canonical,
-                        source=source,
-                        source_symbol=source_symbol,
-                        raw_bids=bids_sliced,
-                        raw_asks=asks_sliced,
-                        full_bids=raw_bids,
-                        full_asks=raw_asks,
-                        quote=quote,
-                        price_digits=digits,
-                        timestamp=utc_now().isoformat(),
-                    )
-                    self._cache[cache_key] = (monotonic() + self._cache_ttl, resp)
-                    return resp
+                resp = self._assemble_response(
+                    canonical=canonical,
+                    source=source,
+                    source_symbol=source_symbol,
+                    raw_bids=bids_sliced,
+                    raw_asks=asks_sliced,
+                    full_bids=raw_bids,
+                    full_asks=raw_asks,
+                    quote=quote,
+                    price_digits=digits,
+                    timestamp=utc_now().isoformat(),
+                )
+                self._cache[cache_key] = (monotonic() + self._cache_ttl, resp)
+                return resp
 
             return TradingOrderBookResponse(
                 supported=True,

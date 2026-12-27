@@ -22,10 +22,15 @@ def _in_week(text: str) -> timedelta:
     )
 
 
+def _parse_utc(text: str) -> datetime:
+    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def period_active(period: dict[str, Any], now: datetime) -> bool:
     start, end = str(period.get("start_time") or ""), str(period.get("end_time") or "")
     if period.get("event_type") != "periodic":
-        begin, until = (datetime.fromisoformat(x).replace(tzinfo=UTC) for x in (start, end))
+        begin, until = _parse_utc(start), _parse_utc(end)
         return begin <= now < until
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     monday = midnight - timedelta(days=now.weekday())
@@ -38,7 +43,7 @@ def period_window(period: dict[str, Any], now: datetime) -> tuple[datetime, date
     """When the period starts and ends: the one that runs at ``now``, else the next one."""
     start, end = str(period.get("start_time") or ""), str(period.get("end_time") or "")
     if period.get("event_type") != "periodic":
-        begin, until = (datetime.fromisoformat(x).replace(tzinfo=UTC) for x in (start, end))
+        begin, until = _parse_utc(start), _parse_utc(end)
         return begin, until
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     first, last = _in_week(start), _in_week(end)
@@ -54,11 +59,21 @@ class HmrPeriods:
         self._periods: dict[str, dict[str, Any]] = {}
 
     def apply(self, event: dict[str, Any]) -> None:
-        if event.get("event_type") == "hmr_snapshot":
+        ev_type = event.get("event_type") or event.get("event")
+        if ev_type == "hmr_snapshot":
             self._periods = {}
-        for period_id in event.get("removed_period_ids") or []:
+        body = event.get("payload") if isinstance(event.get("payload"), dict) else event
+        removed = body.get("removed_period_ids") or event.get("removed_period_ids") or []
+        for period_id in removed:
             self._periods.pop(str(period_id), None)
-        for period in event.get("periods") or event.get("upserted_periods") or []:
+        periods = (
+            body.get("periods")
+            or body.get("upserted_periods")
+            or event.get("periods")
+            or event.get("upserted_periods")
+            or []
+        )
+        for period in periods:
             try:
                 period_active(period, datetime.now(UTC))
             except (ValueError, AttributeError) as exc:

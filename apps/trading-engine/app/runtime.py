@@ -952,8 +952,10 @@ class TradingRuntime:
         rest = adapter.rest
         await rest.discover_access_point()
         await rest.fetch_limits()
-        await rest.get_account_details()
-        available = await rest.list_instruments()
+        _, available = await asyncio.gather(
+            rest.get_account_details(),
+            rest.list_instruments(),
+        )
         symbols: dict[str, str] = {}
         for canon in SUPPORTED_INSTRUMENTS:
             sym = pick_broker_symbol(canon, available)
@@ -971,15 +973,22 @@ class TradingRuntime:
         target = active if active in symbols else next(iter(symbols))
         spec = await rest.get_instrument_conditions(symbols[target])
         specs: dict[str, InstrumentSpec] = {target: spec}
-        for canon, sym in symbols.items():
-            if canon == target:
-                continue
-            try:
-                specs[canon], _ = await rest.fetch_instrument_conditions(sym)
-            except ExnessAuthError:
-                raise
-            except (ExnessError, ValueError) as exc:
-                logger.info("Spec for %s unavailable on this account: %s", sym, exc)
+        other_pairs = [(canon, sym) for canon, sym in symbols.items() if canon != target]
+        if other_pairs:
+            results = await asyncio.gather(
+                *(rest.fetch_instrument_conditions(sym) for _, sym in other_pairs),
+                return_exceptions=True,
+            )
+            for (canon, sym), res in zip(other_pairs, results, strict=True):
+                if isinstance(res, ExnessAuthError):
+                    raise res
+                if isinstance(res, BaseException):
+                    if isinstance(res, (ExnessError, ValueError)):
+                        logger.info("Spec for %s unavailable on this account: %s", sym, res)
+                    else:
+                        raise res
+                else:
+                    specs[canon] = res[0]
         return _RealBootstrap(target, spec, available, symbols, specs)
 
     def _apply_bootstrap(self, boot: _RealBootstrap, *, reset_feed: bool) -> None:
@@ -1664,6 +1673,16 @@ class TradingRuntime:
                 "quoteAt": tick.observed_at.isoformat(),
                 "quoteSource": "exness_ws",
             }
+        live = self.quote_for_instrument(canon)
+        if live is not None and live.source == "exness_ws":
+            return {
+                "bid": fmt_price(live.bid, digits),
+                "ask": fmt_price(live.ask, digits),
+                "spread": fmt_price(live.spread_price, digits),
+                "spreadPoints": str(int(live.spread_points)),
+                "quoteAt": live.observed_at.isoformat(),
+                "quoteSource": "exness_ws",
+            }
         cached = self._symbol_quote_cache.get(canon)
         now_m = monotonic()
         if cached is not None and now_m - cached[0] < SYMBOL_QUOTE_CACHE_SECONDS:
@@ -1714,7 +1733,7 @@ class TradingRuntime:
         account_type = self.real.account_type
         mc, so = margin_levels(settings_map, account_type)
         active_canon = normalize_instrument(self.market_data.instrument)
-        items: list[dict[str, Any]] = []
+        pending: list[tuple[dict[str, Any], str, str, int]] = []
         for canon in SUPPORTED_INSTRUMENTS:
             symbol = self._symbol_map.get(canon)
             if symbol is None:
@@ -1735,7 +1754,13 @@ class TradingRuntime:
                 margin_call_pct=mc, stop_out_pct=so,
             )
             item["active"] = canon == active_canon
-            item.update(await self._symbol_quote(canon, symbol, spec.point_digits))
+            pending.append((item, canon, symbol, spec.point_digits))
+        quotes = await asyncio.gather(
+            *(self._symbol_quote(canon, symbol, digits) for _, canon, symbol, digits in pending)
+        )
+        items: list[dict[str, Any]] = []
+        for (item, _, _, _), qdata in zip(pending, quotes, strict=True):
+            item.update(qdata)
             items.append(item)
         return {
             "gatewayAccountId": (
@@ -2327,7 +2352,7 @@ class TradingRuntime:
                 quote=quote,
                 account_type=self.active_account_type(),
                 instrument=instrument,
-                contract_size=self.contract_size(),
+                contract_size=self.contract_size_for_instrument(instrument),
             )
 
         if kl == "tp" or re.search(
@@ -3165,8 +3190,21 @@ class TradingRuntime:
             cid = _pick("client_request_id")
             status = str(_pick("status") or "").lower()
             op_id = str(_pick("operation_id") or "") or None
-            if cid and status in ("success", "confirmed", "completed", "rejected", "failed"):
-                mapped = "confirmed" if status in ("success", "completed") else status
+            if cid and status in (
+                "success",
+                "confirmed",
+                "completed",
+                "rejected",
+                "failed",
+                "cancelled",
+                "requote",
+            ):
+                if status in ("success", "completed"):
+                    mapped = "confirmed"
+                elif status in ("cancelled", "requote"):
+                    mapped = "rejected"
+                else:
+                    mapped = status
                 self.store.resolve_pending_action(str(cid), status=mapped, operation_id=op_id)
                 raw_pos_sub = ev_body.get("position")
                 pos_sub = raw_pos_sub if isinstance(raw_pos_sub, dict) else {}
@@ -3642,6 +3680,14 @@ class TradingRuntime:
             logger.debug("bot owner lookup for %s failed: %s", position_id, exc)
             return None
 
+    def position_bots_map(self) -> dict[str, str]:
+        """Batch lookup of {position_id: bot_id} on the active account."""
+        try:
+            return self.pybots.store.owners_map(self._origin_account_key())
+        except db.Error as exc:
+            logger.debug("bot owners map lookup failed: %s", exc)
+            return {}
+
     def _gateway_account_id(self) -> str | None:
         """Gateway account registry id of the active credentials (desk event ``accountId``)."""
         creds = self.active_credentials
@@ -3864,7 +3910,7 @@ class TradingRuntime:
         active_inst = normalize_instrument(self.market_data.instrument)
         limits = self.store.get_risk_limits(instrument=active_inst)
         halt = self.kill_switch.status()
-        autopilot_state = self.store.get_autopilot_state(halt_active_override=halt.active)
+        autopilot_phase = self.store.get_autopilot_phase()
         quote = self.market_data.latest_tick
         mh = evaluate_market_hours(active_inst)
         profile = get_instrument_profile(active_inst)
@@ -3876,13 +3922,7 @@ class TradingRuntime:
         eff_cs = profile.contract_size
         real_spec = getattr(getattr(self.real, "rest", None), "instrument_spec", None)
         if real_spec is not None:
-            spec_cs = real_spec.contract_size
-            acct_type = getattr(self.real, "account_type", "standard")
-            eff_cs = (
-                spec_cs / Decimal("100")
-                if acct_type == "standard_cent" and profile.supports_cent
-                else spec_cs
-            )
+            eff_cs = real_spec.contract_size
         try:
             ref_lot = parse_decimal(limits.max_lot_per_trade)
         except ValueError:
@@ -3896,7 +3936,7 @@ class TradingRuntime:
             exnessAccessPoint=self.real.rest.access_point if self.real else None,
             marketFeedSource=self.market_data.feed_source,  # type: ignore[arg-type]
             realAccountConfigured=self.real is not None,
-            autopilotPhase=autopilot_state.phase,
+            autopilotPhase=autopilot_phase,
             haltActive=halt.active,
             haltReason=halt.reason,
             marketHours=TradingMarketHours(
@@ -3994,6 +4034,18 @@ class TradingRuntime:
                 "side": req.side,
                 "stop_loss": req.stop_loss,
             }
+            if not cross and normalize_instrument(eff_instrument) != normalize_instrument(
+                self.market_data.instrument
+            ):
+                why = (
+                    f"INSTRUMENT_MISMATCH:{eff_instrument}"
+                    f"!={normalize_instrument(self.market_data.instrument)}"
+                )
+                self._trace(
+                    adapter.mode, "market", "rejected", request_id=cid, reason=why,
+                    **trace_entry,
+                )
+                return RiskDecision(allowed=False, reasons=[why]), None
             if cross:
                 why = await self._live_cross_order_problem(eff_instrument, quote)
                 if why:
@@ -4612,6 +4664,20 @@ class TradingRuntime:
                 "price": req.price,
                 "stop_loss": req.stop_loss,
             }
+            if (
+                not cross
+                and req.order_type != "sltp"
+                and normalize_instrument(eff_instrument)
+                != normalize_instrument(self.market_data.instrument)
+            ):
+                why = (
+                    f"INSTRUMENT_MISMATCH:{eff_instrument}"
+                    f"!={normalize_instrument(self.market_data.instrument)}"
+                )
+                self._trace(
+                    adapter.mode, kind, "rejected", request_id=cid, reason=why, **trace_entry
+                )
+                return RiskDecision(allowed=False, reasons=[why]), None
             cross_spec_missing = (
                 cross and self.broker_spec(eff_instrument) is None
             )
@@ -4842,7 +4908,6 @@ class TradingRuntime:
     ) -> tuple[RiskDecision, TradingOperationAck | None]:
         adapter = self.active_adapter()
         quote = self.market_data.latest_tick
-        limits = self.store.get_risk_limits()
         orders = await adapter.list_orders()
         target = next((o for o in orders if o.id == order_id), None)
         cid = client_request_id or str(uuid.uuid4())
@@ -4852,6 +4917,7 @@ class TradingRuntime:
                 order_id=order_id, reason="ACTIVE_ORDER_NOT_FOUND",
             )
             raise KeyError(f"Active order not found: {order_id}")
+        limits = self.store.get_risk_limits(instrument=target.instrument)
 
         fields_set = req.model_fields_set
         new_price = req.price if "price" in fields_set else target.price
@@ -5240,24 +5306,33 @@ class TradingRuntime:
         cancelled = 0
 
         try:
-            for order in await adapter.list_orders():
-                if order.order_type == "sltp":
-                    continue
+            orders = [o for o in await adapter.list_orders() if o.order_type != "sltp"]
+
+            async def _cancel_one(order: Any) -> tuple[bool, str | None]:
                 try:
                     cid = f"ks-ord-{uuid.uuid4().hex[:8]}"
                     ack = await adapter.cancel_order(order.id, client_request_id=cid)
                     self._trace_ack(
                         "cancel", cid, ack, order_id=order.id, reason=f"kill_switch:{reason}",
                     )
-                    cancelled += 1
+                    return True, None
                 except Exception as exc:
-                    errors.append(f"cancel_order({order.id}): {exc}")
+                    return False, f"cancel_order({order.id}): {exc}"
+
+            if orders:
+                cancel_results = await asyncio.gather(*(_cancel_one(o) for o in orders))
+                for ok, err_msg in cancel_results:
+                    if ok:
+                        cancelled += 1
+                    elif err_msg:
+                        errors.append(err_msg)
         except Exception as exc:
             errors.append(f"list_orders: {exc}")
 
         try:
             positions = await adapter.list_positions(quote)
-            for pos in positions:
+
+            async def _close_one(pos: Any) -> tuple[Any, Any, Exception | None]:
                 close_quote = quote
                 if not self._is_active_instrument(pos.instrument):
                     # Each position flattens at its own instrument's quote;
@@ -5270,69 +5345,82 @@ class TradingRuntime:
                         quote=close_quote,
                         client_request_id=f"ks-pos-{uuid.uuid4().hex[:8]}",
                     )
-                    closed += 1
-                    if adapter.mode == "real":
-                        self._known_real_positions.pop(pos.id, None)
-                        self._missing_real_positions.pop(pos.id, None)
-                    if close_quote is not None:
-                        exit_px = close_quote.bid if pos.side == "buy" else close_quote.ask
-                        exit_px_str = fmt_price(exit_px, close_quote.point_digits)
-                    else:
-                        exit_px_str = str(pos.current_price or pos.open_price)
+                    return pos, close_quote, None
+                except Exception as exc:
+                    return pos, close_quote, exc
+
+            close_results = (
+                await asyncio.gather(*(_close_one(pos) for pos in positions)) if positions else []
+            )
+            closed_items: list[tuple[Any, Any]] = []
+            for pos, close_quote, close_exc in close_results:
+                if close_exc is not None:
+                    errors.append(f"close_position({pos.id}): {close_exc}")
+                    continue
+                closed += 1
+                if adapter.mode == "real":
+                    self._known_real_positions.pop(pos.id, None)
+                    self._missing_real_positions.pop(pos.id, None)
+                closed_items.append((pos, close_quote))
+
+            post_bal_raw = (
+                await self._fetch_real_balance_raw(force_refresh=True) if closed_items else ""
+            )
+            for pos, close_quote in closed_items:
+                if close_quote is not None:
+                    exit_px = close_quote.bid if pos.side == "buy" else close_quote.ask
+                    exit_px_str = fmt_price(exit_px, close_quote.point_digits)
+                else:
+                    exit_px_str = str(pos.current_price or pos.open_price)
+                notif_currency = "USD"
+                usd_pnl_for_journal = ""
+                raw_float = str(pos.floating_pnl or "").strip()
+                comm_usd = self.account_amount_usd(pos.commission) or "0"
+                swap_usd = self.account_amount_usd(pos.swap) or "0"
+                raw_pnl_for_bal = ""
+                net_pnl = ""
+                if raw_float:
+                    net_pnl, notif_currency = self._format_real_money_for_notification(raw_float)
+                    raw_pnl_for_bal = raw_float
+                    usd_pnl_for_journal = self.account_amount_usd(raw_float)
+                if not net_pnl:
                     notif_currency = "USD"
-                    usd_pnl_for_journal = ""
-                    raw_float = str(pos.floating_pnl or "").strip()
-                    comm_usd = self.account_amount_usd(pos.commission) or "0"
-                    swap_usd = self.account_amount_usd(pos.swap) or "0"
-                    raw_pnl_for_bal = ""
-                    net_pnl = ""
-                    if raw_float:
-                        net_pnl, notif_currency = self._format_real_money_for_notification(
-                            raw_float
-                        )
-                        raw_pnl_for_bal = raw_float
-                        usd_pnl_for_journal = self.account_amount_usd(raw_float)
-                    if not net_pnl:
-                        notif_currency = "USD"
-                        net_pnl = self._compute_estimated_pnl_usd(
-                            instrument=pos.instrument,
-                            side=pos.side,
-                            volume=pos.volume,
-                            entry_price=pos.open_price,
-                            exit_price=exit_px_str,
-                            mode="real",
-                            commission_usd=comm_usd,
-                            swap_usd=swap_usd,
-                        )
-                        usd_pnl_for_journal = net_pnl
-                    elif not usd_pnl_for_journal:
-                        usd_pnl_for_journal = self._compute_estimated_pnl_usd(
-                            instrument=pos.instrument,
-                            side=pos.side,
-                            volume=pos.volume,
-                            entry_price=pos.open_price,
-                            exit_price=exit_px_str,
-                            mode="real",
-                            commission_usd=comm_usd,
-                            swap_usd=swap_usd,
-                        )
-                    post_bal_raw = await self._fetch_real_balance_raw(force_refresh=True)
-                    if not post_bal_raw and est_bal_raw and raw_pnl_for_bal:
-                        try:
-                            est_dec = parse_decimal(est_bal_raw) + parse_decimal(
-                                raw_pnl_for_bal
-                            )
-                            est_bal_raw = fmt_money(est_dec)
-                            post_bal_raw = est_bal_raw
-                        except ValueError:
-                            pass
-                    balance = ""
-                    if post_bal_raw:
-                        bal_fmt, bal_curr = self._format_real_money_for_notification(
-                            post_bal_raw
-                        )
-                        if bal_curr == notif_currency:
-                            balance = bal_fmt
+                    net_pnl = self._compute_estimated_pnl_usd(
+                        instrument=pos.instrument,
+                        side=pos.side,
+                        volume=pos.volume,
+                        entry_price=pos.open_price,
+                        exit_price=exit_px_str,
+                        mode="real",
+                        commission_usd=comm_usd,
+                        swap_usd=swap_usd,
+                    )
+                    usd_pnl_for_journal = net_pnl
+                elif not usd_pnl_for_journal:
+                    usd_pnl_for_journal = self._compute_estimated_pnl_usd(
+                        instrument=pos.instrument,
+                        side=pos.side,
+                        volume=pos.volume,
+                        entry_price=pos.open_price,
+                        exit_price=exit_px_str,
+                        mode="real",
+                        commission_usd=comm_usd,
+                        swap_usd=swap_usd,
+                    )
+                item_bal_raw = post_bal_raw
+                if not item_bal_raw and est_bal_raw and raw_pnl_for_bal:
+                    try:
+                        est_dec = parse_decimal(est_bal_raw) + parse_decimal(raw_pnl_for_bal)
+                        est_bal_raw = fmt_money(est_dec)
+                        item_bal_raw = est_bal_raw
+                    except ValueError:
+                        pass
+                balance = ""
+                if item_bal_raw:
+                    bal_fmt, bal_curr = self._format_real_money_for_notification(item_bal_raw)
+                    if bal_curr == notif_currency:
+                        balance = bal_fmt
+                try:
                     self.autopilot.record_close_hint(
                         pos.id,
                         close_kind="close",
@@ -5349,27 +5437,29 @@ class TradingRuntime:
                         quote=close_quote,
                         instrument=pos.instrument,
                     )
-                    self.notifier.emit(
-                        {
-                            "event": "position_closed",
-                            "mode": adapter.mode,
-                            "instrument": pos.instrument,
-                            "side": pos.side,
-                            "volume": pos.volume,
-                            "positionId": pos.id,
-                            "entryPrice": pos.open_price,
-                            "exitPrice": exit_px_str,
-                            "netPnl": net_pnl,
-                            "balance": balance,
-                            "currency": notif_currency,
-                            "source": "kill_switch",
-                            "closeTrigger": "kill_switch",
-                            "reason": reason,
-                        },
-                        dedupe_key=f"close:{pos.id}",
+                except Exception as rec_exc:
+                    logger.warning(
+                        "Kill switch DB close recording failed for %s: %s", pos.id, rec_exc
                     )
-                except Exception as exc:
-                    errors.append(f"close_position({pos.id}): {exc}")
+                self.notifier.emit(
+                    {
+                        "event": "position_closed",
+                        "mode": adapter.mode,
+                        "instrument": pos.instrument,
+                        "side": pos.side,
+                        "volume": pos.volume,
+                        "positionId": pos.id,
+                        "entryPrice": pos.open_price,
+                        "exitPrice": exit_px_str,
+                        "netPnl": net_pnl,
+                        "balance": balance,
+                        "currency": notif_currency,
+                        "source": "kill_switch",
+                        "closeTrigger": "kill_switch",
+                        "reason": reason,
+                    },
+                    dedupe_key=f"close:{pos.id}",
+                )
         except Exception as exc:
             errors.append(f"list_positions: {exc}")
 

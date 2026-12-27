@@ -239,7 +239,11 @@ def mark_reentries(trades: Iterable[dict[str, Any]]) -> None:
         (t for t in trades if t["origin"] == "MANUAL" and t["openedAt"]),
         key=lambda t: t["openedAt"],
     )
-    losses = sorted(t["closedAt"] for t in mine if _dec(t["net"]) < 0)  # type: ignore[operator]
+    losses = sorted(
+        t["closedAt"]
+        for t in mine
+        if t.get("closedAt") and (n := _dec(t["net"])) is not None and n < 0
+    )
     for t in mine:
         before = [at for at in losses if at < t["openedAt"]]
         if before and (gap := _seconds(before[-1], t["openedAt"])) is not None:

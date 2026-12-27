@@ -947,12 +947,16 @@ class AutopilotDesk:
         rate = self._rt.account_rate()
         if rate is None:
             return None
-        cs = self._rt.contract_size()
+        cs = self._rt.contract_size_for_instrument(instrument)
         profile = get_instrument_profile(instrument)
         tick_size = Decimal(1).scaleb(-point_digits)
         vol_min, vol_max, vol_step = profile.volume_min, profile.volume_max, profile.volume_step
-        if getattr(self._rt, "real", None) is not None:
-            spec = self._rt.real.rest.instrument_spec
+        spec = self._rt.broker_spec(instrument)
+        if spec is None and getattr(self._rt, "real", None) is not None:
+            active_spec = self._rt.real.rest.instrument_spec
+            if normalize_instrument(active_spec.instrument) == profile.symbol:
+                spec = active_spec
+        if spec is not None:
             vol_min, vol_max, vol_step = spec.volume_min, spec.volume_max, spec.volume_step
         return ContractSpec(
             contract_size=float(cs * rate),

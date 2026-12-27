@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -81,6 +82,7 @@ class ManualDesk:
         self._trails: dict[str, dict[str, Decimal]] = {}  # account key -> position -> distance
         self._next_move: dict[str, float] = {}
         self._gone_since: dict[str, float] = {}
+        self._max_quote_age_ms: int = 15_000
         self._task: asyncio.Task[None] | None = None
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -123,10 +125,11 @@ class ManualDesk:
 
         async def close(pos: TradingPosition) -> str | None:
             async with gate:
+                pos_quote = rt.quote_for_instrument(pos.instrument) or rt.market_data.latest_tick
                 try:
                     ack = await rt.close_position_guarded(
                         pos.id,
-                        quote=rt.market_data.latest_tick,
+                        quote=pos_quote,
                         client_request_id=child_key(key, pos.id),
                         reason=f"close_{which}",
                     )
@@ -237,33 +240,55 @@ class ManualDesk:
             except Exception as exc:  # the next round tries again
                 logger.warning("Trailing stop round failed: %s", exc)
 
+    def _effective_max_quote_age_ms(self) -> int:
+        try:
+            self._max_quote_age_ms = self._rt.store.get_risk_limits().max_quote_age_ms
+        except db.Error as exc:
+            logger.warning("Trailing stop using cached max_quote_age_ms while DB is down: %s", exc)
+        return self._max_quote_age_ms
+
     async def step(self) -> None:
         """Move the Stop Loss of every trailed position that has earned it."""
         rt = self._rt
         if rt.real is None or not rt._real_positions_seeded:
             return
-        for pid, distance in list(self._trails_here().items()):
+        key = rt._origin_account_key()
+        trails = self._trails.get(key)
+        if trails is None:
+            try:
+                trails = self._trails_here()
+            except db.Error as exc:
+                logger.warning("Trailing stop store unreadable while DB is down: %s", exc)
+                return
+        if not trails:
+            return
+        max_age_ms = self._effective_max_quote_age_ms()
+        for pid, distance in list(trails.items()):
             pos = rt._known_real_positions.get(pid)
             now = monotonic()
             if pos is None:
                 if now - self._gone_since.setdefault(pid, now) > TRAIL_FORGET_SECONDS:
-                    self.clear_trailing(pid)
+                    try:
+                        self.clear_trailing(pid)
+                    except db.Error as exc:
+                        logger.warning("Trailing stop cleanup deferred while DB is down: %s", exc)
                 continue
             self._gone_since.pop(pid, None)
             quote = rt.quote_for_instrument(pos.instrument)
             if quote is None or now < self._next_move.get(pid, 0.0):
                 continue
-            if quote.is_stale(rt.store.get_risk_limits().max_quote_age_ms):
+            if quote.is_stale(max_age_ms):
                 continue
             stop = trailed_stop(pos, quote, distance)
             if stop is None:
                 continue
             self._next_move[pid] = now + TRAIL_MOVE_SECONDS
-            if not await self._move(pos, stop):
+            if not await self._move(pos, stop, quote):
                 self._next_move[pid] = monotonic() + TRAIL_RETRY_SECONDS
 
-    async def _move(self, pos: TradingPosition, stop: str) -> bool:
+    async def _move(self, pos: TradingPosition, stop: str, quote: TickSnapshot) -> bool:
         rt = self._rt
+        held = None
         try:
             orders = await rt.active_adapter().list_orders()
             held = next(
@@ -278,6 +303,30 @@ class ManualDesk:
                     TradingPlaceOrderRequest(orderType="sltp", positionId=pos.id, stopLoss=stop),
                     reason="trailing_stop",
                 )
+        except db.Error as exc:
+            # Position protection must continue even if PostgreSQL is temporarily down.
+            logger.warning(
+                "Trailing stop bypassing DB audit for %s while DB is down: %s", pos.id, exc
+            )
+            try:
+                adapter = rt.active_adapter()
+                cid = str(uuid.uuid4())
+                if held is not None:
+                    ack = await adapter.modify_order(
+                        held.id, TradingModifyOrderRequest(stopLoss=stop), cid
+                    )
+                else:
+                    ack = await adapter.place_order(
+                        TradingPlaceOrderRequest(
+                            orderType="sltp", positionId=pos.id, stopLoss=stop
+                        ),
+                        quote,
+                        cid,
+                    )
+            except (KeyError, ValueError, ExnessError) as broker_exc:
+                logger.warning("Trailing stop fallback for %s failed: %s", pos.id, broker_exc)
+                return False
+            return ack.status not in ("rejected", "failed")
         except (KeyError, ValueError, ExnessError) as exc:
             logger.warning("Trailing stop of %s not moved: %s", pos.id, exc)
             return False
@@ -330,21 +379,30 @@ class ManualDesk:
         """Account settings and API limits, as the broker sends them."""
         rest = self._real().rest
         raw = await self._cached("account", rest.get_account_details)
-        settings = raw.get("settings") or {}
+        nested = raw.get("settings")
+        settings = nested if isinstance(nested, dict) else raw
         limits = await self._cached("limits", rest.fetch_limits)
         rest_limits = (limits.get("limits") or {}).get("rest") or {}
+        stop_out = settings.get("stopout_level")
+        if stop_out is None:
+            stop_out = settings.get("stop_out_level")
+        if stop_out is None:
+            stop_out = raw.get("stop_out_level") or raw.get("stopout_level")
+        margin_call = settings.get("margin_call_level")
+        if margin_call is None:
+            margin_call = raw.get("margin_call_level")
         return {
             "isDemo": raw.get("is_demo"),
             "accountType": raw.get("account_type"),
             "accountName": raw.get("account_name"),
             "createdAt": raw.get("create_date"),
-            "currency": settings.get("currency"),
-            "leverage": settings.get("leverage"),
-            "marginCallLevel": settings.get("margin_call_level"),
-            "stopOutLevel": settings.get("stopout_level"),
-            "tradeMode": settings.get("trade_mode"),
-            "accountStatus": settings.get("account_status"),
-            "executionMode": settings.get("execution_mode"),
+            "currency": settings.get("currency") or raw.get("currency"),
+            "leverage": settings.get("leverage") or raw.get("leverage"),
+            "marginCallLevel": margin_call,
+            "stopOutLevel": stop_out,
+            "tradeMode": settings.get("trade_mode") or raw.get("trade_mode"),
+            "accountStatus": settings.get("account_status") or raw.get("account_status"),
+            "executionMode": settings.get("execution_mode") or raw.get("execution_mode"),
             "requestLimits": [
                 {
                     "operation": m.get("api_operation_id"),
@@ -366,8 +424,14 @@ class ManualDesk:
         await real.rest.set_execution_type(kind, idempotency_key=key)
         self._info = {k: v for k, v in self._info.items() if ":instrument:" not in k}
         out = await self._settings_changed({"executionType": kind})
+        exec_mode = "instant" if str(kind).strip().upper() == "INSTANT" else "market"
+        for canon, cached_spec in list(self._rt._symbol_specs.items()):
+            self._rt._symbol_specs[canon] = dataclasses.replace(cached_spec, exec_mode=exec_mode)
         try:  # prices are sent or left out according to this
-            await real.rest.get_instrument_conditions(real.rest.instrument_spec.instrument)
+            active_spec = await real.rest.get_instrument_conditions(
+                real.rest.instrument_spec.instrument
+            )
+            self._rt._symbol_specs[normalize_instrument(active_spec.instrument)] = active_spec
         except ExnessError as exc:
             logger.warning("Instrument conditions unread after the change: %s", exc)
         return out

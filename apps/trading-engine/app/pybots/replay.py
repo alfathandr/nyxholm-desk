@@ -205,8 +205,13 @@ class ReplayDesk:
             self._job["progress"] = round((n + 1) / len(plan), 3)
             await asyncio.sleep(FETCH_PAUSE)
         # The bar that is still open would leak its later prices into earlier minutes.
+        # Chunks share their boundary timestamp (to == next from), so deduplicate by bar time.
         now = until.timestamp()
-        return {tf: [b for b in rows if b.t + TF_SECONDS[tf] <= now] for tf, rows in bars.items()}
+        out: dict[str, list[Bar]] = {}
+        for tf, rows in bars.items():
+            dedup = {b.t: b for b in rows if b.t + TF_SECONDS[tf] <= now}
+            out[tf] = [dedup[t] for t in sorted(dedup)]
+        return out
 
     async def _part(
         self, rest: Any, symbol: str, tf: Any, frm: datetime, to: datetime

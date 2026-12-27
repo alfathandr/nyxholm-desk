@@ -571,9 +571,7 @@ class HardRiskGuard:
 
         # 3b. Aggregate lot cap: open positions + resting entry orders of this instrument plus
         # this order. A second 0.01 order cannot slip past a 0.01 cap.
-        if (
-            vol is not None and vol > ZERO and not manual and not limit_off(lim, "totalLots")
-        ):
+        if vol is not None and vol > ZERO and not limit_off(lim, "totalLots"):
             checked.append("total_lot_limit")
             try:
                 max_total = parse_decimal(
@@ -708,13 +706,18 @@ class HardRiskGuard:
         ):
             checked.append("risk_slots")
             spread_cost = float(quote.spread_price) if quote is not None else 0.0
+            quote_canon = normalize_instrument(quote.instrument) if quote is not None else ""
             slot_items = [
                 SlotPosition(
                     side=p.side,
                     entry=float(parse_decimal(p.open_price)),
                     sl=float(parse_decimal(p.stop_loss)) if p.stop_loss else None,
                     volume=float(parse_decimal(p.volume)),
-                    cost_price=spread_cost,
+                    cost_price=(
+                        spread_cost
+                        if quote_canon and normalize_instrument(p.instrument) == quote_canon
+                        else 0.0
+                    ),
                 )
                 for p in open_positions
             ]

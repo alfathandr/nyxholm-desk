@@ -221,7 +221,7 @@ def test_different_keys_together_all_go_through(
     client, broker, rt = desk
     limits = rt.store.get_risk_limits()
     # They go one after the other, and here no new quote comes meanwhile.
-    roomy = {"max_daily_loss_usd": "50.00", "max_quote_age_ms": 60000}
+    roomy = {"max_daily_loss_usd": "50.00", "max_quote_age_ms": 60000, "max_total_lots": "1.00"}
     rt.store.update_risk_limits(limits.model_copy(update=roomy))
     assert limits.max_open_positions < WORKERS  # a limit for bots, not for the user's own orders
     answers = _together(WORKERS, lambda i: _buy(client, f"intent-{i}"))

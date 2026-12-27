@@ -474,15 +474,15 @@ async def test_manual_and_ai_entries_keep_active_instrument_quote(tmp_path: Path
         assert ack is not None and ack.position_id, decision.reasons
         p = await _demo_pos(rt, ack.position_id)
         assert p.instrument == "XAUUSD" and p.open_price == "3650.200"
-    # a manual order naming another instrument is still validated on the active stream and
-    # the simulator refuses to fill it at a foreign quote (never a BTCUSD fill at gold prices)
-    with pytest.raises(ValueError, match="tidak cocok"):
-        await rt.open_position_guarded(
-            TradingOpenPositionRequest(
-                instrument="BTCUSD", side="buy", volume="0.01", stopLoss="3640.000"
-            ),
-            source="manual",
-        )
+    # a manual order naming another instrument is rejected before reaching the broker/simulator
+    dec_foreign, ack_foreign = await rt.open_position_guarded(
+        TradingOpenPositionRequest(
+            instrument="BTCUSD", side="buy", volume="0.01", stopLoss="3640.000"
+        ),
+        source="manual",
+    )
+    assert not dec_foreign.allowed and ack_foreign is None
+    assert any("INSTRUMENT_MISMATCH" in r for r in dec_foreign.reasons)
     assert rt.quote_for_instrument("XAUUSD") is rt.market_data.latest_tick
     assert await rt.ingest_instrument_quote(_tick("3700.000")) == []  # active is ignored
     assert rt.market_data.latest_tick.bid == Decimal("3650.000")

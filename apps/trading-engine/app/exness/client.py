@@ -154,6 +154,18 @@ def _ack_message(ack: Mapping[str, Any]) -> str | None:
     return str(text) if text else None
 
 
+def _normalize_op_status(raw: Any) -> str:
+    """Map Exness synchronous/WS operation statuses to OperationStatusLiteral."""
+    st = str(raw or "accepted").strip().lower()
+    if st in ("success", "completed", "confirmed"):
+        return "confirmed"
+    if st in ("rejected", "cancelled", "requote"):
+        return "rejected"
+    if st == "failed":
+        return "failed"
+    return "accepted"
+
+
 def _deal_money(deal: dict[str, Any], account_currency: str) -> tuple[Decimal, Decimal, Decimal]:
     profit = deal.get("profit")
     deal_currency = deal.get("profit_currency")
@@ -407,6 +419,11 @@ class ExnessRestClient:
         client_kwargs: dict[str, Any] = {
             "timeout": httpx.Timeout(timeout_seconds),
             "headers": {"User-Agent": USER_AGENT},
+            "limits": httpx.Limits(
+                max_connections=32,
+                max_keepalive_connections=16,
+                keepalive_expiry=60.0,
+            ),
         }
         if transport is not None:
             client_kwargs["transport"] = transport
@@ -1526,7 +1543,7 @@ class ExnessRealAdapter:
             tuple[Timeframe, int], tuple[float, float, TradingCandlesResponse]
         ] = {}
         self._history_cache: dict[str, float] = {}  # when the deals were read; clear to re-read
-        self._deals: dict[str, tuple[float, int, TradingHistoryItem]] = {}
+        self._deals: dict[str, tuple[int, int, TradingHistoryItem]] = {}
         self._deal_seq = itertools.count()
         self._deals_synced = False
         self._reason_known: dict[str, str | None] = {}  # closing deal id -> sl, tp, stop_out
@@ -1547,6 +1564,7 @@ class ExnessRealAdapter:
         # Async 202 Accepted operation correlation (WS transaction_event / REST polling fallback)
         self._op_waiters: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._op_results: dict[str, dict[str, Any]] = {}
+        self._candle_locks: dict[str, asyncio.Lock] = {}
         self.await_async_operations: bool = True
         self.async_op_timeout_seconds: float = 4.0
 
@@ -1980,7 +1998,13 @@ class ExnessRealAdapter:
                 side = str(p.get("direction", "buy"))
                 vol = parse_decimal(p.get("volume", "0"), name="volume")
                 open_p = parse_decimal(p.get("open_price", "0"), name="open_price")
-                contract = self._position_contract_size(str(p.get("instrument", "")), currency)
+                p_inst = str(p.get("instrument", ""))
+                pos_spec = self._known_spec(p_inst)
+                contract = (
+                    pos_spec.contract_size
+                    if pos_spec is not None
+                    else self._position_contract_size(p_inst, currency)
+                )
                 # Docs (formulas): swap and commission are booked to the balance when charged.
                 if side == "buy":
                     floating_pnl += vol * (pq.bid - open_p) * contract
@@ -2056,6 +2080,33 @@ class ExnessRealAdapter:
             updatedAt=utc_now(),
         )
 
+    def _lookup_cached_candles(
+        self,
+        timeframe: Timeframe,
+        count: int,
+        ttl: float,
+        tf_sec: int,
+    ) -> TradingCandlesResponse | None:
+        now_m = time.monotonic()
+        cur_bucket = int(utc_now().timestamp()) // tf_sec
+        cached = self._candles_cache.get((timeframe, count))
+        if (
+            cached is not None
+            and (now_m - cached[0]) < ttl
+            and not (cur_bucket > int(cached[1]) // tf_sec)
+        ):
+            return cached[2]
+        for (c_tf, c_cnt), (c_ts, c_wall, c_resp) in self._candles_cache.items():
+            if (
+                c_tf == timeframe
+                and c_cnt >= count
+                and (now_m - c_ts) < ttl
+                and not (cur_bucket > int(c_wall) // tf_sec)
+                and c_resp.items
+            ):
+                return c_resp.model_copy(update={"items": c_resp.items[-count:]})
+        return None
+
     async def get_candles(
         self,
         timeframe: Timeframe,
@@ -2065,29 +2116,30 @@ class ExnessRealAdapter:
     ) -> TradingCandlesResponse:
         tf_minutes = {"M1": 1, "M5": 5, "M15": 15, "H1": 60, "H4": 240}[timeframe]
         tf_sec = tf_minutes * 60
-        cache_key = (timeframe, count)
         ttl = 20.0 if timeframe in ("M1", "M5") else 60.0
-        now_m = time.monotonic()
-        now_wall_ts = utc_now().timestamp()
-        cur_bucket = int(now_wall_ts) // tf_sec
-        cached = self._candles_cache.get(cache_key) if (start is None and end is None) else None
-        if (
-            cached is not None
-            and (now_m - cached[0]) < ttl
-            and not (cur_bucket > int(cached[1]) // tf_sec)
-        ):
-            return cached[2]
         if start is None and end is None:
-            for (c_tf, c_cnt), (c_ts, c_wall, c_resp) in self._candles_cache.items():
-                if (
-                    c_tf == timeframe
-                    and c_cnt >= count
-                    and (now_m - c_ts) < ttl
-                    and not (cur_bucket > int(c_wall) // tf_sec)
-                    and c_resp.items
-                ):
-                    return c_resp.model_copy(update={"items": c_resp.items[-count:]})
+            hit = self._lookup_cached_candles(timeframe, count, ttl, tf_sec)
+            if hit is not None:
+                return hit
+            lock = self._candle_locks.setdefault(timeframe, asyncio.Lock())
+            async with lock:
+                hit = self._lookup_cached_candles(timeframe, count, ttl, tf_sec)
+                if hit is not None:
+                    return hit
+                return await self._fetch_candles_rest(timeframe, count, tf_minutes, ttl, None, None)
+        return await self._fetch_candles_rest(timeframe, count, tf_minutes, ttl, start, end)
 
+    async def _fetch_candles_rest(
+        self,
+        timeframe: Timeframe,
+        count: int,
+        tf_minutes: int,
+        ttl: float,
+        start: datetime | None,
+        end: datetime | None,
+    ) -> TradingCandlesResponse:
+        cache_key = (timeframe, count)
+        cached = self._candles_cache.get(cache_key) if (start is None and end is None) else None
         max_candles = self._rest.rate_limiter.get_operation_constant(
             "getCandleHistory", "max_candles_per_request"
         )
@@ -2355,9 +2407,7 @@ class ExnessRealAdapter:
                 if res_status in ("success", "completed"):
                     resolved = {**resolved, "status": "confirmed"}
                 ack = {**ack, **resolved}
-        final_status = str(ack.get("status") or "accepted").lower()
-        if final_status in ("success", "completed"):
-            final_status = "confirmed"
+        final_status = _normalize_op_status(ack.get("status"))
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
@@ -2501,9 +2551,7 @@ class ExnessRealAdapter:
             return self._requote_ack(
                 client_request_id, last_requote or "harga berubah saat close"
             )
-        final_status = str(ack.get("status") or "accepted").lower()
-        if final_status in ("success", "completed"):
-            final_status = "confirmed"
+        final_status = _normalize_op_status(ack.get("status"))
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=client_request_id,
@@ -2522,9 +2570,7 @@ class ExnessRealAdapter:
         )
         ack = await self._finish(ack, client_request_id)
         self.invalidate_cache()
-        final_status = str(ack.get("status") or "accepted").lower()
-        if final_status in ("success", "completed"):
-            final_status = "confirmed"
+        final_status = _normalize_op_status(ack.get("status"))
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=client_request_id,
@@ -2640,6 +2686,8 @@ class ExnessRealAdapter:
                 raise ValueError(f"SYMBOL_SPEC_MISSING:{pos_symbol}")
         else:
             spec = self.order_spec(req.instrument)
+            if not self._is_active_symbol(req.instrument):
+                self._check_quote_symbol(spec, quote)
         ack = await self._rest.place_pending_order(
             order_type=req.order_type,
             instrument=spec.instrument,
@@ -2655,9 +2703,7 @@ class ExnessRealAdapter:
         self.invalidate_cache()
         if not ack.get("order_id"):
             ack = await self._finish(ack, client_request_id)
-        final_status = str(ack.get("status") or "accepted").lower()
-        if final_status in ("success", "completed"):
-            final_status = "confirmed"
+        final_status = _normalize_op_status(ack.get("status"))
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
@@ -2694,7 +2740,7 @@ class ExnessRealAdapter:
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
-            status=ack.get("status", "accepted"),
+            status=_normalize_op_status(ack.get("status")),  # type: ignore[arg-type]
             mode="real",
             message=_ack_message(ack),
             orderId=order_id,
@@ -2711,7 +2757,7 @@ class ExnessRealAdapter:
         return TradingOperationAck(
             operationId=str(ack.get("operation_id") or client_request_id),
             clientRequestId=str(ack.get("client_request_id") or client_request_id),
-            status=ack.get("status", "accepted"),
+            status=_normalize_op_status(ack.get("status")),  # type: ignore[arg-type]
             mode="real",
             message=_ack_message(ack),
             orderId=order_id,
@@ -2735,20 +2781,20 @@ class ExnessRealAdapter:
             [r[2] for r in rows], close_side_is_position_side=False, hints=hints
         )
         page: list[TradingHistoryItem] = []
-        last: tuple[float, int] | None = None
+        last: tuple[int, int] | None = None
         next_cursor: str | None = None
-        for (ts, seq, _), item in zip(rows, items, strict=True):
-            if before is not None and (ts, seq) >= before:
+        for (ts_us, seq, _), item in zip(rows, items, strict=True):
+            if before is not None and (ts_us, seq) >= before:
                 continue
             if kind == "close" and item.kind not in ("close", "sl", "tp", "stop_out"):
                 continue
             if kind not in ("", "all", "close") and item.kind != kind:
                 continue
             if len(page) == limit and last is not None:
-                next_cursor = f"{last[0]:.6f}_{last[1]}"
+                next_cursor = f"{last[0]}_{last[1]}"
                 break
             page.append(item)
-            last = (ts, seq)
+            last = (ts_us, seq)
         return TradingHistoryResponse(mode="real", items=page, nextCursor=next_cursor)
 
     async def _refresh_history(self) -> None:
@@ -2761,7 +2807,9 @@ class ExnessRealAdapter:
             oldest = now - self._rest.history_window("getDealsHistory")
             since = oldest
             if self._deals:
-                newest = datetime.fromtimestamp(max(r[0] for r in self._deals.values()), UTC)
+                newest = datetime.fromtimestamp(
+                    max(r[0] for r in self._deals.values()) / 1_000_000, UTC
+                )
                 since = min(max(oldest, newest - DEAL_OVERLAP), now - DEAL_OVERLAP)
             cursor: str | None = None
             seen: set[str] = set()
@@ -2783,7 +2831,7 @@ class ExnessRealAdapter:
                 logger.warning("exness_history_fallback_cache")
                 return
             await self._read_close_reasons()
-            cut = oldest.timestamp()
+            cut = int(round(oldest.timestamp() * 1_000_000))
             self._deals = {k: r for k, r in self._deals.items() if r[0] >= cut}
             self._reason_known = {k: v for k, v in self._reason_known.items() if k in self._deals}
             self._deals_synced = True
@@ -2816,13 +2864,13 @@ class ExnessRealAdapter:
         except (ExnessError, httpx.HTTPError, ValueError) as exc:
             logger.warning("Exness order history unreadable, close reasons unknown: %s", exc)
             return
-        settled = (utc_now() - DEAL_OVERLAP).timestamp()
+        settled = int(round((utc_now() - DEAL_OVERLAP).timestamp() * 1_000_000))
         for item in ask.values():
-            ts, seq, _ = self._deals[item.id]
+            ts_us, seq, _ = self._deals[item.id]
             kind = CLOSE_REASONS.get(reasons.get(str(item.order_id), ""))
             if kind is not None:
-                self._deals[item.id] = (ts, seq, item.model_copy(update={"kind": kind}))
-            if str(item.order_id) in reasons or ts < settled:
+                self._deals[item.id] = (ts_us, seq, item.model_copy(update={"kind": kind}))
+            if str(item.order_id) in reasons or ts_us < settled:
                 self._reason_known[item.id] = kind
 
     def _keep_deals(self, page: dict[str, Any]) -> None:
@@ -2835,7 +2883,8 @@ class ExnessRealAdapter:
                 item = item.model_copy(update={"kind": kind})
             known = self._deals.get(item.id)
             seq = known[1] if known is not None else next(self._deal_seq)
-            self._deals[item.id] = (item.timestamp.timestamp(), seq, item)
+            ts_us = int(round(item.timestamp.timestamp() * 1_000_000))
+            self._deals[item.id] = (ts_us, seq, item)
 
     def _history_item(self, d: dict[str, Any], currency: str) -> TradingHistoryItem | None:
         raw_kind = str(d.get("type") or "close").strip().lower()
@@ -2898,10 +2947,11 @@ def _opt_text(value: Any) -> str | None:
     return str(value) if value not in (None, "") else None
 
 
-def _parse_history_cursor(cursor: str) -> tuple[float, int]:
+def _parse_history_cursor(cursor: str) -> tuple[int, int]:
     try:
         ts, seq = cursor.split("_")
-        return float(ts), int(seq)
+        ts_us = int(round(float(ts) * 1_000_000)) if "." in ts else int(ts)
+        return ts_us, int(seq)
     except ValueError:
         raise ExnessError(
             "Unknown history cursor", http_status=400, code=3007,

@@ -92,9 +92,6 @@ class MarketDataGateway:
         self._latest = tick
         self._update_bars(tick)
 
-        for listener in list(self._listeners):
-            await listener(tick)
-
         for q in list(self._queues):
             if q.full():
                 try:
@@ -105,6 +102,9 @@ class MarketDataGateway:
                 q.put_nowait(tick)
             except asyncio.QueueFull:
                 pass
+
+        for listener in list(self._listeners):
+            await listener(tick)
 
     def _update_bars(self, tick: TickSnapshot) -> None:
         ts = int(tick.source_timestamp.timestamp())

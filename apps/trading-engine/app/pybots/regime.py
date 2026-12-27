@@ -6,6 +6,7 @@ symbol do not repeat the math.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -118,10 +119,15 @@ class SharedRegimeEngine:
                 snap.quoteAgeMs = snap.quote.age_ms()
                 snap.stale = snap.quoteAgeMs > max_quote_age_ms
             return snap
-        bars: dict[str, list[Bar]] = {}
-        for tf, n in BAR_COUNTS.items():
-            bars[tf] = await self._hub.candles(canon, tf, n)
-        quote = await self._hub.quote(canon)
+        tfs = list(BAR_COUNTS.items())
+        fetched = await asyncio.gather(
+            *(self._hub.candles(canon, tf, n) for tf, n in tfs),
+            self._hub.quote(canon),
+        )
+        bars: dict[str, list[Bar]] = {
+            tf: fetched[idx] for idx, (tf, _) in enumerate(tfs)
+        }
+        quote = fetched[-1]
         snap = compute_regime(
             canon,
             bars,
@@ -130,7 +136,7 @@ class SharedRegimeEngine:
             median_spread=self._hub.median_spread(canon),
             max_quote_age_ms=max_quote_age_ms,
         )
-        self._cache[canon] = (now_m, snap)
+        self._cache[canon] = (time.monotonic(), snap)
         return snap
 
 

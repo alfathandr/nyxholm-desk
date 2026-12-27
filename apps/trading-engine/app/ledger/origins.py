@@ -266,23 +266,30 @@ class PositionOriginRegistry:
     def reconcile(self, positions: Iterable[Any]) -> int:
         """Ensure every open position has a row (comment tag, bot ledger, else EXTERNAL) and
         correct EXTERNAL rows whose owner is known by now. Returns inserts."""
+        pos_list = list(positions)
+        if not pos_list:
+            return 0
         created = 0
         key = self.account_key
-        for pos in positions:
+        with self._store.connect() as conn:
+            existing = {
+                str(r["position_id"]): str(r["origin"])
+                for r in conn.execute(
+                    "SELECT position_id, origin FROM position_origins WHERE account_key = ?",
+                    (key,),
+                ).fetchall()
+            }
+        for pos in pos_list:
             pid = str(getattr(pos, "id", "") or "")
             if not pid:
                 continue
-            with self._store.connect() as conn:
-                row = conn.execute(
-                    "SELECT origin FROM position_origins WHERE account_key = ? AND position_id = ?",
-                    (key, pid),
-                ).fetchone()
-            if row is not None and str(row["origin"]) != ORIGIN_EXTERNAL:
+            cur_origin = existing.get(pid)
+            if cur_origin is not None and cur_origin != ORIGIN_EXTERNAL:
                 continue
             comment = getattr(pos, "comment", None)
             parsed = parse_comment_tag(comment)
             origin = parsed[0] if parsed else self._ledger_origin(pid)
-            if row is not None and origin == ORIGIN_EXTERNAL:
+            if cur_origin is not None and origin == ORIGIN_EXTERNAL:
                 continue
             parked = self._parked_for_short_id(parsed[1]) if parsed is not None else None
             if parked is not None and self.bind_parked(parked, pid):
@@ -292,7 +299,7 @@ class PositionOriginRegistry:
                 origin,
                 comment_tag=(parsed and f"nyx:{_TAG_CODE[parsed[0]]}:{parsed[1]}") or None,
             )
-            created += row is None
+            created += cur_origin is None
         return created
 
     def _ledger_origin(self, position_id: str) -> str:
@@ -348,11 +355,52 @@ class PositionOriginRegistry:
         return is_ai_origin(self.get_origin(position_id, comment))
 
     def describe(self, position_id: str | None, comment: str | None = None) -> dict[str, Any]:
-        origin = self.get_origin(position_id, comment)
+        row = self._row(str(position_id)) if position_id else None
+        if row is not None and str(row["origin"]) != ORIGIN_EXTERNAL:
+            origin = str(row["origin"])
+        else:
+            parsed = parse_comment_tag(comment)
+            if parsed:
+                origin = parsed[0]
+            else:
+                origin = self._ledger_origin(str(position_id)) if position_id else ORIGIN_EXTERNAL
         return {
             "origin": origin,
-            "manualRatchetAllowed": self.is_manual_ratchet_allowed(position_id),
+            "manualRatchetAllowed": bool(row is not None and int(row["manual_ratchet_allowed"])),
         }
+
+    def describe_many(self, positions: Iterable[Any]) -> dict[str, dict[str, Any]]:
+        """Batch-describe origins and ratchet flags for open positions in a single DB query."""
+        pos_list = list(positions)
+        if not pos_list:
+            return {}
+        with self._store.connect() as conn:
+            rows = {
+                str(r["position_id"]): r
+                for r in conn.execute(
+                    "SELECT position_id, origin, manual_ratchet_allowed "
+                    "FROM position_origins WHERE account_key = ?",
+                    (self.account_key,),
+                ).fetchall()
+            }
+        out: dict[str, dict[str, Any]] = {}
+        for pos in pos_list:
+            pid = str(getattr(pos, "id", "") or "")
+            if not pid:
+                continue
+            row = rows.get(pid)
+            if row is not None and str(row["origin"]) != ORIGIN_EXTERNAL:
+                origin = str(row["origin"])
+            else:
+                parsed = parse_comment_tag(getattr(pos, "comment", None))
+                origin = parsed[0] if parsed else self._ledger_origin(pid)
+            out[pid] = {
+                "origin": origin,
+                "manualRatchetAllowed": bool(
+                    row is not None and int(row["manual_ratchet_allowed"])
+                ),
+            }
+        return out
 
     def origin_map(self) -> dict[str, str]:
         with self._store.connect() as conn:
