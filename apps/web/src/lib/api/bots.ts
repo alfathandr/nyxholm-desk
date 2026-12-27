@@ -16,6 +16,8 @@ import type {
   CustomCheck,
   CustomGuide,
   PythonBotId,
+  ReplayDays,
+  ReplayView,
   WatchChartResponse,
 } from "./types/bots";
 import type { TradingTimeframe } from "./types/trading";
@@ -49,6 +51,13 @@ export const botsApi = {
   /** Hitungan ulang atas candle lama. Tidak membuka posisi, tidak mengubah setelan, dan tidak terpengaruh status bot. */
   backtest: (bot: PythonBotId, body: BacktestBody, s?: Signal) =>
     request<BacktestResult>(`${B}/${bot}/backtest`, { method: "POST", body, ...(s ? { signal: s } : {}) }),
+
+  /** Uji atas candle asli Exness. Berjalan di server dan tidak membuka posisi. */
+  replay: (bot: PythonBotId, s?: Signal) => get<ReplayView>(`/${bot}/replay`, s),
+  startReplay: (bot: PythonBotId, body: { instrument: string; days: ReplayDays }, key: string) =>
+    write<ReplayView>("POST", `/${bot}/replay`, body, key),
+  cancelReplay: (bot: PythonBotId, key: string) =>
+    request<ReplayView>(`${B}/${bot}/replay`, { method: "DELETE", idempotencyKey: key }),
 
   config: (bot: PythonBotId, s?: Signal) =>
     get<{ activeConfig: BotConfig }>(`/${bot}`, s, { fields: "activeConfig", includeSchema: "false" }).then((r) => r.activeConfig),

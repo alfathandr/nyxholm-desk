@@ -22,6 +22,8 @@ export type Panel =
   | { kind: "audit"; bot: BotKey }
   | { kind: "risk"; bot: BotKey }
   | { kind: "schedule"; bot: BotKey }
+  | { kind: "news"; bot: PythonBotId }
+  | { kind: "replay"; bot: PythonBotId }
   | { kind: "limits" }
   /** Tanpa `bot`: bot baru. Dengan `bot`: aturan bot itu diganti. */
   | { kind: "import"; bot?: PythonBotId }

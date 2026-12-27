@@ -16,6 +16,7 @@ const KINDS: Record<NoticeKind, string> = {
   ratchet: "Perubahan Stop Loss dan Take Profit",
   audit_cooldown: "Jeda bot setelah rugi",
   system_health: "Order ditolak dan gangguan sistem",
+  alarm: "Alarm harga dan peringatan margin",
   daily_report: "Laporan harian AI Autopilot",
 };
 

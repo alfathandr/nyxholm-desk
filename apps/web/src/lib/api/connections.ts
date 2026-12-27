@@ -3,7 +3,7 @@ import { ApiError, request } from "./http";
 const read = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 /** Jenis notifikasi, sama dengan kategori event di gateway. */
-export type NoticeKind = "execution" | "ratchet" | "audit_cooldown" | "system_health" | "daily_report";
+export type NoticeKind = "execution" | "ratchet" | "audit_cooldown" | "system_health" | "alarm" | "daily_report";
 export interface NotifySettings {
   enabled: boolean;
   /** Angka dengan kode negara, atau kosong. Hanya pemiliknya yang menerima nilai ini. */

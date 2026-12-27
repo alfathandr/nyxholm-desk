@@ -231,6 +231,8 @@ export interface BotSettingsProps {
   onAudit?: () => void;
   onRisk?: () => void;
   onSchedule?: () => void;
+  onNews?: () => void;
+  onReplay?: () => void;
   /** Jadwal yang berlaku. Kosong: tanpa jadwal. */
   schedule?: string;
   /** Aturan bot impor. */
@@ -480,6 +482,10 @@ export interface OrderTicketProps {
   busy?: boolean;
   /** Di bawah judul, misalnya tautan ke syarat instrumen. */
   info?: ReactNode;
+  /** Pilihan menghitung lot dari risiko, di bawah kolom lot. */
+  sizing?: ReactNode;
+  /** Lot dihitung sendiri, jadi kolomnya terkunci. */
+  sized?: boolean;
   /** Pilihan memakai Stop Loss dan Take Profit atau tidak, di atas kedua kolomnya. */
   levels?: ReactNode;
   onSubmit?: () => void;

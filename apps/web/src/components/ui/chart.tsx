@@ -109,12 +109,13 @@ export function ChartToolbar({
     ["draw", "Alat gambar"],
     ["plan", "Rencana AI"],
     ...(hint ? [["hint", "Rekomendasi Entry"] as [string, string]] : []),
+    ["alarm", "Alarm harga"],
     ["calendar", "Kalender ekonomi"],
     ["save", "Simpan layout"],
     ["camera", "Simpan gambar"],
     ["settings", "Pengaturan chart"],
   ];
-  const T = all.filter(([k]) => !readOnly || !["save", "draw", "camera"].includes(k)).filter(([k]) => !hide.includes(k));
+  const T = all.filter(([k]) => !readOnly || !["save", "draw", "camera", "alarm"].includes(k)).filter(([k]) => !hide.includes(k));
   return (
     <div className="nx-toolbar" role="toolbar" aria-label="Alat chart">
       <Segmented

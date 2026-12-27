@@ -19,9 +19,9 @@ import * as sample from "./data.ts";
 import { journal, readJournal } from "./journal.ts";
 import type { HermesProfile, WaConnection, WaSession } from "../../src/lib/api/connections.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
-import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot } from "../../src/lib/api/types/bots.ts";
+import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot, ReplayView } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
-import type { TradingMode, TradingPosition, TradingRiskLimitsUpdate, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
+import type { AlarmsView, InstrumentConditions, TradingMode, TradingPosition, TradingRiskLimitsUpdate, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
 export const SCENARIOS = [
   "normal",
@@ -120,10 +120,10 @@ const trading = (): UserTrading[] => [
 ];
 /** Kunci yang diterima OpenWA dan Hermes contoh. */
 export const CONNECTION_KEY = "kunci-contoh";
-const KINDS = ["execution", "ratchet", "audit_cooldown", "system_health", "daily_report"];
+const KINDS = ["execution", "ratchet", "audit_cooldown", "system_health", "alarm", "daily_report"];
 /** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
 const ADMIN_ONLY = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
-const setting = (hours: string[] = []): BotConfig => ({ risk: sample.botRisk(), filters: { activeHoursWib: hours } });
+const setting = (hours: string[] = []): BotConfig => ({ risk: sample.botRisk(), filters: sample.botFilters(hours) });
 const fresh = () => ({
   scenario: "normal" as Scenario,
   mode: "real" as TradingMode,
@@ -157,6 +157,13 @@ const fresh = () => ({
   user: { ...ADMIN } as Me,
   password: PASSWORD,
   exness: sample.exnessAccount(),
+  alarms: { items: [], marginLevelPct: 150 } as AlarmsView,
+  /** Isi `higherMarginPeriods` di syarat instrumen. */
+  highMargin: [] as InstrumentConditions["higherMarginPeriods"],
+  /** Uji data lampau. Setiap pembacaan memajukan kemajuannya. */
+  replay: { running: null, result: null, error: null, limitations: sample.LIMITATIONS } as ReplayView,
+  /** Setiap pembacaan uji menambah kemajuan sebesar ini. */
+  replayStep: 0.5,
   sessions: sessions(),
   users: users(),
   /** Ringkasan akun Exness milik pengguna lain. */
@@ -383,6 +390,13 @@ export async function startMock(port = 0): Promise<MockServer> {
         checkPassword(body["password"]);
         return void delete u.lastSeenAt;
       }
+      if (is("DELETE", "*")) {
+        const open = s.trading.find((t) => t.userId === u.id)?.openPositionsCount;
+        if (open && q.get("openPositions") !== "keep")
+          throw new Problem(409, "user_has_positions", `Pengguna ini masih punya ${open} posisi terbuka di Exness.`);
+        s.users = s.users.filter((x) => x !== u);
+        return;
+      }
     }
     if (area === "wa") {
       const key = () => {
@@ -454,7 +468,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "risk-limits")) return { ...s.limits, activeInstrument: s.instrument };
       if (is("GET", "accounts")) return { accounts: s.accounts, envAccount: null };
       if (p[0] === "notifications") {
-        const kinds = s.user.role === "admin" ? KINDS : KINDS.slice(0, 4);
+        const kinds = s.user.role === "admin" ? KINDS : KINDS.slice(0, 5);
         const config = () => ({
           config: { ...s.notify, categories: s.notify.categories.filter((k) => kinds.includes(k)) },
           available: kinds,
@@ -605,6 +619,41 @@ export async function startMock(port = 0): Promise<MockServer> {
         s.positions = s.positions.map((x) => (x.id === p[1] ? { ...x, trailingDistance } : x));
         return { positionId: p[1], trailingDistance };
       }
+      if (p[0] === "alarms") {
+        needAccount();
+        const aim = (instrument: string, price: string) => {
+          const now = instrument === s.instrument ? s.price : sample.MARKET[instrument as sample.Sym].last;
+          if (Number(price) === now) throw new Problem(422, "trading_rule_rejected", "Harga alarm sama dengan harga sekarang.");
+          return { price, direction: Number(price) > now ? ("above" as const) : ("below" as const), triggeredAt: null, triggeredPrice: null };
+        };
+        if (is("GET", "alarms")) return s.alarms;
+        if (is("POST", "alarms")) {
+          const instrument = String(body["instrument"]);
+          const made = { id: randomUUID(), instrument, createdAt: new Date().toISOString(), ...aim(instrument, String(body["price"])) };
+          s.alarms = { ...s.alarms, items: [made, ...s.alarms.items] };
+          return made;
+        }
+        if (is("PUT", "alarms/margin")) return (s.alarms = { ...s.alarms, marginLevelPct: body["levelPct"] as number | null });
+        const a = s.alarms.items.find((x) => x.id === p[1]);
+        if (is("DELETE", "alarms/*")) return (s.alarms = { ...s.alarms, items: s.alarms.items.filter((x) => x !== a) });
+        if (!a) throw new Problem(404, "alarm_not_found", "Alarm not found");
+        const next = { ...a, ...aim(a.instrument, String(body["price"])) };
+        s.alarms = { ...s.alarms, items: s.alarms.items.map((x) => (x === a ? next : x)) };
+        return next;
+      }
+      if (p[0] === "python-bots" && p[2] === "replay") {
+        const id = bot(p[1]!).botId;
+        if (method === "POST") {
+          if (s.replay.running) throw new Problem(409, "replay_running", "Uji lain masih berjalan. Tunggu selesai.");
+          s.replay = { ...s.replay, result: null, running: { botId: id, instrument: String(body["instrument"]), days: Number(body["days"]), phase: "candle", progress: 0 } };
+        } else if (method === "DELETE") s.replay = { ...s.replay, running: null };
+        else if (s.replay.running) {
+          const r = s.replay.running;
+          const progress = r.progress + s.replayStep;
+          s.replay = progress > 1 ? { ...s.replay, running: null, result: sample.replay(id, r.instrument, r.days) } : { ...s.replay, running: { ...r, phase: "uji", progress } };
+        }
+        return s.replay;
+      }
       if (is("GET", "journal")) return readJournal(s.journal, q);
       if (is("PUT", "journal/days/*")) {
         const [day, note] = [p[2]!, String(body["note"]).trim()];
@@ -614,7 +663,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (is("GET", "journal/*")) return journalTrade(p[1]);
       if (is("PUT", "journal/*")) return Object.assign(journalTrade(p[1]), body, { note: String(body["note"]).trim() });
       if (is("GET", "history/orders")) return { items: sample.pastOrders(), nextCursor: null };
-      if (is("GET", "instruments/*/conditions")) return sample.conditions(p[1] as sample.Sym);
+      if (is("GET", "instruments/*/conditions")) return { ...sample.conditions(p[1] as sample.Sym), higherMarginPeriods: s.highMargin };
       if (p[0] === "exness-account") {
         if (is("PUT", "exness-account/leverage")) s.exness.leverage = String(body["leverage"]);
         if (is("PUT", "exness-account/execution-type")) s.exness.executionMode = String(body["executionType"]).toLowerCase();

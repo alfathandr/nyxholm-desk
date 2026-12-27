@@ -103,7 +103,23 @@ export const useHistory = () =>
 export const usePastOrders = () =>
   useQuery({ queryKey: keys.pastOrders, queryFn: ({ signal }) => tradingApi.pastOrders({ limit: 50 }, signal), refetchInterval: 30_000 });
 export const useConditions = (s: Symbol4) =>
-  useQuery({ queryKey: keys.conditions(s), queryFn: ({ signal }) => tradingApi.conditions(s, signal), staleTime: 60_000 });
+  useQuery({ queryKey: keys.conditions(s), queryFn: ({ signal }) => tradingApi.conditions(s, signal), staleTime: 60_000, refetchInterval: 300_000, retry: false });
+/** Alarm berbunyi di server. `background`: tetap diperiksa saat tab tidak terlihat, untuk notifikasi. */
+export const useAlarms = (background = false) =>
+  useQuery({
+    enabled: useStatus().data?.mode !== "none",
+    queryKey: keys.alarms,
+    queryFn: ({ signal }) => tradingApi.alarms(signal),
+    refetchInterval: 5000,
+    refetchIntervalInBackground: background,
+  });
+/** Uji data lampau berjalan di server. Selama berjalan, kemajuannya ditanyakan setiap detik. */
+export const useReplay = (bot: PythonBotId) =>
+  useQuery({
+    queryKey: keys.replay(bot),
+    queryFn: ({ signal }) => botsApi.replay(bot, signal),
+    refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
+  });
 
 export const useLimits = () =>
   useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });

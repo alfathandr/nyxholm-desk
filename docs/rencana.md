@@ -30,6 +30,7 @@ Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen da
 | D18 | Order manual tanpa batas jumlah, waktu, dan rugi harian, dan boleh tanpa Stop Loss. Aksi manual tidak memberi notifikasi, kecuali trigger yang kena |
 | D19 | Pengguna yang diizinkan admin bisa mengimpor bot dari JSON: 5 tersimpan, 2 aktif bersamaan. Boleh di akun real dengan peringatan, keputusannya di pengguna. Bot impor hanya terlihat oleh pembuatnya dan admin. Semua bot dan AI bisa dijadwalkan per hari dan jam, punya preset modal, dan setiap batas risikonya bisa diatur atau dimatikan |
 | D20 | Setiap akun Exness punya jurnal trading sendiri yang rinci dan mudah dibaca. Admin bisa membacanya |
+| D21 | Bagian lama yang tidak dipakai layar dihapus. Ditambah: alarm harga, peringatan margin, label margin tinggi, lot dari risiko, salin bot JSON, hapus akun pengguna, pengaturan jeda berita per bot, dan uji bot di data lampau. Instrumen tambahan (XAGUSD, GBPUSD, USDJPY) menunggu empat yang ada terbukti lancar di akun demo |
 
 Anggapan yang belum dibantah pemilik: admin hanya melihat akun pengguna dan tidak bisa mengirim order di sana, halaman pengguna memberi tahu bahwa admin bisa melihat datanya, chart tamu mengambil data dari engine admin, dan riwayat dari Nyxholm lama tidak dipindahkan.
 
@@ -74,7 +75,7 @@ Baris tanpa test, dihitung dari commit acuan.
 |---|---|---|
 | Engine: `runtime.py`, `ledger`, `exness`, `risk`, `bot`, `pybots`, `strategies`, `schemas`, `api`, `chat`, `ai`, `market_data` | sekitar 49.700 | Disalin beserta test-nya |
 | Engine: `simulator` | 2.115 | Pindah ke folder test. 34 dari 69 berkas test memakai `demo_sim` |
-| Engine: `backtest`, `research`, `mcp` | sekitar 7.900 | Tidak dibawa sejauh mungkin. `runtime.py`, `bot/desk.py`, dan `ledger/season.py` masih mengimpor sebagian, jadi bagian itu dipisahkan dulu di Fase 2 |
+| Engine: `backtest`, `research`, `mcp` | sekitar 7.900 | Tidak dibawa sejauh mungkin. `runtime.py`, `bot/desk.py`, dan `ledger/season.py` (sudah dihapus, D21) masih mengimpor sebagian, jadi bagian itu dipisahkan dulu di Fase 2 |
 | Gateway: `tradingx`, `server/trading*`, `exnessacct`, `crypto`, `egress`, `middleware`, `problem`, `logx`, `audit` | sekitar 13.600 | Disalin |
 | Gateway: `hermesx`, `wax`, `integrations` | sekitar 6 ribu | Hanya bagian koneksi, chat, dan pengiriman pesan |
 | Gateway: `auth` | 2.312 | Sesi, token, dan pembatas percobaan disalin. Passkey, perangkat, dan Access diganti email dan password |

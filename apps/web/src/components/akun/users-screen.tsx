@@ -11,6 +11,7 @@ import { TextField } from "@/components/ui/field";
 import { Load } from "@/components/layar/parts";
 import { usersApi, type GrantedBot, type ManagedUser, type UserTrading } from "@/lib/api/auth";
 import { EMPTY as EMPTY_VALUE, money, price, tone, toNumber } from "@/lib/format";
+import { ApiError } from "@/lib/api/http";
 import { useAdmin } from "@/lib/session";
 import { goodLength, RULE } from "@/lib/password";
 import { Screen, useTask, when } from "./frame";
@@ -163,8 +164,20 @@ function Summary({ user: u, trading: t }: { user: ManagedUser; trading: UserTrad
 function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | undefined }) {
   const client = useQueryClient();
   const { run, busy, off, note } = useTask();
-  const [open, setOpen] = useState<"password" | "nonaktif" | null>(null);
+  const [open, setOpen] = useState<"password" | "nonaktif" | "hapus" | null>(null);
   const [password, setPassword] = useState("");
+  /** Alasan server menahan penghapusan. Terisi berarti admin sudah melihatnya. */
+  const [left, setLeft] = useState<string | null>(null);
+  const remove = () =>
+    run(async () => {
+      try {
+        await usersApi.remove(u.id, left !== null);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "user_has_positions") setLeft(e.message);
+        throw e;
+      }
+      await client.invalidateQueries({ queryKey: KEY });
+    }, `${u.name} dihapus.`);
   const change = (body: Parameters<typeof usersApi.update>[1], done: string) =>
     run(async () => {
       try {
@@ -229,6 +242,20 @@ function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | 
                 Batal
               </Button>
             </div>
+          ) : open === "hapus" ? (
+            <div style={{ display: "grid", gap: 12 }} role="group" aria-label={`Hapus ${u.name}`}>
+              <p className="body">
+                Akun, nomor WhatsApp, sambungan Exness, bot, riwayat, dan jurnal {u.name} dihapus dari server dan tidak bisa dikembalikan. Email ini bisa
+                dipakai mendaftar lagi.
+              </p>
+              <p className="body">Posisi dan order di Exness tidak ditutup. Setelah dihapus, bot dan Trailing Stop tidak lagi menjaganya.</p>
+              <Button variant="danger" block loading={busy} disabled={off} onClick={() => void remove()}>
+                {left ? "Tetap hapus" : `Hapus ${u.name}`}
+              </Button>
+              <Button variant="neutral" block onClick={() => setOpen(null)}>
+                Batal
+              </Button>
+            </div>
           ) : (
             <div className="ly-two">
               <Button
@@ -250,6 +277,17 @@ function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | 
                   Aktifkan
                 </Button>
               )}
+              <Button
+                variant="danger"
+                icon="trash"
+                disabled={off}
+                onClick={() => {
+                  setLeft(null);
+                  setOpen("hapus");
+                }}
+              >
+                Hapus akun
+              </Button>
             </div>
           )}
         </>

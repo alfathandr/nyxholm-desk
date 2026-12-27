@@ -313,6 +313,32 @@ Yang perlu diketahui:
 - Harga terbaik dan terburuk dibaca per detik, jadi lonjakan yang lebih singkat bisa terlewat.
 - Perbandingan "masuk lagi setelah rugi" hanya melihat trade di rentang yang dipilih.
 
+## Alat bantu dan pembersihan
+
+Permintaan pemilik, 27 Desember 2026 (D21).
+
+Dihapus karena tidak pernah dipakai layar: Mandates, Experiments, Proposals, Season, preset, blackout, dan rollback bot lama, serta telemetry dan statistik harga. Order book tetap ada.
+
+| Fitur | Isi | Kode |
+|---|---|---|
+| Alarm harga | Dipasang dari ikon lonceng di chart, digeser, atau dihapus. Berbunyi sekali di layar dan WhatsApp mengikuti harga Bid, juga saat aplikasi tertutup. Paling banyak 50 yang menunggu | `app/alerts.py`, `layar/alarms.tsx`, `alarm-layer.tsx` |
+| Peringatan margin | Bawaannya 150%, bisa diubah atau dimatikan. Diperiksa tiap 10 detik, dan diulang sekali di batas margin call Exness | Sama |
+| Margin tinggi | Mulai, selesai, dan leverage dari jadwal Exness tampil di chart dan tiket sejak 24 jam sebelumnya | `app/exness/hmr.py`, `lib/desk/alarms.ts` |
+| Lot dari risiko | Sakelar di tiket order. Lot dibulatkan ke bawah, dan ditolak dengan penjelasan bila lot terkecil sudah melebihi risikonya. Lot order cepat tidak berubah | `layar/terminal.tsx` |
+| Salin bot JSON | Tombol Salin JSON di aturan bot. Penerima mengimpor salinannya sendiri | `layar/custom-bots.tsx` |
+| Hapus akun pengguna | Admin saja. Skema database dan folder engine ikut dihapus setelah engine berhenti. Bila masih ada posisi terbuka, admin harus menyetujui sekali lagi | `internal/server/user_delete.go` |
+| Jeda berita | Bot memang sudah menahan entry 15 menit sebelum sampai 10 menit setelah rilis. Sekarang menitnya bisa diatur dan bisa dimatikan per bot | `layar/news.tsx` |
+| Uji data lampau | 7, 14, atau 30 hari atas candle asli Exness, dengan setelan bot sekarang. Berjalan di server, bisa dibatalkan, dan tidak mengirim order | `app/pybots/replay.py`, `layar/replay.tsx` |
+
+Yang perlu diketahui:
+
+- Menghapus akun tidak menutup posisi di Exness, dan sesudahnya tidak ada engine yang menjaga posisi itu. Catatan audit lama tetap ada.
+- Jeda berita memakai kalender BLS, BEA, dan The Fed saja. Bila kalendernya tidak bisa dibaca, bot tidak menjeda, dan layar mengatakannya.
+- Uji data lampau memakai spread saat uji dimulai, tanpa selisih eksekusi, swap, dan komisi. Satu posisi pada satu waktu, tanpa batas harian, jeda setelah rugi, dan jeda berita. Aturan bot diperiksa sekali per menit. Hasilnya hanya disimpan di memori engine.
+- Peringatan margin bisa terlambat bila harga bergerak sangat cepat.
+
+Alur lengkapnya diuji di `apps/web/e2e/gateway/alat-bantu.spec.ts` dengan gateway, pengawas, dan engine asli di depan Exness tiruan.
+
 ## Belum diuji
 
 - OpenWA dan Hermes sungguhan. Semua test memakai tiruan lokal.

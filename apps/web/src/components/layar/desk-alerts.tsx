@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { tradingApi } from "@/lib/api/trading";
 import type { TradingPosition } from "@/lib/api/types/trading";
 import { cash, ownerOf, symbolOf } from "@/lib/desk/base";
-import { useChart, useDesk, useInstruments, usePositions, useSignal } from "@/lib/desk/data";
+import { useAccount, useAlarms, useChart, useDesk, useInstruments, usePositions, useSignal } from "@/lib/desk/data";
 import { EXIT } from "@/lib/desk/orders";
 import { settle } from "@/lib/desk/signal";
 import type { Tone } from "@/lib/desk/sound";
-import { price } from "@/lib/format";
+import { price, toNumber } from "@/lib/format";
 import { Alerts, type Push, type UseFeed, type UseHint } from "./alerts";
 
 const useFeed: UseFeed = (sym, tf) => {
@@ -87,6 +87,44 @@ function PositionAlerts({ push }: { push: Push }) {
   return null;
 }
 
+/** Alarm harga yang baru berbunyi, dan level margin yang baru turun melewati batas. WhatsApp-nya dikirim server. */
+function LimitAlerts({ push }: { push: Push }) {
+  const data = useAlarms(true).data;
+  const account = useAccount().data;
+  const told = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!data) return;
+    const done = data.items.filter((a) => a.triggeredAt);
+    const old = told.current;
+    told.current = new Set(done.map((a) => a.id + a.triggeredAt));
+    if (!old) return;
+    for (const a of done)
+      if (!old.has(a.id + a.triggeredAt) && fresh(a.triggeredAt!))
+        push({
+          tone: "open",
+          title: `${a.instrument}: alarm ${price(a.price, a.price.split(".")[1]?.length ?? 0)} tercapai`,
+          text: a.triggeredPrice ? `Harga sekarang ${price(a.triggeredPrice, a.triggeredPrice.split(".")[1]?.length ?? 0)}` : "",
+        });
+  }, [data, push]);
+  const limit = data?.marginLevelPct ?? null;
+  const level = toNumber(account?.marginLevelPct);
+  const warned = useRef(false);
+  useEffect(() => {
+    if (limit === null || !account) return;
+    /* Harus pulih sedikit di atas batas sebelum diperingatkan lagi, sama dengan server. */
+    if (level === null || level > limit * 1.1) warned.current = false;
+    else if (level <= limit && !warned.current) {
+      warned.current = true;
+      push({
+        tone: "loss",
+        title: "Margin menipis",
+        text: `Level margin ${price(level, 0)}%. Stop out di ${price(account.stopOutLevelPct, 0)}%.`,
+      });
+    }
+  }, [limit, level, account, push]);
+  return null;
+}
+
 /** Dihitung server walaupun kotaknya sedang disembunyikan. SL dan TP dicek juga dari harga yang berjalan. */
 const useHint: UseHint = (sym) => {
   const view = useInstruments().find((i) => i.symbol === sym)!;
@@ -96,4 +134,9 @@ const useHint: UseHint = (sym) => {
   return { signal, digits: view.digits };
 };
 
-export const DeskAlerts = () => <Alerts useFeed={useFeed} useHint={useHint} extra={(push) => <PositionAlerts push={push} />} />;
+export const DeskAlerts = () => <Alerts useFeed={useFeed} useHint={useHint} extra={(push) => 
+      <>
+        <PositionAlerts push={push} />
+        <LimitAlerts push={push} />
+      </>
+    } />;

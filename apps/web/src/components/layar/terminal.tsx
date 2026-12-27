@@ -20,9 +20,10 @@ import {
   PriceChart,
   QuickOrder,
   Segmented,
+  Stepper,
   Switch,
 } from "@/components/ui";
-import { Sk } from "@/components/ui/base";
+import { cx, Sk } from "@/components/ui/base";
 import type { BotId, ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import {
@@ -39,13 +40,14 @@ import {
 import { groupOf, isCustom } from "@/components/ui/bot-id";
 import { fixed, shift } from "@/lib/decimal";
 import { useBusy } from "@/lib/desk/act";
-import { cash, isCrypto, seenIn, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
+import { cash, currencyOf, isCrypto, seenIn, specOf, STOP, symbolOf, valueAt } from "@/lib/desk/base";
 import {
   useAccount,
   useActivity,
   useBook,
   useBots,
   useChart,
+  useConditions,
   useDesk,
   useHistory,
   useInstruments,
@@ -54,15 +56,18 @@ import {
   useSignal,
   useStatus,
 } from "@/lib/desk/data";
+import { highMargin, lotFor } from "@/lib/desk/alarms";
 import { layersOf } from "@/lib/desk/layers";
 import { bookOf, SECONDS, timeLabels, TIMEFRAMES, wallsOf } from "@/lib/desk/market";
 import { chartMarkers, chartOrders, countBy } from "@/lib/desk/orders";
 import { settle, signalNote } from "@/lib/desk/signal";
-import { useCondition, useLock, useMode, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
-import { lot, price } from "@/lib/format";
+import { useCondition, useLock, useMode, useNow, usePending, usePositionViews, useProfiles } from "@/lib/desk/views";
+import { lot, price, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
+import { useAlarmLayer } from "./alarm-layer";
+import { Alarms } from "./alarms";
 import { AlertSettings } from "./alerts";
 import { slots, useActions } from "./actions";
 import { Monitor } from "./monitor";
@@ -79,12 +84,12 @@ import { useSetups } from "./setups";
 import { LiveTag } from "./shell";
 import { useUi } from "./ui-state";
 
-type Extra = "indicator" | "calendar" | "settings";
+type Extra = "indicator" | "alarm" | "calendar" | "settings";
 const NONE: never[] = [];
 const NO_POSITION = <Empty>Tidak ada posisi terbuka. Buka dari tombol Buy atau Sell.</Empty>;
 const NO_ORDER = <Empty>Tidak ada order limit atau stop yang menunggu.</Empty>;
 const BOOK_NOTE = "Data referensi dari bursa kripto. Harga bisa berbeda tipis dari Exness.";
-const EXTRA: Record<Extra, string> = { indicator: "Indikator", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
+const EXTRA: Record<Extra, string> = { indicator: "Indikator", alarm: "Alarm", calendar: "Kalender ekonomi", settings: "Pengaturan chart" };
 
 /** Semua keadaan chart, dipakai ketiga layout. `only` untuk layar pantau, yang menampilkan beberapa instrumen sekaligus. */
 export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
@@ -110,6 +115,8 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const [chosen, setChosen] = useState<{ sym: Symbol4; lot: number } | null>(null);
   const size = chosen?.sym === sym ? chosen.lot : (specOf(desk, sym)?.volumeMin ?? 0.01);
   const setSize = (v: number) => setChosen({ sym, lot: v });
+  /** Risiko untuk menghitung lot di tiket, dalam mata uang akun. Null: lot diisi sendiri. */
+  const [risk, setRisk] = useState<number | null>(null);
   const { candles, full } = chart;
   const found = signal.data?.signal;
   const hint = useMemo(() => found && settle(found, candles, i.quote), [found, candles, i.quote]);
@@ -150,6 +157,8 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     focus: sel?.id ?? null,
     candles,
   });
+  const alarms = useAlarmLayer({ sym, on: !only && !setups.shown, digits: i.digits, candles });
+  const margin = highMargin(useConditions(sym).data, useNow(60_000));
   const lines: NonNullable<PriceChartProps["lines"]> = sel
     ? []
     : [
@@ -182,7 +191,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           lines={lines}
           orders={orders.map((o) => ({ ...o, ...levels.live(o.id) }))}
           handles={levels.handles}
-          axis={levels.axis}
+          axis={[...levels.axis, ...alarms.axis]}
           markers={setups.shown ? [] : markers}
           focus={sel?.id ?? null}
           onFocus={setFocus}
@@ -197,7 +206,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               onHistory={(h) => up({ history: h })}
             />
           }
-          fit={setups.shown ? setups.fit : [...box.fit, ...levels.fit]}
+          fit={setups.shown ? setups.fit : [...box.fit, ...levels.fit, ...alarms.fit]}
           overlay={(g) => (
             <>
               {draw.layer(g, {
@@ -215,7 +224,13 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
               })}
               {setups.layer(g)}
               {setups.shown ? null : box.layer(g)}
+              {alarms.layer(g)}
               {levels.layer(g)}
+              {margin && !only ? (
+                <span className={cx("nx-hmr caption nx-num", margin.now && "is-now")} style={{ top: g.height - 24, maxWidth: g.width - 12 }}>
+                  {margin.text}
+                </span>
+              ) : null}
               {tf || setups.shown || g.focused ? null : (
                 <ChartGuide
                   g={g}
@@ -264,6 +279,9 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     admin,
     size,
     setSize,
+    risk,
+    setRisk,
+    margin,
     indicators: INDICATORS.filter((q) => on[q.id]).length,
     book,
   };
@@ -378,7 +396,22 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   const entry = v.type === "market" ? now : (v.price ?? wait(v.side, v.type));
   const sl = v.sl === undefined ? q.away(entry, -d) : v.sl;
   const tp = v.tp === undefined ? q.away(entry, 2 * d) : v.tp;
-  const at = (p: string | null) => (seen && p ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume: q.lot }) : null);
+  const worth = (p: string | null, volume: number) => (seen && p ? valueAt(t.desk, { symbol: sym, side: v.side, entry, price: p, volume }) : null);
+  /* Lot dari risiko hanya untuk tiket ini. Lot order cepat tidak ikut berubah. */
+  const spec = specOf(t.desk, sym);
+  const loss = worth(sl, 1);
+  const sized =
+    t.risk === null ? null : lotFor(t.risk, loss === null ? null : -loss, { min: spec?.volumeMin, max: spec?.volumeMax, step: spec?.volumeStep });
+  const lots = t.risk === null ? q.lot : (sized?.lot ?? 0);
+  const short =
+    t.risk === null || lots
+      ? null
+      : !sl
+        ? "Pasang SL dulu, supaya lot bisa dihitung dari jaraknya."
+        : sized
+          ? `Lot terkecil di jarak SL ini berisiko ${cash(t.desk, sized.least, false)}. Naikkan risikonya atau dekatkan SL.`
+          : "Lot belum bisa dihitung. Periksa letak SL.";
+  const at = (p: string | null) => worth(p, lots);
   const rr = seen && sl && tp ? riskReward(v.side, Number(entry), Number(sl), Number(tp)) : null;
   /* Harga tunggu dikunci saat dipilih, supaya tidak ikut bergerak dengan pasar. */
   const fresh = (side: Draft["side"], type: Draft["type"]) =>
@@ -393,7 +426,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
   /** NaN: dipasang di jarak bawaan, dan mengikuti harga sampai diubah. */
   const level = (n: number | null) => (n === null ? null : Number.isNaN(n) ? undefined : fixed(n, digits));
   const submit = async () => {
-    const order = { sym, side: v.side, type: v.type, volume: fixed(q.lot, 2), stopLoss: sl, takeProfit: tp };
+    const order = { sym, side: v.side, type: v.type, volume: fixed(lots, 2), stopLoss: sl, takeProfit: tp };
     if (await act.order(v.type === "market" ? order : { ...order, price: entry })) onDone?.();
   };
   return (
@@ -402,9 +435,39 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       profile={profiles?.list.find((p) => p.id === profiles.value)?.name ?? "-"}
       {...(mode ? { mode } : {})}
       info={
-        <button type="button" className="label ly-more" onClick={() => open({ kind: "conditions", sym })}>
-          Syarat {sym} <Icon name="right" size={16} />
-        </button>
+        <>
+          <button type="button" className="label ly-more" onClick={() => open({ kind: "conditions", sym })}>
+            Syarat {sym} <Icon name="right" size={16} />
+          </button>
+          {t.margin ? (
+            <p className="nx-note nx-note-warn">
+              <Icon name="warning" size={18} />
+              <span>{t.margin.text}. Order baru butuh margin lebih besar.</span>
+            </p>
+          ) : null}
+        </>
+      }
+      sized={t.risk !== null}
+      sizing={
+        <>
+          <Switch
+            label="Hitung lot dari risiko"
+            checked={t.risk !== null}
+            onChange={(on) => t.setRisk(on ? 5 * (toNumber(t.desk.account?.accountUnitsPerUsd) || 1) : null)}
+          />
+          {t.risk === null ? null : (
+            <Stepper
+              label="Risiko bila kena SL"
+              unit={currencyOf(t.desk)}
+              min={0.01}
+              max={1e6}
+              step={toNumber(t.desk.account?.accountUnitsPerUsd) || 1}
+              digits={2}
+              value={t.risk}
+              onChange={t.setRisk}
+            />
+          )}
+        </>
       }
       type={v.type}
       onType={(type) => fresh(v.side, type as Draft["type"])}
@@ -412,7 +475,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       onSide={(side) => fresh(side, v.type)}
       price={Number(entry)}
       onPrice={(p) => up({ price: fixed(p, digits) })}
-      lot={q.lot}
+      lot={lots}
       onLot={q.setLot}
       {...q.size}
       sl={sl === null ? null : Number(sl)}
@@ -430,7 +493,7 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       target={cash(t.desk, at(tp))}
       rr={rr === null ? "-" : `1 : ${price(rr, 1)}`}
       busy={q.busy}
-      {...(blocked ? { blockedReason: blocked } : {})}
+      {...((blocked ?? short) ? { blockedReason: (blocked ?? short)! } : {})}
       /* Di samping chart, tombol yang sama sudah ada di atas tiket. */
       action={onDone ? <Activate sym={sym} q={q} before={onDone} /> : null}
       onSubmit={() => void submit()}
@@ -738,6 +801,13 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
           <Indicators t={t} />
         </Dialog>
       ) : null}
+      {sheet === "alarm" ? (
+        <Dialog label="Alarm" title="Alarm" onClose={close}>
+          <div className="ly-col" style={{ padding: "0 4px 12px" }}>
+            <Alarms sym={sym} />
+          </div>
+        </Dialog>
+      ) : null}
       {sheet === "calendar" ? (
         <Dialog label="Kalender ekonomi" title="Kalender ekonomi" onClose={close}>
           <div style={{ padding: "0 4px 12px" }}>
@@ -876,6 +946,12 @@ function Wide({ t, q, onMulti }: { t: T; q: Quick; onMulti: () => void }) {
       <>
         {closeHead(EXTRA.indicator)}
         {scroll(<Indicators t={t} />)}
+      </>
+    ),
+    alarm: (
+      <>
+        {closeHead(EXTRA.alarm)}
+        {scroll(<Alarms sym={sym} />)}
       </>
     ),
     calendar: (

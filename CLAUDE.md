@@ -59,6 +59,9 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Setiap entry, posisi, dan trade menyebut pembuatnya (`botId`, `botName`, `origin`). Bila tidak dikirim, tulis bahwa pembuatnya tidak diketahui.
 - Tampilkan `currentActivity` apa adanya tanpa emoji. Jangan membuat langkah, persentase, atau animasi berpikir palsu.
 - Bot impor hanya data JSON yang dibaca `app/pybots/custom.py` dan `rules.py`. Jangan pernah menjalankan kode dari pengguna. Batasnya 5 tersimpan dan 2 aktif, diperiksa engine, dan izinnya (`custom`) diperiksa gateway.
+- Alarm harga dan peringatan margin hanya memberi tahu, tidak pernah mengirim order atau menutup posisi.
+- Uji data lampau (`app/pybots/replay.py`) tidak mengirim order dan tidak mengubah status bot. Keterbatasannya selalu bisa dibaca di layar, dan hasil dengan sedikit trade disebut belum bisa menjadi pegangan.
+- Menghapus pengguna tidak menutup posisinya di Exness, dan layar harus mengatakannya sebelum tombol ditekan.
 - Setiap batas risiko boleh dimatikan pengguna. Jangan mewajibkannya lagi saat bot dinyalakan.
 - Jurnal (`app/journal.py`) disimpan per akun Exness. Yang tidak tercatat ditulis tidak tercatat, jangan ditebak. Catatan dan tag opsional, hanya di halaman jurnal, tidak pernah di alur order. Isi catatan tidak masuk audit.
 - Trading tidak meminta verifikasi tambahan apa pun. Jangan menambahkannya.

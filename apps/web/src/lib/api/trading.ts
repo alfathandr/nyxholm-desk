@@ -13,10 +13,12 @@ import type {
   TradingOrderBookResponse,
 } from "./types/market";
 import type {
+  AlarmsView,
   CloseManyResult,
   CloseWhich,
   ExnessAccountInfo,
   InstrumentConditions,
+  PriceAlarm,
   TradingAccount,
   TradingCandlesWithStructures,
   TradingHistoryResponse,
@@ -58,6 +60,15 @@ export const tradingApi = {
   pastOrders: (q: { limit?: number; cursor?: string }, s?: Signal) => get<TradingPastOrders>("/history/orders", s, q),
   conditions: (instrument: string, s?: Signal) => get<InstrumentConditions>(`/instruments/${id(instrument)}/conditions`, s),
   exnessAccount: (s?: Signal) => get<ExnessAccountInfo>("/exness-account", s),
+  alarms: (s?: Signal) => get<AlarmsView>("/alarms", s),
+  addAlarm: (instrument: string, price: string, key: string) =>
+    request<PriceAlarm>(`${T}/alarms`, { method: "POST", body: { instrument, price }, idempotencyKey: key }),
+  moveAlarm: (alarm: string, price: string, key: string) =>
+    request<PriceAlarm>(`${T}/alarms/${id(alarm)}`, { method: "PUT", body: { price }, idempotencyKey: key }),
+  removeAlarm: (alarm: string, key: string) =>
+    request<AlarmsView>(`${T}/alarms/${id(alarm)}`, { method: "DELETE", idempotencyKey: key }),
+  setMarginAlarm: (levelPct: number | null, key: string) =>
+    request<AlarmsView>(`${T}/alarms/margin`, { method: "PUT", body: { levelPct }, idempotencyKey: key }),
   wsTicket: () => request<TradingWsTicket>(`${T}/ws-ticket`, { method: "POST" }),
 
   /* Aksi. `key` adalah Idempotency-Key milik satu niat pengguna. */

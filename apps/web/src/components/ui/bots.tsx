@@ -278,6 +278,8 @@ export function BotSettings({
   onAudit,
   onRisk,
   onSchedule,
+  onNews,
+  onReplay,
   schedule,
   onRules,
   onClose,
@@ -406,6 +408,16 @@ export function BotSettings({
           </Button>
           <span className="caption nx-muted">{schedule ? `Aktif ${schedule}` : "Belum memakai jadwal."}</span>
         </div>
+      ) : null}
+      {onNews ? (
+        <Button variant="neutral" block icon="calendar" onClick={onNews}>
+          Jeda berita
+        </Button>
+      ) : null}
+      {onReplay ? (
+        <Button variant="neutral" block icon="history" onClick={onReplay}>
+          Uji di data lampau
+        </Button>
       ) : null}
       {onRules ? (
         <Button variant="neutral" block onClick={onRules}>

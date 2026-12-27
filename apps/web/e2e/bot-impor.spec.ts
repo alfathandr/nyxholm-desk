@@ -29,7 +29,7 @@ const seed = (mock: MockServer, names: string[], on = 0) =>
       const b = sample.customBot({ ...sample.EXAMPLE, nama }, `0000000${i}`);
       s.custom.push(b);
       s.bots.push(sample.bot(b.botId, { botName: nama, custom: true, enabled: i < on, status: i < on ? "SCANNING" : "OFF" }));
-      s.botConfig[b.botId] = { risk: sample.botRisk(), filters: { activeHoursWib: [] } };
+      s.botConfig[b.botId] = { risk: sample.botRisk(), filters: sample.botFilters() };
     }
   });
 

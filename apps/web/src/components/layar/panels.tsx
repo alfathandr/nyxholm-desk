@@ -17,6 +17,8 @@ import { useAdmin } from "@/lib/session";
 import { slots, useActions } from "./actions";
 import { BotRules, ImportBot } from "./custom-bots";
 import { AccountLimits, BotLimits } from "./limits";
+import { BotNews } from "./news";
+import { Replay } from "./replay";
 import { BotSchedule } from "./schedule";
 import { CardHead, Dialog, Load } from "./parts";
 import { SharePortfolio, SharePosition, ShareTrade } from "./share";
@@ -68,6 +70,7 @@ export function Settings({ bot, onClose }: { bot: BotKey; onClose?: () => void }
           {...(bot === "ai_autopilot" ? {} : { onPause: () => act.pauseBot(v) })}
           onRisk={() => open({ kind: "risk", bot })}
           onSchedule={() => open({ kind: "schedule", bot })}
+          {...(bot === "ai_autopilot" ? {} : { onNews: () => open({ kind: "news", bot }), onReplay: () => open({ kind: "replay", bot }) })}
           {...(v.schedule ? { schedule: v.schedule } : {})}
           {...(isCustom(bot) ? { onRules: () => open({ kind: "rules", bot }) } : {})}
           {...(onClose ? { onClose, onAudit: () => open({ kind: "audit", bot }) } : {})}
@@ -410,13 +413,12 @@ function Conditions({ sym }: { sym: Symbol4 }) {
           )}
         </dl>
         {c?.higherMarginNow ? <p className="label nx-warn">Margin sedang dinaikkan Exness.</p> : null}
-        {(c?.higherMarginPeriods ?? []).map((h) =>
-          h.startTime && h.endTime ? (
-            <p key={h.startTime} className="caption nx-muted nx-num">
-              Margin naik {day(h.startTime)} sampai {day(h.endTime)}
-            </p>
-          ) : null,
-        )}
+        {(c?.higherMarginPeriods ?? []).map((h) => (
+          <p key={h.startsAt} className="caption nx-muted nx-num">
+            Margin tinggi {day(h.startsAt)} sampai {day(h.endsAt)}
+            {h.leverage ? `, leverage 1:${h.leverage}` : ""}
+          </p>
+        ))}
       </Load>
     </section>
   );
@@ -539,6 +541,18 @@ export function Panels() {
       return (
         <Dialog label={`Jadwal ${botOf(panel.bot).name}`} onClose={close}>
           <BotSchedule bot={panel.bot} />
+        </Dialog>
+      );
+    case "news":
+      return (
+        <Dialog label={`Jeda berita ${botOf(panel.bot).name}`} onClose={close}>
+          <BotNews bot={panel.bot} />
+        </Dialog>
+      );
+    case "replay":
+      return (
+        <Dialog label={`Uji data lampau ${botOf(panel.bot).name}`} onClose={close}>
+          <Replay bot={panel.bot} />
         </Dialog>
       );
     case "import":

@@ -8,7 +8,7 @@ import { accountsApi } from "@/lib/api/accounts";
 import { botsApi } from "@/lib/api/bots";
 import { ApiError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import type { BotConfigPatch, CustomBot, PythonBotId } from "@/lib/api/types/bots";
+import type { BotConfigPatch, CustomBot, PythonBotId, ReplayDays } from "@/lib/api/types/bots";
 import type { CloseWhich, TradingModifyOrderRequest, TradingOrder, TradingOrdersResponse, TradingPosition, TradingPositionsResponse, TradingRiskLimitsUpdate, TradingStatus } from "@/lib/api/types/trading";
 import { type BotKey, type BotView } from "@/lib/desk/account";
 import { accepted, submit, type Outcome } from "@/lib/desk/act";
@@ -52,6 +52,9 @@ export const slots = {
   imports: "impor",
   scan: "scan",
   halt: "halt",
+  alarm: (id: string) => `alarm:${id}`,
+  marginAlarm: "alarm-margin",
+  replay: "uji-lampau",
 };
 
 /** Semua aksi yang mengubah akun, order, atau bot. Tampilan dan kuncinya diatur oleh pemanggil. */
@@ -519,6 +522,57 @@ export function useActions() {
           if (ok) close();
         },
       });
+    /* Alarm yang tersimpan terlihat di chart dan daftar, jadi tidak diberi pesan. */
+    const addAlarm = (sym: Symbol4, price: string) =>
+      act({
+        slot: slots.alarm("baru"),
+        sig: `alarm:${sym}:${price}`,
+        send: (key) => tradingApi.addAlarm(sym, price, key),
+        done: "",
+        unsure: "Periksa daftar alarm.",
+      });
+    const moveAlarm = (id: string, price: string) =>
+      act({
+        slot: slots.alarm(id),
+        quick: true,
+        sig: `alarm:${id}:${price}`,
+        send: (key) => tradingApi.moveAlarm(id, price, key),
+        done: "",
+        unsure: "Periksa daftar alarm.",
+      });
+    const removeAlarm = (id: string) =>
+      act({
+        slot: slots.alarm(id),
+        quick: true,
+        sig: `hapus-alarm:${id}`,
+        send: (key) => tradingApi.removeAlarm(id, key),
+        done: "",
+        unsure: "Periksa daftar alarm.",
+      });
+    const setMarginAlarm = (level: number | null) =>
+      act({
+        slot: slots.marginAlarm,
+        sig: `margin:${level}`,
+        send: (key) => tradingApi.setMarginAlarm(level, key),
+        done: level === null ? "Peringatan margin dimatikan." : `Peringatan dikirim saat level margin turun ke ${level}%.`,
+        unsure: "Periksa batas peringatan margin.",
+      });
+    const startReplay = (bot: PythonBotId, instrument: Symbol4, days: ReplayDays) =>
+      act({
+        slot: slots.replay,
+        sig: `uji:${bot}:${instrument}:${days}`,
+        send: async (key) => qc.setQueryData(keys.replay(bot), await botsApi.startReplay(bot, { instrument, days }, key)),
+        done: "",
+        unsure: "Tutup lalu buka lagi panel ini.",
+      });
+    const cancelReplay = (bot: PythonBotId) =>
+      act({
+        slot: slots.replay,
+        sig: `batal-uji:${bot}`,
+        send: async (key) => qc.setQueryData(keys.replay(bot), await botsApi.cancelReplay(bot, key)),
+        done: "",
+        unsure: "Tutup lalu buka lagi panel ini.",
+      });
     const scan = () => {
       if (status()?.haltActive) return say(KILLED, true);
       say("Analisa diminta. Hasilnya muncul di daftar keputusan.");
@@ -600,6 +654,12 @@ export function useActions() {
       saveAiSchedule,
       importBot,
       deleteBot,
+      addAlarm,
+      moveAlarm,
+      removeAlarm,
+      setMarginAlarm,
+      startReplay,
+      cancelReplay,
       scan,
       stopBots,
       killAll,

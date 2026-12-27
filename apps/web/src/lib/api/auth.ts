@@ -102,6 +102,9 @@ export const usersApi = {
     request<ManagedUser>(`/users/${id}`, { method: "PATCH", body }),
   resetPassword: (id: string, password: string) =>
     request<undefined>(`/users/${id}/password`, { method: "PUT", body: { password } }),
+  /** Ditolak 409 `user_has_positions` selama masih ada posisi terbuka, kecuali `keep`. */
+  remove: (id: string, keep: boolean) =>
+    request<undefined>(`/users/${id}`, { method: "DELETE", ...(keep ? { query: { openPositions: "keep" } } : {}) }),
   trading: (signal?: AbortSignal) =>
     request<{ items: UserTrading[]; serverMemoryAvailableBytes: number }>("/users/trading", signal ? { signal } : {}),
 };

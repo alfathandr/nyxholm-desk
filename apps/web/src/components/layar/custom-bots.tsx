@@ -221,7 +221,7 @@ export function BotRules({ bot }: { bot: PythonBotId }) {
   );
 }
 function Manage({ b }: { b: CustomBot }) {
-  const { open } = useUi();
+  const { open, say } = useUi();
   const act = useActions();
   const lock = useLock();
   const busy = useBusy().has(slots.imports);
@@ -234,9 +234,25 @@ function Manage({ b }: { b: CustomBot }) {
       ) : (
         <p className="body">Aturan bot ini tidak cocok lagi dengan versi server. Ekspor JSON-nya, minta AI memperbaruinya, lalu ganti aturannya.</p>
       )}
-      <Button variant="neutral" block icon="download" onClick={() => saveFile(`${fileName(b.botName)}.json`, pretty(b.definition), "application/json")}>
-        Ekspor JSON
-      </Button>
+      <div className="ly-two">
+        <Button
+          variant="neutral"
+          onClick={() =>
+            void copyText(pretty(b.definition)).then((ok) =>
+              say(ok ? "JSON disalin. Teman Anda menempelkannya di Impor bot JSON." : "Browser menolak menyalin. Pakai Ekspor JSON.", true),
+            )
+          }
+        >
+          Salin JSON
+        </Button>
+        <Button variant="neutral" icon="download" onClick={() => saveFile(`${fileName(b.botName)}.json`, pretty(b.definition), "application/json")}>
+          Ekspor JSON
+        </Button>
+      </div>
+      <p className="caption nx-muted">
+        JSON ini bisa dibagikan ke teman yang diizinkan mengimpor bot. Teman Anda mendapat salinannya sendiri. Lot dan risiko Anda tidak
+        ikut.
+      </p>
       <div className="ly-two">
         <Button variant="neutral" disabled={off} onClick={() => open({ kind: "import", bot: b.botId })}>
           Ganti aturan

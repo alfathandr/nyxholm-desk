@@ -119,7 +119,13 @@ export interface BotRisk {
 export type BotRiskPatch = Partial<BotRisk>;
 export interface BotConfig {
   risk: BotRisk;
-  filters: { activeHoursWib: string[] };
+  filters: {
+    activeHoursWib: string[];
+    /** Entry baru ditahan di sekitar rilis berita berdampak tinggi. */
+    pauseOnNews: boolean;
+    newsMinutesBefore: number;
+    newsMinutesAfter: number;
+  };
 }
 export interface BotConfigPatch {
   risk?: BotRiskPatch;
@@ -182,6 +188,46 @@ export interface BacktestResult {
   trades: number;
   /** Terlama dulu, maksimum 50. */
   sample: BacktestTrade[];
+}
+
+export type ReplayDays = 7 | 14 | 30;
+export interface ReplayTrade extends Omit<BacktestTrade, "outcome"> {
+  outcome: "tp" | "sl" | "timeout" | "bot" | "open";
+  volume: number;
+  rMultiple: number;
+  pnlUsd: number;
+  closedAt: string;
+}
+export interface ReplayResult {
+  botId: string;
+  instrument: string;
+  days: number;
+  trades: number;
+  /** Alasan tidak ada hasil. */
+  note?: string;
+  summary?: {
+    n: number;
+    winRate: number | null;
+    netPnlUsd: number | null;
+    profitFactor: number | null;
+    maxDrawdownUsd: number | null;
+    expectancyR: number | null;
+    sufficientSample: boolean;
+  };
+  /** Per hari WIB. */
+  daily?: { day: string; trades: number; pnlUsd: number }[];
+  /** 50 trade terakhir, terlama dulu. */
+  sample?: ReplayTrade[];
+  configRevision?: number;
+  assumedSpread?: number;
+  from?: string;
+  to?: string;
+}
+export interface ReplayView {
+  running: { botId: string; instrument: string; days: number; phase: "candle" | "uji"; progress: number } | null;
+  result: ReplayResult | null;
+  error: string | null;
+  limitations: string[];
 }
 
 export interface BotsOverview {

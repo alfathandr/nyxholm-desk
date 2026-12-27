@@ -67,6 +67,8 @@ export function OrderTicket({
   busy,
   info,
   levels,
+  sizing,
+  sized,
 }: OrderTicketProps) {
   const step = 10 ** -digits * 10;
   return (
@@ -106,7 +108,8 @@ export function OrderTicket({
       {type !== "market" ? (
         <Stepper label="Harga entry" value={price ?? 0} onChange={onPrice} max={1e6} step={step} digits={digits} />
       ) : null}
-      <Stepper label="Lot" value={lot} onChange={onLot} min={lotStep} max={maxLot} step={lotStep} digits={2} />
+      <Stepper label="Lot" value={lot} onChange={onLot} min={sized ? 0 : lotStep} max={maxLot} step={lotStep} digits={2} disabled={sized} />
+      {sizing}
       <div className="nx-two">
         {levels}
         {sl === null ? (

@@ -1,0 +1,89 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type Page } from "@playwright/test";
+import * as sample from "../tests/mock/data";
+import type { MockServer } from "../tests/mock/server";
+import { at } from "./base";
+import { ownServer } from "./server";
+
+const test = base.extend<{ mock: MockServer }>({
+  mock: async ({ page }, give) => {
+    const mock = await ownServer(page);
+    await give(mock);
+    await mock.close();
+  },
+});
+const open = async (page: Page) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(at("/bot"));
+  await page.getByRole("button", { name: "Pengaturan MM Hunter" }).click();
+};
+const sent = (m: MockServer, method: string, path: RegExp) => m.calls().filter((c) => c.method === method && path.test(c.path));
+const shot = (page: Page, name: string) =>
+  process.env["GALERI_OUT"] ? page.screenshot({ path: `${process.env["GALERI_OUT"]}/${name}.png` }) : Promise.resolve();
+const clean = async (page: Page) => expect((await new AxeBuilder({ page }).include("[role=dialog]").analyze()).violations.map((v) => v.id)).toEqual([]);
+
+test("jeda berita bisa diatur menitnya dan dimatikan", async ({ page, mock }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Jeda berita" }).click();
+  const box = page.getByRole("dialog", { name: "Jeda berita MM Hunter" });
+  const save = box.getByRole("button", { name: "Simpan jeda berita" });
+  await expect(box.getByRole("switch", { name: "Jeda saat berita besar" })).toBeChecked();
+  await expect(save).toBeDisabled();
+  await box.getByLabel("Mulai sebelum rilis", { exact: true }).fill("30");
+  await shot(page, "jeda-berita");
+  await clean(page);
+  await save.click();
+  await expect(page.locator(".ly-toast")).toHaveText("Jeda berita MM Hunter tersimpan.");
+  await box.getByRole("switch", { name: "Jeda saat berita besar" }).click();
+  await expect(box).toContainText("Bot tetap membuka posisi saat berita rilis.");
+  await save.click();
+  await expect.poll(() => sent(mock, "PUT", /mm_hunter\/config$/).map((c) => c.body["config"])).toEqual([
+    { filters: { pauseOnNews: true, newsMinutesBefore: 30, newsMinutesAfter: 10 } },
+    { filters: { pauseOnNews: false, newsMinutesBefore: 30, newsMinutesAfter: 10 } },
+  ]);
+});
+
+test("uji data lampau berjalan di server, bisa dibatalkan, dan hasilnya terbaca tanpa satu pun order", async ({ page, mock }) => {
+  mock.edit((s) => (s.replayStep = 0));
+  await open(page);
+  await page.getByRole("button", { name: "Uji di data lampau" }).click();
+  const box = page.getByRole("dialog", { name: "Uji data lampau MM Hunter" });
+  await box.getByRole("radio", { name: "14 hari" }).click();
+  await box.getByRole("button", { name: "Mulai uji" }).click();
+  await expect(box.getByRole("status")).toContainText("0%");
+  expect(sent(mock, "POST", /replay$/).at(-1)!.body).toEqual({ instrument: "XAUUSD", days: 14 });
+  await shot(page, "uji-berjalan");
+  await box.getByRole("button", { name: "Batalkan uji" }).click();
+  await expect(box.getByRole("button", { name: "Mulai uji" })).toBeEnabled();
+  expect(sent(mock, "DELETE", /replay$/)).toHaveLength(1);
+
+  mock.edit((s) => (s.replayStep = 0.6));
+  await box.getByRole("button", { name: "Mulai uji" }).click();
+  const result = box.getByRole("group", { name: "Hasil uji" });
+  await expect(result).toContainText("+$2,00", { timeout: 10_000 });
+  await expect(result).toContainText("50%");
+  await expect(result).toContainText("Jumlah trade masih sedikit");
+  await expect(result.getByRole("listitem")).toHaveCount(3);
+  await result.getByRole("button", { name: "Tampilkan 8 trade" }).click();
+  await expect(result.getByText("Ditutup bot")).toHaveCount(1);
+  await box.getByText("Yang tidak ikut dihitung").click();
+  await expect(box).toContainText("Exness tidak memberi spread masa lalu");
+  await box.getByText("Untung bersih").scrollIntoViewIfNeeded();
+  await shot(page, "uji-hasil");
+  await clean(page);
+  expect(sent(mock, "POST", /positions|orders|start$/)).toHaveLength(0);
+});
+
+test("JSON bot disalin untuk dibagikan, sama persis dengan yang tersimpan", async ({ page, context, mock }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  mock.edit((s) => {
+    const b = sample.customBot({ ...sample.EXAMPLE, nama: "Bot Satu" }, "00000001");
+    s.custom.push(b);
+    s.bots.push(sample.bot(b.botId, { botName: b.botName, custom: true, enabled: false, status: "OFF" }));
+  });
+  await page.goto(at("/bot"));
+  await page.getByRole("region", { name: "Bot buatan sendiri" }).getByRole("button", { name: /Bot Satu/ }).click();
+  await page.getByRole("button", { name: "Salin JSON" }).click();
+  await expect(page.locator(".ly-toast")).toContainText("JSON disalin");
+  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({ ...sample.EXAMPLE, nama: "Bot Satu" });
+});

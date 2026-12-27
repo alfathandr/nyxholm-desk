@@ -318,7 +318,23 @@ export interface InstrumentConditions {
   swapShort: string | number | null;
   commission: unknown;
   higherMarginNow: boolean | null;
-  higherMarginPeriods: { eventType: string | null; startTime: string | null; endTime: string | null }[];
+  /** Yang sedang berjalan atau akan datang, terurut. `leverage` adalah batas selama margin tinggi. */
+  higherMarginPeriods: { startsAt: string; endsAt: string; leverage: number | string | null }[];
+}
+/** Alarm berbunyi sekali saat harga bid sampai, juga saat aplikasi tertutup. */
+export interface PriceAlarm {
+  id: string;
+  instrument: string;
+  price: string;
+  direction: "above" | "below";
+  createdAt: string;
+  triggeredAt: string | null;
+  triggeredPrice: string | null;
+}
+export interface AlarmsView {
+  items: PriceAlarm[];
+  /** Batas level margin yang diperingatkan. Null berarti mati. */
+  marginLevelPct: number | null;
 }
 /** Pengaturan akun Exness dari Account API. */
 export interface ExnessAccountInfo {

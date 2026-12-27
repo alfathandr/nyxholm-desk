@@ -98,6 +98,24 @@ test.describe("admin", () => {
     await expect(card(page, "Pemilik").getByRole("switch")).toHaveCount(0);
   });
 
+  test("menghapus pengguna meminta persetujuan kedua bila posisinya masih terbuka", async ({ page, mock }) => {
+    await page.goto(at("/pengguna"));
+    const one = card(page, "Teman Satu");
+    await one.getByRole("button", { name: "Hapus akun" }).click();
+    await expect(one).toContainText("Posisi dan order di Exness tidak ditutup.");
+    await one.getByRole("button", { name: "Batal" }).click();
+    expect(mock.calls().filter((c) => c.method === "DELETE")).toHaveLength(0);
+    await one.getByRole("button", { name: "Hapus akun" }).click();
+    await one.getByRole("button", { name: "Hapus Teman Satu" }).click();
+    await expect(one.getByRole("alert")).toHaveText("Pengguna ini masih punya 1 posisi terbuka di Exness.");
+    await axe(page);
+    if (process.env["GALERI_OUT"]) await one.screenshot({ path: `${process.env["GALERI_OUT"]}/hapus-akun.png` });
+    await one.getByRole("button", { name: "Tetap hapus" }).click();
+    await expect(one).toHaveCount(0);
+    /* Admin tidak punya tombol ini. */
+    await expect(card(page, "Pemilik").getByRole("button", { name: "Hapus akun" })).toHaveCount(0);
+  });
+
   test("saat offline semua perubahan terkunci", async ({ page, context, mock }) => {
     void mock;
     await page.goto(at("/pengguna"));

@@ -7,6 +7,7 @@ import type {
   BacktestResult,
   BotAuditItem,
   BotChartActivity,
+  BotConfig,
   BotDefinition,
   BotExposure,
   BotRisk,
@@ -14,6 +15,7 @@ import type {
   BotTrade,
   CustomBot,
   PythonBotId,
+  ReplayResult,
 } from "../../src/lib/api/types/bots.ts";
 import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
 import type {
@@ -549,6 +551,46 @@ export const EXAMPLE = {
   jam: { mulai: "14:00", selesai: "23:00", hari: "Mon-Fri" },
 };
 /** Disalin dari jawaban engine untuk contoh di atas. */
+export const botFilters = (activeHoursWib: string[] = []): BotConfig["filters"] => ({
+  activeHoursWib,
+  pauseOnNews: true,
+  newsMinutesBefore: 15,
+  newsMinutesAfter: 10,
+});
+export const LIMITATIONS = [
+  "Sinyal dan aturan keluar bot diperiksa sekali per menit saat candle M1 ditutup.",
+  "Exness tidak memberi spread masa lalu, jadi spread saat uji dimulai dipakai terus.",
+];
+export function replay(botId: string, instrument: string, days: number): ReplayResult {
+  const base = MARKET[instrument as Sym].last;
+  const pnl = [1, -0.5, 1, -0.5, -0.5, 1, 1, -0.5];
+  return {
+    botId,
+    instrument,
+    days,
+    trades: pnl.length,
+    summary: { n: pnl.length, winRate: 0.5, netPnlUsd: 2, profitFactor: 2, maxDrawdownUsd: 1, expectancyR: 0.5, sufficientSample: false },
+    daily: [3, 2, 1].map((d, i) => ({ day: ago(d * 1440).slice(0, 10), trades: [3, 3, 2][i]!, pnlUsd: [1.5, 0, 0.5][i]! })),
+    sample: pnl.map((p, i) => ({
+      side: i % 2 ? "sell" : "buy",
+      entry: base,
+      stopLoss: base * (i % 2 ? 1.001 : 0.999),
+      takeProfit: base * (i % 2 ? 0.998 : 1.002),
+      exitPrice: p > 0 ? base * (i % 2 ? 0.998 : 1.002) : base * (i % 2 ? 1.001 : 0.999),
+      outcome: p > 0 ? "tp" : i === 7 ? "bot" : "sl",
+      heldMinutes: 25,
+      openedAt: ago((8 - i) * 500),
+      closedAt: ago((8 - i) * 500 - 25),
+      volume: 0.01,
+      rMultiple: p > 0 ? 2 : -1,
+      pnlUsd: p,
+    })),
+    configRevision: 1,
+    assumedSpread: 0.2,
+    from: ago(days * 1440),
+    to: ago(0),
+  };
+}
 export const EXAMPLE_SUMMARY = [
   "Instrumen XAUUSD, dibaca di candle M5 yang sudah selesai.",
   "Buy bila EMA 20 di M15 di atas EMA 50 di M15; RSI 14 memotong naik 40.",
