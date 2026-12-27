@@ -38,6 +38,69 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SessionTokens" }
         default: { $ref: "#/components/responses/Problem" }
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Daftar sendiri dan langsung masuk. Akun pertama di aplikasi menjadi admin, berikutnya user.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "200":
+          description: Akun dibuat dan sesi dimulai, sama seperti login.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionTokens" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/password/code:
+    post:
+      tags: [auth]
+      operationId: requestPasswordCode
+      summary: Kirim kode ke nomor WhatsApp milik akun ini. Jawabannya sama walau email tidak terdaftar.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordCodeRequest" }
+      responses:
+        "202": { description: Diterima }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      summary: Ganti password yang lupa memakai kode WhatsApp. Semua sesi akun itu dicabut.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetWithCodeRequest" }
+      responses:
+        "204": { description: Diganti }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/phone:
+    put:
+      tags: [auth]
+      operationId: changePhone
+      summary: Ganti nomor WhatsApp sendiri. Kode password berikutnya dikirim ke nomor ini.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePhoneRequest" }
+      responses:
+        "200":
+          description: Diganti
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
   /auth/refresh:
     post:
       tags: [auth]
@@ -95,7 +158,7 @@ paths:
     put:
       tags: [auth]
       operationId: changePassword
-      summary: Ganti password sendiri. Semua sesi lain dicabut.
+      summary: Ganti password sendiri memakai kode WhatsApp atau password sekarang. Semua sesi lain dicabut.
       requestBody:
         required: true
         content:
@@ -125,7 +188,7 @@ paths:
     post:
       tags: [users]
       operationId: createUser
-      summary: Buat pengguna dengan role user (admin). Admin hanya dibuat lewat perintah di server.
+      summary: Buat pengguna dengan role user (admin). Admin adalah akun pertama yang mendaftar, atau dibuat lewat perintah di server.
       requestBody:
         required: true
         content:
@@ -481,20 +544,50 @@ components:
         email: { type: string, maxLength: 254 }
         password: { type: string, maxLength: 256 }
         remember: { type: boolean, description: Sesi berlaku sampai 30 hari. }
+    RegisterRequest:
+      type: object
+      required: [email, name, password, phone]
+      properties:
+        email: { type: string, maxLength: 254 }
+        name: { type: string, maxLength: 80 }
+        password: { type: string, maxLength: 256, description: Minimal 12 karakter. }
+        phone: { type: string, maxLength: 32, description: Nomor WhatsApp untuk kode password dan notifikasi. }
+        remember: { type: boolean, description: Sesi berlaku sampai 30 hari. }
+    PasswordCodeRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, maxLength: 254 }
+    ResetWithCodeRequest:
+      type: object
+      required: [email, code, newPassword]
+      properties:
+        email: { type: string, maxLength: 254 }
+        code: { type: string, maxLength: 16 }
+        newPassword: { type: string, maxLength: 256, description: Minimal 12 karakter. }
+    ChangePhoneRequest:
+      type: object
+      required: [phone, currentPassword]
+      properties:
+        phone: { type: string, maxLength: 32 }
+        currentPassword: { type: string, maxLength: 256 }
     ChangePasswordRequest:
       type: object
-      required: [currentPassword, newPassword]
+      description: Kirim salah satu dari code atau currentPassword.
+      required: [newPassword]
       properties:
+        code: { type: string, maxLength: 16, description: Kode dari WhatsApp. }
         currentPassword: { type: string, maxLength: 256 }
         newPassword: { type: string, maxLength: 256, description: Minimal 12 karakter. }
     Me:
       type: object
       description: Pengguna yang sedang masuk.
-      required: [id, email, name, role, bots, tradingReady]
+      required: [id, email, name, role, bots, tradingReady, phone]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
+        phone: { type: string, description: "Nomor WhatsApp, sebagian disamarkan. Kosong bila belum diisi." }
         role: { $ref: "#/components/schemas/Role" }
         bots:
           type: array

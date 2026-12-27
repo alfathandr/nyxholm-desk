@@ -136,6 +136,13 @@ type NotificationSetting struct {
 	UpdatedAt  int64
 }
 
+type PasswordCode struct {
+	UserID    string
+	CodeHash  []byte
+	Attempts  int64
+	ExpiresAt int64
+}
+
 type RememberedSession struct {
 	SessionID string
 	ExpiresAt int64
@@ -202,6 +209,7 @@ type User struct {
 	PasswordHash string
 	CreatedAt    int64
 	DisabledAt   sql.NullInt64
+	Phone        string
 }
 
 type WaConnection struct {

@@ -6,7 +6,7 @@ INSERT INTO kv (key, value, updated_at) VALUES ($1, $2, $3)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
 
 -- name: CreateUser :execrows
-INSERT INTO users (id, email, name, role, password_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (email) DO NOTHING;
+INSERT INTO users (id, email, name, role, password_hash, created_at, phone) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (email) DO NOTHING;
 
 -- name: GetUser :one
 SELECT * FROM users WHERE id = $1;
@@ -23,6 +23,25 @@ UPDATE users SET name = $1, disabled_at = $2 WHERE id = $3;
 
 -- name: SetUserPassword :exec
 UPDATE users SET password_hash = $1 WHERE id = $2;
+
+-- name: CountUsers :one
+SELECT COUNT(*) FROM users;
+
+-- name: SetUserPhone :exec
+UPDATE users SET phone = $1 WHERE id = $2;
+
+-- name: PutPasswordCode :exec
+INSERT INTO password_codes (user_id, code_hash, expires_at) VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0;
+
+-- name: GetPasswordCode :one
+SELECT * FROM password_codes WHERE user_id = $1;
+
+-- name: CountPasswordCodeAttempt :exec
+UPDATE password_codes SET attempts = attempts + 1 WHERE user_id = $1;
+
+-- name: DeletePasswordCode :exec
+DELETE FROM password_codes WHERE user_id = $1;
 
 -- name: ListBotAccess :many
 SELECT * FROM bot_access ORDER BY user_id, bot_id;

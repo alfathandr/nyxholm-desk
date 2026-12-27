@@ -196,6 +196,8 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		return status.OK, "connected"
 	}})
 
+	svc.WhatsAppReady, svc.SendWhatsApp, svc.PhoneChanged = feat.waReady, feat.sendWhatsApp, feat.phoneChanged
+
 	v1, err := NewV1(svc, feat, log)
 	if err != nil {
 		return nil, err

@@ -27,14 +27,18 @@ type Rule struct {
 
 // operations holds the rule of every operation in api/openapi.yaml, by generated name.
 var operations = map[string]Rule{
-	"Login":          {Level: Public},
-	"RefreshSession": {Level: Public}, // authenticated by the refresh cookie
+	"Login":               {Level: Public},
+	"RefreshSession":      {Level: Public}, // authenticated by the refresh cookie
+	"Register":            {Level: Public},
+	"RequestPasswordCode": {Level: Public},
+	"ResetPassword":       {Level: Public}, // authenticated by the code
 
 	"Logout":            {Level: Member},
 	"ListSessions":      {Level: Member},
 	"RevokeAllSessions": {Level: Member},
 	"RevokeSession":     {Level: Member},
 	"ChangePassword":    {Level: Member},
+	"ChangePhone":       {Level: Member},
 
 	"ListUsers":         {Level: Admin},
 	"CreateUser":        {Level: Admin},

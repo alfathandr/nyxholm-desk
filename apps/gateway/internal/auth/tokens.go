@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"time"
@@ -93,4 +94,12 @@ func (t *Tokens) IssueDevice(device string) (string, error) {
 func (t *Tokens) VerifyDevice(raw string) string {
 	device, _ := t.verify(raw, useDevice)
 	return device
+}
+
+// CodeHash returns the keyed hash a one-time password code of a user is stored as. Six digits alone could be guessed
+// from a plain hash.
+func (t *Tokens) CodeHash(userID, code string) []byte {
+	mac := hmac.New(sha256.New, t.key)
+	mac.Write([]byte("password-code|" + userID + "|" + code))
+	return mac.Sum(nil)
 }

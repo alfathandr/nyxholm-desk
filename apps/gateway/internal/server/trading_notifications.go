@@ -72,6 +72,22 @@ func (f *Features) sendWhatsApp(ctx context.Context, number, text string) string
 	return waUnavailable
 }
 
+// phoneChanged gives a new account its notifications on the number it signed up with, and lets them follow a changed
+// number unless the user had them sent somewhere else.
+func (f *Features) phoneChanged(ctx context.Context, userID, old, phone string) error {
+	ctx = owner.With(ctx, userID)
+	cfg, err := tradingx.LoadNotificationSettings(ctx, f.St.DB)
+	if err != nil || (cfg.Number != "" && cfg.Number != old) {
+		return err
+	}
+	if cfg.Number == "" {
+		cfg.Enabled = true
+	}
+	cfg.Number = phone
+	_, err = tradingx.SaveNotificationSettings(ctx, f.St.DB, cfg)
+	return err
+}
+
 func (f *Features) notificationConfig(ctx context.Context, cfg tradingx.NotificationSettings) notificationConfigResponse {
 	out := notificationConfigResponse{Config: cfg, Available: slices.Clone(tradingx.AllWACategories), Ready: f.waReady(ctx)}
 	if !f.ownerIsAdmin(ctx) {

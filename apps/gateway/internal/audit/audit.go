@@ -30,6 +30,8 @@ const (
 	ActionReuseDetected   = "auth.refresh.reuse_detected"
 	ActionLockout         = "auth.lockout"
 	ActionPasswordChanged = "auth.password.changed" // #nosec G101 -- an event name, not a credential
+	ActionPhoneChanged    = "auth.phone.changed"
+	ActionPasswordCode    = "auth.password.code" // #nosec G101 -- an event name, not a credential
 	ActionUserCreated     = "users.created"
 	ActionUserUpdated     = "users.updated"
 	ActionUserPassword    = "users.password.reset" // #nosec G101 -- an event name, not a credential

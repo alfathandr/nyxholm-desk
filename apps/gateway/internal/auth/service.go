@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/api"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/audit"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/config"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/middleware"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
@@ -35,6 +37,15 @@ type Service struct {
 	HasEngine func(ctx context.Context, user *db.User) (bool, error)
 	// AccessChanged runs after an admin changed the bots or the status of a user.
 	AccessChanged func(ctx context.Context, userID string)
+	// WhatsAppReady reports whether the OpenWA of the admin can send, SendWhatsApp sends one message through it. The
+	// result is "" or the reason why it was not sent.
+	WhatsAppReady func(ctx context.Context) bool
+	SendWhatsApp  func(ctx context.Context, number, text string) string
+	// PhoneChanged runs after a user gave a number, at first with old empty.
+	PhoneChanged func(ctx context.Context, userID, old, phone string) error
+
+	registerLimit, codeIPLimit, codeUserLimit *middleware.WindowLimiter
+	sending                                   sync.WaitGroup
 }
 
 // NewService wires the auth layer. A zero cost means DefaultCost.
@@ -46,8 +57,13 @@ func NewService(cfg *config.Config, st *store.Store, rec *audit.Recorder, log *s
 	sessions := NewSessions(st, tokens)
 	return &Service{
 		Cfg: cfg, Tokens: tokens, Sessions: sessions, Audit: rec, Log: log,
-		Users:     &Users{st: st, Passwords: NewPasswords(cost), Lockout: NewLockout(st), Sessions: sessions},
-		HasEngine: func(_ context.Context, u *db.User) (bool, error) { return u.Role == string(api.Admin), nil },
+		Users:         &Users{st: st, Passwords: NewPasswords(cost), Lockout: NewLockout(st), Sessions: sessions, tokens: tokens},
+		HasEngine:     func(_ context.Context, u *db.User) (bool, error) { return u.Role == string(api.Admin), nil },
+		WhatsAppReady: func(context.Context) bool { return false },
+		registerLimit: middleware.NewWindowLimiter(middleware.WindowRule{Max: 5, Window: time.Hour}),
+		codeIPLimit:   middleware.NewWindowLimiter(middleware.WindowRule{Max: 10, Window: time.Hour}),
+		codeUserLimit: middleware.NewWindowLimiter(
+			middleware.WindowRule{Max: 3, Window: time.Hour}, middleware.WindowRule{Max: 6, Window: 24 * time.Hour}),
 	}, nil
 }
 

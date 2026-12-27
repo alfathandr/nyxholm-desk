@@ -17,6 +17,7 @@ import (
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/middleware"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/store/db"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
 
 // Handlers implements the auth and user operations of the generated strict server.
@@ -51,6 +52,10 @@ func (h *Handlers) userError(ctx context.Context, err error) error {
 		return problem.Err(http.StatusTooManyRequests, problem.CodeLocked, "Terlalu banyak percobaan. Coba lagi nanti.")
 	case errors.Is(err, ErrBadLogin):
 		return problem.Err(http.StatusUnauthorized, "invalid_credentials", "Email atau password salah.")
+	case errors.Is(err, ErrCode):
+		return problem.Err(http.StatusUnprocessableEntity, "wrong_code", "Kode salah atau sudah tidak berlaku. Minta kode baru.")
+	case errors.Is(err, tradingx.ErrInvalidNotificationConfig):
+		return problem.Err(http.StatusUnprocessableEntity, "invalid_phone", "Nomor WhatsApp tidak valid. Contoh: 081234567890.")
 	case errors.Is(err, ErrPasswordLength):
 		return problem.Err(http.StatusUnprocessableEntity, "password_length", "Password harus 12 sampai 128 karakter.")
 	case errors.Is(err, ErrEmail):
@@ -78,7 +83,7 @@ func (h *Handlers) me(ctx context.Context, user *db.User) (api.Me, error) {
 	id, err := uuid.Parse(user.ID)
 	return api.Me{
 		Id: id, Email: user.Email, Name: user.Name, Role: api.Role(user.Role), Bots: botIDs(bots),
-		TradingReady: ready,
+		TradingReady: ready, Phone: maskPhone(user.Phone),
 	}, err
 }
 
@@ -109,17 +114,40 @@ func (h *Handlers) tokens(ctx context.Context, is *Issued, user *db.User) (api.S
 	return api.SessionTokens{AccessToken: is.AccessToken, ExpiresAt: is.AccessExpiry, User: me}, nil
 }
 
+// start signs user in on the calling browser. device is the marker the browser sent, if any.
+func (h *Handlers) start(ctx context.Context, user *db.User, device string, remember bool) (api.SessionTokens, error) {
+	ip, country, r, w := clientInfo(ctx)
+	is, err := h.Sessions.Create(ctx, user, Device{Label: summarizeUserAgent(r.UserAgent()), IP: ip, Country: country}, remember)
+	if err != nil {
+		return api.SessionTokens{}, err
+	}
+	if !strings.HasPrefix(device, user.ID+"|") {
+		device = newDevice(user.ID)
+	}
+	marker, err := h.Tokens.IssueDevice(device)
+	if err != nil {
+		return api.SessionTokens{}, err
+	}
+	out, err := h.tokens(ctx, is, user)
+	if err != nil {
+		return api.SessionTokens{}, err
+	}
+	h.setCookie(w, deviceCookie, marker, deviceTTL)
+	h.recordAs(ctx, user.Email, audit.ActionLogin, audit.Success, map[string]string{"country": country})
+	return out, nil
+}
+
 // Login starts a session. Every refusal looks the same, whether or not the email is registered.
 func (h *Handlers) Login(ctx context.Context, req api.LoginRequestObject) (api.LoginResponseObject, error) {
-	ip, country, r, w := clientInfo(ctx)
+	ip, _, r, _ := clientInfo(ctx)
 	device := ""
 	if c, err := r.Cookie(deviceCookie); err == nil {
 		device = h.Tokens.VerifyDevice(c.Value)
 	}
 	user, err := h.Users.Login(ctx, Attempt{Email: req.Body.Email, Password: req.Body.Password, IP: ip, Device: device})
-	var is *Issued
+	var out api.SessionTokens
 	if err == nil {
-		is, err = h.Sessions.Create(ctx, user, Device{Label: summarizeUserAgent(r.UserAgent()), IP: ip, Country: country}, deref(req.Body.Remember))
+		out, err = h.start(ctx, user, device, deref(req.Body.Remember))
 	}
 	if err != nil {
 		// What was typed is not recorded unless it is a known email: people paste passwords into the wrong field.
@@ -135,19 +163,6 @@ func (h *Handlers) Login(ctx context.Context, req api.LoginRequestObject) (api.L
 		}
 		return nil, h.userError(ctx, err)
 	}
-	if owner := user.ID + "|"; len(device) <= len(owner) || device[:len(owner)] != owner {
-		device = newDevice(user.ID)
-	}
-	marker, err := h.Tokens.IssueDevice(device)
-	if err != nil {
-		return nil, err
-	}
-	out, err := h.tokens(ctx, is, user)
-	if err != nil {
-		return nil, err
-	}
-	h.setCookie(w, deviceCookie, marker, deviceTTL)
-	h.recordAs(ctx, user.Email, audit.ActionLogin, audit.Success, map[string]string{"country": country})
 	return api.Login200JSONResponse(out), nil
 }
 
@@ -251,7 +266,17 @@ func (h *Handlers) ChangePassword(ctx context.Context, req api.ChangePasswordReq
 	if err != nil {
 		return nil, err
 	}
-	err = h.Users.ChangePassword(ctx, p.User, p.Session.ID, req.Body.CurrentPassword, req.Body.NewPassword)
+	via := "password"
+	if req.Body.Code != nil {
+		via = "whatsapp"
+		err = h.Users.PasswordByCode(ctx, p.User, *req.Body.Code, req.Body.NewPassword, p.Session.ID)
+	} else {
+		current := ""
+		if req.Body.CurrentPassword != nil {
+			current = *req.Body.CurrentPassword
+		}
+		err = h.Users.ChangePassword(ctx, p.User, p.Session.ID, current, req.Body.NewPassword)
+	}
 	if errors.Is(err, ErrBadLogin) {
 		h.record(ctx, audit.ActionPasswordChanged, audit.Failure, nil)
 		// Not 401: the session is fine, and the browser would try to renew it.
@@ -260,7 +285,7 @@ func (h *Handlers) ChangePassword(ctx context.Context, req api.ChangePasswordReq
 	if err != nil {
 		return nil, h.userError(ctx, err)
 	}
-	h.record(ctx, audit.ActionPasswordChanged, audit.Success, nil)
+	h.record(ctx, audit.ActionPasswordChanged, audit.Success, map[string]string{"via": via})
 	return api.ChangePassword204Response{}, nil
 }
 

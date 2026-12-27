@@ -42,6 +42,26 @@ func (q *Queries) ClearUserBots(ctx context.Context, userID string) error {
 	return err
 }
 
+const countPasswordCodeAttempt = `-- name: CountPasswordCodeAttempt :exec
+UPDATE password_codes SET attempts = attempts + 1 WHERE user_id = $1
+`
+
+func (q *Queries) CountPasswordCodeAttempt(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, countPasswordCodeAttempt, userID)
+	return err
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT COUNT(*) FROM users
+`
+
+func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUsers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (id, user_id, family_id, refresh_hash, device_label, ip, country, created_at, last_seen_at, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -77,7 +97,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const createUser = `-- name: CreateUser :execrows
-INSERT INTO users (id, email, name, role, password_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (email) DO NOTHING
+INSERT INTO users (id, email, name, role, password_hash, created_at, phone) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (email) DO NOTHING
 `
 
 type CreateUserParams struct {
@@ -87,6 +107,7 @@ type CreateUserParams struct {
 	Role         string
 	PasswordHash string
 	CreatedAt    int64
+	Phone        string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, error) {
@@ -97,11 +118,21 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, 
 		arg.Role,
 		arg.PasswordHash,
 		arg.CreatedAt,
+		arg.Phone,
 	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deletePasswordCode = `-- name: DeletePasswordCode :exec
+DELETE FROM password_codes WHERE user_id = $1
+`
+
+func (q *Queries) DeletePasswordCode(ctx context.Context, userID string) error {
+	_, err := q.db.ExecContext(ctx, deletePasswordCode, userID)
+	return err
 }
 
 const getKV = `-- name: GetKV :one
@@ -116,7 +147,7 @@ func (q *Queries) GetKV(ctx context.Context, key string) ([]byte, error) {
 }
 
 const getLiveSession = `-- name: GetLiveSession :one
-SELECT sessions.id, sessions.user_id, sessions.family_id, sessions.refresh_hash, sessions.device_label, sessions.ip, sessions.country, sessions.created_at, sessions.last_seen_at, sessions.expires_at, sessions.revoked_at, users.id, users.email, users.name, users.role, users.password_hash, users.created_at, users.disabled_at FROM sessions JOIN users ON users.id = sessions.user_id
+SELECT sessions.id, sessions.user_id, sessions.family_id, sessions.refresh_hash, sessions.device_label, sessions.ip, sessions.country, sessions.created_at, sessions.last_seen_at, sessions.expires_at, sessions.revoked_at, users.id, users.email, users.name, users.role, users.password_hash, users.created_at, users.disabled_at, users.phone FROM sessions JOIN users ON users.id = sessions.user_id
 WHERE sessions.id = $1 AND sessions.revoked_at IS NULL AND sessions.expires_at > $2 AND users.disabled_at IS NULL
 `
 
@@ -153,6 +184,7 @@ func (q *Queries) GetLiveSession(ctx context.Context, arg GetLiveSessionParams) 
 		&i.User.PasswordHash,
 		&i.User.CreatedAt,
 		&i.User.DisabledAt,
+		&i.User.Phone,
 	)
 	return i, err
 }
@@ -169,6 +201,22 @@ func (q *Queries) GetLoginAttempt(ctx context.Context, key string) (LoginAttempt
 		&i.Failures,
 		&i.LockedUntil,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getPasswordCode = `-- name: GetPasswordCode :one
+SELECT user_id, code_hash, attempts, expires_at FROM password_codes WHERE user_id = $1
+`
+
+func (q *Queries) GetPasswordCode(ctx context.Context, userID string) (PasswordCode, error) {
+	row := q.db.QueryRowContext(ctx, getPasswordCode, userID)
+	var i PasswordCode
+	err := row.Scan(
+		&i.UserID,
+		&i.CodeHash,
+		&i.Attempts,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
@@ -213,7 +261,7 @@ func (q *Queries) GetUsedRefresh(ctx context.Context, hash []byte) (UsedRefresh,
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, role, password_hash, created_at, disabled_at FROM users WHERE id = $1
+SELECT id, email, name, role, password_hash, created_at, disabled_at, phone FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
@@ -227,12 +275,13 @@ func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.DisabledAt,
+		&i.Phone,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, role, password_hash, created_at, disabled_at FROM users WHERE email = $1
+SELECT id, email, name, role, password_hash, created_at, disabled_at, phone FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -246,6 +295,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.DisabledAt,
+		&i.Phone,
 	)
 	return i, err
 }
@@ -448,7 +498,7 @@ func (q *Queries) ListUserBots(ctx context.Context, userID string) ([]string, er
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT users.id, users.email, users.name, users.role, users.password_hash, users.created_at, users.disabled_at, CAST(COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = users.id), 0) AS BIGINT) AS last_seen_at
+SELECT users.id, users.email, users.name, users.role, users.password_hash, users.created_at, users.disabled_at, users.phone, CAST(COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = users.id), 0) AS BIGINT) AS last_seen_at
 FROM users ORDER BY users.role, users.created_at, users.id
 `
 
@@ -474,6 +524,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
 			&i.User.PasswordHash,
 			&i.User.CreatedAt,
 			&i.User.DisabledAt,
+			&i.User.Phone,
 			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
@@ -504,6 +555,22 @@ DELETE FROM used_refresh WHERE used_at < $1
 
 func (q *Queries) PruneUsedRefresh(ctx context.Context, usedAt int64) error {
 	_, err := q.db.ExecContext(ctx, pruneUsedRefresh, usedAt)
+	return err
+}
+
+const putPasswordCode = `-- name: PutPasswordCode :exec
+INSERT INTO password_codes (user_id, code_hash, expires_at) VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0
+`
+
+type PutPasswordCodeParams struct {
+	UserID    string
+	CodeHash  []byte
+	ExpiresAt int64
+}
+
+func (q *Queries) PutPasswordCode(ctx context.Context, arg PutPasswordCodeParams) error {
+	_, err := q.db.ExecContext(ctx, putPasswordCode, arg.UserID, arg.CodeHash, arg.ExpiresAt)
 	return err
 }
 
@@ -612,6 +679,20 @@ type SetUserPasswordParams struct {
 
 func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
 	_, err := q.db.ExecContext(ctx, setUserPassword, arg.PasswordHash, arg.ID)
+	return err
+}
+
+const setUserPhone = `-- name: SetUserPhone :exec
+UPDATE users SET phone = $1 WHERE id = $2
+`
+
+type SetUserPhoneParams struct {
+	Phone string
+	ID    string
+}
+
+func (q *Queries) SetUserPhone(ctx context.Context, arg SetUserPhoneParams) error {
+	_, err := q.db.ExecContext(ctx, setUserPhone, arg.Phone, arg.ID)
 	return err
 }
 

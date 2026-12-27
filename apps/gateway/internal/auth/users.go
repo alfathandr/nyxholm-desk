@@ -50,6 +50,7 @@ type Users struct {
 	Passwords *Passwords
 	Lockout   *Lockout
 	Sessions  *Sessions
+	tokens    *Tokens
 }
 
 // NormalizeEmail returns the form emails are stored and compared in.
@@ -202,10 +203,17 @@ func (u *Users) ResetPassword(ctx context.Context, id, password string) (*db.Use
 
 // Create adds a user with the given bots.
 func (u *Users) Create(ctx context.Context, email, name, password string, bots []string) (*db.User, error) {
-	return u.create(ctx, email, name, password, string(api.User), bots)
+	return u.create(ctx, email, name, password, "", string(api.User), bots)
 }
 
-func (u *Users) create(ctx context.Context, email, name, password, role string, bots []string) (*db.User, error) {
+// Register adds the person who signs up. The first account of the application is its admin, every later one a user
+// without bots until an admin gives some.
+func (u *Users) Register(ctx context.Context, email, name, password, phone string) (*db.User, error) {
+	return u.create(ctx, email, name, password, phone, "", nil)
+}
+
+// create adds a user. An empty role means admin if there is nobody yet.
+func (u *Users) create(ctx context.Context, email, name, password, phone, role string, bots []string) (*db.User, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
 		return nil, err
@@ -217,9 +225,20 @@ func (u *Users) create(ctx context.Context, email, name, password, role string, 
 	if name = strings.TrimSpace(name); name == "" {
 		name, _, _ = strings.Cut(email, "@")
 	}
-	user := db.User{ID: uuid.NewString(), Email: email, Name: name, Role: role, PasswordHash: hash, CreatedAt: u.Sessions.now().Unix()}
-	return &user, u.st.Tx(ctx, func(q *db.Queries) error {
-		n, err := q.CreateUser(ctx, db.CreateUserParams{ID: user.ID, Email: email, Name: name, Role: role, PasswordHash: hash, CreatedAt: user.CreatedAt})
+	user := db.User{ID: uuid.NewString(), Email: email, Name: name, Role: role, PasswordHash: hash, CreatedAt: u.Sessions.now().Unix(), Phone: phone}
+	return &user, u.st.Tx(ctx, func(q *db.Queries) error { // one write transaction at a time, so only one can be first
+		if role == "" {
+			users, err := q.CountUsers(ctx)
+			if err != nil {
+				return err
+			}
+			if user.Role = string(api.User); users == 0 {
+				user.Role = string(api.Admin)
+			}
+		}
+		n, err := q.CreateUser(ctx, db.CreateUserParams{
+			ID: user.ID, Email: email, Name: name, Role: user.Role, PasswordHash: hash, CreatedAt: user.CreatedAt, Phone: phone,
+		})
 		if err == nil && n == 0 {
 			return ErrEmailTaken
 		}
@@ -292,7 +311,7 @@ func (u *Users) EnsureAdmin(ctx context.Context, email, name, password string) (
 	}
 	user, err := u.st.GetUserByEmail(ctx, email)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = u.create(ctx, email, name, password, string(api.Admin), nil)
+		_, err = u.create(ctx, email, name, password, "", string(api.Admin), nil)
 		return true, err
 	}
 	if err != nil {

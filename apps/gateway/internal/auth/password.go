@@ -63,10 +63,17 @@ func (p *Passwords) acquire(ctx context.Context) (func(), error) {
 	}
 }
 
+func checkLength(password string) error {
+	if n := utf8.RuneCountInString(password); n < MinPassword || n > MaxPassword {
+		return ErrPasswordLength
+	}
+	return nil
+}
+
 // Hash checks the length of a new password and returns its hash.
 func (p *Passwords) Hash(ctx context.Context, password string) (string, error) {
-	if n := utf8.RuneCountInString(password); n < MinPassword || n > MaxPassword {
-		return "", ErrPasswordLength
+	if err := checkLength(password); err != nil {
+		return "", err
 	}
 	release, err := p.acquire(ctx)
 	if err != nil {
