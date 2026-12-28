@@ -290,9 +290,9 @@ export function FeedBadge() {
   const now = useNow(1_000);
   const f = feedHealth(link, quote, now);
   return (
-    <span className={cx("nx-feed nx-num", `is-${f.tone}`)} title={f.detail} aria-label={f.detail}>
+    <span role="img" className={cx("nx-beat nx-num", `is-${f.tone}`)} title={f.detail} aria-label={f.detail}>
       <i aria-hidden />
-      {f.label}
+      <span>{f.label}</span>
     </span>
   );
 }

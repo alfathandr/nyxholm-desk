@@ -253,7 +253,7 @@ Permintaan pemilik, 27 Desember 2026.
 | Batas order manual | Keadaan |
 |---|---|
 | Jumlah order dan posisi, jam trading, jeda, rugi harian | Dihapus untuk order manual. Bot dan AI tetap memakainya |
-| Lot per order, total lot, spread, risiko bila ada Stop Loss | Tetap, dan diubah pengguna sendiri di Batas risiko |
+| Lot per order, spread, risiko bila ada Stop Loss | Tetap, dan diubah pengguna sendiri di Batas risiko. Total lot hanya menahan bot dan AI |
 | Margin, lot minimum, jarak level, batas permintaan | Dari Exness, tidak bisa dilepas |
 | Kill switch | Tetap menahan order sampai direset |
 
@@ -324,7 +324,7 @@ Dihapus karena tidak pernah dipakai layar: Mandates, Experiments, Proposals, Sea
 | Alarm harga | Dipasang dari ikon lonceng di chart, digeser, atau dihapus. Berbunyi sekali di layar dan WhatsApp mengikuti harga Bid, juga saat aplikasi tertutup. Paling banyak 50 yang menunggu | `app/alerts.py`, `layar/alarms.tsx`, `alarm-layer.tsx` |
 | Peringatan margin | Bawaannya 150%, bisa diubah atau dimatikan. Diperiksa tiap 10 detik, dan diulang sekali di batas margin call Exness | Sama |
 | Margin tinggi | Mulai, selesai, dan leverage dari jadwal Exness tampil di chart dan tiket sejak 24 jam sebelumnya | `app/exness/hmr.py`, `lib/desk/alarms.ts` |
-| Lot dari risiko | Sakelar di tiket order. Lot dibulatkan ke bawah, dan ditolak dengan penjelasan bila lot terkecil sudah melebihi risikonya. Lot order cepat tidak berubah | `layar/terminal.tsx` |
+| Lot dari risiko | Pilihan Lot, Risiko dalam mata uang akun, atau Risiko % di tiket order. Lot dibulatkan ke bawah, dan ditolak dengan penjelasan bila lot terkecil sudah melebihi risikonya. Lot order cepat tidak berubah | `layar/terminal.tsx` |
 | Salin bot JSON | Tombol Salin JSON di aturan bot. Penerima mengimpor salinannya sendiri | `layar/custom-bots.tsx` |
 | Hapus akun pengguna | Admin saja. Skema database dan folder engine ikut dihapus setelah engine berhenti. Bila masih ada posisi terbuka, admin harus menyetujui sekali lagi | `internal/server/user_delete.go` |
 | Jeda berita | Bot memang sudah menahan entry 15 menit sebelum sampai 10 menit setelah rilis. Sekarang menitnya bisa diatur dan bisa dimatikan per bot | `layar/news.tsx` |

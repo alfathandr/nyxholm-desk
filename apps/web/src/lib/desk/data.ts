@@ -117,7 +117,7 @@ export const useAlarms = (background = false) =>
     enabled: useHasAccount(),
     queryKey: keys.alarms,
     queryFn: ({ signal }) => tradingApi.alarms(signal),
-    refetchInterval: useBeat(10_000, 5000),
+    refetchInterval: 5000,
     refetchIntervalInBackground: background,
   });
 /** Uji data lampau berjalan di server. Selama berjalan, kemajuannya ditanyakan setiap detik. */

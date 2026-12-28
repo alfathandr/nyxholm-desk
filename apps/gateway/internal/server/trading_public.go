@@ -560,10 +560,10 @@ func (f *Features) PublicTradingChartHandler() http.Handler {
 				Structures *publicChartStructures `json:"structures,omitempty"`
 				Quote      *api.TradingQuote      `json:"quote,omitempty"`
 			}
-			candlesErr  error
-			activity    publicChartActivity
-			activityOK  bool
-			wg          sync.WaitGroup
+			candlesErr error
+			activity   publicChartActivity
+			activityOK bool
+			wg         sync.WaitGroup
 		)
 		wg.Add(2)
 		go func() {

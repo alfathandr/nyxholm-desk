@@ -143,7 +143,7 @@ test("lot dihitung dari risiko dan jarak Stop Loss, tanpa mengubah lot order cep
   const ticket = page.getByRole("region", { name: "Order XAUUSD" });
   const lot = ticket.getByLabel("Lot", { exact: true });
   await expect(lot).toHaveValue("0,01");
-  await ticket.getByRole("switch", { name: "Hitung lot dari risiko" }).click();
+  await ticket.getByRole("radio", { name: "Risiko USD" }).click();
   /* Jarak bawaan XAUUSD 8,00, jadi 0,01 lot berisiko 8 USD dan 5 USD tidak cukup. */
   const go = ticket.getByRole("button", { name: /^Buy .* lot XAUUSD$/ });
   await expect(go).toBeDisabled();

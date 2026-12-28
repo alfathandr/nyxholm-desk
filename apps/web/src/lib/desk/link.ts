@@ -1,5 +1,5 @@
 /** Sambungan harga langsung. Semua pesannya masuk ke cache yang sama dengan jawaban REST. */
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import type { TradingWsMessage } from "@/lib/api/types/market";
 import type { TradingStatus } from "@/lib/api/types/trading";
@@ -25,8 +25,9 @@ function set(next: Partial<Link>): void {
   listeners.forEach((l) => l());
 }
 /** Pindah tab sebentar tidak perlu menyambung ulang. */
-const AWAY = 30_000;
+const AWAY = 5000;
 const CRITICAL_KEYS = [keys.status, keys.account, keys.positions, keys.orders] as const;
+const CRITICAL = new Set(CRITICAL_KEYS.map((k) => hashKey(k)));
 /** Batas frekuensi pembaruan indikator latensi agar tick cepat tidak memicu render ulang beruntun. */
 const TELEMETRY_MS = 1_000;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
@@ -119,7 +120,8 @@ export function startLink(qc: QueryClient): () => void {
     void Promise.all(CRITICAL_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })))
       .then(() => {
         if (mine === run && state.socket === "open") set({ synced: true });
-        void qc.invalidateQueries({ queryKey: keys.live }).catch(() => undefined);
+        /* Yang kritis baru saja diambil. Memintanya lagi akan menghapus pesan gagalnya sebelum sempat tampil. */
+        void qc.invalidateQueries({ queryKey: keys.live, predicate: (q) => !CRITICAL.has(hashKey(q.queryKey)) }).catch(() => undefined);
       });
   };
 

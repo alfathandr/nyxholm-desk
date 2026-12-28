@@ -584,8 +584,10 @@ class HardRiskGuard:
                     pass
 
         # 3b. Aggregate lot cap: open positions + resting entry orders of this instrument plus
-        # this order. A second 0.01 order cannot slip past a 0.01 cap.
-        if vol is not None and vol > ZERO and not limit_off(lim, "totalLots"):
+        # this order. A second 0.01 order cannot slip past a 0.01 cap. Only holds bots and AI.
+        if (
+            vol is not None and vol > ZERO and not manual and not limit_off(lim, "totalLots")
+        ):
             checked.append("total_lot_limit")
             try:
                 max_total = parse_decimal(

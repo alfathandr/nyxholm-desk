@@ -2,7 +2,8 @@ name: deploy
 
 # Hanya manual (Actions, deploy, Run workflow), karena setiap deploy menyalakan ulang engine semua pengguna dan
 # menghentikan bot sebentar. Lihat docs/deploy.md.
-# Alur: pemeriksaan -> build tiga image -> push ke GHCR (tag sha-<commit> dan latest) -> scripts/deploy.sh di VPS
+# Test tidak dijalankan di sini. Itu tugas ci.yml di setiap push ke main dan pull request, jadi lihat hasilnya dulu.
+# Alur: build tiga image -> push ke GHCR (tag sha-<commit> dan latest) -> scripts/deploy.sh di VPS
 # (menunggu sehat, kembali otomatis bila gagal) -> health check URL publik (opsional, variable HEALTH_URL).
 # Kosongkan "sha" untuk commit terbaru, atau isi SHA lama untuk kembali ke versi itu.
 on:
@@ -26,15 +27,8 @@ permissions:
   contents: read
 
 jobs:
-  # 1. Semua pemeriksaan di ci.yml. Dilewati saat kembali ke versi lama, yang sudah lolos sebelumnya.
-  ci:
-    if: ${{ !inputs.sha }}
-    uses: ./.github/workflows/ci.yml
-
-  # 2. Build image. Image versi lama yang masih ada di GHCR dipakai lagi tanpa build.
+  # 1. Build image. Image versi lama yang masih ada di GHCR dipakai lagi tanpa build.
   build:
-    needs: ci
-    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -84,10 +78,9 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.nama }}
           cache-to: type=gha,mode=max,scope=${{ matrix.nama }}
 
-  # 3. Deploy ke VPS
+  # 2. Deploy ke VPS
   deploy:
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -131,10 +124,10 @@ jobs:
         if: always()
         run: rm -f ~/.ssh/id_deploy
 
-  # 4. Verifikasi URL publik (dilewati bila variable HEALTH_URL kosong)
+  # 3. Verifikasi URL publik (dilewati bila variable HEALTH_URL kosong)
   health:
     needs: deploy
-    if: ${{ !cancelled() && needs.deploy.result == 'success' && inputs.pasang }}
+    if: inputs.pasang
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

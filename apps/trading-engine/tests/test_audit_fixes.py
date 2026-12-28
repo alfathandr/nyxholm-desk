@@ -172,7 +172,7 @@ def test_hmr_supports_nested_payload_and_tz_aware_offsets() -> None:
     )
 
 
-def test_manual_total_lots_enforced_and_cross_instrument_slot_cost_isolated(
+def test_total_lots_hold_bots_only_and_cross_instrument_slot_cost_isolated(
     tmp_path: Path,
 ) -> None:
     store = TradingStore(db_url(tmp_path / "guard.db"))
@@ -199,7 +199,7 @@ def test_manual_total_lots_enforced_and_cross_instrument_slot_cost_isolated(
     limits = TradingRiskLimits(maxLotPerTrade="0.05", maxTotalLots="0.02")
     dec = guard.evaluate(
         RiskEvaluationInput(
-            instrument="XAUUSD", side="buy", volume="0.01", stop_loss=None, source="manual"
+            instrument="XAUUSD", side="buy", volume="0.01", stop_loss=None, source="ai_agent"
         ),
         account=acct,
         quote=_tick("XAUUSD", "2650.00", "2650.20", now=now),
@@ -210,18 +210,18 @@ def test_manual_total_lots_enforced_and_cross_instrument_slot_cost_isolated(
     assert not dec.allowed
     assert any("TOTAL_LOT_LIMIT_EXCEEDED" in r for r in dec.reasons)
 
-    # Disabling totalLots lets the manual order through.
-    dec_off = guard.evaluate(
+    # The cap is for bots and AI; the user's own order goes through.
+    dec_manual = guard.evaluate(
         RiskEvaluationInput(
             instrument="XAUUSD", side="buy", volume="0.01", stop_loss=None, source="manual"
         ),
         account=acct,
         quote=_tick("XAUUSD", "2650.00", "2650.20", now=now),
-        limits=limits.model_copy(update={"disabled_limits": ["totalLots"]}),
+        limits=limits,
         open_positions=[existing_xau],
         pending_orders=[],
     )
-    assert dec_off.allowed
+    assert dec_manual.allowed
 
     # Cross-instrument Slot Guard: a EURUSD runner with SL locked in profit must NOT be priced
     # with BTCUSD's 25.00 spread when evaluating a BTCUSD bot entry.
