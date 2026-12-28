@@ -11,7 +11,6 @@ away from the price, and a request with an unclear outcome is never sent again.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import re
@@ -28,16 +27,20 @@ from app.ai.client import ROLE_FAST_SCANNER, AIInvokeError, is_quota_reply
 from app.bot.autopilot_context import (
     PositionTrack,
     build_context,
-    build_prompts,
     parse_ai_cycle_response,
 )
 from app.domain import TickSnapshot, parse_decimal, utc_now
 from app.instruments import get_instrument_profile
 from app.ledger.origins import ORIGIN_PYTHON_BOT, PYTHON_BOT_SOURCE
+from app.pybots.autopilot_prompt import (
+    BotStrategyProfile,
+    build_bot_guard_prompts,
+    describe_bot_strategy,
+)
 from app.pybots.autopilot_trail import trail_levels, trail_stop
 from app.pybots.autopilot_view import GuardView
 from app.pybots.config import BOT_IDS, BOT_NAMES
-from app.strategies.service import compile_strategy_prompt
+from app.timeutil import parse_ts
 
 if TYPE_CHECKING:
     from app.pybots.orchestrator import PyBotsEngine
@@ -56,6 +59,8 @@ TRAIL_PAUSE_SECONDS = 2.0
 TRAIL_RETRY_SECONDS = 15.0
 # The stream only pushes price changes; same patience as the Autopilot's own feed warning.
 STALE_MULTIPLIER = 3
+# Allow immediate AI close during the fresh-entry grace window only for extreme loss near SL.
+EMERGENCY_LOSS_R = -0.85
 
 LEVELS = ("modify_sltp", "trading_modify_sltp", "modify_order", "remove_tp", "trading_remove_tp")
 CLOSES = ("close_position", "trading_close_position")
@@ -432,14 +437,17 @@ class AutopilotGuard:
             last_action_feedback=w.feedback,
             runtime_vars_sink=sink,
         )
-        strategy = compile_strategy_prompt(
-            view,  # type: ignore[arg-type]
-            sink[0],
-            session_playbook=None if view.is_active else "",
-        ).text
-        system, payload = build_prompts(ctx, cfg, runtime_vars=sink[0], strategy_prompt=strategy)
+        profile = describe_bot_strategy(self._eng, bot, view.instrument)
+        system, payload = build_bot_guard_prompts(
+            ctx,
+            cfg,
+            runtime_vars=sink[0],
+            profile=profile,
+            pairs=pairs,
+            now=utc_now(),
+        )
         meta = await runner._invoke_ai_detailed(  # noqa: SLF001
-            system, _task(bot, pairs) + payload, task_role=ROLE_FAST_SCANNER
+            system, payload, task_role=ROLE_FAST_SCANNER
         )
         raw = str(meta.get("content") or "")
         if is_quota_reply(raw):
@@ -461,7 +469,7 @@ class AutopilotGuard:
                     pid in (str(pos.id), "all") or (not pid and len(pairs) == 1)
                 ):
                     continue
-                done, text = await self._execute(bot, row, act, atr)
+                done, text = await self._execute(bot, row, act, atr, profile=profile)
                 executed |= done
                 said.append(text)
                 if done:
@@ -493,6 +501,7 @@ class AutopilotGuard:
         atr: float | None,
         *,
         auto: bool = False,
+        profile: BotStrategyProfile | None = None,
     ) -> tuple[bool, str]:
         """Check one action on fresh broker state and send it, under the lock the bot's own
         scripts use. Returns (executed, text for the chat)."""
@@ -503,7 +512,7 @@ class AutopilotGuard:
             try:
                 async with asyncio.timeout(DEADLINE_SECONDS):
                     problem = await self._execute_locked(
-                        bot, row, act, atr, why or what, auto=auto
+                        bot, row, act, atr, why or what, auto=auto, profile=profile
                     )
             except TimeoutError:
                 problem = "batas waktu habis"
@@ -523,6 +532,7 @@ class AutopilotGuard:
         why: str,
         *,
         auto: bool = False,
+        profile: BotStrategyProfile | None = None,
     ) -> str | None:
         """None when executed and verified, otherwise the reason it was not."""
         eng, rt, inst = self._eng, self._rt, row["instrument"]
@@ -571,6 +581,17 @@ class AutopilotGuard:
         change = _change(checked, row, pos, tick, eng.lot_rules(inst)) if checked else note or "-"
         if isinstance(change, str):
             return _plain(change)
+        if change.close and not auto:
+            bot_profile = profile or describe_bot_strategy(eng, bot, inst)
+            premature = _premature_close_reason(
+                row,
+                tick,
+                timeframe=bot_profile.primary_timeframe,
+                grace_seconds=bot_profile.grace_seconds,
+                now=utc_now(),
+            )
+            if premature is not None:
+                return premature
         if not self._active(bot):  # switched off or halted during the reads above
             return "AI Autopilot dimatikan atau kill switch aktif"
         quote = await eng.hub.quote(inst)
@@ -863,28 +884,32 @@ def _section(analysis: str, title: str) -> str:
     return m.group(1).strip() if m else analysis
 
 
-def _task(bot: str, pairs: list[tuple[dict[str, Any], Any]]) -> str:
-    """The bot's trading plan for these positions, put before the normal Autopilot payload."""
-    plans = [
-        {
-            "positionId": str(pos.id),
-            "side": row["side"],
-            "entryReason": row["entry_reason"],
-            "entry": row["open_price"],
-            "initialStopLoss": row["initial_sl"],
-            "initialTakeProfit": row["initial_tp"],
-            "initialVolume": row["initial_volume"],
-            "openedAt": row["opened_at"],
-        }
-        for row, pos in pairs
-    ]
+def _premature_close_reason(
+    row: dict[str, Any],
+    tick: TickSnapshot,
+    *,
+    timeframe: str,
+    grace_seconds: int,
+    now: datetime,
+) -> str | None:
+    """Block early losing AI closes before 1 bot-timeframe candle passes, unless near SL."""
+    opened = parse_ts(row.get("opened_at"))
+    if opened is None:
+        return None
+    age_seconds = max(0.0, (now - opened).total_seconds())
+    if age_seconds >= grace_seconds:
+        return None
+    d = 1 if row["side"] == "buy" else -1
+    entry = float(row["open_price"])
+    risk = abs(entry - float(row["initial_sl"]))
+    if risk <= 0:
+        return None
+    mark = float(tick.bid if d > 0 else tick.ask)
+    current_r = (mark - entry) * d / risk
+    if current_r > 0 or current_r <= EMERGENCY_LOSS_R:
+        return None
     return (
-        f"TUGAS: PANTAU POSISI BOT {BOT_NAMES[bot]}. openPositions dibuka oleh bot ini. "
-        f"Trading plan bot: {trading_plan(bot)} "
-        f"Detail plan per posisi: {json.dumps(plans, ensure_ascii=False)}\n"
-        "Script bot (auto BE, SL+, partial close) tetap berjalan sendiri. Nilai apakah struktur "
-        "harga masih sejalan dengan plan, lalu putuskan sendiri: tahan, modify_sltp, remove_tp "
-        "atau close_position (volume opsional untuk tutup sebagian) pada positionId di atas. "
-        "Posisi atau order baru tidak dijalankan dan SL tidak bisa dijauhkan dari harga. "
-        "Bila cukup ditahan, kirim actions kosong.\n\n"
+        f"posisi baru dibuka {int(age_seconds)}d lalu "
+        f"(tunggu minimal {grace_seconds}d / 1 candle {timeframe} agar rencana bot bekerja; "
+        f"rugi saat ini {current_r:.2f}R masih dijaga SL awal)"
     )

@@ -799,3 +799,168 @@ async def test_status_tells_what_the_autopilot_is_doing(tmp_path: Path) -> None:
     rt.market_data._latest = replace(tick, source_timestamp=old, observed_at=old)  # noqa: SLF001
     await _step(rt)
     assert "XAUUSD" in guard.status(BOT)["waiting"]
+
+
+# -- bot-adaptive strategy guarding -----------------------------------------------------------
+
+
+def _extract_ctx(user: str) -> dict[str, Any]:
+    payload = user[user.index("kirim actions kosong.") :]
+    ctx, _ = json.JSONDecoder().raw_decode(payload[payload.index("{") :])
+    return ctx
+
+
+@pytest.mark.asyncio
+async def test_prompt_adapts_to_bot_strategy_and_isolates_autopilot_bias(tmp_path: Path) -> None:
+    rt, _, llm = await _setup(tmp_path)
+    # Seed an opposing AI Autopilot cycle log and trade journal entry on the same instrument.
+    rt.store.record_autopilot_cycle(
+        instrument="XAUUSD",
+        mode=rt.active_mode,
+        provider_label="hermes:test",
+        engine_type="hermes",
+        session_id=rt.store.get_active_autopilot_session_id(rt.active_mode),
+        status="ok",
+        price_bid="3652.00",
+        price_ask="3652.20",
+        analysis="**Planning:**\nSell jika harga naik ke 3653.00.\n**STATUS:** tunggu",
+        actions=[],
+        receipts=[],
+    )
+    rt.store.record_trade_journal_entry(
+        {
+            "mode": rt.active_mode,
+            "dealId": "ai-old-1",
+            "positionId": "ai-old-pos-1",
+            "instrument": "XAUUSD",
+            "side": "buy",
+            "entrySource": "ai_autopilot",
+            "entryPrice": "3650.00",
+            "exitPrice": "3648.00",
+            "pnlUsd": -2.0,
+            "strategy": "trend_pullback",
+        }
+    )
+    assert len(rt.store.list_trade_journal(rt.active_mode, limit=5)) == 1
+    await _step(rt)
+    [(system, user)] = llm.calls
+    assert "BOT POSITION GUARD MODE" in system
+    assert "counter-trend" in system.lower() and "NONAKTIF" in system
+    assert "EARLY CUT-LOSS RULE" not in system
+    assert "PHASE = ACTIVE" not in system
+    assert "A+ Setups" not in system
+    ctx = _extract_ctx(user)
+    assert ctx["recentAutopilotMemory"] == []
+    assert "tradeJournalFeedback" not in ctx
+
+
+@pytest.mark.asyncio
+async def test_prompt_reflects_reverse_signal_and_management_config(tmp_path: Path) -> None:
+    rt, row, llm = await _setup(tmp_path)
+    rt.pybots.update_config(
+        BOT,
+        {
+            "strategy": {"reverseSignal": True},
+            "management": {"beEnabled": True, "beTriggerValue": 0.75},
+        },
+        updated_by="t",
+        reason="uji adaptasi",
+    )
+    await _step(rt)
+    [(system, user)] = llm.calls
+    assert "reverseSignal=true" in system
+    assert "Script BE+ bot aktif" in system and "0.75" in system
+    assert '"botTimeframe": "M5"' in user
+    assert '"reverseSignal": true' in user
+    assert '"currentR":' in user
+
+
+@pytest.mark.asyncio
+async def test_prompt_includes_custom_imported_bot_rules_and_timeframe(tmp_path: Path) -> None:
+    from app.pybots import rules
+
+    rt, _, llm = await _setup(tmp_path, on=False)
+    definition = {
+        "versi": 1,
+        "nama": "Swing H1 Uji",
+        "keterangan": "Strategi swing H1 tahan koreksi minor.",
+        "instrumen": ["XAUUSD"],
+        "timeframe": "H1",
+        "buy": [{"kiri": "ema(20)", "op": ">", "kanan": "ema(50)"}],
+        "stopLoss": {"atr": 2.0},
+        "takeProfit": {"rr": 2.5},
+        "keluar": {"buy": [{"kiri": "close", "op": "<", "kanan": "ema(50)"}]},
+    }
+    program = rules.parse(definition)
+    created = rt.pybots.import_bot(program, replace_bot=None, by="t")
+    custom_id = created["botId"]
+    row = await _open_demo(rt, custom_id, bar_ts=2)
+    rt.pybots.store.update_position(
+        row["id"],
+        opened_at=(datetime.now(UTC) - timedelta(minutes=10)).isoformat(),
+        best_price=PRICE,
+    )
+    rt.pybots.store.update_state(custom_id, execution_mode="live", enabled=True)
+    rt.pybots.set_ai_autopilot(custom_id, True, updated_by="t")
+    await _step(rt, bot=custom_id)
+    [(system, user)] = llm.calls
+    assert "Swing H1 Uji" in system and "H1" in system
+    assert "Strategi swing H1 tahan koreksi minor." in system + user
+    assert "keluar BUY" in system and "EMA 50" in system
+    assert '"botTimeframe": "H1"' in user
+
+
+@pytest.mark.asyncio
+async def test_fresh_losing_position_blocks_premature_close_but_allows_others(
+    tmp_path: Path,
+) -> None:
+    rt, row, llm = await _setup(tmp_path)
+    risk = row["open_price"] - row["initial_sl"]
+    # 30 seconds old, moderate loss (-0.25R): close blocked, modify_sltp allowed.
+    rt.pybots.store.update_position(
+        row["id"],
+        opened_at=(datetime.now(UTC) - timedelta(seconds=30)).isoformat(),
+    )
+    await rt.market_data.publish_tick(_tick(f"{row['open_price'] - 0.25 * risk:.3f}"))
+    llm.actions = [
+        _act(row, "close_position", reason="tidak sesuai strategi AI"),
+        _act(row, "modify_sltp", takeProfit=f"{row['open_price'] + 2.5 * risk:.3f}"),
+    ]
+    await _step(rt)
+    stored = _row(rt, row)
+    assert stored["status"] == "open"
+    assert stored["take_profit"] == pytest.approx(row["open_price"] + 2.5 * risk, abs=1e-3)
+    assert "tunggu minimal 300d" in _chat(rt)[0]
+    [w] = rt.pybots.guard._watch.values()  # noqa: SLF001
+    assert any("tunggu minimal 300d" in fb for fb in w.feedback)
+
+    # Still 30 seconds old, but now in profit (+0.30R): close allowed.
+    await rt.market_data.publish_tick(_tick(f"{row['open_price'] + 0.30 * risk:.3f}"))
+    llm.actions = [_act(row, "close_position", reason="amankan profit")]
+    await _step(rt)
+    assert _row(rt, row)["status"] == "closed"
+
+    # Fresh position at extreme shock loss (-0.90R): close allowed.
+    row2 = await _open_demo(rt, BOT, bar_ts=3)
+    risk2 = row2["open_price"] - row2["initial_sl"]
+    rt.pybots.store.update_position(
+        row2["id"],
+        opened_at=(datetime.now(UTC) - timedelta(seconds=30)).isoformat(),
+    )
+    await rt.market_data.publish_tick(_tick(f"{row2['open_price'] - 0.90 * risk2:.3f}"))
+    llm.actions = [_act(row2, "close_position", reason="shock mendekati SL")]
+    await _step(rt)
+    assert _row(rt, row2)["status"] == "closed"
+
+    # Position older than M5 grace window (6 minutes) at -0.25R: close allowed.
+    row3 = await _open_demo(rt, BOT, bar_ts=4)
+    risk3 = row3["open_price"] - row3["initial_sl"]
+    rt.pybots.store.update_position(
+        row3["id"],
+        opened_at=(datetime.now(UTC) - timedelta(minutes=6)).isoformat(),
+    )
+    await rt.market_data.publish_tick(_tick(f"{row3['open_price'] - 0.25 * risk3:.3f}"))
+    llm.actions = [_act(row3, "close_position", reason="invalidation M5")]
+    await _step(rt)
+    assert _row(rt, row3)["status"] == "closed"
+

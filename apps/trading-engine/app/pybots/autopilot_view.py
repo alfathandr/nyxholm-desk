@@ -80,10 +80,12 @@ class _Store:
         )
 
     def list_autopilot_logs(self, **kwargs: Any) -> list[Any]:
-        # The desk's own cycle memory talks about the desk's instrument only.
-        if not self._view.is_active:
-            return []
-        return self._view.runtime.store.list_autopilot_logs(**kwargs)
+        # AI Autopilot's own desk cycle memory and plans must never leak into bot position guarding.
+        return []
+
+    def list_trade_journal(self, *args: Any, **kwargs: Any) -> list[Any]:
+        # AI Autopilot's own trade journal feedback must never bias Python bot position guarding.
+        return []
 
 
 class GuardView:
