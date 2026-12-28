@@ -204,6 +204,20 @@ async def test_a_real_run_over_the_stand_ins_candles(  # noqa: F811
     assert sum(d["pnlUsd"] for d in result["daily"]) == pytest.approx(
         result["summary"]["netPnlUsd"], abs=0.02
     )
+    analytics = result["analytics"]
+    assert analytics is not None
+    assert sum(b["trades"] for b in analytics["byMarketCondition"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["byVolatility"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["bySession"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["byDayOfWeek"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["byHourWib"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["bySide"]) == result["trades"]
+    assert sum(b["trades"] for b in analytics["byOutcome"]) == result["trades"]
+    assert analytics["holding"]["avgMinutes"] >= 0
+    assert analytics["highlights"]["bestMarketCondition"] is not None
+    assert analytics["highlights"]["bestSession"] is not None
+    assert analytics["highlights"]["bestDayOfWeek"] is not None
+    assert len(analytics["highlights"]["notes"]) >= 1
     assert desk.acc.positions == {}  # nothing reached the broker
 
 

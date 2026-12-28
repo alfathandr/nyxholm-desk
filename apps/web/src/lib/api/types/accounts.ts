@@ -25,6 +25,8 @@ export interface ExnessAccount {
   lastTestStatus: string;
   lastTestMessage: string;
   specSyncedAt: number;
+  engineState?: string;
+  runningBots?: number;
   createdAt: number;
   updatedAt: number;
 }

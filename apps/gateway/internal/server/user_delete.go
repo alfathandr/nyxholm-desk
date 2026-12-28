@@ -58,16 +58,39 @@ func (f *Features) leftOpen(ctx context.Context, id string) (string, error) {
 	if ok, err := f.Auth.HasEngine(ctx, &u); err != nil || !ok {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(owner.With(ctx, id), 5*time.Second)
-	defer cancel()
-	var acc struct {
-		Positions *int `json:"openPositionsCount"`
+	var targets []string
+	if f.Engines != nil {
+		if acctIDs, aerr := f.Engines.AccountIDs(ctx, id); aerr == nil && len(acctIDs) > 0 {
+			targets = acctIDs
+		}
 	}
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, "/v1/trading/account", nil, "", &acc); err != nil || acc.Positions == nil {
+	if len(targets) == 0 {
+		targets = []string{""}
+	}
+	total := 0
+	unknown := false
+	for _, acctID := range targets {
+		baseCtx := owner.With(ctx, id)
+		if acctID != "" {
+			baseCtx = owner.WithAccount(baseCtx, acctID)
+		}
+		actx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+		var acc struct {
+			Positions *int `json:"openPositionsCount"`
+		}
+		_, ferr := f.Trading.ForwardJSON(actx, http.MethodGet, "/v1/trading/account", nil, "", &acc)
+		cancel()
+		if ferr != nil || acc.Positions == nil {
+			unknown = true
+			continue
+		}
+		total += *acc.Positions
+	}
+	if total > 0 {
+		return fmt.Sprintf("Pengguna ini masih punya %d posisi terbuka di Exness.", total), nil
+	}
+	if unknown {
 		return "Posisi pengguna ini tidak bisa diperiksa sekarang. Mungkin masih ada posisi terbuka di Exness.", nil
 	}
-	if *acc.Positions == 0 {
-		return "", nil
-	}
-	return fmt.Sprintf("Pengguna ini masih punya %d posisi terbuka di Exness.", *acc.Positions), nil
+	return "", nil
 }

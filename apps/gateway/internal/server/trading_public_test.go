@@ -35,6 +35,17 @@ func TestPublicTradingChartURL(t *testing.T) {
 	}
 }
 
+func TestGuestChartURL(t *testing.T) {
+	f := &Features{AppOrigin: &url.URL{Scheme: "https", Host: "trade.alfathandr.tech"}}
+	if got := f.GuestChartURL(); got != "https://trade.alfathandr.tech/tamu" {
+		t.Fatalf("got %q", got)
+	}
+	empty := &Features{}
+	if got := empty.GuestChartURL(); got != "https://trade.alfathandr.tech/tamu" {
+		t.Fatalf("default got %q", got)
+	}
+}
+
 func TestPublicTradingChartHandlerReadOnly(t *testing.T) {
 	h := (&Features{}).PublicTradingChartHandler()
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {

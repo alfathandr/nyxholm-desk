@@ -39,8 +39,9 @@ type ConnectProxy struct {
 	idleTimeout  time.Duration
 	semMu        sync.Mutex
 	sems         map[string]chan struct{} // open tunnels per engine
-	identify     func(token string) (userID string, ok bool)
-	supervisor   http.Handler
+	identify       func(token string) (userID string, ok bool)
+	identifyEngine func(token string) (userID, accountID string, ok bool)
+	supervisor     http.Handler
 	log          *slog.Logger
 
 	peerMu          sync.Mutex
@@ -120,6 +121,11 @@ func (p *ConnectProxy) SetIdentify(identify func(token string) (userID string, o
 	p.identify = identify
 }
 
+// SetIdentifyEngine tells the proxy both the user ID and optional Exness account ID for an engine token.
+func (p *ConnectProxy) SetIdentifyEngine(fn func(token string) (userID, accountID string, ok bool)) {
+	p.identifyEngine = fn
+}
+
 // SetSupervisorHandler serves SupervisorPath, which has a token of its own.
 func (p *ConnectProxy) SetSupervisorHandler(h http.Handler) { p.supervisor = h }
 
@@ -166,16 +172,31 @@ func authToken(hdr string) string {
 	return ""
 }
 
-// caller returns the owner of the calling engine, and false when no header carries a valid token.
-func (p *ConnectProxy) caller(hdrs ...string) (string, bool) {
+// callerEngine returns the user ID and optional Exness account ID of the calling engine.
+func (p *ConnectProxy) callerEngine(hdrs ...string) (string, string, bool) {
 	for _, hdr := range hdrs {
-		if token := authToken(hdr); token != "" && p.identify != nil {
+		token := authToken(hdr)
+		if token == "" {
+			continue
+		}
+		if p.identifyEngine != nil {
+			if uid, aid, ok := p.identifyEngine(token); ok {
+				return uid, aid, true
+			}
+		}
+		if p.identify != nil {
 			if id, ok := p.identify(token); ok {
-				return id, true
+				return id, "", true
 			}
 		}
 	}
-	return "", false
+	return "", "", false
+}
+
+// caller returns the owner of the calling engine, and false when no header carries a valid token.
+func (p *ConnectProxy) caller(hdrs ...string) (string, bool) {
+	uid, _, ok := p.callerEngine(hdrs...)
+	return uid, ok
 }
 
 // tunnels is the semaphore of one engine, so a busy engine cannot take the tunnels of the others.
@@ -318,12 +339,16 @@ func (p *ConnectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "peer not authorized", http.StatusForbidden)
 			return
 		}
-		id, ok := p.caller(r.Header.Get("Authorization"), r.Header.Get("Proxy-Authorization"))
+		uid, aid, ok := p.callerEngine(r.Header.Get("Authorization"), r.Header.Get("Proxy-Authorization"))
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		p.internalHandler.ServeHTTP(w, r.WithContext(owner.With(r.Context(), id)))
+		ctx := owner.With(r.Context(), uid)
+		if aid != "" {
+			ctx = owner.WithAccount(ctx, aid)
+		}
+		p.internalHandler.ServeHTTP(w, r.WithContext(ctx))
 		return
 	}
 
@@ -339,11 +364,15 @@ func (p *ConnectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, ok := p.caller(r.Header.Get("Proxy-Authorization"))
+	uid, aid, ok := p.callerEngine(r.Header.Get("Proxy-Authorization"))
 	if !ok {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="nyxholm-trading-egress"`)
 		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 		return
+	}
+	id := uid
+	if aid != "" {
+		id = aid
 	}
 
 	host, port, err := p.TargetAllowed(r.Host)

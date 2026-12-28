@@ -78,6 +78,7 @@ var routeAccess = map[string]map[string]who{
 	},
 	"/v1/hermes/": {
 		"POST /v1/hermes/test": adminOnly, "GET /v1/hermes/profiles": adminOnly, "POST /v1/hermes/profiles": adminOnly,
+		"GET /v1/hermes/chat/context": adminOnly, "POST /v1/hermes/chat/stream": adminOnly,
 		"GET /v1/hermes/profiles/x": adminOnly, "PUT /v1/hermes/profiles/x": adminOnly, "DELETE /v1/hermes/profiles/x": adminOnly,
 		"GET /v1/hermes/profiles/x/models": adminOnly, "GET /v1/hermes/settings/defaults": adminOnly, "PATCH /v1/hermes/settings/defaults": adminOnly,
 	},

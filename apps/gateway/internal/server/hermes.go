@@ -80,6 +80,26 @@ func (f *Features) HermesHandler() http.Handler {
 			return
 		}
 
+		// GET /v1/hermes/chat/context — summary of active Hermes profile, OpenWA status, and all Exness accounts.
+		if rest == "chat/context" {
+			if r.Method != http.MethodGet {
+				problem.MethodNotAllowed(w, r, "GET")
+				return
+			}
+			f.handleHermesChatContext(w, r)
+			return
+		}
+
+		// POST /v1/hermes/chat/stream — full-app Hermes master control chat with action execution.
+		if rest == "chat/stream" {
+			if r.Method != http.MethodPost {
+				problem.MethodNotAllowed(w, r, "POST")
+				return
+			}
+			f.handleHermesChatStream(w, r)
+			return
+		}
+
 		// GET/POST /v1/hermes/profiles
 		if rest == "profiles" {
 			switch r.Method {

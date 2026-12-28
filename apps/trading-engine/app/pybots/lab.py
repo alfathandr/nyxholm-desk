@@ -211,6 +211,14 @@ def _replay(
         else:
             trade, end_i = _simulate(sig, m1, i + 1, spread, max_hold_minutes, vol, cs)
         trade["openedAt"] = datetime.fromtimestamp(now, UTC).isoformat()
+        wib_open = datetime.fromtimestamp(now + 7 * 3600, UTC)
+        mc_key, _ = _classify_market_condition(regime)
+        vol_key, _ = _classify_volatility(regime)
+        trade["marketCondition"] = mc_key
+        trade["volatility"] = vol_key
+        trade["session"] = regime.session or "OFF_HOURS"
+        trade["hourWib"] = wib_open.hour
+        trade["dayOfWeekWib"] = wib_open.weekday()
         trades.append(trade)
         closed_ts = m1[min(end_i, len(m1)) - 1].t + 60.0
         trade["closedAt"] = datetime.fromtimestamp(closed_ts, UTC).isoformat()
@@ -381,6 +389,284 @@ def _follow(
     )
 
 
+_DAY_LABELS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+_SESSION_LABELS = {
+    "ASIA": "Asia",
+    "LONDON": "London",
+    "LONDON_NY_OVERLAP": "Overlap London-NY",
+    "NEW_YORK": "New York",
+    "OFF_HOURS": "Di luar sesi utama",
+}
+_MARKET_LABELS = {
+    "squeeze": "Kompresi (Squeeze)",
+    "trending_strong": "Trending kuat (ADX >= 25)",
+    "trending_moderate": "Trending sedang (ADX 18-25)",
+    "ranging": "Sideways / Ranging (ADX < 18)",
+    "unknown": "Tidak terklasifikasi",
+}
+_VOLATILITY_LABELS = {
+    "high": "Volatilitas tinggi",
+    "normal": "Volatilitas normal",
+    "low": "Volatilitas rendah",
+    "unknown": "Tidak terklasifikasi",
+}
+_SIDE_LABELS = {"buy": "Buy", "sell": "Sell"}
+_OUTCOME_LABELS = {
+    "tp": "Kena TP",
+    "sl": "Kena SL",
+    "bot": "Ditutup bot",
+    "timeout": "Batas waktu",
+    "open": "Masih terbuka",
+}
+
+
+def _classify_market_condition(reg: RegimeSnapshot) -> tuple[str, str]:
+    if reg.squeezeM15 is True:
+        return "squeeze", _MARKET_LABELS["squeeze"]
+    if reg.adxM15 is not None:
+        if reg.adxM15 >= 25:
+            return "trending_strong", _MARKET_LABELS["trending_strong"]
+        if reg.adxM15 >= 18:
+            return "trending_moderate", _MARKET_LABELS["trending_moderate"]
+        return "ranging", _MARKET_LABELS["ranging"]
+    return "unknown", _MARKET_LABELS["unknown"]
+
+
+def _classify_volatility(reg: RegimeSnapshot) -> tuple[str, str]:
+    ratio = reg.atrRatioM15 if reg.atrRatioM15 is not None else reg.atrRatioM5
+    if ratio is None:
+        return "unknown", _VOLATILITY_LABELS["unknown"]
+    if ratio >= 1.3:
+        return "high", _VOLATILITY_LABELS["high"]
+    if ratio >= 0.75:
+        return "normal", _VOLATILITY_LABELS["normal"]
+    return "low", _VOLATILITY_LABELS["low"]
+
+
+def _bucket_for(key: str, label: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    nets = [float(t.get("pnlUsd", 0.0)) for t in items]
+    rs = [float(t.get("rMultiple", 0.0)) for t in items]
+    n = len(items)
+    wins = len([x for x in nets if x > 0])
+    losses = len([x for x in nets if x < 0])
+    gross_win = sum(x for x in nets if x > 0)
+    gross_loss = abs(sum(x for x in nets if x < 0))
+    net_pnl = round(sum(nets), 2)
+    return {
+        "key": key,
+        "label": label,
+        "trades": n,
+        "wins": wins,
+        "losses": losses,
+        "winRate": round(wins / n, 4) if n else None,
+        "netPnlUsd": net_pnl,
+        "avgPnlUsd": round(sum(nets) / n, 2) if n else None,
+        "expectancyR": round(sum(rs) / n, 4) if n else None,
+        "profitFactor": round(gross_win / gross_loss, 4) if gross_win > 0 and gross_loss > 0 else None,
+        "sufficientSample": n >= 5,
+    }
+
+
+def _group_stats(
+    trades: list[dict[str, Any]],
+    key_fn: Callable[[dict[str, Any]], Any],
+    label_fn: Callable[[Any], str],
+    *,
+    order: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for t in trades:
+        k = key_fn(t)
+        groups.setdefault(k, []).append(t)
+    keys = [k for k in order if k in groups] if order is not None else sorted(groups.keys())
+    return [_bucket_for(str(k), label_fn(k), groups[k]) for k in keys]
+
+
+def _pick_extreme(buckets: list[dict[str, Any]], *, best: bool) -> dict[str, Any] | None:
+    if not buckets:
+        return None
+    usable = [b for b in buckets if b["trades"] >= 3]
+    pool = usable if usable else buckets
+
+    def score(b: dict[str, Any]) -> tuple[float, float, int]:
+        wr = b["winRate"] if b["winRate"] is not None else 0.0
+        pnl = b["netPnlUsd"]
+        return (wr, pnl, b["trades"])
+
+    chosen = max(pool, key=score) if best else min(pool, key=score)
+    return {
+        "key": chosen["key"],
+        "label": chosen["label"],
+        "trades": chosen["trades"],
+        "winRate": chosen["winRate"],
+        "netPnlUsd": chosen["netPnlUsd"],
+        "expectancyR": chosen["expectancyR"],
+        "lowSample": chosen["trades"] < 5,
+    }
+
+
+def _pct_text(wr: float | None) -> str:
+    if wr is None:
+        return "-"
+    return f"{wr * 100:.0f}%"
+
+
+def _analyse_replay(trades: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not trades:
+        return None
+
+    by_market = _group_stats(
+        trades,
+        lambda t: t.get("marketCondition") or "unknown",
+        lambda k: _MARKET_LABELS.get(str(k), str(k)),
+        order=["trending_strong", "trending_moderate", "ranging", "squeeze", "unknown"],
+    )
+    by_volatility = _group_stats(
+        trades,
+        lambda t: t.get("volatility") or "unknown",
+        lambda k: _VOLATILITY_LABELS.get(str(k), str(k)),
+        order=["low", "normal", "high", "unknown"],
+    )
+    by_session = _group_stats(
+        trades,
+        lambda t: t.get("session") or "OFF_HOURS",
+        lambda k: _SESSION_LABELS.get(str(k), str(k)),
+        order=["ASIA", "LONDON", "LONDON_NY_OVERLAP", "NEW_YORK", "OFF_HOURS"],
+    )
+    by_day = _group_stats(
+        trades,
+        lambda t: int(t.get("dayOfWeekWib", 0)),
+        lambda k: _DAY_LABELS[int(k)] if 0 <= int(k) < 7 else str(k),
+        order=list(range(7)),
+    )
+    by_hour = _group_stats(
+        trades,
+        lambda t: int(t.get("hourWib", 0)),
+        lambda k: f"{int(k):02d}:00",
+        order=list(range(24)),
+    )
+    by_side = _group_stats(
+        trades,
+        lambda t: str(t.get("side") or "buy"),
+        lambda k: _SIDE_LABELS.get(str(k), str(k)),
+        order=["buy", "sell"],
+    )
+    by_outcome = _group_stats(
+        trades,
+        lambda t: str(t.get("outcome") or "open"),
+        lambda k: _OUTCOME_LABELS.get(str(k), str(k)),
+        order=["tp", "bot", "sl", "timeout", "open"],
+    )
+
+    mins = [int(t.get("heldMinutes", 0)) for t in trades]
+    win_mins = [int(t.get("heldMinutes", 0)) for t in trades if float(t.get("pnlUsd", 0)) > 0]
+    loss_mins = [int(t.get("heldMinutes", 0)) for t in trades if float(t.get("pnlUsd", 0)) < 0]
+    mfes = [float(t.get("mfeR", 0.0)) for t in trades]
+    maes = [float(t.get("maeR", 0.0)) for t in trades]
+
+    max_win = max_loss = cur_win = cur_loss = 0
+    for t in trades:
+        p = float(t.get("pnlUsd", 0.0))
+        if p > 0:
+            cur_win += 1
+            cur_loss = 0
+            max_win = max(max_win, cur_win)
+        elif p < 0:
+            cur_loss += 1
+            cur_win = 0
+            max_loss = max(max_loss, cur_loss)
+        else:
+            cur_win = 0
+            cur_loss = 0
+
+    best_market = _pick_extreme(by_market, best=True)
+    worst_market = _pick_extreme(by_market, best=False) if len(by_market) > 1 else None
+    best_vol = _pick_extreme(by_volatility, best=True)
+    best_session = _pick_extreme(by_session, best=True)
+    best_day = _pick_extreme(by_day, best=True)
+    worst_day = _pick_extreme(by_day, best=False) if len(by_day) > 1 else None
+    best_side = _pick_extreme(by_side, best=True)
+
+    pos_hours = [b for b in by_hour if (b["winRate"] or 0) > 0]
+    hour_pool = [b for b in pos_hours if b["trades"] >= 2] or pos_hours
+    hour_pool.sort(key=lambda b: (b["winRate"] or 0.0, b["netPnlUsd"], b["trades"]), reverse=True)
+    best_hours = [
+        {
+            "key": b["key"],
+            "label": b["label"],
+            "trades": b["trades"],
+            "winRate": b["winRate"],
+            "netPnlUsd": b["netPnlUsd"],
+            "expectancyR": b["expectancyR"],
+            "lowSample": b["trades"] < 5,
+        }
+        for b in hour_pool[:3]
+    ]
+
+    notes: list[str] = []
+    if best_market:
+        tag = " (sampel kecil)" if best_market["lowSample"] else ""
+        notes.append(
+            f"Kondisi market terbaik: {best_market['label']} dengan win rate {_pct_text(best_market['winRate'])} "
+            f"dari {best_market['trades']} trade{tag}."
+        )
+    if worst_market and worst_market["key"] != (best_market or {}).get("key"):
+        notes.append(
+            f"Kondisi market terlemah: {worst_market['label']} dengan win rate {_pct_text(worst_market['winRate'])} "
+            f"dari {worst_market['trades']} trade."
+        )
+    if best_session:
+        notes.append(
+            f"Sesi terkuat: {best_session['label']} ({_pct_text(best_session['winRate'])}, "
+            f"{best_session['trades']} trade, PnL {best_session['netPnlUsd']:+.2f})."
+        )
+    if best_day:
+        notes.append(
+            f"Hari terbaik (WIB): {best_day['label']} ({_pct_text(best_day['winRate'])}, {best_day['trades']} trade)."
+        )
+    if best_hours:
+        hrs = ", ".join(h["label"] for h in best_hours)
+        notes.append(f"Jam paling produktif (WIB): {hrs}.")
+    if best_side and len(by_side) > 1:
+        notes.append(
+            f"Arah dominan: {best_side['label']} ({_pct_text(best_side['winRate'])}, {best_side['trades']} trade)."
+        )
+    if len(trades) < 20:
+        notes.append(
+            f"Total hanya {len(trades)} trade. Tambah rentang hari atau instrumen lain sebelum menjadikannya patokan."
+        )
+
+    return {
+        "byMarketCondition": by_market,
+        "byVolatility": by_volatility,
+        "bySession": by_session,
+        "byDayOfWeek": by_day,
+        "byHourWib": by_hour,
+        "bySide": by_side,
+        "byOutcome": by_outcome,
+        "holding": {
+            "avgMinutes": round(sum(mins) / len(mins), 1) if mins else 0.0,
+            "avgWinMinutes": round(sum(win_mins) / len(win_mins), 1) if win_mins else None,
+            "avgLossMinutes": round(sum(loss_mins) / len(loss_mins), 1) if loss_mins else None,
+            "avgMfeR": round(sum(mfes) / len(mfes), 3) if mfes else 0.0,
+            "avgMaeR": round(sum(maes) / len(maes), 3) if maes else 0.0,
+            "maxWinStreak": max_win,
+            "maxLossStreak": max_loss,
+        },
+        "highlights": {
+            "bestMarketCondition": best_market,
+            "worstMarketCondition": worst_market,
+            "bestVolatility": best_vol,
+            "bestSession": best_session,
+            "bestDayOfWeek": best_day,
+            "worstDayOfWeek": worst_day,
+            "bestHoursWib": best_hours,
+            "bestSide": best_side,
+            "notes": notes,
+        },
+    }
+
+
 def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str, Any]:
     rs = [t["rMultiple"] for t in trades]
     nets = [t["pnlUsd"] for t in trades]
@@ -414,6 +700,7 @@ def _summarise(trades: list[dict[str, Any]], skips: dict[str, int]) -> dict[str,
         },
         "skipReasonBreakdown": dict(sorted(skips.items(), key=lambda kv: -kv[1])),
         "daily": daily,
+        "analytics": _analyse_replay(trades),
         "sample": trades[-50:],
         "durationOk": True,
         "generatedAt": (datetime.now(UTC) + timedelta(0)).isoformat(),

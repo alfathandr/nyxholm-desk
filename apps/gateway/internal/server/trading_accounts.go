@@ -9,11 +9,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/engines"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/exnessacct"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/httpctx"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/owner"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/problem"
+	"github.com/alfathandr/nyxholm/apps/gateway/internal/store"
 	"github.com/alfathandr/nyxholm/apps/gateway/internal/tradingx"
 )
 
@@ -102,23 +106,67 @@ func (f *Features) TradingAccountsHandler() http.Handler {
 	})
 }
 
+type accountListView struct {
+	exnessacct.Account
+	EngineState string `json:"engineState,omitempty"`
+	RunningBots int    `json:"runningBots"`
+}
+
 func (f *Features) exnessList(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	list, err := f.ExnessAcct.List(ctx)
 	if err != nil {
 		problem.Write(w, r, http.StatusInternalServerError, problem.CodeInternal, "Failed to list accounts")
 		return
 	}
-	var env *envAccountView
+	views := make([]accountListView, len(list))
 	hasActive := false
-	for _, a := range list {
+	for i, a := range list {
 		hasActive = hasActive || a.IsActive
+		views[i] = accountListView{Account: a}
+		if f.Engines != nil && a.Enabled {
+			st, _ := f.Engines.AccountStatus(a.ID)
+			views[i].EngineState = st.State
+		}
 	}
+	if f.Engines != nil && f.Trading != nil {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 6)
+		for i := range views {
+			if !views[i].Enabled || views[i].EngineState != engines.StateRunning {
+				continue
+			}
+			wg.Add(1)
+			go func(idx int, acctID string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				actx, cancel := context.WithTimeout(owner.WithAccount(ctx, acctID), 1500*time.Millisecond)
+				defer cancel()
+				var ov struct {
+					Items []struct {
+						Enabled bool `json:"enabled"`
+					} `json:"items"`
+				}
+				if status, err := f.Trading.ForwardJSON(actx, http.MethodGet, pythonBotsBase, nil, "", &ov); err == nil && status == http.StatusOK {
+					count := 0
+					for _, b := range ov.Items {
+						if b.Enabled {
+							count++
+						}
+					}
+					views[idx].RunningBots = count
+				}
+			}(i, views[i].ID)
+		}
+		wg.Wait()
+	}
+	var env *envAccountView
 	if !hasActive {
 		// No registry account is active: the engine may still run the env-configured account
 		// (realAccountConfigured=true). Show it read-only so the list is not empty.
 		env = f.engineEnvAccount(ctx)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": list, "envAccount": env})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "envAccount": env})
 }
 
 // envAccountView is the read-only view of an account the engine runs from its environment
@@ -218,16 +266,22 @@ func (f *Features) exnessSave(ctx context.Context, w http.ResponseWriter, r *htt
 		f.exnessProblem(w, r, err)
 		return
 	}
-	if reactivate && a.IsActive {
-		// The engine caches the active account's credentials: re-activate so it picks up the new ones.
+	if reactivate && a.Enabled {
+		// The account's engine caches its credentials: re-activate that account's engine so it picks up the new ones.
+		acctCtx := ctx
+		if f.Engines != nil {
+			acctCtx = owner.WithAccount(ctx, id)
+		}
 		var out json.RawMessage
-		if _, ferr := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/accounts/active", map[string]string{"gatewayAccountId": id}, "", &out); ferr != nil {
-			if f.Log != nil {
-				f.Log.Error("trading account re-activation failed", "id", id, "err", ferr.Error())
+		if _, ferr := f.Trading.ForwardJSON(acctCtx, http.MethodPost, "/v1/trading/accounts/active", map[string]string{"gatewayAccountId": id}, "", &out); ferr != nil {
+			if f.Engines == nil || (!errors.Is(ferr, engines.ErrNone) && !errors.Is(ferr, engines.ErrNotReady)) {
+				if f.Log != nil {
+					f.Log.Error("trading account re-activation failed", "id", id, "err", ferr.Error())
+				}
+				f.record(ctx, action, "failure", map[string]string{"id": id, "error": "reactivate_failed"})
+				f.exnessProblem(w, r, ferr)
+				return
 			}
-			f.record(ctx, action, "failure", map[string]string{"id": id, "error": "reactivate_failed"})
-			f.exnessProblem(w, r, ferr)
-			return
 		}
 	}
 	f.record(ctx, action, "success", map[string]string{"id": a.ID, "alias": a.Alias})
@@ -239,17 +293,29 @@ func (f *Features) exnessSave(ctx context.Context, w http.ResponseWriter, r *htt
 }
 
 func (f *Features) exnessDelete(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) {
-	if cur, gerr := f.ExnessAcct.Get(ctx, id); gerr == nil && cur.IsActive {
+	if cur, gerr := f.ExnessAcct.Get(ctx, id); gerr == nil && (cur.IsActive || (f.Engines != nil && cur.Enabled)) {
 		// The engine must stop using the account before it disappears from the registry.
 		if f.Trading == nil {
 			problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
 			return
 		}
+		acctCtx := ctx
+		if f.Engines != nil {
+			acctCtx = owner.WithAccount(ctx, id)
+		}
 		var out json.RawMessage
-		if _, ferr := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/accounts/deactivate", nil, "", &out); ferr != nil {
-			f.record(ctx, "trading.account.delete", "failure", map[string]string{"id": id})
-			f.exnessProblem(w, r, ferr)
-			return
+		if _, ferr := f.Trading.ForwardJSON(acctCtx, http.MethodPost, "/v1/trading/accounts/deactivate", nil, "", &out); ferr != nil {
+			if f.Engines == nil || (!errors.Is(ferr, engines.ErrNone) && !errors.Is(ferr, engines.ErrNotReady)) {
+				f.record(ctx, "trading.account.delete", "failure", map[string]string{"id": id})
+				f.exnessProblem(w, r, ferr)
+				return
+			}
+		}
+	}
+	if f.Engines != nil && f.St != nil && f.St.DB != nil {
+		if tx, err := store.BeginWrite(ctx, f.St.DB); err == nil {
+			_ = f.Engines.ScheduleAccountRemoval(ctx, tx, id)
+			_ = tx.Commit()
 		}
 	}
 	if err := f.ExnessAcct.Delete(ctx, id); err != nil {
@@ -266,10 +332,6 @@ func (f *Features) exnessActivate(ctx context.Context, w http.ResponseWriter, r 
 		problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
 		return
 	}
-	if err := f.engineReady(ctx); err != nil {
-		f.exnessProblem(w, r, err)
-		return
-	}
 	prev, prevErr := f.ExnessAcct.Active(ctx)
 	a, err := f.ExnessAcct.SetActive(ctx, id)
 	if err != nil {
@@ -277,8 +339,23 @@ func (f *Features) exnessActivate(ctx context.Context, w http.ResponseWriter, r 
 		f.exnessProblem(w, r, err)
 		return
 	}
+	// Each Exness account has its own engine process: switch the UI pointer to id and ensure id's engine is ready,
+	// leaving every other enabled account's engine and bots running untouched in the background.
+	acctCtx := ctx
+	if f.Engines != nil {
+		acctCtx = owner.WithAccount(ctx, id)
+	}
+	if err := f.engineReady(acctCtx); err != nil {
+		if prevErr == nil && prev.ID != id {
+			_, _ = f.ExnessAcct.SetActive(ctx, prev.ID)
+		} else if prevErr != nil {
+			_ = f.ExnessAcct.Deactivate(ctx, id)
+		}
+		f.exnessProblem(w, r, err)
+		return
+	}
 	var out json.RawMessage
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/accounts/active", map[string]string{"gatewayAccountId": id}, "", &out); err != nil {
+	if _, err := f.Trading.ForwardJSON(acctCtx, http.MethodPost, "/v1/trading/accounts/active", map[string]string{"gatewayAccountId": id}, "", &out); err != nil {
 		// Keep the registry consistent with what the engine is actually using.
 		if prevErr == nil && prev.ID != id {
 			_, _ = f.ExnessAcct.SetActive(ctx, prev.ID)
@@ -294,7 +371,7 @@ func (f *Features) exnessActivate(ctx context.Context, w http.ResponseWriter, r 
 }
 
 // exnessEnable handles POST /v1/trading/accounts/{id}/enable with body {"enabled": bool}.
-// Disabling the active account also deactivates it (see Service.Enable).
+// Disabling an account stops its engine while leaving other enabled accounts running.
 func (f *Features) exnessEnable(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) {
 	var body struct {
 		Enabled *bool `json:"enabled"`
@@ -304,11 +381,10 @@ func (f *Features) exnessEnable(ctx context.Context, w http.ResponseWriter, r *h
 		return
 	}
 	action := "trading.account.enable"
-	// Disabling the active account also deactivates it, so the engine must stop using it too. Enabling never
-	// activates (activation stays a separate step), so no engine call is needed in that case.
 	prev, prevErr := f.ExnessAcct.Get(ctx, id)
 	wasActive := prevErr == nil && prev.IsActive
-	if wasActive && !*body.Enabled && f.Trading == nil {
+	wasEnabled := prevErr == nil && prev.Enabled
+	if (wasActive || (f.Engines != nil && wasEnabled)) && !*body.Enabled && f.Trading == nil {
 		problem.Write(w, r, http.StatusServiceUnavailable, "trading_not_configured", "Trading engine is not configured")
 		return
 	}
@@ -318,14 +394,20 @@ func (f *Features) exnessEnable(ctx context.Context, w http.ResponseWriter, r *h
 		f.exnessProblem(w, r, err)
 		return
 	}
-	if wasActive && !*body.Enabled {
+	if (wasActive || (f.Engines != nil && wasEnabled)) && !*body.Enabled {
+		acctCtx := ctx
+		if f.Engines != nil {
+			acctCtx = owner.WithAccount(ctx, id)
+		}
 		var out json.RawMessage
-		if _, ferr := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/accounts/deactivate", nil, "", &out); ferr != nil {
-			// Keep the registry consistent with what the engine still uses: restore enabled + active.
-			f.restoreActive(ctx, "trading.account.enable.rollback", id, true)
-			f.record(ctx, action, "failure", map[string]string{"id": id})
-			f.exnessProblem(w, r, ferr)
-			return
+		if _, ferr := f.Trading.ForwardJSON(acctCtx, http.MethodPost, "/v1/trading/accounts/deactivate", nil, "", &out); ferr != nil {
+			if f.Engines == nil || (!errors.Is(ferr, engines.ErrNone) && !errors.Is(ferr, engines.ErrNotReady)) {
+				// Keep the registry consistent with what the engine still uses: restore enabled + active.
+				f.restoreActive(ctx, "trading.account.enable.rollback", id, true)
+				f.record(ctx, action, "failure", map[string]string{"id": id})
+				f.exnessProblem(w, r, ferr)
+				return
+			}
 		}
 	}
 	f.record(ctx, action, "success", map[string]string{"id": a.ID, "alias": a.Alias, "enabled": strconv.FormatBool(a.Enabled)})
@@ -342,7 +424,15 @@ func (f *Features) exnessTest(ctx context.Context, w http.ResponseWriter, r *htt
 		f.exnessProblem(w, r, err)
 		return
 	}
-	if err := f.engineReady(ctx); err != nil {
+	testCtx := ctx
+	if f.Engines != nil {
+		if err := f.engineReady(owner.WithAccount(ctx, id)); err == nil {
+			testCtx = owner.WithAccount(ctx, id)
+		} else if err := f.engineReady(ctx); err != nil {
+			f.exnessProblem(w, r, err)
+			return
+		}
+	} else if err := f.engineReady(ctx); err != nil {
 		f.exnessProblem(w, r, err)
 		return
 	}
@@ -357,7 +447,7 @@ func (f *Features) exnessTest(ctx context.Context, w http.ResponseWriter, r *htt
 		hint = ""
 	}
 	var res engineTestResponse
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, "/v1/trading/accounts/test-connection", engineTestRequest{
+	if _, err := f.Trading.ForwardJSON(testCtx, http.MethodPost, "/v1/trading/accounts/test-connection", engineTestRequest{
 		AccountID: cred.AccountID, APIKey: cred.APIKey, APISecret: cred.APISecret, DiscoveryBaseURL: cred.DiscoveryBaseURL, AccountTypeHint: hint,
 	}, "", &res); err != nil {
 		f.record(ctx, "trading.account.test", "failure", map[string]string{"id": id})
@@ -444,7 +534,11 @@ func (f *Features) handleInternalTradingAccountCredentials(ctx context.Context, 
 	var cred exnessacct.Credentials
 	var err error
 	if id == "active" {
-		cred, err = f.ExnessAcct.ActiveCredentials(ctx)
+		if acctID := owner.AccountFrom(ctx); acctID != "" {
+			cred, err = f.ExnessAcct.Credentials(ctx, acctID)
+		} else {
+			cred, err = f.ExnessAcct.ActiveCredentials(ctx)
+		}
 	} else {
 		cred, err = f.ExnessAcct.Credentials(ctx, id)
 	}

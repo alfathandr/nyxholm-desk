@@ -84,6 +84,7 @@ func (f *Features) phoneChanged(ctx context.Context, userID, old, phone string) 
 		cfg.Enabled = true
 	}
 	cfg.Number = phone
+	cfg.Numbers = []string{phone}
 	_, err = tradingx.SaveNotificationSettings(ctx, f.St.DB, cfg)
 	return err
 }
@@ -98,8 +99,28 @@ func (f *Features) notificationConfig(ctx context.Context, cfg tradingx.Notifica
 	return out
 }
 
-// TradingNotificationsHandler serves /v1/trading/notifications/*: the caller's own number, what is sent to it, and a
-// test message to that number.
+// resolveNotificationAccountID picks the target Exness account for notification settings:
+// explicit ID (must belong to caller), or the caller's active Exness account, or "" if none exist.
+func (f *Features) resolveNotificationAccountID(ctx context.Context, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if f.ExnessAcct == nil {
+		return "", nil
+	}
+	if requested != "" {
+		a, err := f.ExnessAcct.Get(ctx, requested)
+		if err != nil {
+			return "", err
+		}
+		return a.ID, nil
+	}
+	if active, err := f.ExnessAcct.Active(ctx); err == nil {
+		return active.ID, nil
+	}
+	return "", nil
+}
+
+// TradingNotificationsHandler serves /v1/trading/notifications/*: per-Exness-account WhatsApp numbers, categories,
+// and test messages.
 func (f *Features) TradingNotificationsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -108,7 +129,12 @@ func (f *Features) TradingNotificationsHandler() http.Handler {
 		}
 		switch r.Method + " " + strings.TrimPrefix(r.URL.Path, "/v1/trading/notifications/") {
 		case "GET config":
-			cfg, err := tradingx.LoadNotificationSettings(ctx, f.St.DB)
+			accountID, err := f.resolveNotificationAccountID(ctx, r.URL.Query().Get("accountId"))
+			if err != nil {
+				problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Akun Exness tidak ditemukan")
+				return
+			}
+			cfg, err := tradingx.LoadAccountNotificationSettings(ctx, f.St.DB, accountID)
 			if err != nil {
 				internal()
 				return
@@ -117,18 +143,34 @@ func (f *Features) TradingNotificationsHandler() http.Handler {
 
 		case "PUT config":
 			var in struct {
+				AccountID  string   `json:"accountId"`
 				Enabled    bool     `json:"enabled"`
 				Number     string   `json:"number"`
+				Numbers    []string `json:"numbers"`
 				Categories []string `json:"categories"`
 			}
-			dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+			dec := json.NewDecoder(io.LimitReader(r.Body, 8<<10))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&in); err != nil {
 				problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Invalid JSON payload")
 				return
 			}
-			saved, err := tradingx.SaveNotificationSettings(ctx, f.St.DB,
-				tradingx.NotificationSettings{Enabled: in.Enabled, Number: in.Number, Categories: in.Categories})
+			reqAcct := strings.TrimSpace(in.AccountID)
+			if reqAcct == "" {
+				reqAcct = strings.TrimSpace(r.URL.Query().Get("accountId"))
+			}
+			accountID, err := f.resolveNotificationAccountID(ctx, reqAcct)
+			if err != nil {
+				problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Akun Exness tidak ditemukan")
+				return
+			}
+			saved, err := tradingx.SaveAccountNotificationSettings(ctx, f.St.DB, accountID,
+				tradingx.NotificationSettings{
+					Enabled:    in.Enabled,
+					Number:     in.Number,
+					Numbers:    in.Numbers,
+					Categories: in.Categories,
+				})
 			if errors.Is(err, tradingx.ErrInvalidNotificationConfig) {
 				problem.Write(w, r, http.StatusBadRequest, "invalid_notification_settings", err.Error())
 				return
@@ -137,9 +179,15 @@ func (f *Features) TradingNotificationsHandler() http.Handler {
 				internal()
 				return
 			}
-			f.record(ctx, "trading.notifications.update", "success", map[string]string{
-				"enabled": strconv.FormatBool(saved.Enabled), "categories": strings.Join(saved.Categories, ","),
-			})
+			auditMeta := map[string]string{
+				"enabled":    strconv.FormatBool(saved.Enabled),
+				"count":      strconv.Itoa(len(saved.EffectiveNumbers())),
+				"categories": strings.Join(saved.Categories, ","),
+			}
+			if accountID != "" {
+				auditMeta["accountId"] = accountID
+			}
+			f.record(ctx, "trading.notifications.update", "success", auditMeta)
 			writeJSON(w, http.StatusOK, f.notificationConfig(ctx, saved))
 
 		case "POST test":
@@ -151,35 +199,88 @@ func (f *Features) TradingNotificationsHandler() http.Handler {
 	})
 }
 
-// testNotification sends a fixed text to the stored number of the caller. The number is never taken from the request.
+// testNotification sends a fixed text to every stored number of the target Exness account.
+// Numbers are never taken from the request body.
 func (f *Features) testNotification(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg, err := tradingx.LoadNotificationSettings(ctx, f.St.DB)
+	reqAcct := strings.TrimSpace(r.URL.Query().Get("accountId"))
+	if r.Body != nil {
+		var body struct {
+			AccountID string `json:"accountId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Invalid JSON payload")
+			return
+		}
+		if strings.TrimSpace(body.AccountID) != "" {
+			reqAcct = strings.TrimSpace(body.AccountID)
+		}
+	}
+	accountID, err := f.resolveNotificationAccountID(ctx, reqAcct)
+	if err != nil {
+		problem.Write(w, r, http.StatusNotFound, problem.CodeNotFound, "Akun Exness tidak ditemukan")
+		return
+	}
+	cfg, err := tradingx.LoadAccountNotificationSettings(ctx, f.St.DB, accountID)
+	numbers := cfg.EffectiveNumbers()
 	switch {
 	case err != nil:
 		problem.Write(w, r, http.StatusInternalServerError, "internal", "Internal Server Error")
 		return
-	case cfg.Number == "":
+	case len(numbers) == 0:
 		problem.Write(w, r, http.StatusBadRequest, "notification_number_missing", "No WhatsApp number is stored")
 		return
 	case !f.waReady(ctx):
 		problem.Write(w, r, http.StatusConflict, waNotConnected, "WhatsApp is not connected")
 		return
 	}
-	if ok, wait := f.deskPipeline().tests.Allow(owner.From(ctx)); !ok {
+	rateKey := owner.From(ctx)
+	if accountID != "" {
+		rateKey += ":" + accountID
+	}
+	if ok, wait := f.deskPipeline().tests.Allow(rateKey); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		problem.Write(w, r, http.StatusTooManyRequests, waRateLimited, "Too many test messages")
 		return
 	}
-	text := fmt.Sprintf("*Pesan uji Nyxholm Desk*\nNotifikasi trading akun Anda akan dikirim ke nomor ini.\n%s", tradingx.FormatTSWib(time.Now()))
-	switch reason := f.sendWhatsApp(ctx, cfg.Number, text); reason {
-	case "":
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	acctLabel := ""
+	if accountID != "" && f.ExnessAcct != nil {
+		if acct, aerr := f.ExnessAcct.Get(ctx, accountID); aerr == nil && acct.Alias != "" {
+			acctLabel = fmt.Sprintf("\nAkun Exness: %s", acct.Alias)
+		}
+	}
+	baseText := fmt.Sprintf("*Pesan uji Nyxholm Desk*%s\nNotifikasi trading akun Anda akan dikirim ke nomor ini.\n%s", acctLabel, tradingx.FormatTSWib(time.Now()))
+	text := appendPublicChartLink(baseText, f.GuestChartURL())
+	sentCount := 0
+	failedCount := 0
+	lastReason := ""
+	sentTo := make([]string, 0, len(numbers))
+	for _, num := range numbers {
+		if reason := f.sendWhatsApp(ctx, num, text); reason == "" {
+			sentCount++
+			sentTo = append(sentTo, tradingx.MaskWARecipient(num))
+		} else {
+			failedCount++
+			if lastReason == "" {
+				lastReason = reason
+			}
+		}
+	}
+	if sentCount > 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"sentTo":      sentTo,
+			"sentCount":   sentCount,
+			"failedCount": failedCount,
+		})
+		return
+	}
+	switch lastReason {
 	case waRateLimited:
 		w.Header().Set("Retry-After", "60")
-		problem.Write(w, r, http.StatusTooManyRequests, reason, "Too many messages per minute")
+		problem.Write(w, r, http.StatusTooManyRequests, lastReason, "Too many messages per minute")
 	default:
-		problem.Write(w, r, http.StatusBadGateway, reason, "The message was not sent")
+		problem.Write(w, r, http.StatusBadGateway, lastReason, "The message was not sent")
 	}
 }
 

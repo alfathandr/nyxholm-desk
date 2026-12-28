@@ -93,18 +93,26 @@ function Row({ account: a, count }: { account: ExnessAccount; count: number }) {
           <span className="nx-pill nx-pill-up" style={{ flex: "none" }}>
             Dipakai
           </span>
+        ) : a.runningBots && a.runningBots > 0 ? (
+          <span className="nx-pill nx-pill-up" style={{ flex: "none" }}>
+            {a.runningBots} bot aktif di latar belakang
+          </span>
+        ) : a.enabled && a.engineState === "running" ? (
+          <span className="nx-pill" style={{ flex: "none" }}>
+            Berjalan di latar belakang
+          </span>
         ) : null}
       </div>
       {open === "pakai" ? (
         confirm(
-          "Order dan bot pindah ke akun ini, dan riwayatnya berganti. Posisi di akun sebelumnya tetap terbuka di Exness.",
+          "Layar berpindah ke akun ini. Bot yang aktif di akun Exness lain tetap berjalan di latar belakang.",
           `Pakai ${a.alias}`,
           a.mode !== "demo",
           () => act(() => accountsApi.activate(a.id, crypto.randomUUID()), `${a.alias} sekarang dipakai.`),
         )
       ) : open === "hapus" ? (
         confirm(
-          `${a.isActive ? "Order dan bot berhenti sampai ada akun lain yang dipakai. " : ""}Posisi yang terbuka tidak ditutup. Riwayatnya muncul lagi bila nomor akun ini ditambahkan kembali.`,
+          "Bot di akun ini akan berhenti. Posisi yang terbuka tidak ditutup. Riwayatnya muncul lagi bila nomor akun ini ditambahkan kembali.",
           `Hapus ${a.alias}`,
           true,
           () => act(() => accountsApi.remove(a.id), "Akun dihapus.", count - 1),

@@ -578,6 +578,52 @@ export function replay(botId: string, instrument: string, days: number): ReplayR
     trades: pnl.length,
     summary: { n: pnl.length, winRate: 0.5, netPnlUsd: 2, profitFactor: 2, maxDrawdownUsd: 1, expectancyR: 0.5, sufficientSample: false },
     daily: [3, 2, 1].map((d, i) => ({ day: ago(d * 1440).slice(0, 10), trades: [3, 3, 2][i]!, pnlUsd: [1.5, 0, 0.5][i]! })),
+    analytics: {
+      byMarketCondition: [
+        { key: "trending_strong", label: "Trending kuat (ADX >= 25)", trades: 5, wins: 3, losses: 2, winRate: 0.6, netPnlUsd: 2.0, avgPnlUsd: 0.4, expectancyR: 0.8, profitFactor: 3.0, sufficientSample: true },
+        { key: "ranging", label: "Sideways / Ranging (ADX < 18)", trades: 3, wins: 1, losses: 2, winRate: 0.3333, netPnlUsd: 0.0, avgPnlUsd: 0.0, expectancyR: 0.0, profitFactor: 1.0, sufficientSample: false },
+      ],
+      byVolatility: [
+        { key: "normal", label: "Volatilitas normal", trades: 8, wins: 4, losses: 4, winRate: 0.5, netPnlUsd: 2.0, avgPnlUsd: 0.25, expectancyR: 0.5, profitFactor: 2.0, sufficientSample: true },
+      ],
+      bySession: [
+        { key: "LONDON_NY_OVERLAP", label: "Overlap London-NY", trades: 4, wins: 3, losses: 1, winRate: 0.75, netPnlUsd: 2.5, avgPnlUsd: 0.63, expectancyR: 1.25, profitFactor: 6.0, sufficientSample: false },
+        { key: "ASIA", label: "Asia", trades: 4, wins: 1, losses: 3, winRate: 0.25, netPnlUsd: -0.5, avgPnlUsd: -0.13, expectancyR: -0.25, profitFactor: 0.67, sufficientSample: false },
+      ],
+      byDayOfWeek: [
+        { key: "2", label: "Rabu", trades: 5, wins: 3, losses: 2, winRate: 0.6, netPnlUsd: 2.0, avgPnlUsd: 0.4, expectancyR: 0.8, profitFactor: 3.0, sufficientSample: true },
+        { key: "3", label: "Kamis", trades: 3, wins: 1, losses: 2, winRate: 0.3333, netPnlUsd: 0.0, avgPnlUsd: 0.0, expectancyR: 0.0, profitFactor: 1.0, sufficientSample: false },
+      ],
+      byHourWib: [
+        { key: "19", label: "19:00", trades: 4, wins: 3, losses: 1, winRate: 0.75, netPnlUsd: 2.5, avgPnlUsd: 0.63, expectancyR: 1.25, profitFactor: 6.0, sufficientSample: false },
+        { key: "9", label: "09:00", trades: 4, wins: 1, losses: 3, winRate: 0.25, netPnlUsd: -0.5, avgPnlUsd: -0.13, expectancyR: -0.25, profitFactor: 0.67, sufficientSample: false },
+      ],
+      bySide: [
+        { key: "buy", label: "Buy", trades: 4, wins: 3, losses: 1, winRate: 0.75, netPnlUsd: 2.5, avgPnlUsd: 0.63, expectancyR: 1.25, profitFactor: 6.0, sufficientSample: false },
+        { key: "sell", label: "Sell", trades: 4, wins: 1, losses: 3, winRate: 0.25, netPnlUsd: -0.5, avgPnlUsd: -0.13, expectancyR: -0.25, profitFactor: 0.67, sufficientSample: false },
+      ],
+      byOutcome: [
+        { key: "tp", label: "Kena TP", trades: 4, wins: 4, losses: 0, winRate: 1, netPnlUsd: 4.0, avgPnlUsd: 1.0, expectancyR: 2.0, profitFactor: null, sufficientSample: false },
+        { key: "sl", label: "Kena SL", trades: 3, wins: 0, losses: 3, winRate: 0, netPnlUsd: -1.5, avgPnlUsd: -0.5, expectancyR: -1.0, profitFactor: null, sufficientSample: false },
+        { key: "bot", label: "Ditutup bot", trades: 1, wins: 0, losses: 1, winRate: 0, netPnlUsd: -0.5, avgPnlUsd: -0.5, expectancyR: -1.0, profitFactor: null, sufficientSample: false },
+      ],
+      holding: { avgMinutes: 25, avgWinMinutes: 25, avgLossMinutes: 25, avgMfeR: 1.4, avgMaeR: -0.7, maxWinStreak: 2, maxLossStreak: 2 },
+      highlights: {
+        bestMarketCondition: { key: "trending_strong", label: "Trending kuat (ADX >= 25)", trades: 5, winRate: 0.6, netPnlUsd: 2.0, expectancyR: 0.8, lowSample: false },
+        worstMarketCondition: { key: "ranging", label: "Sideways / Ranging (ADX < 18)", trades: 3, winRate: 0.3333, netPnlUsd: 0.0, expectancyR: 0.0, lowSample: true },
+        bestVolatility: { key: "normal", label: "Volatilitas normal", trades: 8, winRate: 0.5, netPnlUsd: 2.0, expectancyR: 0.5, lowSample: false },
+        bestSession: { key: "LONDON_NY_OVERLAP", label: "Overlap London-NY", trades: 4, winRate: 0.75, netPnlUsd: 2.5, expectancyR: 1.25, lowSample: true },
+        bestDayOfWeek: { key: "2", label: "Rabu", trades: 5, winRate: 0.6, netPnlUsd: 2.0, expectancyR: 0.8, lowSample: false },
+        worstDayOfWeek: { key: "3", label: "Kamis", trades: 3, winRate: 0.3333, netPnlUsd: 0.0, expectancyR: 0.0, lowSample: true },
+        bestHoursWib: [{ key: "19", label: "19:00", trades: 4, winRate: 0.75, netPnlUsd: 2.5, expectancyR: 1.25, lowSample: true }],
+        bestSide: { key: "buy", label: "Buy", trades: 4, winRate: 0.75, netPnlUsd: 2.5, expectancyR: 1.25, lowSample: true },
+        notes: [
+          "Kondisi market terbaik: Trending kuat (ADX >= 25) dengan win rate 60% dari 5 trade.",
+          "Sesi terkuat: Overlap London-NY (75%, 4 trade, PnL +2.50).",
+          "Jam paling produktif (WIB): 19:00.",
+        ],
+      },
+    },
     sample: pnl.map((p, i) => ({
       side: i % 2 ? "sell" : "buy",
       entry: base,

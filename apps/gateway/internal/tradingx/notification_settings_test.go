@@ -91,3 +91,54 @@ func TestEventCategoryAndSeverity(t *testing.T) {
 		t.Error("severity rule broken")
 	}
 }
+
+func TestNormalizePhonesAndPerAccountSettings(t *testing.T) {
+	got, err := NormalizePhones([]string{"0812-3456-7890", "", "+62 812 3456 7890", "0899-1122-3344"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"6281234567890", "6289911223344"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	tooMany := make([]string, MaxWANumbersPerAccount+1)
+	for i := range tooMany {
+		tooMany[i] = "62812000000" + string(rune('0'+(i%10))) + string(rune('0'+(i/10)))
+	}
+	if _, err := NormalizePhones(tooMany); !errors.Is(err, ErrInvalidNotificationConfig) {
+		t.Fatalf("expected cap error, got %v", err)
+	}
+
+	st, err := store.Open(t.Context(), pgtest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_, _ = st.DB.Exec(`INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u1', 'u1@example.com', 'U1', 'x', 'user', 0)`)
+	_, _ = st.DB.Exec(`INSERT INTO exness_accounts (id, alias, account_id, sealed_api_key, sealed_api_secret, created_at, updated_at, user_id) VALUES
+		('acct-a', 'Akun A', '10001', '', '', 0, 0, 'u1'),
+		('acct-b', 'Akun B', '10002', '', '', 0, 0, 'u1')`)
+	ctx := owner.With(t.Context(), "u1")
+	if _, err := SaveAccountNotificationSettings(ctx, st.DB, "acct-a", NotificationSettings{
+		Enabled:    true,
+		Numbers:    []string{"0812-3456-7890", "0899-1122-3344"},
+		Categories: []string{CategoryExecution},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveAccountNotificationSettings(ctx, st.DB, "acct-b", NotificationSettings{
+		Enabled:    true,
+		Numbers:    []string{"0813-9988-7766"},
+		Categories: []string{CategoryAlarm},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := LoadAccountNotificationSettings(ctx, st.DB, "acct-a")
+	if err != nil || !slices.Equal(a.Numbers, want) || a.Number != want[0] || !slices.Equal(a.Categories, []string{CategoryExecution}) {
+		t.Fatalf("acct-a: %+v err=%v", a, err)
+	}
+	b, err := LoadAccountNotificationSettings(ctx, st.DB, "acct-b")
+	if err != nil || !slices.Equal(b.Numbers, []string{"6281399887766"}) || !slices.Equal(b.Categories, []string{CategoryAlarm}) {
+		t.Fatalf("acct-b: %+v err=%v", b, err)
+	}
+}

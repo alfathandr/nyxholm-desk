@@ -144,11 +144,11 @@ func TestNotificationsReachOnlyTheOwnerOfTheAccount(t *testing.T) {
 			}
 		}
 	}
-	// The public chart is the chart of the admin.
-	if msg := fake.Sent("main", chats["admin"])[0]; !strings.Contains(msg, "Chart live") || !strings.Contains(msg, "5.25") {
+	// All WhatsApp notifications include the public /tamu guest chart link at the end.
+	if msg := fake.Sent("main", chats["admin"])[0]; !strings.Contains(msg, "/tamu") || !strings.Contains(msg, "5.25") {
 		t.Errorf("admin: %s", msg)
 	}
-	if msg := fake.Sent("main", chats["dewi"])[0]; strings.Contains(msg, "Chart live") || !strings.Contains(msg, "5.25") {
+	if msg := fake.Sent("main", chats["dewi"])[0]; !strings.Contains(msg, "/tamu") || !strings.Contains(msg, "5.25") {
 		t.Errorf("dewi: %s", msg)
 	}
 

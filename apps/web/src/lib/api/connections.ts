@@ -5,9 +5,12 @@ const read = (signal?: AbortSignal) => (signal ? { signal } : {});
 /** Jenis notifikasi, sama dengan kategori event di gateway. */
 export type NoticeKind = "execution" | "ratchet" | "audit_cooldown" | "system_health" | "alarm" | "daily_report";
 export interface NotifySettings {
+  accountId?: string;
   enabled: boolean;
-  /** Angka dengan kode negara, atau kosong. Hanya pemiliknya yang menerima nilai ini. */
-  number: string;
+  /** Nomor pertama untuk kompatibilitas mundur. */
+  number?: string;
+  /** Daftar nomor WhatsApp (angka dengan kode negara) per akun Exness, maksimal 10. */
+  numbers: string[];
   categories: NoticeKind[];
 }
 export interface NotifyConfig {
@@ -19,10 +22,19 @@ export interface NotifyConfig {
 
 const NOTIFY = "/trading/notifications";
 export const notifyApi = {
-  get: (s?: AbortSignal) => request<NotifyConfig>(`${NOTIFY}/config`, read(s)),
+  get: (accountIdOrSignal?: string | AbortSignal, maybeSignal?: AbortSignal) => {
+    const accountId = typeof accountIdOrSignal === "string" ? accountIdOrSignal : "";
+    const signal = typeof accountIdOrSignal === "string" ? maybeSignal : accountIdOrSignal;
+    const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
+    return request<NotifyConfig>(`${NOTIFY}/config${qs}`, read(signal));
+  },
   save: (body: NotifySettings) => request<NotifyConfig>(`${NOTIFY}/config`, { method: "PUT", body }),
-  /** Dikirim ke nomor yang tersimpan. Nomor lain tidak bisa dipilih. */
-  test: () => request<{ ok: boolean }>(`${NOTIFY}/test`, { method: "POST" }),
+  /** Dikirim ke semua nomor yang tersimpan pada akun Exness terkait. */
+  test: (accountId?: string) =>
+    request<{ ok: boolean; sentTo?: string[]; sentCount?: number; failedCount?: number }>(`${NOTIFY}/test`, {
+      method: "POST",
+      body: accountId ? { accountId } : {},
+    }),
 };
 
 /** Kunci API tidak pernah dikirim balik oleh server. */
