@@ -43,7 +43,7 @@ Isi `nyxholm-desk-deploy.pub` ditambahkan ke `~/.ssh/authorized_keys` di VPS. Se
 
 ## 3. Bangun image dan salin berkas
 
-GitHub, Actions, **deploy**, **Run workflow**. Matikan pilihan **Pasang di VPS**, lalu jalankan. Semua test berjalan dulu, kemudian tiga image dibangun dan berkas disalin ke VPS.
+GitHub, Actions, **deploy**, **Run workflow**. Matikan pilihan **Pasang di VPS**, lalu jalankan. Tiga image dibangun, lalu berkas disalin ke VPS. Deploy tidak menjalankan test, jadi pastikan workflow **ci** untuk commit itu hijau dulu.
 
 ## 4. Persiapan di VPS
 
@@ -178,7 +178,7 @@ Yang juga hanya bisa diperiksa di sini: login dari ponsel dengan pengelola passw
 
 ## 10. Memperbarui dan kembali ke versi lama
 
-Push ke `main` tidak memasang apa pun. Pembaruan dijalankan lewat **Run workflow**. Setiap pemasangan menyalakan ulang semua engine: bot berhenti sebentar dan stop loss tidak digeser selama itu, sedangkan stop loss yang sudah terpasang tetap berlaku di Exness.
+Push ke `main` tidak memasang apa pun. Pembaruan dijalankan lewat **Run workflow** setelah workflow **ci** untuk commit itu hijau, karena deploy tidak menjalankan test. Setiap pemasangan menyalakan ulang semua engine: bot berhenti sebentar dan stop loss tidak digeser selama itu, sedangkan stop loss yang sudah terpasang tetap berlaku di Exness.
 
 Kembali ke versi lama: **Run workflow** dengan kolom `sha` diisi commit lama, atau di VPS:
 
