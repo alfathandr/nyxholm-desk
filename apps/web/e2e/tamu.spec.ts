@@ -263,7 +263,7 @@ test("chart tamu punya alat gambar, rekomendasi, Whale Walls, dan layar pantau",
   await page.getByRole("button", { name: "Simpan layout" }).click();
   await expect(page.getByRole("status").filter({ hasText: "tersimpan" })).toBeVisible();
   const kept = await page.evaluate(() => Object.keys(localStorage).sort());
-  expect(kept).toEqual(["nyxtrade.tamu.chart", "nyxtrade.tamu.gambar.BTCUSD"]);
+  expect(kept).toEqual(["nyxtrade.tamu.chart", "nyxtrade.tamu.gambar.BTCUSD", "nyxtrade.tamu.notif"]);
   await page.reload();
   await expect(page.locator("[data-drawing]")).toHaveCount(2);
   await page.getByRole("button", { name: "Pantau beberapa instrumen" }).click();

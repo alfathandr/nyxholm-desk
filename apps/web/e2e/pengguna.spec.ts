@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Page } from "@playwright/test";
 import type { MockServer } from "../tests/mock/server";
 import { at, url } from "./base";
+import { lampOn } from "./lampu";
 import { ownServer } from "./server";
 
 const test = base.extend<{ mock: MockServer }>({
@@ -430,6 +431,7 @@ test.describe("pengguna biasa", () => {
 
   test("tanpa izin bot, halaman Bot menjelaskannya, dan Rekomendasi Entry tetap ada", async ({ page, mock }) => {
     friend(mock, { bots: [] });
+    await lampOn(page);
     await page.goto(at("/bot"));
     await expect(page.getByText("Belum ada bot yang diizinkan untuk akun Anda.").first()).toBeVisible();
     const answer = page.waitForResponse((r) => r.url().endsWith("/mm_hunter/backtest"));

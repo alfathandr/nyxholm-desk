@@ -104,12 +104,19 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const sym = only ?? seenNow;
   const [saved, setPrefs] = useState<ChartPrefs>(DEFAULTS);
   const prefs = tf ? { ...saved, tf } : saved;
-  useEffect(() => setPrefs(loadPrefs()), []);
+  useEffect(() => {
+    const stored = loadPrefs();
+    setPrefs(stored);
+    alertStore("").set({ feature: stored.hint });
+  }, []);
   const up = (o: Partial<ChartPrefs>) => {
-    if (o.hint !== undefined) saveHint(o.hint);
+    if (o.hint !== undefined) {
+      saveHint(o.hint);
+      /* Menyalakan lagi tombolnya selalu menampilkan kotak yang tadi ditutup. */
+      alertStore("").set({ feature: o.hint, ...(o.hint ? { closed: {} } : {}) });
+    }
     setPrefs((p) => ({ ...p, ...o }));
   };
-  useEffect(() => alertStore("").set({ feature: saved.hint }), [saved.hint]);
   const i = useInstrument(sym);
   const desk = useDesk();
   const chart = useChart(sym, prefs.tf);
@@ -140,7 +147,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const { on } = prefs;
   const spread = i.quote ? Math.max(0, i.quote.ask - i.quote.bid) : 0;
   const dense = useScreen().layout === "mobile";
-  const box = useHintBox({ sym, main: !only, on: prefs.hint, signal: hint, candles, step: SECONDS[prefs.tf] });
+  const box = useHintBox({ sym, on: prefs.hint, signal: hint, candles, step: SECONDS[prefs.tf] });
   const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits });
 
   const bots = useBots().data?.items;

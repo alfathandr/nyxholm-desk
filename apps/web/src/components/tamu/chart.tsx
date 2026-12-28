@@ -72,13 +72,20 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const board = useBoard();
   const [saved, setPrefs] = useState<ChartPrefs>(DEFAULTS);
   const prefs = only ? { ...saved, tf: only } : saved;
-  useEffect(() => setPrefs(loadPrefs("tamu.")), []);
+  useEffect(() => {
+    const stored = loadPrefs("tamu.");
+    setPrefs(stored);
+    alertStore("tamu.").set({ feature: stored.hint });
+  }, []);
   const [focus, setFocus] = useState<string | null>(null);
   const up = (o: Partial<ChartPrefs>) => {
-    if (o.hint !== undefined) saveHint(o.hint, "tamu.");
+    if (o.hint !== undefined) {
+      saveHint(o.hint, "tamu.");
+      /* Menyalakan lagi tombolnya selalu menampilkan kotak yang tadi ditutup. */
+      alertStore("tamu.").set({ feature: o.hint, ...(o.hint ? { closed: {} } : {}) });
+    }
     setPrefs((p) => ({ ...p, ...o }));
   };
-  useEffect(() => alertStore("tamu.").set({ feature: saved.hint }), [saved.hint]);
   const { tf, on } = prefs;
   const draw = useChartTools(sym, { magnet: prefs.magnet, onMagnet: () => up({ magnet: !prefs.magnet }), say, space: "tamu." });
   const query = useGuestChart(sym, tf);
@@ -113,7 +120,7 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const layersHere = INDICATORS.filter((q) => q.id !== "wall" || walls);
   const sent = signalFrom(data);
   const hint = sent && settle(sent, candles, quote ? { bid: Number(quote.bid), ask: Number(quote.ask) } : null);
-  const box = useHintBox({ sym, space: "tamu.", main: !only, on: prefs.hint, signal: hint, candles, step: SECONDS[tf] });
+  const box = useHintBox({ sym, space: "tamu.", on: prefs.hint, signal: hint, candles, step: SECONDS[tf] });
   const setups = useSetups({
     sym,
     tf,
