@@ -1206,26 +1206,30 @@ class PyBotsEngine:
 
     async def cycle(self, bot: str) -> bool:
         """One manage + scan pass. Returns True when the bot holds open positions."""
-        st = self._state(bot)
+        # Bookkeeping reads and writes run in a thread, so a slow database does not hold up prices.
+        st = await asyncio.to_thread(self._state, bot)
         await self._manage(bot, st)
-        st = self._state(bot)
+        st = await asyncio.to_thread(self._state, bot)
         cfg, _ = self.config(bot)
         self._refresh_day_halt(bot, st)
-        st = self._state(bot)
+        st = await asyncio.to_thread(self._state, bot)
         if st["enabled"] and not st["paused"] and st["execution_mode"] != "off":
             for inst in cfg.instruments:
                 async with self.bridge.lock(bot, inst):
                     outcome = await self._scan(bot, inst, st, dry_run=False)
                 if outcome.get("decision") == "signal":
-                    st = self._state(bot)
-        self.store.update_state(
+                    st = await asyncio.to_thread(self._state, bot)
+        await asyncio.to_thread(
+            self.store.update_state,
             bot,
             last_cycle_at=datetime.now(UTC).isoformat(),
             last_signal_summary=self._last_signal.get(bot),
         )
         return bool(
-            self.store.open_positions(
-                bot_id=bot, account_key=self._account_key_for(st["execution_mode"])
+            await asyncio.to_thread(
+                self.store.open_positions,
+                bot_id=bot,
+                account_key=self._account_key_for(st["execution_mode"]),
             )
         )
 
@@ -1972,7 +1976,7 @@ class PyBotsEngine:
         acct_key = self._account_key_for(self._broker_mode())
         rows = [
             r
-            for r in self.store.open_positions(bot_id=bot)
+            for r in await asyncio.to_thread(self.store.open_positions, bot_id=bot)
             if r["account_key"] == acct_key
         ]
         if not rows:

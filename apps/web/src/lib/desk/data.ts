@@ -65,7 +65,7 @@ export const usePositions = (background = false) =>
     refetchInterval: useBeat(20_000, 5000),
   });
 export const useOrders = () =>
-  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: useBeat(20_000, 5000) });
+  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: useBeat(60_000, 5000) });
 /** AI Autopilot hanya untuk admin. Untuk pengguna lain datanya null, tanpa bertanya ke server. */
 export const useAutopilot = () => {
   const admin = useAdmin();

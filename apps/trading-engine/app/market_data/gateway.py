@@ -9,6 +9,7 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -18,6 +19,10 @@ from decimal import Decimal
 from app.domain import TickSnapshot, fmt_price
 from app.instruments import get_instrument_profile, note_price
 from app.schemas.trading import Timeframe, TradingCandle, TradingCandlesResponse
+
+logger = logging.getLogger(__name__)
+PENDING_TICKS = 20
+LISTENER_WAIT_SECONDS = 0.05
 
 TIMEFRAME_SECONDS: dict[Timeframe, int] = {
     "M1": 60,
@@ -58,10 +63,14 @@ class MarketDataGateway:
         # tick. Sockets coalesce ticks, so a browser cannot work out high and low by itself.
         self._live: dict[str, dict[Timeframe, list[_Bar]]] = {}
         self.live_epoch = time.time_ns() // 1000  # changes when the bars stop being valid
+        # Ticks the listeners (bots, position guard) have not seen yet, oldest dropped first.
+        self._pending: deque[TickSnapshot] = deque(maxlen=PENDING_TICKS)
+        self._runner: asyncio.Task[None] | None = None
 
     def clear_live(self) -> None:
         """Another account prices differently: forget the running candles."""
         self._live.clear()
+        self._pending.clear()  # prices of another account must not reach the bots
         self.live_epoch = max(self.live_epoch + 1, time.time_ns() // 1000)
 
     def _update_live(self, tick: TickSnapshot) -> None:
@@ -170,8 +179,29 @@ class MarketDataGateway:
             except asyncio.QueueFull:
                 pass
 
-        for listener in list(self._listeners):
-            await listener(tick)
+        if not self._listeners:
+            return
+        self._pending.append(tick)
+        if self._runner is None or self._runner.done():
+            self._runner = asyncio.create_task(self._run_listeners(), name="tick-listeners")
+            # Normally they finish at once. A slow database or broker call must not hold up
+            # the next price, so after this short wait they carry on by themselves.
+            await asyncio.wait({self._runner}, timeout=LISTENER_WAIT_SECONDS)
+
+    async def _run_listeners(self) -> None:
+        while self._pending:
+            tick = self._pending.popleft()
+            for listener in list(self._listeners):
+                try:
+                    await listener(tick)
+                except Exception:
+                    logger.exception("Tick listener failed")
+
+    async def close(self) -> None:
+        self._pending.clear()
+        if self._runner is not None and not self._runner.done():
+            self._runner.cancel()
+            await asyncio.gather(self._runner, return_exceptions=True)
 
     def _update_bars(self, tick: TickSnapshot) -> None:
         ts = int(tick.source_timestamp.timestamp())

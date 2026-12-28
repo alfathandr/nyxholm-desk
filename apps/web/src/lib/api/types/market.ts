@@ -55,7 +55,7 @@ export interface TradingKillSwitchResetResult {
 }
 
 export interface TradingWsMessage {
-  type: "status" | "tick" | "extra_tick" | "autopilot_state" | "error";
+  type: "status" | "tick" | "extra_tick" | "trading" | "ping" | "autopilot_state" | "error";
   status?: TradingStatus;
   quote?: TradingQuote;
   account?: TradingAccount;

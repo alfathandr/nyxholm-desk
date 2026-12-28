@@ -695,10 +695,10 @@ class Journal:
         )
 
     def _maker(self, position_id: str, comment: str | None = None) -> dict[str, Any]:
-        from app.api.router import _bot_fields
+        from app.runtime import bot_fields
 
         origin = self._rt.origins.get_origin(position_id, comment)
-        fields = _bot_fields(self._rt, position_id, origin)
+        fields = bot_fields(self._rt, position_id, origin)
         return {"origin": origin, **fields}
 
     # -- booking closed positions ------------------------------------------------------------------

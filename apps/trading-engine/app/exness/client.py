@@ -96,8 +96,10 @@ logger = logging.getLogger("nyxholm.trading.exness")
 # is normal; a connection that delivers NO frame at all for this long is treated as dead and
 # reconnected (the TCP socket can stay open while the gateway stopped publishing).
 TICKS_IDLE_RECONNECT_SECONDS = 45.0
-TICKS_PING_INTERVAL_SECONDS = 10.0
-TICKS_PING_TIMEOUT_SECONDS = 10.0
+# A connection that silently stops passing data is noticed within 8 seconds.
+TICKS_PING_INTERVAL_SECONDS = 4.0
+TICKS_PING_TIMEOUT_SECONDS = 4.0
+TICKS_CLOSE_TIMEOUT_SECONDS = 1.0  # a dead connection never answers the closing handshake
 TICKS_RECONNECT_BACKOFF_MIN = 0.5
 TICKS_RECONNECT_BACKOFF_MAX = 5.0
 
@@ -1247,6 +1249,7 @@ class ExnessWsClient:
             "user_agent_header": USER_AGENT,
             "ping_interval": TICKS_PING_INTERVAL_SECONDS,
             "ping_timeout": TICKS_PING_TIMEOUT_SECONDS,
+            "close_timeout": TICKS_CLOSE_TIMEOUT_SECONDS,
         }
         if self._ws_connect is websockets.connect:
             kwargs["create_connection"] = _ExnessClientConnection

@@ -466,3 +466,26 @@ Diukur di Chromium tanpa GPU, CPU ponsel diperlambat 6 kali, 7 instrumen mengali
 Tanpa tick sama sekali sudah 18%. Sisa frame panjang berasal dari tick instrumen yang dibuka, yang masih menggambar ulang seluruh terminal. Langkah berikutnya bila masih terasa di HP asli: memecah `terminal.tsx` supaya harga hanya menggambar ulang bagian yang memakainya.
 
 Desktop (24%, tanpa frame panjang) sudah lancar sebelum dan sesudah. e2e web dan gateway: tidak ada kegagalan baru.
+
+## Optimasi koneksi, Fase 4: ketahanan koneksi
+
+| Hal | Sekarang |
+|---|---|
+| Pembaca tick | Tidak menunggu bot lebih dari 50 ms. Tick yang belum diproses bot diantrekan berurutan, paling banyak 20 |
+| Database | Kueri di jalur tick, loop autopilot, dan loop bot Python dijalankan di luar event loop |
+| Posisi dan order | Dikirim lewat WebSocket saat Exness mengabarkan perubahan. Polling order saat socket terbuka menjadi 60 detik |
+| Browser ke server | Engine mengirim denyut tiap 3 detik. Tanpa pesan 8 detik, browser menyambung ulang |
+| Engine ke Exness | Ping 4 detik, batas balasan 4 detik (sebelumnya 10 dan 10) |
+
+Bukti, semuanya di engine asli dengan Exness tiruan:
+
+| Uji | Sebelum | Sesudah |
+|---|---|---|
+| Database diperlambat 0,3 dtk per kueri: jeda harga median dan terburuk | 6,95 dan 18,19 dtk | 0,45 dan 1,07 dtk |
+| Koneksi ke Exness dibekukan 3 kali | tidak diukur | pulih dalam 7,5 sampai 9,5 dtk |
+| Koneksi browser dibekukan 3 kali | tidak terdeteksi | tersambung ulang dalam 9,1 sampai 9,3 dtk |
+
+Batasan:
+- Uji database lambat dilakukan tanpa posisi terbuka dan tanpa bot menyala. Saat keduanya aktif masih ada kueri sinkron di jalur order dan penjagaan posisi.
+- Ping 4 detik lebih peka. Bila VPS sering sibuk sampai event loop tertahan lebih dari 4 detik, log akan menunjukkan sambung ulang `keepalive ping timeout`.
+- Exness yang tetap membalas ping tetapi berhenti mengirim harga masih baru disambung ulang setelah 45 detik, supaya pasar tutup tidak memicu sambung ulang terus.

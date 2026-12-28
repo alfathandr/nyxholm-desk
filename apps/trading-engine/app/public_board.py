@@ -464,7 +464,7 @@ class PublicBoardBuilder:
     # -- positions and trades ----------------------------------------------------------------
 
     def _owner(self, pid: str, comment: str | None, account: str) -> BoardBot | None:
-        """Same source as ``_bot_fields`` of the owner's API, but an unknown owner stays unknown."""
+        """Same source as ``bot_fields`` of the owner's API, but an unknown owner stays unknown."""
         rt = self._rt
         bot = rt.pybots.store.owner_of(account, pid)
         origin = rt.origins.get_origin(pid, comment)
