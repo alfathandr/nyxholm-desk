@@ -196,7 +196,7 @@ export function useDraftLayer(o: {
                 aria-orientation={l.draggable ? "vertical" : undefined}
                 aria-label={`Pratinjau ${NAME[l.grip]} ${sym}`}
                 aria-valuenow={l.draggable ? l.num : undefined}
-                aria-valuetext={`${price(l.at, digits)}, ${text}`}
+                aria-valuetext={l.draggable ? `${price(l.at, digits)}, ${text}` : undefined}
                 className={l.draggable ? "nx-lvl-grip" : undefined}
                 style={l.draggable ? undefined : { display: "flex", gap: 6 }}
                 {...pull(g, l.grip, l.num, l.draggable)}

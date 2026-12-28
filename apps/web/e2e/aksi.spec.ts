@@ -535,8 +535,10 @@ test("pending order: digeser di chart, diubah dari panel, lalu dibatalkan", asyn
   await box.getByRole("button", { name: "Simpan" }).click();
   await expect(box).toHaveCount(0);
   expect(writes(mock).at(-1)!.body).toEqual({ price: "4470.00", stopLoss: "4462.00" });
+  await expect(page.getByRole("slider", { name: "Harga order" })).toBeVisible();
   await page.getByRole("button", { name: /^Batalkan Buy Limit/ }).click();
-  await expect(page.getByRole("slider")).toHaveCount(0);
+  /* Tab Order di samping chart menampilkan pratinjau order baru, yang bukan bagian dari order ini. */
+  await expect(page.getByRole("slider", { name: /^(?!Pratinjau )/ })).toHaveCount(0);
   expect(writes(mock).at(-1)).toMatchObject({ method: "DELETE", path: "/trading/orders/7001" });
 });
 

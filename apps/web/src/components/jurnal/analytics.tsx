@@ -233,13 +233,15 @@ export function HeatmapCard({
         </div>
       ) : null}
       <div className="jr-heat-wrap">
-        <div className="jr-heat" role="grid" aria-label="Matriks hari dan jam WIB">
-          <span className="caption nx-muted" />
-          {WIB_HOURS.map((h) => (
-            <span key={h} className="caption nx-muted nx-num" style={{ textAlign: "center" }}>
-              {h}
-            </span>
-          ))}
+        <div className="jr-heat" role="table" aria-label="Matriks hari dan jam WIB">
+          <div className="jr-heat-row" role="row">
+            <span role="columnheader" aria-label="Hari" />
+            {WIB_HOURS.map((h) => (
+              <span key={h} role="columnheader" className="caption nx-muted nx-num" style={{ textAlign: "center" }}>
+                {h}
+              </span>
+            ))}
+          </div>
           {days.map((d) => (
             <div key={d.key} className="jr-heat-row" role="row">
               <span className="caption nx-muted" role="rowheader">
@@ -259,18 +261,19 @@ export function HeatmapCard({
                       ? `color-mix(in srgb, var(--down) ${Math.round(intensity * 36)}%, var(--surface-2))`
                       : undefined;
                 return (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={!cell}
-                    aria-pressed={selected === k}
-                    className={cx("jr-heat-cell nx-num", t && `is-${t}`)}
-                    style={bg ? { background: bg } : undefined}
-                    title={cell ? `${d.full} ${hr}:00-${end}:00 WIB: ${money(cell.net, currency, true)} (${cell.trades} trade)` : `${d.full} ${hr}:00-${end}:00 WIB: belum ada trade`}
-                    onClick={() => setSelected(selected === k ? null : k)}
-                  >
-                    {cell ? shortMoney(cell.net) : ""}
-                  </button>
+                  <div key={k} role="cell" className="jr-heat-row">
+                    <button
+                      type="button"
+                      disabled={!cell}
+                      aria-pressed={selected === k}
+                      className={cx("jr-heat-cell nx-num", t && `is-${t}`)}
+                      style={bg ? { background: bg } : undefined}
+                      title={cell ? `${d.full} ${hr}:00-${end}:00 WIB: ${money(cell.net, currency, true)} (${cell.trades} trade)` : `${d.full} ${hr}:00-${end}:00 WIB: belum ada trade`}
+                      onClick={() => setSelected(selected === k ? null : k)}
+                    >
+                      {cell ? shortMoney(cell.net) : ""}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -315,7 +318,7 @@ export function BotCompareCard({
           Manual, AI Autopilot, dan tiap bot Python berdampingan. Tekan baris untuk menyaring jurnal.
         </p>
       </div>
-      <div className="jr-table-wrap">
+      <div className="jr-table-wrap" tabIndex={0} role="region" aria-label="Tabel perbandingan bot">
         <table className="jr-table">
           <thead>
             <tr className="caption nx-muted">
