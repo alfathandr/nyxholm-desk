@@ -6,6 +6,8 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from app.domain import TickSnapshot
 from app.market_data.gateway import PENDING_TICKS, MarketDataGateway
 
@@ -21,6 +23,11 @@ def _tick(bid: str) -> TickSnapshot:
         observed_at=at,
         source="exness_ws",
     )
+
+
+@pytest.fixture(autouse=True)
+def live_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.market_data.gateway.LISTENER_WAIT_SECONDS", 0.05)
 
 
 async def test_a_slow_listener_does_not_hold_up_the_next_price() -> None:
