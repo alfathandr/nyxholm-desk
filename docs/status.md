@@ -396,3 +396,32 @@ Permintaan pemilik, 28 Desember 2026.
   - `pnpm exec next typegen && pnpm exec tsc --noEmit && pnpm test`: 22/22 berkas, 218/218 test lulus.
   - `pnpm build`: lulus (17 rute termasuk `/hermes`).
 
+
+## Optimasi koneksi, Fase 1: uji data lampau dan kuota candle Exness
+
+Semua permintaan candle berbagi satu kuota per akun Exness. Sebelumnya siapa cepat dia dapat, dan satu gangguan sesaat menggagalkan seluruh uji data lampau.
+
+| Hal | Sekarang |
+|---|---|
+| Antrean kuota | Berprioritas: chart di layar, lalu bot dan order, lalu uji data lampau, lalu polling harga latar. Polling latar tidak menunggu dan tidak mengambil jatah terakhir |
+| Uji data lampau | 503, 502, timeout, dan putus jaringan dicoba lagi. Candle yang sudah tertutup disimpan di memori engine (paling banyak 150.000) dan dipakai uji berikutnya |
+| Harga instrumen tidak aktif | Bid dan ask diambil dengan satu permintaan (`price_type=both`), bukan dua |
+| `GET /candles` | Candle tidak menunggu H1 dan pivot harian lebih dari 0,3 detik. Yang terlambat memakai nilai terakhir, atau kosong pada tampilan pertama |
+| Ganti instrumen aktif | Gagal dengan HTTP 400 bila harga instrumen tujuan terakhir berasal dari REST. Sudah diperbaiki |
+| Layar uji | Bila 0 trade, alasan bot tidak entry ditampilkan |
+
+### Bukti
+
+Diukur di Exness tiruan lokal dengan kuota candle 2 per detik, latensi 60 ms, 503 pada permintaan kesembilan, dan hanya XAUUSD yang bergerak. Bukan VPS atau Exness asli.
+
+| Ukuran | Hasil |
+|---|---|
+| Uji 7, 14, 30 hari | Selesai tanpa galat: 35 sampai 36, 55, dan 100 sampai 118 detik |
+| Candle M5 setelah ganti instrumen, chart meminta lebih dulu | 0,39 detik |
+| Sama, didahului 7 permintaan chart kecil | 0,4 sampai 2,1 detik (sebelumnya 1,1 sampai 3,2). Target di bawah 1 detik belum tercapai untuk urutan ini |
+| `pytest` engine | 950 lulus, 1 gagal (`test_multi_instrument`, sudah gagal di `1efb342`) |
+| Web: lint, typecheck, unit, build | Lulus, 222 test |
+| `pnpm e2e` | 224 lulus, 20 gagal. Test yang sama gagal di `1efb342`. Dijalankan sebelum perbaikan ganti instrumen dan `/candles`, yang hanya mengubah engine |
+| `scripts/uji-gateway.sh` | 11 lulus, 2 gagal (`dua-akun`, `koneksi`), keduanya gagal di `1efb342`. Dijalankan sebelum perubahan `/candles` |
+
+`ruff check` masih melaporkan 7 baris terlalu panjang di `lab.py` dan `runtime.py`, sudah ada sebelumnya.
