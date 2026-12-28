@@ -142,7 +142,7 @@ const CRITICAL = new Set(CRITICAL_KEYS.map((k) => hashKey(k)));
 /** Batas frekuensi pembaruan indikator latensi agar tick cepat tidak memicu render ulang beruntun. */
 const TELEMETRY_MS = 1_000;
 /** Batas frekuensi penulisan tick-only ke cache React Query agar tidak memicu render ulang global. */
-const QUERY_TICK_MS = 250;
+const QUERY_TICK_MS = 1000;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;

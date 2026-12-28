@@ -42,6 +42,8 @@ const SUB = 64;
 const TIME = 20;
 const HIT_LINE = 12;
 const HIT_MARK = 16;
+/** Lama candle terakhir bergerak ke harga baru. */
+const GLIDE_MS = 150;
 
 type View = { n: number; end: number };
 type CandleSeries = Omit<ISeriesApi<"Custom", UTCTimestamp, CandlePoint>, "applyOptions"> & {
@@ -197,6 +199,7 @@ function Chart({
   /* Mesin chart mengabarkan rentang di frame berikutnya. Sesudah lebar berubah, kabar itu bisa berisi rentang lama, jadi hanya
      rentang dari sentuhan atau mouse yang dianggap zoom pengguna. */
   const byHand = useRef(false);
+  const glide = useRef(0);
   useLayoutEffect(() => {
     const el = host.current!;
     const chart = createChart(el, {
@@ -261,6 +264,7 @@ function Chart({
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       cancelAnimationFrame(hoverFrame);
+      cancelAnimationFrame(glide.current);
       theme.disconnect();
       el.removeEventListener("pointerdown", grab, true);
       api.current = null;
@@ -285,10 +289,29 @@ function Chart({
       old[old.length - 2] === candles[lastIdx - 1] &&
       timeOf(old[old.length - 1]!, old.length - 1) === timeOf(candles[lastIdx]!, lastIdx);
     if (fastTail) {
-      if (!same(old[old.length - 1], candles[lastIdx])) a.series.update(point(candles[lastIdx]!, lastIdx));
+      const from = old[lastIdx]!;
+      if (!same(from, candles[lastIdx])) {
+        cancelAnimationFrame(glide.current);
+        const end = point(candles[lastIdx]!, lastIdx);
+        if (from.c === end.o && from.c === end.c) a.series.update(end);
+        else if (dense || matchMedia("(prefers-reduced-motion: reduce)").matches) a.series.update(end);
+        else {
+          /* Hanya gambarnya yang bergerak bertahap, angka tetap harga asli. Tidak di ponsel: menggambar ulang tiap frame membuatnya tersendat. */
+          const start = performance.now();
+          const step = (now: number) => {
+            const k = Math.min(1, (now - start) / GLIDE_MS);
+            if (k >= 1) return a.series.update(end);
+            const c = from.c + (end.c - from.c) * k;
+            a.series.update({ ...end, c, h: Math.max(from.h, c), l: Math.min(from.l, c) });
+            glide.current = requestAnimationFrame(step);
+          };
+          glide.current = requestAnimationFrame(step);
+        }
+      }
       latest.current.applying = false;
       return;
     }
+    cancelAnimationFrame(glide.current);
     const tail = old && (grew === 0 || grew === 1) && old.every((c, i) => i === old.length - 1 || same(c, candles[i]));
     if (
       old &&
@@ -309,7 +332,7 @@ function Chart({
         (v) =>
           v && { ...v, end: v.end >= old.length - 0.01 ? candles.length + v.end - old.length : v.end + at - (old.length - 1) },
       );
-  }, [candles]);
+  }, [candles, dense]);
 
   useLayoutEffect(() => {
     api.current?.series.applyOptions({ mode, volume });

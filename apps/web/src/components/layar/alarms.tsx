@@ -7,7 +7,7 @@ import { fixed } from "@/lib/decimal";
 import { rung, waiting } from "@/lib/desk/alarms";
 import { useBusy } from "@/lib/desk/act";
 import { digitsOf, STOP } from "@/lib/desk/base";
-import { useAlarms, useDesk, useInstruments } from "@/lib/desk/data";
+import { useAlarms, useDesk, useInstrument } from "@/lib/desk/data";
 import { useLock } from "@/lib/desk/views";
 import { clock, price } from "@/lib/format";
 import { slots, useActions } from "./actions";
@@ -21,7 +21,7 @@ export function Alarms({ sym }: { sym: Symbol4 }) {
   const act = useActions();
   const lock = useLock();
   const busy = useBusy();
-  const { digits, quote } = useInstruments().find((i) => i.symbol === sym)!;
+  const { digits, quote } = useInstrument(sym);
   const [own, setOwn] = useState<{ sym: Symbol4; at: number } | null>(null);
   const at = own?.sym === sym ? own.at : (quote?.bid ?? 0) + STOP[sym];
   const list = waiting(q.data?.items);

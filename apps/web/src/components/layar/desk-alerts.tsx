@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { tradingApi } from "@/lib/api/trading";
 import type { TradingPosition } from "@/lib/api/types/trading";
 import { cash, ownerOf, symbolOf } from "@/lib/desk/base";
-import { useAccount, useAlarms, useChart, useDesk, useInstruments, usePositions, useSignal } from "@/lib/desk/data";
+import { useAccount, useAlarms, useChart, useDesk, useInstrument, usePositions, useSignal } from "@/lib/desk/data";
 import { EXIT } from "@/lib/desk/orders";
 import { settle } from "@/lib/desk/signal";
 import type { Tone } from "@/lib/desk/sound";
@@ -14,7 +14,7 @@ import { Alerts, type Push, type UseFeed, type UseHint } from "./alerts";
 
 const useFeed: UseFeed = (sym, tf) => {
   const { candles, full } = useChart(sym, tf, undefined, true);
-  const { quote, digits } = useInstruments().find((i) => i.symbol === sym)!;
+  const { quote, digits } = useInstrument(sym);
   return { candles, full, digits, spread: quote ? Math.max(0, quote.ask - quote.bid) : 0 };
 };
 
@@ -127,7 +127,7 @@ function LimitAlerts({ push }: { push: Push }) {
 
 /** Dihitung server walaupun kotaknya sedang disembunyikan. SL dan TP dicek juga dari harga yang berjalan. */
 const useHint: UseHint = (sym) => {
-  const view = useInstruments().find((i) => i.symbol === sym)!;
+  const view = useInstrument(sym);
   const { candles } = useChart(sym, "M5", undefined, true);
   const found = useSignal(view, true, true).data?.signal;
   const signal = useMemo(() => found && settle(found, candles, view.quote), [found, candles, view.quote]);

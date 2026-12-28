@@ -443,3 +443,26 @@ Sebelumnya browser menghitung candle berjalan dari candle REST ditambah harga Bi
 REST tetap diambil tiap 15 detik sebagai pencocokan.
 
 Bukti: di engine asli dengan Exness tiruan, 159 tick selama 80 detik melewati satu pergantian menit tanpa High turun atau Low naik, dan candle sebelumnya ikut terkirim. Penggabungan di browser diuji dengan unit test (225 lulus). Belum dilihat di layar dengan Exness asli.
+
+## Optimasi koneksi, Fase 3: chart halus
+
+DoD (beban ponsel sekitar 25% dan tanpa frame di atas 50 ms) **belum tercapai**.
+
+| Hal | Sekarang |
+|---|---|
+| Tick instrumen lain | Tidak menggambar ulang terminal lagi (`useInstrument`) |
+| Render | React Compiler aktif (`reactCompiler` di `next.config.ts`) |
+| Cache `status` | Diperbarui sekali per detik. Harga order di tiket memakai tick langsung |
+| Gerak candle | Di tablet dan desktop candle terakhir bergerak 150 ms ke harga baru. Hanya gambar, mati bila "kurangi gerak" aktif. Di ponsel tidak dipakai karena terlalu berat |
+
+Diukur di Chromium tanpa GPU, CPU ponsel diperlambat 6 kali, 7 instrumen mengalir:
+
+| Ponsel | Sebelum | Sesudah |
+|---|---|---|
+| Main thread | 90% | 40% |
+| Frame terlama | 200 ms | 133 ms (di antara pengukuran 83 sampai 133) |
+| Frame di atas 50 ms per 6 detik | 52 | 7 |
+
+Tanpa tick sama sekali sudah 18%. Sisa frame panjang berasal dari tick instrumen yang dibuka, yang masih menggambar ulang seluruh terminal. Langkah berikutnya bila masih terasa di HP asli: memecah `terminal.tsx` supaya harga hanya menggambar ulang bagian yang memakainya.
+
+Desktop (24%, tanpa frame panjang) sudah lancar sebelum dan sesudah. e2e web dan gateway: tidak ada kegagalan baru.
