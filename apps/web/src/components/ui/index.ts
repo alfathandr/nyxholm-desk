@@ -30,3 +30,4 @@ export { AiHud, AiPlanCard, DecisionLogItem, ChatMessage, ChatComposer, AiFeed, 
 export { Wordmark, ShareCard, ShareSheet } from "./share";
 export { ChartBotFilter, OrderLevels, ChartToolbar, DrawingTools, IndicatorList, EventRow } from "./chart";
 export { PriceChart } from "./price-chart";
+export { Markdown } from "./markdown";

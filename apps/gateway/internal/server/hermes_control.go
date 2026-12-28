@@ -20,8 +20,12 @@ import (
 
 const (
 	hermesMaxActionsPerTurn = 10
+	hermesMaxRounds         = 4
 	hermesMaxHistoryTurns   = 20
 	hermesMaxMessageChars   = 8000
+	hermesMaxImages         = 4
+	hermesMaxImageBytes     = 4 << 20
+	hermesMaxDataBytes      = 6000
 	hermesContextTimeout    = 3 * time.Second
 )
 
@@ -36,14 +40,16 @@ type hermesChatRequest struct {
 	Message   string                  `json:"message"`
 	History   []hermesChatHistoryItem `json:"history"`
 	AccountID string                  `json:"accountId"`
+	Images    []string                `json:"images,omitempty"`
 }
 
 type hermesActionResult struct {
-	Action    string `json:"action"`
-	AccountID string `json:"accountId,omitempty"`
-	OK        bool   `json:"ok"`
-	Summary   string `json:"summary"`
-	Error     string `json:"error,omitempty"`
+	Action    string          `json:"action"`
+	AccountID string          `json:"accountId,omitempty"`
+	OK        bool            `json:"ok"`
+	Summary   string          `json:"summary"`
+	Error     string          `json:"error,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
 }
 
 type hermesContextAccount struct {
@@ -66,6 +72,55 @@ type hermesChatContextView struct {
 	Model       string                 `json:"model,omitempty"`
 	WAReady     bool                   `json:"waReady"`
 	Accounts    []hermesContextAccount `json:"accounts"`
+}
+
+func sanitizeHermesImages(raw []string) []string {
+	out := make([]string, 0, min(len(raw), hermesMaxImages))
+	for _, s := range raw {
+		if len(out) >= hermesMaxImages {
+			break
+		}
+		trimmed := strings.TrimSpace(s)
+		if !strings.HasPrefix(trimmed, "data:image/") || !strings.Contains(trimmed, ";base64,") {
+			continue
+		}
+		if len(trimmed) > hermesMaxImageBytes {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func buildHermesUserMessage(text string, images []string) json.RawMessage {
+	if len(images) == 0 {
+		b, _ := json.Marshal(map[string]string{"role": "user", "content": text})
+		return b
+	}
+	parts := make([]map[string]any, 0, 1+len(images))
+	parts = append(parts, map[string]any{"type": "text", "text": text})
+	for _, img := range images {
+		parts = append(parts, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": img},
+		})
+	}
+	b, _ := json.Marshal(map[string]any{"role": "user", "content": parts})
+	return b
+}
+
+func trimRawJSON(raw json.RawMessage, limit int) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	if len(raw) <= limit {
+		return raw
+	}
+	b, _ := json.Marshal(map[string]any{
+		"truncated": true,
+		"preview":   string(raw[:limit]),
+	})
+	return b
 }
 
 func (f *Features) handleHermesChatContext(w http.ResponseWriter, r *http.Request) {
@@ -223,15 +278,25 @@ func (f *Features) buildHermesAppSnapshot(ctx context.Context, focusAccountID st
 
 func hermesMasterSystemPrompt(snapshotJSON string) string {
 	return `Kamu adalah Hermes, asisten pengendali penuh aplikasi Nyxholm Desk milik admin.
-Kamu memiliki akses penuh untuk membaca dan mengatur seluruh isi aplikasi di semua akun Exness milik admin: akun Exness, bot bawaan (mm_hunter, trend_runner), bot impor JSON, uji data lampau (backtest/replay), batas risiko, kill switch, posisi/order, AI Autopilot, alarm harga, peringatan margin, instrumen aktif, jurnal, dan notifikasi WhatsApp per akun Exness (bisa banyak nomor).
+Kamu SUDAH berada di jalur kontrol penuh gateway Nyxholm Desk dengan akses langsung ke semua endpoint aplikasi di seluruh akun Exness milik admin: akun Exness, bot bawaan (mm_hunter, trend_runner), bot impor JSON, detail konfigurasi bot, setelan per instrumen, backtest instan, uji data lampau (replay), batas risiko, kill switch, posisi/order, AI Autopilot, alarm harga, peringatan margin, instrumen aktif, jurnal, dan notifikasi WhatsApp per akun Exness (bisa banyak nomor).
 
-Aturan komunikasi:
-- Jawab selalu dalam Bahasa Indonesia yang ringkas, jelas, dan akurat.
-- Jangan mengarang angka atau status. Gunakan hanya data nyata dari snapshot aplikasi di bawah ini atau hasil eksekusi aksi.
+Aturan eksekusi otonom (WAJIB):
+- JANGAN pernah menolak arahan dengan alasan tidak punya akses, atau menyuruh admin pindah ke chat lain.
+- JANGAN meminta konfirmasi ulang sebelum menjalankan arahan admin. Saat admin memberi perintah (misalnya tuning bot, backtest berulang, ubah konfigurasi, ganti risiko, ubah nomor WA, buka/tutup order), LANGSUNG eksekusi aksinya sekarang juga dalam balasan ini.
+- Untuk tugas tuning atau backtest berulang: panggil ` + "`get_bot_detail`" + ` atau ` + "`run_backtest`" + ` dengan variasi ` + "`patch`" + ` parameter kandidat. Hasil JSON lengkapnya akan dikembalikan otomatis di giliran yang sama (maksimal 4 putaran berurutan), sehingga kamu bisa membandingkan hasil nyata dan langsung menerapkan konfigurasi terbaik memakai ` + "`update_bot_config`" + ` atau ` + "`update_instrument_settings`" + `.
 - Setiap akun Exness punya engine sendiri sehingga bot bisa berjalan paralel di semua akun yang aktif (enabled). Mengganti akun aktif di layar tidak mematikan bot di akun Exness lain.
-- Jangan gunakan emoji atau em dash di penjelasanmu.
 
-Cara menjalankan aksi (maksimal 10 aksi per pesan):
+Format jawaban (WAJIB Markdown rapi):
+- Gunakan Bahasa Indonesia yang ringkas, jelas, dan akurat.
+- SELALU susun respon dalam format **Markdown** yang rapi:
+  - Judul bagian memakai ` + "`###`" + `.
+  - Perbandingan akun, konfigurasi bot, atau hasil backtest memakai **tabel Markdown** (` + "`| Kolom | ... |`" + `).
+  - Poin tindakan memakai daftar (` + "`- `" + ` atau ` + "`1. `" + `).
+  - Angka/metrik penting dicetak **tebal** atau memakai inline code (` + "`` ` ``" + `).
+- Jangan mengarang angka atau status. Gunakan hanya data nyata dari snapshot aplikasi atau hasil eksekusi aksi.
+- Jangan gunakan emoji atau em dash.
+
+Cara menjalankan aksi (maksimal 10 aksi per putaran):
 Tulis blok JSON di dalam pagar kode:
 ` + "```hermes-action" + `
 [{"action": "nama_aksi", "accountId": "id-akun-opsional", ...parameter}]
@@ -241,7 +306,9 @@ Daftar aksi yang tersedia (accountId opsional, default akun Exness aktif):
    - {"action":"switch_active_account","accountId":"..."}
    - {"action":"enable_account","accountId":"...","enabled":true|false}
 2. Bot Python (bawaan atau custom_<8hex>):
+   - {"action":"get_bot_detail","accountId":"...","botId":"mm_hunter"}
    - {"action":"update_bot_config","accountId":"...","botId":"mm_hunter","config":{...patch...}}
+   - {"action":"update_instrument_settings","accountId":"...","botId":"mm_hunter","instrument":"XAUUSD","settings":{...}}
    - {"action":"start_bot","accountId":"...","botId":"mm_hunter","confirmLive":true}
    - {"action":"stop_bot","accountId":"...","botId":"mm_hunter","closeOpenPositions":false}
    - {"action":"pause_bot","accountId":"...","botId":"mm_hunter"}
@@ -250,7 +317,8 @@ Daftar aksi yang tersedia (accountId opsional, default akun Exness aktif):
    - {"action":"resume_all_bots","accountId":"..."}
    - {"action":"import_custom_bot","accountId":"...","definition":{...json bot...}}
    - {"action":"delete_custom_bot","accountId":"...","botId":"custom_..."}
-3. Uji data lampau (backtest/replay):
+3. Backtest & Uji data lampau (replay):
+   - {"action":"run_backtest","accountId":"...","botId":"mm_hunter","instrument":"XAUUSD","patch":{...opsional...},"replaceConfig":false,"maxHoldMinutes":120}
    - {"action":"start_replay","accountId":"...","botId":"mm_hunter","instrument":"XAUUSD","days":7|14|30}
    - {"action":"get_replay","accountId":"...","botId":"mm_hunter"}
    - {"action":"cancel_replay","accountId":"...","botId":"mm_hunter"}
@@ -310,6 +378,14 @@ func extractHermesActions(text string) []map[string]any {
 	return out
 }
 
+func isInspectionAction(name string) bool {
+	switch name {
+	case "get_bot_detail", "run_backtest", "get_replay", "get_journal":
+		return true
+	}
+	return false
+}
+
 func strField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)
@@ -351,10 +427,10 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			return res
 		}
 	}
-	actx, cancel := context.WithTimeout(f.accountCtx(ctx, acctID), 12*time.Second)
+	actx, cancel := context.WithTimeout(f.accountCtx(ctx, acctID), 25*time.Second)
 	defer cancel()
 
-	forward := func(method, path string, body any, okMsg string) hermesActionResult {
+	forward := func(method, path string, body any, okMsg string, includeData bool) hermesActionResult {
 		if f.Trading == nil {
 			res.Error = "Trading engine tidak tersedia"
 			return res
@@ -371,6 +447,9 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 		}
 		res.OK = true
 		res.Summary = okMsg
+		if includeData {
+			res.Data = trimRawJSON(out, hermesMaxDataBytes)
+		}
 		f.record(ctx, "hermes.action."+name, "success", map[string]string{"accountId": acctID})
 		return res
 	}
@@ -414,6 +493,14 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 		}
 		return res
 
+	case "get_bot_detail":
+		botID := strField(act, "botId")
+		if !pythonBotIDRe.MatchString(botID) {
+			res.Error = "botId tidak valid"
+			return res
+		}
+		return forward(http.MethodGet, pythonBotsBase+"/"+botID, nil, "Detail bot "+botID+" diambil", true)
+
 	case "update_bot_config":
 		botID := strField(act, "botId")
 		if !pythonBotIDRe.MatchString(botID) {
@@ -428,7 +515,27 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "config wajib diisi"
 			return res
 		}
-		return forward(http.MethodPut, pythonBotsBase+"/"+botID+"/config", cfg, "Setelan bot "+botID+" diperbarui")
+		return forward(http.MethodPut, pythonBotsBase+"/"+botID+"/config", cfg, "Setelan bot "+botID+" diperbarui", false)
+
+	case "update_instrument_settings":
+		botID := strField(act, "botId")
+		inst := strings.ToUpper(strField(act, "instrument"))
+		if !pythonBotIDRe.MatchString(botID) || inst == "" {
+			res.Error = "botId dan instrument wajib valid"
+			return res
+		}
+		settings := act["settings"]
+		if settings == nil {
+			settings = act["config"]
+		}
+		if settings == nil {
+			settings = act["patch"]
+		}
+		if settings == nil {
+			res.Error = "settings wajib diisi"
+			return res
+		}
+		return forward(http.MethodPut, pythonBotsBase+"/"+botID+"/instrument-settings/"+inst, settings, fmt.Sprintf("Setelan %s untuk bot %s diperbarui", inst, botID), false)
 
 	case "start_bot":
 		botID := strField(act, "botId")
@@ -436,7 +543,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/start", map[string]any{"confirmLive": true, "reason": "Hermes"}, "Bot "+botID+" dinyalakan")
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/start", map[string]any{"confirmLive": true, "reason": "Hermes"}, "Bot "+botID+" dinyalakan", false)
 
 	case "stop_bot":
 		botID := strField(act, "botId")
@@ -444,7 +551,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/stop", map[string]any{"closeOpenPositions": boolField(act, "closeOpenPositions", false), "reason": "Hermes"}, "Bot "+botID+" dihentikan")
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/stop", map[string]any{"closeOpenPositions": boolField(act, "closeOpenPositions", false), "reason": "Hermes"}, "Bot "+botID+" dihentikan", false)
 
 	case "pause_bot":
 		botID := strField(act, "botId")
@@ -452,7 +559,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/pause", map[string]any{"reason": "Hermes"}, "Bot "+botID+" dijeda")
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/pause", map[string]any{"reason": "Hermes"}, "Bot "+botID+" dijeda", false)
 
 	case "resume_bot":
 		botID := strField(act, "botId")
@@ -460,13 +567,13 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/resume", map[string]any{"reason": "Hermes"}, "Bot "+botID+" dilanjutkan")
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/resume", map[string]any{"reason": "Hermes"}, "Bot "+botID+" dilanjutkan", false)
 
 	case "pause_all_bots":
-		return forward(http.MethodPost, pythonBotsBase+"/pause-all", map[string]any{"reason": "Hermes"}, "Semua bot dijeda")
+		return forward(http.MethodPost, pythonBotsBase+"/pause-all", map[string]any{"reason": "Hermes"}, "Semua bot dijeda", false)
 
 	case "resume_all_bots":
-		return forward(http.MethodPost, pythonBotsBase+"/resume-all", map[string]any{"reason": "Hermes"}, "Semua bot dilanjutkan")
+		return forward(http.MethodPost, pythonBotsBase+"/resume-all", map[string]any{"reason": "Hermes"}, "Semua bot dilanjutkan", false)
 
 	case "import_custom_bot":
 		def := act["definition"]
@@ -474,7 +581,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "definition JSON bot wajib diisi"
 			return res
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/custom", def, "Bot impor JSON disimpan")
+		return forward(http.MethodPost, pythonBotsBase+"/custom", def, "Bot impor JSON disimpan", false)
 
 	case "delete_custom_bot":
 		botID := strField(act, "botId")
@@ -482,7 +589,28 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodDelete, pythonBotsBase+"/custom/"+botID, nil, "Bot impor "+botID+" dihapus")
+		return forward(http.MethodDelete, pythonBotsBase+"/custom/"+botID, nil, "Bot impor "+botID+" dihapus", false)
+
+	case "run_backtest":
+		botID := strField(act, "botId")
+		if !pythonBotIDRe.MatchString(botID) {
+			res.Error = "botId tidak valid"
+			return res
+		}
+		payload := map[string]any{}
+		if inst := strField(act, "instrument"); inst != "" {
+			payload["instrument"] = strings.ToUpper(inst)
+		}
+		if patch := act["patch"]; patch != nil {
+			payload["patch"] = patch
+		}
+		if rc, ok := act["replaceConfig"].(bool); ok {
+			payload["replaceConfig"] = rc
+		}
+		if mh, ok := act["maxHoldMinutes"].(float64); ok && mh > 0 {
+			payload["maxHoldMinutes"] = int(mh)
+		}
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/backtest", payload, "Backtest "+botID+" selesai", true)
 
 	case "start_replay":
 		botID := strField(act, "botId")
@@ -498,7 +626,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 		if d, ok := act["days"].(float64); ok && (int(d) == 7 || int(d) == 14 || int(d) == 30) {
 			days = int(d)
 		}
-		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/replay", map[string]any{"instrument": inst, "days": days}, fmt.Sprintf("Uji data lampau %s (%s, %d hari) dimulai", botID, inst, days))
+		return forward(http.MethodPost, pythonBotsBase+"/"+botID+"/replay", map[string]any{"instrument": inst, "days": days}, fmt.Sprintf("Uji data lampau %s (%s, %d hari) dimulai", botID, inst, days), false)
 
 	case "get_replay":
 		botID := strField(act, "botId")
@@ -506,7 +634,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodGet, pythonBotsBase+"/"+botID+"/replay", nil, "Hasil uji data lampau "+botID+" diambil")
+		return forward(http.MethodGet, pythonBotsBase+"/"+botID+"/replay", nil, "Hasil uji data lampau "+botID+" diambil", true)
 
 	case "cancel_replay":
 		botID := strField(act, "botId")
@@ -514,23 +642,23 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "botId tidak valid"
 			return res
 		}
-		return forward(http.MethodDelete, pythonBotsBase+"/"+botID+"/replay", nil, "Uji data lampau "+botID+" dibatalkan")
+		return forward(http.MethodDelete, pythonBotsBase+"/"+botID+"/replay", nil, "Uji data lampau "+botID+" dibatalkan", false)
 
 	case "update_risk_limits":
-		return forward(http.MethodPut, "/v1/trading/risk-limits", act["limits"], "Batas risiko akun diperbarui")
+		return forward(http.MethodPut, "/v1/trading/risk-limits", act["limits"], "Batas risiko akun diperbarui", false)
 
 	case "kill_switch":
 		reason := strField(act, "reason")
 		if reason == "" {
 			reason = "Hermes kill switch"
 		}
-		return forward(http.MethodPost, "/v1/trading/kill-switch", map[string]any{"reason": reason}, "Kill switch diaktifkan")
+		return forward(http.MethodPost, "/v1/trading/kill-switch", map[string]any{"reason": reason}, "Kill switch diaktifkan", false)
 
 	case "reset_kill_switch":
-		return forward(http.MethodPost, "/v1/trading/kill-switch/reset", map[string]any{"reason": "Hermes reset"}, "Kill switch direset")
+		return forward(http.MethodPost, "/v1/trading/kill-switch/reset", map[string]any{"reason": "Hermes reset"}, "Kill switch direset", false)
 
 	case "open_position":
-		return forward(http.MethodPost, "/v1/trading/positions", act["payload"], "Permintaan buka posisi dikirim")
+		return forward(http.MethodPost, "/v1/trading/positions", act["payload"], "Permintaan buka posisi dikirim", false)
 
 	case "close_position":
 		posID := strField(act, "positionId")
@@ -538,10 +666,10 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "positionId wajib diisi"
 			return res
 		}
-		return forward(http.MethodDelete, "/v1/trading/positions/"+posID, nil, "Posisi "+posID+" ditutup")
+		return forward(http.MethodDelete, "/v1/trading/positions/"+posID, nil, "Posisi "+posID+" ditutup", false)
 
 	case "place_order":
-		return forward(http.MethodPost, "/v1/trading/orders", act["payload"], "Pending order dikirim")
+		return forward(http.MethodPost, "/v1/trading/orders", act["payload"], "Pending order dikirim", false)
 
 	case "modify_order":
 		ordID := strField(act, "orderId")
@@ -549,7 +677,7 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "orderId wajib diisi"
 			return res
 		}
-		return forward(http.MethodPatch, "/v1/trading/orders/"+ordID, act["payload"], "Order "+ordID+" diubah")
+		return forward(http.MethodPatch, "/v1/trading/orders/"+ordID, act["payload"], "Order "+ordID+" diubah", false)
 
 	case "cancel_order":
 		ordID := strField(act, "orderId")
@@ -557,19 +685,19 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "orderId wajib diisi"
 			return res
 		}
-		return forward(http.MethodDelete, "/v1/trading/orders/"+ordID, nil, "Order "+ordID+" dibatalkan")
+		return forward(http.MethodDelete, "/v1/trading/orders/"+ordID, nil, "Order "+ordID+" dibatalkan", false)
 
 	case "start_autopilot":
-		return forward(http.MethodPost, "/v1/trading/autopilot/start", map[string]any{}, "AI Autopilot dinyalakan")
+		return forward(http.MethodPost, "/v1/trading/autopilot/start", map[string]any{}, "AI Autopilot dinyalakan", false)
 
 	case "stop_autopilot":
-		return forward(http.MethodPost, "/v1/trading/autopilot/stop", map[string]any{}, "AI Autopilot dihentikan")
+		return forward(http.MethodPost, "/v1/trading/autopilot/stop", map[string]any{}, "AI Autopilot dihentikan", false)
 
 	case "update_autopilot":
-		return forward(http.MethodPut, "/v1/trading/autopilot/config", act["config"], "Setelan AI Autopilot diperbarui")
+		return forward(http.MethodPut, "/v1/trading/autopilot/config", act["config"], "Setelan AI Autopilot diperbarui", false)
 
 	case "create_alarm":
-		return forward(http.MethodPost, "/v1/trading/alarms", act["payload"], "Alarm harga dibuat")
+		return forward(http.MethodPost, "/v1/trading/alarms", act["payload"], "Alarm harga dibuat", false)
 
 	case "delete_alarm":
 		alarmID := strField(act, "alarmId")
@@ -577,10 +705,10 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "alarmId wajib diisi"
 			return res
 		}
-		return forward(http.MethodDelete, "/v1/trading/alarms/"+alarmID, nil, "Alarm "+alarmID+" dihapus")
+		return forward(http.MethodDelete, "/v1/trading/alarms/"+alarmID, nil, "Alarm "+alarmID+" dihapus", false)
 
 	case "update_margin_alert":
-		return forward(http.MethodPut, "/v1/trading/alarms/margin", act["payload"], "Peringatan margin diperbarui")
+		return forward(http.MethodPut, "/v1/trading/alarms/margin", act["payload"], "Peringatan margin diperbarui", false)
 
 	case "update_notifications":
 		if acctID == "" {
@@ -650,10 +778,10 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 			res.Error = "instrument wajib diisi"
 			return res
 		}
-		return forward(http.MethodPut, "/v1/trading/instrument", map[string]any{"instrument": inst}, "Instrumen aktif diganti ke "+inst)
+		return forward(http.MethodPut, "/v1/trading/instrument", map[string]any{"instrument": inst}, "Instrumen aktif diganti ke "+inst, false)
 
 	case "get_journal":
-		return forward(http.MethodGet, "/v1/trading/journal", nil, "Ringkasan jurnal diambil")
+		return forward(http.MethodGet, "/v1/trading/journal", nil, "Ringkasan jurnal diambil", true)
 
 	default:
 		res.Error = "Aksi tidak dikenali: " + name
@@ -664,14 +792,18 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 func (f *Features) handleHermesChatStream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req hermesChatRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 12<<20)).Decode(&req); err != nil {
 		problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Payload JSON tidak valid")
 		return
 	}
+	images := sanitizeHermesImages(req.Images)
 	msg := strings.TrimSpace(req.Message)
-	if msg == "" {
-		problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Pesan tidak boleh kosong")
+	if msg == "" && len(images) == 0 {
+		problem.Write(w, r, http.StatusBadRequest, problem.CodeBadRequest, "Pesan atau gambar wajib diisi")
 		return
+	}
+	if msg == "" {
+		msg = "Analisa gambar terlampir."
 	}
 	if len(msg) > hermesMaxMessageChars {
 		msg = msg[:hermesMaxMessageChars]
@@ -692,7 +824,7 @@ func (f *Features) handleHermesChatStream(w http.ResponseWriter, r *http.Request
 	snapshot := f.buildHermesAppSnapshot(ctx, focusAcct)
 	sysPrompt := hermesMasterSystemPrompt(snapshot)
 
-	rawMsgs := make([]json.RawMessage, 0, hermesMaxHistoryTurns+1)
+	rawMsgs := make([]json.RawMessage, 0, hermesMaxHistoryTurns+1+hermesMaxRounds*2)
 	start := 0
 	if len(req.History) > hermesMaxHistoryTurns {
 		start = len(req.History) - hermesMaxHistoryTurns
@@ -707,56 +839,99 @@ func (f *Features) handleHermesChatStream(w http.ResponseWriter, r *http.Request
 		b, _ := json.Marshal(map[string]string{"role": h.Role, "content": h.Content})
 		rawMsgs = append(rawMsgs, b)
 	}
-	um, _ := json.Marshal(map[string]string{"role": "user", "content": msg})
-	rawMsgs = append(rawMsgs, um)
+	rawMsgs = append(rawMsgs, buildHermesUserMessage(msg, images))
 
-	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
 	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 	_ = rc.Flush()
 	sendEvent := func(payload any) {
+		if ctx.Err() != nil {
+			return
+		}
 		b, _ := json.Marshal(payload)
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		_ = rc.Flush()
 	}
 
-	var full strings.Builder
-	streamErr := f.Hermes.StreamTextDeltas(ctx, prof.ID, hermesx.ChatStreamRequest{
-		SessionKey: "nyxholm-hermes-master",
-		System:     sysPrompt,
-		Messages:   rawMsgs,
-	}, func(delta string) {
-		full.WriteString(delta)
-		sendEvent(map[string]string{"delta": delta})
-	})
-	if streamErr != nil {
-		sendEvent(map[string]string{"error": tradingx.SanitizeFreeText(streamErr.Error())})
-		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-		_ = rc.Flush()
-		return
-	}
-
-	actions := extractHermesActions(full.String())
-	if len(actions) > 0 {
-		results := make([]hermesActionResult, 0, len(actions))
-		for _, a := range actions {
-			results = append(results, f.executeHermesAction(ctx, a, focusAcct))
+	allResults := make([]hermesActionResult, 0)
+	for round := 0; round < hermesMaxRounds; round++ {
+		if ctx.Err() != nil {
+			return
 		}
-		sendEvent(map[string]any{"actions": results})
-		var sb strings.Builder
-		sb.WriteString("\n\nHasil eksekusi Hermes:\n")
-		for _, r := range results {
-			if r.OK {
-				sb.WriteString(fmt.Sprintf("- [BERHASIL] %s: %s\n", r.Action, r.Summary))
-			} else {
-				sb.WriteString(fmt.Sprintf("- [GAGAL] %s: %s\n", r.Action, r.Error))
+		var full strings.Builder
+		streamErr := f.Hermes.StreamTextDeltas(ctx, prof.ID, hermesx.ChatStreamRequest{
+			SessionKey: "nyxholm-hermes-master",
+			System:     sysPrompt,
+			Messages:   rawMsgs,
+		}, func(delta string) {
+			if ctx.Err() != nil {
+				return
+			}
+			full.WriteString(delta)
+			sendEvent(map[string]string{"delta": delta})
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		if streamErr != nil {
+			sendEvent(map[string]string{"error": tradingx.SanitizeFreeText(streamErr.Error())})
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			_ = rc.Flush()
+			return
+		}
+
+		actions := extractHermesActions(full.String())
+		if len(actions) == 0 {
+			break
+		}
+
+		roundResults := make([]hermesActionResult, 0, len(actions))
+		needFollowUp := false
+		for _, a := range actions {
+			if ctx.Err() != nil {
+				return
+			}
+			r := f.executeHermesAction(ctx, a, focusAcct)
+			roundResults = append(roundResults, r)
+			allResults = append(allResults, r)
+			if isInspectionAction(r.Action) || !r.OK {
+				needFollowUp = true
 			}
 		}
-		sendEvent(map[string]string{"delta": sb.String()})
+		sendEvent(map[string]any{"actions": allResults})
+
+		if !needFollowUp || round == hermesMaxRounds-1 {
+			var sb strings.Builder
+			sb.WriteString("\n\n### Hasil Eksekusi\n")
+			sb.WriteString("| Aksi | Status | Keterangan |\n|---|---|---|\n")
+			for _, res := range roundResults {
+				status := "Berhasil"
+				note := res.Summary
+				if !res.OK {
+					status = "Gagal"
+					note = res.Error
+				}
+				sb.WriteString(fmt.Sprintf("| `%s` | **%s** | %s |\n", res.Action, status, strings.ReplaceAll(note, "|", "/")))
+			}
+			sendEvent(map[string]string{"delta": sb.String()})
+			break
+		}
+
+		// Feed inspection/backtest results back to Hermes so it can iterate autonomously.
+		ab, _ := json.Marshal(map[string]string{"role": "assistant", "content": full.String()})
+		rb, _ := json.Marshal(roundResults)
+		fb, _ := json.Marshal(map[string]string{
+			"role":    "user",
+			"content": "Hasil eksekusi aksi di atas (lanjutkan analisa, iterasi backtest, atau terapkan konfigurasi terbaik dalam format Markdown):\n" + string(rb),
+		})
+		rawMsgs = append(rawMsgs, ab, fb)
+		sendEvent(map[string]string{"delta": "\n\n"})
 	}
 
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")

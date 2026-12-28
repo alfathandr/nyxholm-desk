@@ -75,6 +75,7 @@ export function Feed({
       enabled={aiEnabled(ai.data)}
       {...acts}
       onSend={chat.send}
+      onStop={chat.stop}
       busy={chat.busy}
       commands={COMMANDS}
       locked={!!lock}

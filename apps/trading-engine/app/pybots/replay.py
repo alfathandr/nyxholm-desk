@@ -28,7 +28,7 @@ logger = logging.getLogger("nyxholm.pybots.replay")
 NO_QUOTES = 4004  # MARKET_NO_QUOTES: nothing traded in the range, such as a weekend
 # Candles before the first tested minute, enough for the slowest indicator (320 bars, weekends).
 WARM_UP = {"M1": 3, "M5": 5, "M15": 10, "H1": 25, "H4": 90}
-FETCH_PAUSE = 0.25  # leaves room in the broker's request limit for the live chart and the bots
+FETCH_PAUSE = 0.65  # stays under Exness's 2/1.0s getCandleHistory limit and leaves room for live polls
 WORK_SLICE = 0.02  # seconds of calculation before the thread steps aside for the same time
 
 LIMITATIONS = [
@@ -223,7 +223,7 @@ class ReplayDesk:
     async def _part(
         self, rest: Any, symbol: str, tf: Any, frm: datetime, to: datetime
     ) -> list[dict[str, Any]]:
-        for attempt in range(6):
+        for attempt in range(12):
             if self._cancel.is_set():
                 raise Cancelled
             try:
@@ -232,9 +232,14 @@ class ReplayDesk:
                 )
                 return rows
             except ExnessRateLimitError:
-                if attempt == 5:
+                if attempt == 11:
                     raise
-                await asyncio.sleep(2 * (attempt + 1))
+                delay = min(5.0, 0.8 * (attempt + 1))
+                steps = max(1, int(delay / 0.1))
+                for _ in range(steps):
+                    if self._cancel.is_set():
+                        raise Cancelled from None
+                    await asyncio.sleep(delay / steps)
             except ExnessError as exc:
                 if exc.code == NO_QUOTES:
                     return []

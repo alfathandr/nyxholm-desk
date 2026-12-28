@@ -626,16 +626,20 @@ export interface ChatMessageProps {
   time: string;
   model?: string;
   streaming?: boolean;
+  images?: string[];
+  markdown?: boolean;
   children: ReactNode;
 }
 export interface ChatComposerProps {
   value?: string;
   onChange?: (v: string) => void;
-  onSend?: (v: string) => void;
+  onSend?: (v: string, images?: string[]) => void;
+  onStop?: () => void;
   prompts?: string[];
-  commands?: { cmd: string; desc: string }[];
+  commands?: { cmd: string; desc: string; takesArgs?: boolean }[];
   streaming?: boolean;
   disabled?: boolean;
+  allowImages?: boolean;
   placeholder?: string;
 }
 
@@ -720,6 +724,8 @@ export type AiFeedItem =
       text: string;
       model?: string;
       streaming?: boolean;
+      images?: string[];
+      markdown?: boolean;
     }
   | {
       id: string | number;
@@ -742,14 +748,16 @@ export interface AiFeedProps {
   enabled?: boolean;
   onToggle?: (v: boolean) => void;
   onScan?: () => void;
-  onSend?: (text: string) => void;
+  onSend?: (text: string, images?: string[]) => void;
+  onStop?: () => void;
   busy?: boolean;
   /** Saklar AI, scan, dan chat tidak bisa dipakai. */
   locked?: boolean;
   /** Saklar AI sedang diproses server. Chat tetap bisa dipakai. */
   switching?: boolean;
+  allowImages?: boolean;
   prompts?: string[];
-  commands?: { cmd: string; desc: string }[];
+  commands?: { cmd: string; desc: string; takesArgs?: boolean }[];
   header?: boolean;
   filters?: boolean;
   /** Tanpa kolom chat. */

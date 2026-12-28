@@ -105,7 +105,7 @@
 @media(max-width:1099px){.is-port .nx-topbar .nx-itab{padding:0 10px}.is-port .nx-topbar .nx-itab .nx-mark{display:none}}
 @media(max-width:833px){.is-port .nx-topbar .nx-itab{padding:0 6px}}
 /* Jawaban chat dan perintah lokal bisa beberapa baris. */
-.nx-bubble{white-space:pre-line;overflow-wrap:anywhere}
+.nx-bubble{overflow-wrap:anywhere}.nx-msg.is-user .nx-bubble{white-space:pre-line}
 /* Pita peringatan sudah melewati poni, jadi isi di bawahnya tidak perlu jarak itu lagi. */
 .ly-alert~.ly-page,.ly-alert~.ly-ai,.ly-alert~.ly-term .ly-term-scroll{padding-top:12px}
 /* Nama akun: di ponsel boleh dua baris, supaya akun yang dipakai tetap terbaca. */

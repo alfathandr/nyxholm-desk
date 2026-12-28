@@ -1,8 +1,10 @@
 "use client";
 
 import { botOf } from "./bot-id";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type PointerEvent } from "react";
+import { readImageFilesAsDataUrls, HERMES_MAX_IMAGES } from "@/lib/api/hermes-chat";
 import { Icon, IconButton, Button, Segmented, Switch, BotBadge, cx } from "./base";
+import { Markdown } from "./markdown";
 import type {
   AiFeedDecision,
   AiLiveState,
@@ -186,11 +188,19 @@ export function DecisionLogItem({
   );
 }
 
-export function ChatMessage({ role, time, model, streaming, children }: ChatMessageProps) {
+export function ChatMessage({ role, time, model, streaming, images, markdown = true, children }: ChatMessageProps) {
+  const showMd = role === "assistant" && markdown && typeof children === "string";
   return (
     <div className={cx("nx-msg", `is-${role}`)}>
       <div className="nx-bubble body">
-        {children}
+        {images && images.length ? (
+          <div className="nx-bubble-imgs">
+            {images.map((src, idx) => (
+              <img key={idx} src={src} alt={`Lampiran ${idx + 1}`} />
+            ))}
+          </div>
+        ) : null}
+        {showMd ? <Markdown text={children} /> : children}
         {streaming ? <span className="nx-caret" role="img" aria-label="Sedang menulis" /> : null}
       </div>
       <span className="caption nx-muted nx-num">
@@ -204,19 +214,81 @@ export function ChatComposer({
   value = "",
   onChange = () => {},
   onSend,
+  onStop,
   prompts = [],
   commands = [],
   streaming,
   disabled,
+  allowImages = true,
   placeholder = "Tanya posisi, analisa, atau ketik /",
 }: ChatComposerProps) {
-  const show = value.startsWith("/") ? commands.filter((c) => c.cmd.startsWith(value)) : [];
+  const [images, setImages] = useState<string[]>([]);
+  const [imgErr, setImgErr] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+
+  const firstToken = value.startsWith("/") && !/\s/.test(value) ? value.toLowerCase() : "";
+  const show = firstToken ? commands.filter((c) => c.cmd.toLowerCase().startsWith(firstToken)) : [];
+
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [value]);
+
+  const addFiles = async (files: FileList | File[]) => {
+    if (!allowImages) return;
+    setImgErr("");
+    try {
+      const { added, error } = await readImageFilesAsDataUrls(files, images.length);
+      if (added.length) setImages((prev) => [...prev, ...added].slice(0, HERMES_MAX_IMAGES));
+      if (error) setImgErr(error);
+    } catch {
+      setImgErr("Gagal membaca berkas gambar.");
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!allowImages) return;
+    const files: File[] = [];
+    for (const item of Array.from(e.clipboardData.items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length) {
+      e.preventDefault();
+      void addFiles(files);
+    }
+  };
+
+  const canSend = !disabled && (!!value.trim() || images.length > 0);
+  const submit = () => {
+    if (streaming && !commands.some((c) => c.cmd === value.trim().toLowerCase())) return;
+    if (!canSend) return;
+    const sentImages = images.length ? [...images] : undefined;
+    onSend?.(value, sentImages);
+    setImages([]);
+    setImgErr("");
+  };
+
   return (
     <div className="nx-composer">
       {show.length ? (
         <div className="nx-cmds" role="listbox" aria-label="Perintah">
           {show.map((c, i) => (
-            <button key={c.cmd} type="button" role="option" aria-selected={i === 0} onClick={() => onChange(c.cmd)}>
+            <button
+              key={c.cmd}
+              type="button"
+              role="option"
+              aria-selected={i === 0}
+              onClick={() => {
+                onChange(c.takesArgs ? `${c.cmd} ` : c.cmd);
+                taRef.current?.focus();
+              }}
+            >
               <b>{c.cmd}</b>
               <span className="nx-muted">{c.desc}</span>
             </button>
@@ -231,28 +303,89 @@ export function ChatComposer({
           ))}
         </div>
       ) : null}
+      {images.length ? (
+        <div className="nx-attach-preview" aria-label="Lampiran gambar">
+          {images.map((src, idx) => (
+            <div key={idx} className="nx-attach-thumb">
+              <img src={src} alt={`Lampiran ${idx + 1}`} />
+              <button
+                type="button"
+                aria-label={`Hapus lampiran ${idx + 1}`}
+                onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {imgErr ? <p className="caption nx-down" role="alert">{imgErr}</p> : null}
       <form
         className="nx-inputrow"
         onSubmit={(e) => {
           e.preventDefault();
-          onSend?.(value);
+          submit();
         }}
       >
-        <input
+        {allowImages ? (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="nx-attach"
+              aria-label="Lampirkan gambar"
+              disabled={disabled || images.length >= HERMES_MAX_IMAGES}
+              onClick={() => fileRef.current?.click()}
+            >
+              <Icon name="camera" size={20} />
+            </button>
+          </>
+        ) : null}
+        <textarea
+          ref={taRef}
+          rows={1}
           aria-label="Pesan ke AI"
           placeholder={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onPaste={onPaste}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
           disabled={disabled}
         />
-        <button
-          type="submit"
-          className="nx-send"
-          aria-label="Kirim pesan"
-          disabled={disabled || !value.trim() || (streaming && !commands.some((c) => c.cmd === value.trim()))}
-        >
-          <Icon name="send" />
-        </button>
+        {streaming && onStop ? (
+          <button
+            type="button"
+            className="nx-send nx-stop"
+            aria-label="Hentikan respon AI"
+            onClick={onStop}
+          >
+            <Icon name="rect" size={16} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="nx-send"
+            aria-label="Kirim pesan"
+            disabled={!canSend || (!!streaming && !commands.some((c) => c.cmd === value.trim().toLowerCase()))}
+          >
+            <Icon name="send" />
+          </button>
+        )}
       </form>
     </div>
   );
@@ -327,6 +460,7 @@ export function AiFeed({
   onToggle,
   onScan,
   onSend = () => {},
+  onStop,
   busy,
   prompts = [],
   commands = [],
@@ -336,6 +470,7 @@ export function AiFeed({
   placeholder,
   locked,
   switching,
+  allowImages = true,
   readOnly,
 }: AiFeedProps) {
   const [filter, setFilter] = useState<"all" | "decision" | "message">(defaultFilter),
@@ -426,13 +561,15 @@ export function AiFeed({
         <ChatComposer
           value={draft}
           onChange={setDraft}
-          onSend={(q) => {
-            if (!q.trim()) return;
+          onSend={(q, imgs) => {
+            if (!q.trim() && !(imgs && imgs.length)) return;
             stay.current = true;
             if (filter === "decision") setFilter("all");
-            onSend(q);
+            onSend(q, imgs);
             setDraft("");
           }}
+          {...(onStop ? { onStop } : {})}
+          allowImages={allowImages}
           prompts={prompts}
           commands={commands}
           streaming={busy}

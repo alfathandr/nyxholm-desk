@@ -2,12 +2,16 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui";
+import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { Button, Icon, Markdown } from "@/components/ui";
 import { AdminOnly } from "@/components/akun/users-screen";
 import { Screen } from "@/components/akun/frame";
 import {
+  expandHermesCommand,
+  HERMES_COMMANDS,
+  HERMES_MAX_IMAGES,
   hermesChatApi,
+  readImageFilesAsDataUrls,
   streamHermesChat,
   type HermesActionResult,
   type HermesChatTurn,
@@ -16,6 +20,7 @@ import { useOffline } from "@/lib/desk/views";
 
 interface Msg extends HermesChatTurn {
   id: string;
+  images?: string[];
   actions?: HermesActionResult[];
   error?: string;
 }
@@ -26,7 +31,7 @@ const cleanProse = (text: string) => text.replace(ACTION_BLOCK_RE, "").trim();
 const STARTERS = [
   "Ringkas semua akun Exness, saldo, dan bot yang sedang berjalan.",
   "Tampilkan setelan risiko dan bot di semua akun Exness saya.",
-  "Jalankan uji data lampau 14 hari untuk MM Hunter di XAUUSD.",
+  "Tunning bot MM Hunter di XAUUSD dengan backtest berulang sampai hasil terbaik.",
   "Cek status notifikasi WhatsApp di tiap akun Exness saya.",
 ];
 
@@ -49,10 +54,14 @@ function HermesWorkspace() {
 
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
+  const [images, setImages] = useState<string[]>([]);
+  const [imgErr, setImgErr] = useState("");
   const [focusAccount, setFocusAccount] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -63,31 +72,129 @@ function HermesWorkspace() {
     return () => abortRef.current?.abort();
   }, []);
 
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [input]);
+
   const ctx = ctxQ.data;
   const accounts = ctx?.accounts ?? [];
-  const activeId = focusAccount && accounts.some((a) => a.id === focusAccount)
-    ? focusAccount
-    : accounts.find((a) => a.isActive)?.id ?? accounts[0]?.id ?? "";
+  const activeId =
+    focusAccount && accounts.some((a) => a.id === focusAccount)
+      ? focusAccount
+      : (accounts.find((a) => a.isActive)?.id ?? accounts[0]?.id ?? "");
+
+  const firstToken = input.startsWith("/") && !/\s/.test(input) ? input.toLowerCase() : "";
+  const shownCmds = firstToken ? HERMES_COMMANDS.filter((c) => c.cmd.toLowerCase().startsWith(firstToken)) : [];
 
   const resetChat = () => {
     abortRef.current?.abort();
     setStreaming(false);
     setMessages([]);
+    setImages([]);
+    setImgErr("");
     setError("");
   };
 
   const stopStream = () => {
-    abortRef.current?.abort();
+    if (!abortRef.current) return;
+    abortRef.current.abort();
+    abortRef.current = null;
     setStreaming(false);
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === prev.length - 1 && m.role === "assistant"
+          ? { ...m, content: m.content ? `${m.content}\n\n*(Dihentikan)*` : "*(Dihentikan)*" }
+          : m,
+      ),
+    );
+  };
+
+  const addFiles = async (files: FileList | File[]) => {
+    setImgErr("");
+    try {
+      const { added, error: ferr } = await readImageFilesAsDataUrls(files, images.length);
+      if (added.length) setImages((prev) => [...prev, ...added].slice(0, HERMES_MAX_IMAGES));
+      if (ferr) setImgErr(ferr);
+    } catch {
+      setImgErr("Gagal membaca berkas gambar.");
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files: File[] = [];
+    for (const item of Array.from(e.clipboardData.items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length) {
+      e.preventDefault();
+      void addFiles(files);
+    }
   };
 
   const submit = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || streaming || offline) return;
-    setError("");
-    if (!textOverride) setInput("");
+    const sentImages = textOverride ? [] : [...images];
+    if ((!text && sentImages.length === 0) || offline) return;
 
-    const userMsg: Msg = { id: crypto.randomUUID(), role: "user", content: text };
+    const cmd = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (cmd === "/new") {
+      setInput("");
+      return resetChat();
+    }
+    if (cmd === "/stop") {
+      setInput("");
+      return stopStream();
+    }
+    if (cmd === "/help") {
+      setInput("");
+      const md = [
+        "### Daftar Perintah Hermes",
+        "| Perintah | Fungsi |",
+        "|---|---|",
+        ...HERMES_COMMANDS.map((c) => `| \`${c.cmd}\` | ${c.desc} |`),
+      ].join("\n");
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: text },
+        { id: crypto.randomUUID(), role: "assistant", content: md },
+      ]);
+      return;
+    }
+    if (cmd === "/model") {
+      setInput("");
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "user", content: text },
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: `Profil aktif: **${ctx?.profileName || "Belum diatur"}**${ctx?.model ? ` (\`${ctx.model}\`)` : ""}. Pengaturan profil ada di halaman **Koneksi**.`,
+        },
+      ]);
+      return;
+    }
+
+    if (streaming) return;
+    setError("");
+    setImgErr("");
+    if (!textOverride) {
+      setInput("");
+      setImages([]);
+    }
+
+    const expanded = expandHermesCommand(text) ?? text;
+    const userMsg: Msg = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: text || "Analisa gambar terlampir.",
+      ...(sentImages.length ? { images: sentImages } : {}),
+    };
     const assistantId = crypto.randomUUID();
     const history: HermesChatTurn[] = messages.map((m) => ({ role: m.role, content: m.content }));
     setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
@@ -99,7 +206,12 @@ function HermesWorkspace() {
 
     try {
       await streamHermesChat(
-        { message: text, history, ...(activeId ? { accountId: activeId } : {}) },
+        {
+          message: expanded || "Analisa gambar terlampir.",
+          history,
+          ...(activeId ? { accountId: activeId } : {}),
+          ...(sentImages.length ? { images: sentImages } : {}),
+        },
         {
           onDelta: (chunk) => {
             setMessages((prev) =>
@@ -129,8 +241,10 @@ function HermesWorkspace() {
         setError(msg);
       }
     } finally {
-      abortRef.current = null;
-      setStreaming(false);
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+        setStreaming(false);
+      }
     }
   };
 
@@ -195,7 +309,7 @@ function HermesWorkspace() {
         {messages.length === 0 ? (
           <div style={{ display: "grid", gap: 12 }}>
             <p className="body nx-muted">
-              Berikan perintah untuk mengatur bot, batas risiko, uji data lampau, notifikasi WhatsApp per akun Exness, alarm harga, atau akun aktif.
+              Berikan perintah untuk mengatur bot, backtest berulang, batas risiko, notifikasi WhatsApp per akun Exness, alarm harga, atau akun aktif. Ketik <code>/</code> untuk daftar perintah.
             </p>
             <div style={{ display: "grid", gap: 8 }}>
               {STARTERS.map((prompt) => (
@@ -230,12 +344,23 @@ function HermesWorkspace() {
                   }}
                 >
                   <span className="caption nx-muted">{m.role === "user" ? "Anda" : "Hermes"}</span>
-                  {visible ? (
-                    <div className="body" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                      {visible}
+                  {m.images && m.images.length ? (
+                    <div className="nx-bubble-imgs">
+                      {m.images.map((src, idx) => (
+                        <img key={idx} src={src} alt={`Lampiran ${idx + 1}`} />
+                      ))}
                     </div>
+                  ) : null}
+                  {visible ? (
+                    m.role === "assistant" ? (
+                      <Markdown text={visible} />
+                    ) : (
+                      <div className="body" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        {visible}
+                      </div>
+                    )
                   ) : m.role === "assistant" && streaming ? (
-                    <span className="caption nx-muted">Menunggu jawaban Hermes...</span>
+                    <span className="caption nx-muted">Hermes sedang bekerja...</span>
                   ) : null}
                   {m.actions && m.actions.length > 0 ? (
                     <div style={{ display: "grid", gap: 6 }} aria-label="Hasil eksekusi aksi">
@@ -275,41 +400,111 @@ function HermesWorkspace() {
             {error}
           </p>
         ) : null}
+        {imgErr ? (
+          <p className="caption nx-down" role="alert">
+            {imgErr}
+          </p>
+        ) : null}
         {offline ? <p className="caption nx-muted">{offline}</p> : null}
 
+        {shownCmds.length ? (
+          <div className="nx-cmds" role="listbox" aria-label="Perintah Hermes">
+            {shownCmds.map((c, i) => (
+              <button
+                key={c.cmd}
+                type="button"
+                role="option"
+                aria-selected={i === 0}
+                onClick={() => {
+                  setInput(c.takesArgs ? `${c.cmd} ` : c.cmd);
+                  taRef.current?.focus();
+                }}
+              >
+                <b>{c.cmd}</b>
+                <span className="nx-muted">{c.desc}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {images.length ? (
+          <div className="nx-attach-preview" aria-label="Lampiran gambar">
+            {images.map((src, idx) => (
+              <div key={idx} className="nx-attach-thumb">
+                <img src={src} alt={`Lampiran ${idx + 1}`} />
+                <button
+                  type="button"
+                  aria-label={`Hapus lampiran ${idx + 1}`}
+                  onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         <form
+          className="nx-inputrow"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
-          style={{ display: "grid", gap: 8 }}
         >
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files?.length) void addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="nx-attach"
+            aria-label="Lampirkan gambar"
+            disabled={!!offline || images.length >= HERMES_MAX_IMAGES}
+            onClick={() => fileRef.current?.click()}
+          >
+            <Icon name="camera" size={20} />
+          </button>
           <textarea
-            className="nx-input"
-            rows={3}
+            ref={taRef}
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void submit();
               }
             }}
-            placeholder="Perintahkan Hermes untuk mengatur bot, risiko, WhatsApp, atau akun Exness..."
-            disabled={streaming || !!offline}
-            style={{ width: "100%", padding: 12, resize: "vertical", minHeight: 80 }}
+            placeholder="Perintahkan Hermes, lampirkan gambar, Shift+Enter baris baru, atau ketik /"
+            disabled={!!offline}
           />
-          <div className="nx-row" style={{ gap: 8 }}>
-            {streaming ? (
-              <Button type="button" variant="danger" block onClick={stopStream}>
-                Hentikan
-              </Button>
-            ) : (
-              <Button type="submit" block disabled={!input.trim() || !!offline || !ctx?.configured}>
-                Kirim ke Hermes
-              </Button>
-            )}
-          </div>
+          {streaming ? (
+            <button
+              type="button"
+              className="nx-send nx-stop"
+              aria-label="Hentikan respon AI"
+              onClick={stopStream}
+            >
+              <Icon name="rect" size={16} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="nx-send"
+              aria-label="Kirim ke Hermes"
+              disabled={(!input.trim() && images.length === 0) || !!offline || !ctx?.configured}
+            >
+              <Icon name="send" />
+            </button>
+          )}
         </form>
       </section>
     </div>
