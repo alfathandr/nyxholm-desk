@@ -7,4 +7,10 @@
 **/.next
 .env
 .env.*
-apps/web
+secrets
+deploy/secrets
+deploy/cadangan
+**/test-results
+**/playwright-report
+**/coverage
+
