@@ -26,6 +26,7 @@ const NAV = [
   ["/bot", "Bot", "bot"],
   ["/jurnal", "Jurnal", "journal"],
   ["/ai", "AI", "chat"],
+  ["/hermes", "Hermes", "settings"],
 ] as const;
 
 export function DeskProvider({ children }: { children: ReactNode }) {
@@ -55,7 +56,11 @@ function Nav({ rail }: { rail?: boolean }) {
   return (
     <nav className={cx("nx-nav", rail ? "nx-nav-rail" : "nx-nav-bar ly-bar")} aria-label="Navigasi utama">
       {/* Bilah bawah ponsel hanya muat lima. */}
-      {NAV.filter(([href]) => (href === "/ai" ? admin : href !== "/jurnal" || rail || !admin)).map(([href, label, icon]) => {
+      {NAV.filter(([href]) => {
+        if (href === "/hermes") return rail && admin;
+        if (href === "/ai") return admin;
+        return href !== "/jurnal" || rail || !admin;
+      }).map(([href, label, icon]) => {
         const on = at === href;
         return (
           <Link
@@ -103,6 +108,7 @@ export function Profile({ hero }: { hero?: boolean }) {
         { icon: "user", label: "Akun dan perangkat", onClick: () => router.push("/akun") },
         ...(admin
           ? [
+              { icon: "chat", label: "Hermes", onClick: () => router.push("/hermes") },
               { icon: "users", label: "Pengguna", onClick: () => router.push("/pengguna") },
               { icon: "settings", label: "Koneksi", onClick: () => router.push("/koneksi") },
             ]

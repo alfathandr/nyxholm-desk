@@ -73,29 +73,50 @@ func (f *Features) stopRevokedBots(ctx context.Context, userID string) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(owner.With(ctx, userID), botAccessTimeout)
-	defer cancel()
-	var overview struct {
-		Items []struct {
-			BotID   string `json:"botId"`
-			Enabled bool   `json:"enabled"`
-		} `json:"items"`
+	var targets []string
+	if f.Engines != nil {
+		if acctIDs, aerr := f.Engines.AccountIDs(ctx, userID); aerr == nil && len(acctIDs) > 0 {
+			targets = acctIDs
+		}
 	}
-	if _, err := f.Trading.ForwardJSON(ctx, http.MethodGet, pythonBotsBase, nil, "", &overview); err != nil {
-		return err
+	if len(targets) == 0 {
+		targets = []string{""}
 	}
 	var errs []error
-	for _, b := range overview.Items {
-		if !b.Enabled || auth.BotAllowed(allowed, b.BotID) {
-			continue
+	for _, acctID := range targets {
+		baseCtx := owner.With(ctx, userID)
+		if acctID != "" {
+			baseCtx = owner.WithAccount(baseCtx, acctID)
 		}
-		var out json.RawMessage
-		if _, err := f.Trading.ForwardJSON(ctx, http.MethodPost, pythonBotsBase+"/"+b.BotID+"/stop",
-			map[string]any{"closeOpenPositions": false}, "", &out); err != nil {
+		actx, cancel := context.WithTimeout(baseCtx, botAccessTimeout)
+		var overview struct {
+			Items []struct {
+				BotID   string `json:"botId"`
+				Enabled bool   `json:"enabled"`
+			} `json:"items"`
+		}
+		if _, err := f.Trading.ForwardJSON(actx, http.MethodGet, pythonBotsBase, nil, "", &overview); err != nil {
+			cancel()
 			errs = append(errs, err)
 			continue
 		}
-		f.recordActor(ctx, u.Email, "trading.pybots.access_stop", "success", map[string]string{"bot": b.BotID})
+		for _, b := range overview.Items {
+			if !b.Enabled || auth.BotAllowed(allowed, b.BotID) {
+				continue
+			}
+			var out json.RawMessage
+			if _, err := f.Trading.ForwardJSON(actx, http.MethodPost, pythonBotsBase+"/"+b.BotID+"/stop",
+				map[string]any{"closeOpenPositions": false}, "", &out); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			meta := map[string]string{"bot": b.BotID}
+			if acctID != "" {
+				meta["accountId"] = acctID
+			}
+			f.recordActor(actx, u.Email, "trading.pybots.access_stop", "success", meta)
+		}
+		cancel()
 	}
 	return errors.Join(errs...)
 }

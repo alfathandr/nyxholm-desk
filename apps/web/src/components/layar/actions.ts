@@ -353,7 +353,7 @@ export function useActions() {
         body:
           status()?.mode === "none"
             ? `${uses} memakai akun Exness ini.`
-            : `${uses} pindah ke akun ini. Posisi di akun sebelumnya tetap terbuka di broker. ${admin ? "AI Autopilot dan batas" : "Batas"} risiko mengikuti simpanan akun ini.`,
+            : `Layar berpindah ke akun ini. Bot yang aktif di akun Exness lain tetap berjalan di latar belakang. ${admin ? "AI Autopilot dan batas" : "Batas"} risiko mengikuti simpanan akun ini.`,
         facts: [
           { label: "Profile", value: p.name },
           { label: "Akun", value: p.detail },

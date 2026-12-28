@@ -20,6 +20,12 @@ import (
 // PublicTradingChartPath is the web path of the read-only public chart page.
 const PublicTradingChartPath = "/public/trading-chart"
 
+// PublicGuestChartPath is the web path of the guest chart page linked in WhatsApp notifications.
+const PublicGuestChartPath = "/tamu"
+
+// DefaultGuestChartURL is the fallback guest chart URL when AppOrigin is not configured.
+const DefaultGuestChartURL = "https://trade.alfathandr.tech/tamu"
+
 const (
 	publicChartCacheTTL = 2 * time.Second
 	// 7 instruments x 5 timeframes x 5 counts, asked for by name, plus the page without a parameter.
@@ -452,6 +458,14 @@ func (f *Features) PublicTradingChartURL() string {
 		return ""
 	}
 	return strings.TrimRight(f.AppOrigin.String(), "/") + PublicTradingChartPath
+}
+
+// GuestChartURL returns the public guest chart link appended to WhatsApp notifications.
+func (f *Features) GuestChartURL() string {
+	if f.AppOrigin != nil && f.AppOrigin.Host != "" {
+		return strings.TrimRight(f.AppOrigin.String(), "/") + PublicGuestChartPath
+	}
+	return DefaultGuestChartURL
 }
 
 // PublicTradingChartHandler exposes market data and an allowlisted projection of

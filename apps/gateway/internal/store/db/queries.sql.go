@@ -593,7 +593,11 @@ func (q *Queries) PutPasswordCode(ctx context.Context, arg PutPasswordCodeParams
 }
 
 const retireEngine = `-- name: RetireEngine :exec
-INSERT INTO removed_engines (user_id, port) SELECT e.user_id, e.port FROM engines e WHERE e.user_id = $1
+INSERT INTO removed_engines (user_id, port, schema_name)
+SELECT e.user_id, e.port, 'engine_' || replace(e.user_id, '-', '') FROM engines e WHERE e.user_id = $1
+UNION ALL
+SELECT ae.account_id, ae.port, ae.schema_name FROM account_engines ae WHERE ae.user_id = $1
+ON CONFLICT (user_id) DO NOTHING
 `
 
 func (q *Queries) RetireEngine(ctx context.Context, userID string) error {

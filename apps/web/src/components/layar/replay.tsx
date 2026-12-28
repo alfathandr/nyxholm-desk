@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Icon, Segmented } from "@/components/ui";
 import { cx } from "@/components/ui/base";
 import { botOf } from "@/components/ui/bot-id";
-import type { PythonBotId, ReplayDays, ReplayResult, ReplayTrade } from "@/lib/api/types/bots";
+import type { PythonBotId, ReplayAnalytics, ReplayBucket, ReplayDays, ReplayResult, ReplayTrade } from "@/lib/api/types/bots";
 import type { Symbol4 } from "@/components/ui/types";
 import { useBusy } from "@/lib/desk/act";
 import { digitsOf, SYMBOL_OPTIONS, SYMBOLS, usd, type Desk } from "@/lib/desk/base";
@@ -125,9 +125,128 @@ function Result({ r }: { r: ReplayResult }) {
           <span>Jumlah trade masih sedikit, jadi hasil ini belum bisa menjadi pegangan.</span>
         </p>
       )}
+      {r.analytics ? <Analytics a={r.analytics} /> : null}
       {r.daily?.length ? <Daily days={r.daily} /> : null}
       <Trades r={r} desk={desk} />
       <p className="caption nx-muted">Hasil di masa lalu tidak menjamin hasil berikutnya.</p>
+    </div>
+  );
+}
+
+const ANALYTICS_TABS = [
+  { value: "market", label: "Kondisi market" },
+  { value: "session", label: "Sesi" },
+  { value: "day", label: "Hari" },
+  { value: "hour", label: "Jam (WIB)" },
+  { value: "side", label: "Arah & Hasil" },
+] as const;
+type AnalyticsTab = (typeof ANALYTICS_TABS)[number]["value"];
+
+const pct = (v: number | null | undefined) => (v === null || v === undefined ? EMPTY : `${price(v * 100, 0)}%`);
+
+function Analytics({ a }: { a: ReplayAnalytics }) {
+  const [tab, setTab] = useState<AnalyticsTab>("market");
+  const h = a.highlights;
+  const bestHoursLabel = h.bestHoursWib.length ? h.bestHoursWib.map((x) => x.label).join(", ") : EMPTY;
+  const cards: [string, string, string][] = [
+    ["Kondisi terbaik", h.bestMarketCondition?.label ?? EMPTY, h.bestMarketCondition ? `${pct(h.bestMarketCondition.winRate)} (${h.bestMarketCondition.trades} trade)` : ""],
+    ["Sesi terbaik", h.bestSession?.label ?? EMPTY, h.bestSession ? `${pct(h.bestSession.winRate)} (${h.bestSession.trades} trade)` : ""],
+    ["Hari terbaik (WIB)", h.bestDayOfWeek?.label ?? EMPTY, h.bestDayOfWeek ? `${pct(h.bestDayOfWeek.winRate)} (${h.bestDayOfWeek.trades} trade)` : ""],
+    ["Jam terbaik (WIB)", bestHoursLabel, h.bestHoursWib[0] ? `${pct(h.bestHoursWib[0].winRate)}` : ""],
+  ];
+
+  const holding = a.holding;
+  const holdStats: [string, string][] = [
+    ["Rata-rata durasi", `${price(holding.avgMinutes, 0)} mnt`],
+    ["Rata-rata MFE / MAE", `${price(holding.avgMfeR, 2)}R / ${price(holding.avgMaeR, 2)}R`],
+    ["Deret menang / kalah", `${holding.maxWinStreak} / ${holding.maxLossStreak}`],
+    ["Volatilitas terbaik", h.bestVolatility?.label ?? EMPTY],
+  ];
+
+  return (
+    <div className="nx-form" role="region" aria-label="Analisa hasil uji">
+      <h3 className="heading">Ringkasan kecocokan</h3>
+      <dl className="nx-stats">
+        {cards.map(([k, v, sub]) => (
+          <div key={k}>
+            <dt className="caption nx-muted">{k}</dt>
+            <dd className="label ly-break">{v}</dd>
+            {sub ? <span className="caption nx-muted nx-num">{sub}</span> : null}
+          </div>
+        ))}
+      </dl>
+      {h.notes.length ? (
+        <ul className="nx-rules caption nx-muted">
+          {h.notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
+      <dl className="nx-stats">
+        {holdStats.map(([k, v]) => (
+          <div key={k}>
+            <dt className="caption nx-muted">{k}</dt>
+            <dd className="num-sm nx-num">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h3 className="label">Rincian analisa</h3>
+      <Segmented
+        variant="quiet"
+        size="s"
+        label="Kategori analisa"
+        options={[...ANALYTICS_TABS]}
+        value={tab}
+        onChange={(v) => setTab(v as AnalyticsTab)}
+      />
+      {tab === "market" ? (
+        <div className="nx-form">
+          <BucketList title="Kondisi market" items={a.byMarketCondition} />
+          <BucketList title="Volatilitas" items={a.byVolatility} />
+        </div>
+      ) : null}
+      {tab === "session" ? <BucketList title="Sesi trading" items={a.bySession} /> : null}
+      {tab === "day" ? <BucketList title="Hari (WIB)" items={a.byDayOfWeek} /> : null}
+      {tab === "hour" ? <BucketList title="Jam masuk (WIB)" items={a.byHourWib} /> : null}
+      {tab === "side" ? (
+        <div className="nx-form">
+          <BucketList title="Arah posisi" items={a.bySide} />
+          <BucketList title="Hasil penutupan" items={a.byOutcome} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function BucketList({ title, items }: { title: string; items: ReplayBucket[] }) {
+  if (!items.length) return null;
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <span className="caption nx-muted">{title}</span>
+      {items.map((b) => {
+        const wr = b.winRate ?? 0;
+        return (
+          <div key={b.key} className="ly-row" style={{ display: "grid", gap: 4 }}>
+            <div className="nx-row" style={{ gap: 8 }}>
+              <span className="label nx-grow ly-break">{b.label}</span>
+              <span className="caption nx-muted nx-num">
+                {b.trades} trade{b.sufficientSample ? "" : " (kecil)"}
+              </span>
+              <span className="num-sm nx-num">{pct(b.winRate)}</span>
+              <span className={cx("num-sm nx-num", `nx-${tone(b.netPnlUsd)}`)}>{usd(b.netPnlUsd)}</span>
+            </div>
+            <div className="nx-row" style={{ gap: 8, alignItems: "center" }}>
+              <span className="nx-daily-bar nx-grow" aria-hidden>
+                <i className={`is-${wr >= 0.5 ? "profit" : "loss"}`} style={{ width: `${Math.max(0, Math.min(100, wr * 100))}%` }} />
+              </span>
+              <span className="caption nx-muted nx-num">
+                Rata-rata {b.expectancyR === null ? EMPTY : `${price(b.expectancyR, 2)}R`}
+              </span>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

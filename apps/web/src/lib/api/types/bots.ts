@@ -198,6 +198,58 @@ export interface ReplayTrade extends Omit<BacktestTrade, "outcome"> {
   pnlUsd: number;
   closedAt: string;
 }
+export interface ReplayBucket {
+  key: string;
+  label: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  netPnlUsd: number;
+  avgPnlUsd: number | null;
+  expectancyR: number | null;
+  profitFactor: number | null;
+  sufficientSample: boolean;
+}
+export interface ReplayHighlightItem {
+  key: string;
+  label: string;
+  trades: number;
+  winRate: number | null;
+  netPnlUsd: number;
+  expectancyR: number | null;
+  lowSample: boolean;
+}
+export interface ReplayHoldingStats {
+  avgMinutes: number;
+  avgWinMinutes: number | null;
+  avgLossMinutes: number | null;
+  avgMfeR: number;
+  avgMaeR: number;
+  maxWinStreak: number;
+  maxLossStreak: number;
+}
+export interface ReplayAnalytics {
+  byMarketCondition: ReplayBucket[];
+  byVolatility: ReplayBucket[];
+  bySession: ReplayBucket[];
+  byDayOfWeek: ReplayBucket[];
+  byHourWib: ReplayBucket[];
+  bySide: ReplayBucket[];
+  byOutcome: ReplayBucket[];
+  holding: ReplayHoldingStats;
+  highlights: {
+    bestMarketCondition: ReplayHighlightItem | null;
+    worstMarketCondition: ReplayHighlightItem | null;
+    bestVolatility: ReplayHighlightItem | null;
+    bestSession: ReplayHighlightItem | null;
+    bestDayOfWeek: ReplayHighlightItem | null;
+    worstDayOfWeek: ReplayHighlightItem | null;
+    bestHoursWib: ReplayHighlightItem[];
+    bestSide: ReplayHighlightItem | null;
+    notes: string[];
+  };
+}
 export interface ReplayResult {
   botId: string;
   instrument: string;
@@ -216,6 +268,8 @@ export interface ReplayResult {
   };
   /** Per hari WIB. */
   daily?: { day: string; trades: number; pnlUsd: number }[];
+  /** Analisa kondisi market, volatilitas, sesi, hari, jam WIB, arah, dan hasil. */
+  analytics?: ReplayAnalytics | null;
   /** 50 trade terakhir, terlama dulu. */
   sample?: ReplayTrade[];
   configRevision?: number;

@@ -367,3 +367,32 @@ Diuji di `tests/test_new_instruments.py` (engine) dan `apps/web/e2e/gateway/inst
 - Exness sungguhan, termasuk batas permintaan per IP. Semua test memakai broker tiruan.
 - Penggabungan fitur dari `nyxholm-trading` baru dicoba dengan perubahan buatan di clone sementara.
 - Workflow deploy sampai ke VPS.
+
+## Multi-akun paralel, analisa uji lampau, WhatsApp per akun, Hermes penuh, dan tautan tamu
+
+Permintaan pemilik, 28 Desember 2026.
+
+| Fitur | Ringkasan | Kode utama |
+|---|---|---|
+| Bot berjalan paralel di semua akun Exness | Satu proses engine per akun Exness yang aktif (`account_engines`), plus engine cadangan untuk admin yang belum punya akun. Mengganti akun aktif hanya memindahkan tampilan layar; bot di akun lain tetap berjalan di latar belakang. Daftar akun menampilkan `engineState` dan `runningBots`. | `migrations/0037_account_engines.sql`, `internal/engines/engines.go`, `internal/owner/owner.go`, `internal/tradingx/connect_proxy.go`, `internal/server/trading_accounts.go`, `internal/server/engine_owner.go`, `internal/server/user_delete.go`, `src/components/akun/exness.tsx` |
+| Analisa uji data lampau | Setiap trade ditandai kondisi market (`ADX`/squeeze), volatilitas (`ATR ratio`), sesi, hari WIB, dan jam WIB. Hasil uji memuat `analytics` (`byMarketCondition`, `byVolatility`, `bySession`, `byDayOfWeek`, `byHourWib`, `bySide`, `byOutcome`, `holding`, `highlights` dan catatan Bahasa Indonesia) serta tampilan tab di layar uji. | `apps/trading-engine/app/pybots/lab.py`, `apps/trading-engine/app/pybots/replay.py`, `src/lib/api/types/bots.ts`, `src/components/layar/replay.tsx` |
+| WhatsApp per akun Exness (banyak nomor) | Tabel `exness_notification_settings` menyimpan status, kategori, dan hingga 10 nomor WhatsApp per akun Exness (dengan migrasi otomatis dari `notification_settings`). Pengiriman event dan pesan uji menuju semua nomor milik akun terkait. | `migrations/0036_account_wa_notifications.sql`, `internal/tradingx/notification_settings.go`, `internal/server/trading_notifications.go`, `internal/server/trading_events.go`, `src/lib/api/connections.ts`, `src/components/akun/notifications.tsx` |
+| Hermes menguasai aplikasi & halaman `/hermes` | Halaman khusus admin (`/hermes`) dengan status profil Hermes, OpenWA, ringkasan semua akun Exness, streaming SSE, dan eksekusi aksi aplikasi penuh (akun, bot bawaan dan impor, uji data lampau, risiko, kill switch, order/posisi, AI Autopilot, alarm, notifikasi WhatsApp per akun, instrumen, jurnal). | `internal/server/hermes_control.go`, `internal/server/hermes.go`, `src/lib/api/hermes-chat.ts`, `src/components/layar/hermes-screen.tsx`, `src/app/(pemilik)/(layar)/hermes/page.tsx`, `src/components/layar/shell.tsx` |
+| Tautan chart tamu di akhir WhatsApp | `Features.GuestChartURL()` memakai `/tamu` pada `AppOrigin` (bawaan `https://trade.alfathandr.tech/tamu`) dan ditambahkan di akhir semua notifikasi WhatsApp (admin maupun pengguna biasa) serta pesan uji. | `internal/server/trading_public.go`, `internal/server/trading_events.go`, `internal/server/trading_notifications.go` |
+
+### Bukti verifikasi
+
+- Gateway (`apps/gateway`):
+  - `go build ./...` lulus.
+  - `go test -v ./internal/engines` (PostgreSQL 16 lokal): 5/5 lulus.
+  - `go test ./internal/tradingx` (termasuk `TestNormalizePhonesAndPerAccountSettings`): lulus.
+  - `go test -v ./internal/server -run 'TestPasswordAndNumberInTheAccountPage|TestNotificationsReachOnlyTheOwnerOfTheAccount|TestGuestChartURL|TestExtractHermesActions|TestAppendPublicChartLink'`: 5/5 lulus.
+  - Catatan: `internal/store/store_test.go:TestOpenRefusesABadURLWithoutQuotingIt` gagal (masalah bawaan sebelum perubahan ini, tidak diubah).
+- Trading Engine (`apps/trading-engine`):
+  - `python3 -m py_compile app/pybots/lab.py app/pybots/replay.py` lulus.
+  - Uji logika `_analyse_replay` terisolasi lulus (ringkasan, highlight kondisi market/sesi/hari/jam WIB, deret menang/kalah).
+  - `pytest tests/test_replay.py` penuh belum dijalankan di mesin ini karena paket dev `time-machine` belum terpasang di Python sistem.
+- Web (`apps/web`):
+  - `pnpm exec next typegen && pnpm exec tsc --noEmit && pnpm test`: 22/22 berkas, 218/218 test lulus.
+  - `pnpm build`: lulus (17 rute termasuk `/hermes`).
+

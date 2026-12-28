@@ -22,7 +22,11 @@ FROM users ORDER BY users.role, users.created_at, users.id;
 UPDATE users SET name = $1, disabled_at = $2 WHERE id = $3;
 
 -- name: RetireEngine :exec
-INSERT INTO removed_engines (user_id, port) SELECT e.user_id, e.port FROM engines e WHERE e.user_id = $1;
+INSERT INTO removed_engines (user_id, port, schema_name)
+SELECT e.user_id, e.port, 'engine_' || replace(e.user_id, '-', '') FROM engines e WHERE e.user_id = $1
+UNION ALL
+SELECT ae.account_id, ae.port, ae.schema_name FROM account_engines ae WHERE ae.user_id = $1
+ON CONFLICT (user_id) DO NOTHING;
 
 -- name: DeleteDeskEventsOf :exec
 DELETE FROM desk_events WHERE user_id = $1;

@@ -181,7 +181,14 @@ class ReplayDesk:
 
     @staticmethod
     def _nothing(bot: str, inst: str, days: int, note: str) -> dict[str, Any]:
-        return {"botId": bot, "instrument": inst, "days": days, "trades": 0, "note": note}
+        return {
+            "botId": bot,
+            "instrument": inst,
+            "days": days,
+            "trades": 0,
+            "analytics": None,
+            "note": note,
+        }
 
     async def _candles(
         self, symbol: str, since: datetime, until: datetime

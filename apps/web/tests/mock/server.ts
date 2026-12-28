@@ -470,21 +470,45 @@ export async function startMock(port = 0): Promise<MockServer> {
       if (p[0] === "notifications") {
         const kinds = s.user.role === "admin" ? KINDS : KINDS.slice(0, 5);
         const config = () => ({
-          config: { ...s.notify, categories: s.notify.categories.filter((k) => kinds.includes(k)) },
+          config: {
+            ...s.notify,
+            numbers: s.notify.number ? [s.notify.number] : [],
+            categories: s.notify.categories.filter((k) => kinds.includes(k)),
+          },
           available: kinds,
           ready: s.wa.connected && !!s.wa.session,
         });
         if (is("GET", "notifications/config")) return config();
         if (is("PUT", "notifications/config")) {
-          const digits = String(body["number"]).replace(/[\s+()-]/g, "").replace(/^0/, "62");
-          if (digits ? !/^\d{8,15}$/.test(digits) : body["enabled"])
+          const rawList = Array.isArray(body["numbers"])
+            ? (body["numbers"] as unknown[]).map((x) => String(x))
+            : body["number"]
+              ? [String(body["number"])]
+              : [];
+          const normalized = rawList
+            .map((x) => x.replace(/[\s+()-]/g, "").replace(/^0/, "62"))
+            .filter(Boolean);
+          if (normalized.some((d) => !/^\d{8,15}$/.test(d)) || (body["enabled"] && normalized.length === 0))
             throw new Problem(400, "invalid_notification_settings", "invalid notification settings");
-          s.notify = { enabled: !!body["enabled"], number: digits, categories: body["categories"] as string[], updatedAt: Date.now() };
-          return config();
+          s.notify = {
+            enabled: !!body["enabled"],
+            number: normalized[0] ?? "",
+            categories: body["categories"] as string[],
+            updatedAt: Date.now(),
+          };
+          return {
+            config: {
+              ...s.notify,
+              numbers: normalized,
+              categories: s.notify.categories.filter((k) => kinds.includes(k)),
+            },
+            available: kinds,
+            ready: s.wa.connected && !!s.wa.session,
+          };
         }
         if (is("POST", "notifications/test")) {
           if (!config().ready) throw new Problem(409, "whatsapp_not_connected", "WhatsApp is not connected");
-          return { ok: true };
+          return { ok: true, sentCount: s.notify.number ? 1 : 0, failedCount: 0 };
         }
       }
       if (p[0] === "ai") {

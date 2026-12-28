@@ -170,6 +170,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 			tradingEgress.SetAllowedPeerHost(cfg.EnginesHost)
 		}
 		tradingEgress.SetIdentify(reg.Identify)
+		tradingEgress.SetIdentifyEngine(reg.IdentifyEngine)
 		tradingEgress.SetSupervisorHandler(reg)
 		reg.OnRemoved = tradingEgress.Forget
 		svc.HasEngine = func(ctx context.Context, u *db.User) (bool, error) {
