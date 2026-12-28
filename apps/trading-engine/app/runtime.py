@@ -3883,9 +3883,8 @@ class TradingRuntime:
             try:
                 spec = self._symbol_specs.get(canonical)
                 if spec is None:
-                    symbol = self._symbol_map.get(canonical) or await self.real.rest.resolve_instrument(
-                        canonical
-                    )
+                    symbol = self._symbol_map.get(canonical)
+                    symbol = symbol or await self.real.rest.resolve_instrument(canonical)
                     spec = await self.real.rest.get_instrument_conditions(symbol)
                     self._symbol_specs[canonical] = spec
                 self.real.rest._instrument_spec = spec
