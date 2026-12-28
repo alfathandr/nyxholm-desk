@@ -9,6 +9,7 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -52,6 +53,43 @@ class MarketDataGateway:
         self._extra_queues: set[asyncio.Queue[TickSnapshot]] = set()
         self._bars: dict[Timeframe, deque[_Bar]] = {
             tf: deque(maxlen=max_bars) for tf in TIMEFRAME_SECONDS
+        }
+        # The previous and the running candle of every streamed instrument, built from every
+        # tick. Sockets coalesce ticks, so a browser cannot work out high and low by itself.
+        self._live: dict[str, dict[Timeframe, list[_Bar]]] = {}
+        self.live_epoch = time.time_ns() // 1000  # changes when the bars stop being valid
+
+    def clear_live(self) -> None:
+        """Another account prices differently: forget the running candles."""
+        self._live.clear()
+        self.live_epoch = max(self.live_epoch + 1, time.time_ns() // 1000)
+
+    def _update_live(self, tick: TickSnapshot) -> None:
+        ts = int(tick.source_timestamp.timestamp())
+        price = tick.bid
+        frames = self._live.setdefault(tick.instrument, {})
+        for tf, sec in TIMEFRAME_SECONDS.items():
+            bucket = (ts // sec) * sec
+            bars = frames.setdefault(tf, [])
+            if not bars or bucket > bars[-1].bucket:
+                bars.append(_Bar(bucket=bucket, open=price, high=price, low=price, close=price))
+                del bars[:-2]
+                continue
+            for bar in bars:
+                if bar.bucket == bucket:
+                    bar.high = max(bar.high, price)
+                    bar.low = min(bar.low, price)
+                    if bar is bars[-1]:
+                        bar.close = price
+
+    def live_bars(self, instrument: str) -> dict[str, list[list[float]]]:
+        """``{timeframe: [[time, open, high, low, close], ...]}``, oldest first."""
+        return {
+            tf: [
+                [b.bucket, float(b.open), float(b.high), float(b.low), float(b.close)]
+                for b in bars
+            ]
+            for tf, bars in self._live.get(instrument, {}).items()
         }
 
     def reset(self, instrument: str, point_digits: int | None = None) -> None:
@@ -102,6 +140,7 @@ class MarketDataGateway:
 
     def publish_extra_tick(self, tick: TickSnapshot) -> None:
         """Non-blocking fanout for streamed non-active instrument ticks."""
+        self._update_live(tick)
         for q in list(self._extra_queues):
             if q.full():
                 try:
@@ -118,6 +157,7 @@ class MarketDataGateway:
         note_price(tick.instrument, tick.bid)
         self._latest = tick
         self._update_bars(tick)
+        self._update_live(tick)
 
         for q in list(self._queues):
             if q.full():

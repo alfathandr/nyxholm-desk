@@ -429,3 +429,17 @@ Diukur di Exness tiruan lokal dengan kuota candle 2 per detik, latensi 60 ms, 50
 ### Workflow
 
 Atas permintaan pemilik (28 Desember 2026), `ci.yml` dihapus dan `deploy.yml` berjalan otomatis setiap push ke `main`. Langkah pasang dan health check dulu bergantung pada `inputs.pasang`, yang kosong saat dipicu push, jadi syaratnya ikut diubah. Pemicu otomatis ini belum pernah berjalan. Tidak ada lagi test otomatis sebelum pemasangan.
+
+## Optimasi koneksi, Fase 2: candle berjalan dari engine
+
+Sebelumnya browser menghitung candle berjalan dari candle REST ditambah harga Bid terakhir saja. Puncak harga hilang pada tick berikutnya, dan chart berhenti bila REST terlambat lebih dari satu candle.
+
+| Hal | Sekarang |
+|---|---|
+| Engine | Menyusun candle M1 sampai H4 dari setiap tick, untuk instrumen aktif dan yang dialirkan. Pesan tick membawa candle sebelumnya dan yang berjalan (`bars`, `barsEpoch`) |
+| Browser | Menggabungkannya dengan candle REST: High dan Low hanya melebar, candle selesai memakai Close dari REST, candle baru dibuka tanpa menunggu REST |
+| Ganti akun | Candle engine dan browser dikosongkan |
+
+REST tetap diambil tiap 15 detik sebagai pencocokan.
+
+Bukti: di engine asli dengan Exness tiruan, 159 tick selama 80 detik melewati satu pergantian menit tanpa High turun atau Low naik, dan candle sebelumnya ikut terkirim. Penggabungan di browser diuji dengan unit test (225 lulus). Belum dilihat di layar dengan Exness asli.

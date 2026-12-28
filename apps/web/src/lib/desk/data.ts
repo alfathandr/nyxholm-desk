@@ -17,10 +17,10 @@ import { historyFrom } from "./account";
 import { digitsOf, isDemo, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
 import { nameClosed, nameOpen, type OwnerSource } from "./owners";
-import { useLink, useLiveQuote, useLiveQuotes } from "./link";
+import { useLink, useLiveBars, useLiveQuote, useLiveQuotes } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
 import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
-import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
+import { barsOf, candlesOf, dayStats, rangeText, withLive, withPrice, type InstrumentView } from "./market";
 
 export const makeClient = () =>
   new QueryClient({
@@ -291,7 +291,11 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT, b
     : own
       ? Date.parse(status?.quote?.sourceTimestamp ?? "") / 1000
       : (watch.data?.quote?.at ?? 0);
-  const candles = useMemo(() => withPrice(base, bid, Number.isFinite(at) ? at : 0, tf), [base, bid, at, tf]);
+  const bars = useLiveBars(symbol, tf);
+  const candles = useMemo(
+    () => withPrice(withLive(base, bars, tf), bid, Number.isFinite(at) ? at : 0, tf),
+    [base, bars, bid, at, tf],
+  );
   return {
     candles,
     full: mine,

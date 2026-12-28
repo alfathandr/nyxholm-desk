@@ -929,6 +929,7 @@ class TradingRuntime:
             return False
         self.real = adapter
         self.active_credentials = creds
+        self.market_data.clear_live()
         self._account_status = "connecting"
         self._account_error = None
         if activate_scope:
@@ -1602,6 +1603,7 @@ class TradingRuntime:
                     await self.ws_client.stop()
                     self.ws_client = None
                 await self._drop_unconnected_account()
+                self.market_data.clear_live()
                 if self.store.get_autopilot_config().enabled:
                     self.store.set_autopilot_enabled(False, reason="account_deactivated")
                 self._reset_account_runtime_state()

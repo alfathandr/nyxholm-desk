@@ -24,6 +24,32 @@ export const candlesOf = (r: Pick<TradingCandlesResponse, "items"> | undefined):
 export const barsOf = (r: WatchChartResponse | undefined): Candle[] =>
   (r?.bars ?? []).map((b) => ({ t: b.time, o: b.open, h: b.high, l: b.low, c: b.close }));
 
+/**
+ * Gabungkan candle REST dengan candle yang disusun engine dari setiap tick. High dan Low hanya melebar.
+ * Candle yang menurut REST sudah selesai tetap memakai Close dari REST.
+ */
+export function withLive(c: Candle[], live: readonly Candle[], tf: TradingTimeframe): Candle[] {
+  let out = c;
+  for (const b of live) {
+    const end = out[out.length - 1];
+    if (!end) return c;
+    if (b.t! > end.t!) {
+      /* Jarak lebih dari satu candle berarti ada data yang belum dimuat. */
+      if (b.t! - end.t! <= SECONDS[tf]) out = [...out.slice(1), { ...b, v: 0 }];
+      continue;
+    }
+    let i = out.length - 1;
+    while (i >= 0 && out[i]!.t! > b.t!) i--;
+    const old = out[i];
+    if (!old || old.t !== b.t) continue;
+    const next = { ...old, h: Math.max(old.h, b.h), l: Math.min(old.l, b.l), c: i === out.length - 1 ? b.c : old.c };
+    if (next.h === old.h && next.l === old.l && next.c === old.c) continue;
+    out = out.slice();
+    out[i] = next;
+  }
+  return out;
+}
+
 /** Gerakkan candle terakhir dengan harga Bid terbaru, atau buka candle baru saat waktunya tiba. */
 export function withPrice(c: Candle[], bid: number | null, at: number, tf: TradingTimeframe): Candle[] {
   const last = c[c.length - 1];

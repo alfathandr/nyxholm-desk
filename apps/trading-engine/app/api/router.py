@@ -1073,6 +1073,8 @@ async def trading_ws(websocket: WebSocket) -> None:
                         median_spread=rt.median_spread_for(tick.instrument),
                     ).model_dump(mode="json", by_alias=True),
                 }
+                message["bars"] = rt.market_data.live_bars(tick.instrument)
+                message["barsEpoch"] = rt.market_data.live_epoch
                 if acct is not None:
                     message["account"] = acct.model_dump(mode="json", by_alias=True)
                 await _send_json(message)
@@ -1096,6 +1098,8 @@ async def trading_ws(websocket: WebSocket) -> None:
                                 max_age_ms=limits.max_quote_age_ms,
                                 median_spread=rt.median_spread_for(tick.instrument),
                             ).model_dump(mode="json", by_alias=True),
+                            "bars": rt.market_data.live_bars(tick.instrument),
+                            "barsEpoch": rt.market_data.live_epoch,
                         }
                     )
                 await asyncio.sleep(0.05)

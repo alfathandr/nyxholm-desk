@@ -7,7 +7,8 @@ import { aiBot, heroView, notices, performance, profiles, pythonBot, riskItems }
 import { analysisLines, auditDecisions, liveState, logDecision, newest, planView } from "@/lib/desk/ai";
 import { isDemo, ownerOf, plain, SYMBOL_OPTIONS, symbolOf, valueAt, type Desk } from "@/lib/desk/base";
 import { bollinger, ema, macd, rsi, sma, vwap } from "@/lib/desk/indicators";
-import { analysisOf, candlesOf, dayStats, nearLevels, withPrice } from "@/lib/desk/market";
+import { liveBarsOf, mergeLiveBars } from "@/lib/desk/link";
+import { analysisOf, candlesOf, dayStats, nearLevels, withLive, withPrice } from "@/lib/desk/market";
 import { byDay, chartMarkers, chartOrders, indexAt, pendingViews, positionView, tradeViews } from "@/lib/desk/orders";
 import * as mock from "../mock/data";
 
@@ -365,4 +366,36 @@ it("nilai uang USDJPY dalam dolar, dan nama pendeknya bukan USD", () => {
   /* 0,10 lot turun 0,32 yen dari 160: 3.200 yen, atau 20,04 dolar di harga 159,68. */
   expect(valueAt(desk, { symbol: "USDJPY", side: "buy", entry: "160.000", price: "159.680", volume: "0.10" })).toBeCloseTo(-20.04, 2);
   expect(SYMBOL_OPTIONS.map((o) => o.label)).toEqual(["XAU", "BTC", "ETH", "EUR", "XAG", "GBP", "JPY"]);
+});
+
+describe("candle dari engine", () => {
+  const base = [
+    { t: 0, o: 10, h: 12, l: 9, c: 11, v: 1 },
+    { t: 60, o: 11, h: 11, l: 11, c: 11, v: 1 },
+  ];
+  const quote = { instrument: "XAUUSD" } as never;
+
+  it("tidak menghilangkan puncak yang sudah terlihat, dan menutup candle lama tanpa REST", () => {
+    mergeLiveBars({ barsEpoch: 1, quote, bars: { M1: [[60, 11, 15, 11, 15]] } });
+    mergeLiveBars({ barsEpoch: 1, quote, bars: { M1: [[60, 11, 15, 10, 10.5]] } });
+    expect(withLive(base, liveBarsOf("XAUUSD", "M1"), "M1").at(-1)).toMatchObject({ o: 11, h: 15, l: 10, c: 10.5 });
+    mergeLiveBars({ barsEpoch: 1, quote, bars: { M1: [[60, 11, 16, 10, 13], [120, 13, 13, 13, 13]] } });
+    mergeLiveBars({ barsEpoch: 1, quote, bars: { M1: [[120, 13, 14, 13, 14], [180, 14, 14, 14, 14]] } });
+    const c = withLive(base, liveBarsOf("XAUUSD", "M1"), "M1");
+    expect(c.map((x) => x.t)).toEqual([120, 180]);
+    expect(withLive(base.slice(), liveBarsOf("XAUUSD", "M1").slice(0, 2), "M1")).toMatchObject([
+      { t: 60, h: 16, l: 10, c: 13 },
+      { t: 120, h: 14, c: 14 },
+    ]);
+  });
+
+  it("membiarkan Close REST pada candle yang sudah selesai, dan tidak melompati celah data", () => {
+    expect(withLive(base, [{ t: 0, o: 10, h: 13, l: 9, c: 99 }], "M1")[0]).toMatchObject({ h: 13, c: 11 });
+    expect(withLive(base, [{ t: 300, o: 1, h: 1, l: 1, c: 1 }], "M1")).toBe(base);
+  });
+
+  it("membuang candle lama saat akun berganti", () => {
+    mergeLiveBars({ barsEpoch: 2, quote, bars: { M1: [[60, 1, 1, 1, 1]] } });
+    expect(liveBarsOf("XAUUSD", "M1")).toEqual([{ t: 60, o: 1, h: 1, l: 1, c: 1 }]);
+  });
 });
