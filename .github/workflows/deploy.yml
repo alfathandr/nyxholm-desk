@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
-      name: production # secret VPS_* disimpan di environment ini, atau di secret repository
+      name: deployment # secret VPS_* disimpan di environment ini, atau di secret repository
       url: ${{ vars.APP_URL }}
     env:
       DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || 'docker-deployment/nyxholm-desk' }}

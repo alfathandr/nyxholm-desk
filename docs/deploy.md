@@ -23,6 +23,8 @@ Permintaan yang datang langsung ke IP VPS tanpa Cloudflare ditolak 403. Gateway 
 
 Repo `alfathandr/nyxholm-desk`, Settings, Secrets and variables, Actions.
 
+Secret boleh disimpan di repository atau di environment bernama `deployment`, nama yang dipakai workflow. Variable disimpan di repository, karena `HEALTH_URL` dibaca job yang tidak memakai environment.
+
 | Jenis | Nama | Isi |
 |---|---|---|
 | Secret | `VPS_HOST` | IP atau hostname VPS |
