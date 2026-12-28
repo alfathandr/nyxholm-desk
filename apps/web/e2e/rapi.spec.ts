@@ -157,3 +157,23 @@ test("ponsel mendatar: chart tidak tertutup panel order", async ({ page }) => {
   expect(chart.x + chart.width).toBeLessThanOrEqual(order.x);
   expect(order.y + order.height).toBeLessThanOrEqual(390);
 });
+
+for (const slow of ["python-bots", "chart-activity"])
+  test(`tabel posisi dirapatkan lagi saat ${slow} datang setelah barisnya tampil`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await heavy(page);
+    let release = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    await page.route(new RegExp(slow), async (r) => {
+      await gate;
+      await r.fallback();
+    });
+    await page.goto(at(""));
+    await expect(page.locator(".nx-tablewrap tbody tr").first()).toBeVisible();
+    const late = page.waitForResponse(new RegExp(slow));
+    release();
+    await late;
+    await expect.poll(() => messy(page)).toEqual([]);
+    /* Muat karena dirapatkan, bukan karena datanya belum sampai ke layar. */
+    await expect(page.locator(".nx-tablewrap").first()).toHaveAttribute("data-fit", "2");
+  });

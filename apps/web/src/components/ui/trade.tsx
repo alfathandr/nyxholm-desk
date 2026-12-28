@@ -279,7 +279,7 @@ export function PositionCard({
  * Kolom aksi menempel di kanan, jadi tabel yang lebih lebar dari wadahnya akan tertutup olehnya. Di sini tabel
  * dirapatkan bertahap sampai muat: jarak kolom, kolom tambahan, lalu ukuran huruf. Bila tetap tidak muat, kolom aksi ikut bergulir.
  */
-function useFit(key: string) {
+function useFit(rows: unknown, shape: string) {
   const ref = useRef<HTMLDivElement>(null);
   const fit = useRef(() => {
     const el = ref.current;
@@ -289,7 +289,8 @@ function useFit(key: string) {
       if (el.scrollWidth <= el.clientWidth) return;
     }
   });
-  useLayoutEffect(() => fit.current(), [key]);
+  /* Angka yang bertambah panjang juga melebarkan tabel, jadi diukur lagi setiap isi barisnya berganti. */
+  useLayoutEffect(() => fit.current(), [rows, shape]);
   useLayoutEffect(() => {
     const ro = new ResizeObserver(() => fit.current());
     ro.observe(ref.current!);
@@ -310,7 +311,7 @@ export function PositionTable({
 }: PositionTableProps) {
   const modes = rows.some((p) => p.mode);
   const off = typeof locked === "function" ? locked : () => !!locked;
-  const wrap = useFit(`${rows.length}:${modes ? 1 : 0}:${readOnly ? 1 : 0}:${onShare ? 1 : 0}`);
+  const wrap = useFit(rows, `${modes ? 1 : 0}:${readOnly ? 1 : 0}:${onShare ? 1 : 0}`);
   return (
     <div ref={wrap} className="nx-tablewrap" tabIndex={0} role="region" aria-label="Posisi terbuka">
       <table className="nx-table">
