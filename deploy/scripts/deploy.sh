@@ -11,7 +11,7 @@ TAG="${1:?pakai: scripts/deploy.sh <tag>, misalnya sha-<commit> atau latest}"
 value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 HOST="$(value APP_HOST)"
 [[ -n "$HOST" ]] || { echo "APP_HOST di .env masih kosong" >&2; exit 1; }
-case "$HOST" in app.alfathandr.tech | trade.alfathandr.tech) echo "APP_HOST tidak boleh $HOST, alamat itu masih dipakai Nyxholm" >&2; exit 1 ;; esac
+case "$HOST" in app.alfathandr.tech) echo "APP_HOST tidak boleh $HOST, alamat itu masih dipakai Nyxholm" >&2; exit 1 ;; esac
 for f in postgres_password kek app_database_url penyedia_database_url engines_token; do
   [[ -s "secrets/$f" ]] || { echo "secrets/$f belum ada. Jalankan scripts/siapkan.sh dulu" >&2; exit 1; }
 done

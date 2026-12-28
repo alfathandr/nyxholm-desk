@@ -72,8 +72,8 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=proxy_net"
-      # Host Nyxholm lama dikecualikan, supaya salah isi APP_HOST tidak menutupnya. trade.alfathandr.tech dilepas di Fase 8.
-      - "traefik.http.routers.nyxdesk-api.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && !Host(`trade.alfathandr.tech`) && PathPrefix(`/v1/`)"
+      # app.alfathandr.tech milik Nyxholm lama dikecualikan, supaya salah isi APP_HOST tidak menutupnya.
+      - "traefik.http.routers.nyxdesk-api.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && PathPrefix(`/v1/`)"
       - "traefik.http.routers.nyxdesk-api.priority=100"
       - "traefik.http.routers.nyxdesk-api.entrypoints=websecure"
       - "traefik.http.routers.nyxdesk-api.tls=true"
@@ -120,7 +120,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=proxy_net"
-      - "traefik.http.routers.nyxdesk-web.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`) && !Host(`trade.alfathandr.tech`)"
+      - "traefik.http.routers.nyxdesk-web.rule=Host(`${APP_HOST}`) && !Host(`app.alfathandr.tech`)"
       - "traefik.http.routers.nyxdesk-web.priority=50"
       - "traefik.http.routers.nyxdesk-web.entrypoints=websecure"
       - "traefik.http.routers.nyxdesk-web.tls=true"

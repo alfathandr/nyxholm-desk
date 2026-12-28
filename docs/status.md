@@ -9,8 +9,8 @@
 | 4 | Login, role, halaman Pengguna | Selesai |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Selesai |
-| 7 | Uji di alamat terpisah | Berkas dan panduan siap. Menunggu pemilik memasang di VPS, lalu uji 1 sampai 2 minggu |
-| 8 | Pindah ke alamat utama dan akun real | Belum |
+| 7 | Uji di `trade.alfathandr.tech` dengan akun demo | Berkas dan panduan siap. Menunggu pemilik memasang di VPS, lalu uji 1 sampai 2 minggu |
+| 8 | Pindah ke akun real | Belum |
 
 ## Asal kode
 
