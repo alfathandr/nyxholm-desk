@@ -221,7 +221,7 @@ def test_different_keys_together_all_go_through(
     client, broker, rt = desk
     limits = rt.store.get_risk_limits()
     # They go one after the other, and here no new quote comes meanwhile.
-    roomy = {"max_daily_loss_usd": "50.00", "max_quote_age_ms": 60000, "max_total_lots": "1.00"}
+    roomy = {"max_daily_loss_usd": "50.00", "max_quote_age_ms": 60000}
     rt.store.update_risk_limits(limits.model_copy(update=roomy))
     assert limits.max_open_positions < WORKERS  # a limit for bots, not for the user's own orders
     answers = _together(WORKERS, lambda i: _buy(client, f"intent-{i}"))
@@ -235,7 +235,7 @@ def test_different_keys_together_all_go_through(
 def _cut(database: db.Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """Server gone: live connections are killed and new ones are refused."""
     pg.admin().execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
         "WHERE pid = ANY(%s)", ([raw.info.backend_pid for raw in database._idle],),  # noqa: SLF001
     )
     monkeypatch.setattr(database, "_url", "postgresql://uji:uji@127.0.0.1:1/uji")
@@ -245,8 +245,9 @@ def test_connections_dropped_by_the_server_are_replaced(tmp_path: Path) -> None:
     store = TradingStore(db_url(tmp_path))
     idle = store.database._idle  # noqa: SLF001
     assert idle
+    # Waits until each backend is gone; without a timeout the signal may still be in flight.
     pg.admin().execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = ANY(%s)",
+        "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE pid = ANY(%s)",
         ([raw.info.backend_pid for raw in idle],),
     )
     assert store.append_audit("after.restart", {}).seq == 1
