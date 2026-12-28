@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
+import { lampOn } from "./lampu";
 
 /* Polling bisa masih diproses handler saat test selesai. */
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
@@ -231,6 +232,7 @@ test("Fixed Range Volume Profile: rentang ditarik, digeser, tersimpan, dan dihap
 });
 
 test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bisa disembunyikan", async ({ page }) => {
+  await lampOn(page);
   const writes: { path: string; body: unknown }[] = [];
   page.on(
     "request",
@@ -263,6 +265,7 @@ test("rekomendasi entry: tampil tanpa bot menyala, tidak mengirim order, dan bis
 });
 
 test("rekomendasi entry: setelan bot yang berubah dihitung ulang, dan keadaan tanpa sinyal dijelaskan", async ({ page }) => {
+  await lampOn(page);
   let revision = 1;
   let calls = 0;
   await page.route(/\/v1\/trading\/python-bots(\?.*)?$/, async (r) => {
@@ -431,6 +434,7 @@ for (const [who, path, w] of [
   ["tamu", "/tamu/btcusd", 1440],
 ] as const)
   test(`kotak rekomendasi bisa ditutup, menyisakan simbol, dan dibuka lagi, ${who}`, async ({ page }) => {
+    await lampOn(page, who === "tamu" ? "nyxtrade.tamu.chart" : "nyxtrade.chart");
     await page.setViewportSize({ width: w, height: 900 });
     await page.goto(at(path));
     const box = page.locator("[data-signal]");

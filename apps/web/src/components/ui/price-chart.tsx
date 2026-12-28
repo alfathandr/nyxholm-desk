@@ -86,6 +86,7 @@ function Chart({
   candles,
   height = 360,
   digits = 2,
+  ask,
   style: styleProp,
   series: mode = styleProp || "candles",
   emas = [],
@@ -537,6 +538,7 @@ function Chart({
           ]
         : orders.map((o) => ({ price: o.entry, col: botVar(o.bot), soft: false }))),
       { price: last.c, col: lastCol, soft: false },
+      ...(ask ? [{ price: ask, col: "var(--warn)", soft: false }] : []),
     ]
       .map((t) => ({ ...t, y: Y(t.price) }))
       .filter((t) => t.y > top - 4 && t.y < H + 4),
@@ -916,6 +918,14 @@ function Chart({
               <path key={i} d={lineP(e.data)} fill="none" stroke={`var(--chart-ema-${e.speed})`} strokeWidth="1.5" />
             ))}
             <line x1="0" x2={W} y1={Y(last.c)} y2={Y(last.c)} stroke={lastCol} strokeDasharray="1 3" />
+            {ask && inside(Y(ask)) ? (
+              <g className="nx-ask">
+                <line x1="0" x2={W} y1={Y(ask)} y2={Y(ask)} stroke="var(--warn)" strokeDasharray="4 3" />
+                <text x={W - 4} y={Y(ask) - 4} textAnchor="end" className="nx-axis" style={{ fill: "var(--warn)", fontWeight: 700 }}>
+                  Ask
+                </text>
+              </g>
+            ) : null}
             {lines
               .filter((l) => inside(Y(l.price)))
               .map((l, i) => (

@@ -26,11 +26,13 @@ import {
 import { cx, Sk } from "@/components/ui/base";
 import type { BotId, ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
+import { alertStore } from "@/lib/desk/alerts";
 import {
   DEFAULTS,
   INDICATORS,
   loadPrefs,
   saveGuide,
+  saveHint,
   savePrefs,
   SERIES,
   SERIES_NAME,
@@ -103,7 +105,11 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const [saved, setPrefs] = useState<ChartPrefs>(DEFAULTS);
   const prefs = tf ? { ...saved, tf } : saved;
   useEffect(() => setPrefs(loadPrefs()), []);
-  const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
+  const up = (o: Partial<ChartPrefs>) => {
+    if (o.hint !== undefined) saveHint(o.hint);
+    setPrefs((p) => ({ ...p, ...o }));
+  };
+  useEffect(() => alertStore("").set({ feature: saved.hint }), [saved.hint]);
   const i = useInstrument(sym);
   const desk = useDesk();
   const chart = useChart(sym, prefs.tf);
@@ -257,6 +263,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
           candles={candles}
           height={Math.round(height * UI_ZOOM)}
           digits={i.digits}
+          ask={i.quote?.ask}
           series={prefs.series}
           wheelZoom={wheelZoom}
           dense={dense}

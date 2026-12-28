@@ -19,6 +19,7 @@ import type { ChartOrder, PriceChartProps, Symbol4 } from "@/components/ui/types
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { BASE_PATH } from "@/lib/config";
 import { planRows } from "@/lib/desk/ai";
+import { alertStore } from "@/lib/desk/alerts";
 import { seenIn, symbolOf } from "@/lib/desk/base";
 import { calendar } from "@/lib/desk/calendar";
 import {
@@ -26,6 +27,7 @@ import {
   INDICATORS,
   loadPrefs,
   saveGuide,
+  saveHint,
   savePrefs,
   SERIES,
   SERIES_NAME,
@@ -72,7 +74,11 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const prefs = only ? { ...saved, tf: only } : saved;
   useEffect(() => setPrefs(loadPrefs("tamu.")), []);
   const [focus, setFocus] = useState<string | null>(null);
-  const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
+  const up = (o: Partial<ChartPrefs>) => {
+    if (o.hint !== undefined) saveHint(o.hint, "tamu.");
+    setPrefs((p) => ({ ...p, ...o }));
+  };
+  useEffect(() => alertStore("tamu.").set({ feature: saved.hint }), [saved.hint]);
   const { tf, on } = prefs;
   const draw = useChartTools(sym, { magnet: prefs.magnet, onMagnet: () => up({ magnet: !prefs.magnet }), say, space: "tamu." });
   const query = useGuestChart(sym, tf);

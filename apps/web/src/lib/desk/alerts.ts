@@ -34,7 +34,9 @@ export interface AlertState {
   /** Semua pola di chart yang terakhir dibuka. */
   all: boolean;
   sound: boolean;
-  /** Rekomendasi Entry. Null berarti belum dipilih: menyala untuk pemilik, mati untuk tamu. */
+  /** Rekomendasi Entry di chart menyala. Ditulis oleh chart. */
+  feature: boolean;
+  /** Notifikasinya. Null berarti belum dipilih: mengikuti chart untuk pemilik, mati untuk tamu. */
   hint: boolean | null;
   view: Pair | null;
   watch: Record<string, Watch>;
@@ -45,7 +47,7 @@ export interface AlertState {
 }
 export const patternId = (p: Pair, time: number, side: string) => `${p.sym}|${p.tf}|${time}|${side}`;
 
-const EMPTY: AlertState = { all: false, sound: true, hint: null, view: null, watch: {}, setups: {}, closed: {} };
+const EMPTY: AlertState = { all: false, sound: true, feature: false, hint: null, view: null, watch: {}, setups: {}, closed: {} };
 const KEEP = 60;
 const isPair = (v: unknown): v is Pair => !!v && SYMBOLS.includes((v as Pair).sym) && TIMEFRAMES.includes((v as Pair).tf);
 const PHASES: Phase[] = ["wait", "open", "be"];
@@ -59,6 +61,7 @@ export function parseAlerts(raw: string | null, now = Date.now() / 1000): AlertS
     return {
       all: v.all === true,
       sound: v.sound !== false,
+      feature: v.feature === true,
       hint: typeof v.hint === "boolean" ? v.hint : null,
       view: isPair(v.view) ? { sym: v.view.sym, tf: v.view.tf } : null,
       watch: Object.fromEntries(
@@ -117,6 +120,7 @@ function createStore(space: Space) {
       const used =
         state.all ||
         !state.sound ||
+        state.feature ||
         state.hint !== null ||
         [state.watch, state.setups, state.closed].some((v) => Object.keys(v).length);
       try {
@@ -216,7 +220,7 @@ export function alertOf(w: Watch, to: Phase, s: Setup | null, digits: number): O
   }
 }
 
-export const hintOn = (s: AlertState, space: Space) => s.hint ?? space === "";
+export const hintOn = (s: AlertState, space: Space) => s.feature && (s.hint ?? space === "");
 /** Rekomendasi yang lebih tua dari ini tidak lagi disebut baru, misalnya setelah aplikasi lama tertutup. */
 const NEW_HINT = 900;
 /**

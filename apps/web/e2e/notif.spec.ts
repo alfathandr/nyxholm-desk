@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { at } from "./base";
+import { lampOn } from "./lampu";
 
 /* Polling bisa masih diproses handler saat test selesai. */
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
@@ -193,7 +194,8 @@ for (const [w, h] of [
     expect(sent).toEqual([]);
   });
 
-test("Rekomendasi Entry yang baru diberitahukan sendiri kepada pemilik, tanpa menyalakan apa pun", async ({ page }) => {
+test("Rekomendasi Entry yang baru diberitahukan sendiri kepada pemilik begitu tombol lampunya menyala", async ({ page }) => {
+  await lampOn(page);
   let fresh = false;
   await page.route(/\/python-bots\/[a-z_]+\/backtest$/, async (route) => {
     const res = await route.fetch();
