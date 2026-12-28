@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 import websockets
@@ -240,6 +240,17 @@ def _extract_tick_entries(msg: Any) -> list[dict[str, Any]]:
                 if isinstance(item, dict) and "bid" in item and "ask" in item:
                     out.append(_enrich(item))
     return out
+
+
+def _ws_proxy_url(url: str) -> str:
+    """``websockets`` sends the user and password of a proxy address without decoding them.
+
+    The engine token of an account holds a ``:``, which arrived at the gateway as ``%3A`` and
+    was refused with 407, so no tick ever streamed. httpx decodes, hence REST kept working.
+    """
+    parts = urlsplit(url)
+    userinfo, at, host = parts.netloc.rpartition("@")
+    return urlunsplit(parts._replace(netloc=f"{unquote(userinfo)}{at}{host}"))
 
 
 class _ExnessClientConnection(ClientConnection):
@@ -1254,7 +1265,7 @@ class ExnessWsClient:
         if self._ws_connect is websockets.connect:
             kwargs["create_connection"] = _ExnessClientConnection
         if self._rest.proxy_url:
-            kwargs["proxy"] = self._rest.proxy_url
+            kwargs["proxy"] = _ws_proxy_url(self._rest.proxy_url)
         return kwargs
 
     async def start(self, instrument: str) -> None:
