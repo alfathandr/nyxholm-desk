@@ -276,6 +276,14 @@ test("rekomendasi entry: setelan bot yang berubah dihitung ulang, dan keadaan ta
       ? r.fulfill({ json: { botId: "mm_hunter", instrument: "XAUUSD", trades: 0, sample: [] } })
       : r.fulfill({ status: 409, contentType: "application/problem+json", body: '{"code":"no_history"}' }),
   );
+  /*
+   * Setiap 5 menit, 10 detik setelah candle M5 tutup, rekomendasi memang dihitung ulang. Jam halaman dimulai tepat
+   * setelah saat itu, supaya hitungan berkala tidak ikut terhitung di sini.
+   */
+  await page.addInitScript((off) => {
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + off;
+  }, 300_000 - ((Date.now() - 15_000) % 300_000));
   await open(page);
   await expect(page.getByText("Rekomendasi Entry: menunggu setup")).toBeVisible();
   revision = 2;
