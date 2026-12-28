@@ -1128,6 +1128,39 @@ class ExnessWsClient:
                 except Exception as exc:  # next reconnect re-subscribes all symbols
                     logger.warning("Exness events WS extra %s subscribe failed: %s", ev_name, exc)
 
+    async def switch_active_symbol(
+        self, instrument: str, extra: list[str] | None = None
+    ) -> bool:
+        """Switch the routed active symbol on an open ticks WebSocket without reconnecting."""
+        ws = self._ticks_ws
+        if not self.ticks_connected or ws is None:
+            return False
+        prev_active = self._active_symbol
+        prev_subscribed = set(self._subscribed_extra)
+        already_live = {
+            s.casefold() for s in ({prev_active} | prev_subscribed) if s
+        }
+        wanted_extra = {
+            s for s in (extra or []) if s and s.casefold() != instrument.casefold()
+        }
+        need_resub = instrument.casefold() not in already_live or any(
+            s.casefold() not in already_live for s in wanted_extra
+        )
+        self._active_symbol = instrument
+        self._extra_symbols = wanted_extra
+        self._subscribed_extra = set(wanted_extra)
+        if need_resub:
+            payload = self.build_ticks_subscription(
+                instrument, extra=sorted(wanted_extra), send_last=True
+            )
+            try:
+                await ws.send(json.dumps(payload))
+                self._extra_seen -= {s.casefold() for s in wanted_extra}
+            except Exception as exc:
+                logger.warning("Exness ticks WS active switch subscribe failed: %s", exc)
+                return False
+        return True
+
     def _resolve_extra_symbol(self, raw_inst: str) -> str | None:
         """The subscribed extra symbol a tick's ``instrument`` refers to. Exact (case-insensitive)
         first; otherwise a gateway that names the tick differently from the subscription
@@ -1309,7 +1342,8 @@ class ExnessWsClient:
                         for entry in entries:
                             raw_ts = entry.get("timestamp") or entry.get("time") or entry.get("ts")
                             raw_inst = str(entry.get("instrument") or entry.get("symbol") or "")
-                            route = self._route_tick_symbol(raw_inst, instrument)
+                            active_sym = self._active_symbol or instrument
+                            route = self._route_tick_symbol(raw_inst, active_sym)
                             if route is None:
                                 self._note_unrouted(raw_inst)
                                 continue
@@ -1318,7 +1352,7 @@ class ExnessWsClient:
                                 await self._emit_extra_tick(resolved, entry, raw_ts)
                                 continue
                             tick = TickSnapshot(
-                                instrument=raw_inst or instrument,
+                                instrument=raw_inst or active_sym,
                                 bid=parse_decimal(entry["bid"], name="bid"),
                                 ask=parse_decimal(entry["ask"], name="ask"),
                                 point_digits=self._rest.instrument_spec.point_digits,
@@ -1968,14 +2002,19 @@ class ExnessRealAdapter:
     def account_type(self) -> TradingAccountType:
         return self._account_type(self._account_currency())
 
-    async def get_account(self, quote: TickSnapshot | None) -> TradingAccount:
-        snap = await self._get_snapshot_cached()
+    def _build_account_from_snapshot(
+        self,
+        snap: dict[str, Any],
+        quote: TickSnapshot | None,
+        *,
+        currency: str,
+        realized: Decimal | None,
+    ) -> TradingAccount:
         acct = snap.get("account_state") or {}
         balance = parse_decimal(acct.get("balance", "0"), name="balance")
         used_margin = parse_decimal(acct.get("used_margin", "0"), name="used_margin")
         open_positions = snap.get("positions") or []
 
-        currency = self._account_currency()
         rate = self._account_rate(currency)
         resolved_quotes: list[tuple[dict[str, Any], TickSnapshot]] = []
         if currency == "USD" and open_positions:
@@ -2023,7 +2062,6 @@ class ExnessRealAdapter:
 
         daily_dd_pct = ZERO
         daily_profit_pct = ZERO
-        realized = await self._realized_pnl_today(currency)
         if self._store is not None and currency:
             _, daily_dd_pct, daily_profit_pct = self._store.sync_real_daily_baseline(
                 equity,
@@ -2078,6 +2116,26 @@ class ExnessRealAdapter:
             openPositionsCount=len(open_positions),
             revision=self._revision,
             updatedAt=utc_now(),
+        )
+
+    def get_account_cached_only(self, quote: TickSnapshot | None) -> TradingAccount | None:
+        """Pure in-memory TradingAccount from the latest cached snapshot (never triggers REST)."""
+        snap = self._snapshot_cache
+        if snap is None:
+            return None
+        currency = self._account_currency()
+        cache = self._daily_pnl_cache
+        realized = cache[2] if cache is not None else None
+        return self._build_account_from_snapshot(
+            snap, quote, currency=currency, realized=realized
+        )
+
+    async def get_account(self, quote: TickSnapshot | None) -> TradingAccount:
+        snap = await self._get_snapshot_cached()
+        currency = self._account_currency()
+        realized = await self._realized_pnl_today(currency)
+        return self._build_account_from_snapshot(
+            snap, quote, currency=currency, realized=realized
         )
 
     def _lookup_cached_candles(

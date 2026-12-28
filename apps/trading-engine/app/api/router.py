@@ -978,6 +978,7 @@ async def trading_ws(websocket: WebSocket) -> None:
     await websocket.accept()
     rt: TradingRuntime = websocket.app.state.runtime
     tick_q = rt.market_data.subscribe_queue()
+    extra_tick_q = rt.market_data.subscribe_extra_queue()
     event_q = rt.subscribe_ws_events()
     try:
         # Send initial status & latest quote immediately
@@ -985,22 +986,36 @@ async def trading_ws(websocket: WebSocket) -> None:
             {"type": "status", "status": rt.get_status().model_dump(mode="json", by_alias=True)}
         )
 
+        limits_cache: dict[str, tuple[float, Any]] = {}
+
+        def _get_limits(instrument: str) -> Any:
+            now_m = time.monotonic()
+            cached = limits_cache.get(instrument)
+            if cached is not None and now_m - cached[0] < 2.0:
+                return cached[1]
+            limits = rt.store.get_risk_limits(instrument=instrument)
+            limits_cache[instrument] = (now_m, limits)
+            return limits
+
         async def _forward_ticks() -> None:
-            cached_limits: tuple[str, float, Any] | None = None
+            last_acct_at = 0.0
             while True:
                 tick = await tick_q.get()
+                while not tick_q.empty():
+                    try:
+                        tick = tick_q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
                 now_m = time.monotonic()
-                if (
-                    cached_limits is not None
-                    and cached_limits[0] == tick.instrument
-                    and now_m - cached_limits[1] < 2.0
-                ):
-                    limits = cached_limits[2]
-                else:
-                    limits = rt.store.get_risk_limits(instrument=tick.instrument)
-                    cached_limits = (tick.instrument, now_m, limits)
-                # Prices keep streaming before an account is attached, without an account block.
-                acct = None if rt.real is None else await rt.active_adapter().get_account(tick)
+                limits = _get_limits(tick.instrument)
+                acct = None
+                if now_m - last_acct_at >= 0.25:
+                    if rt.real is None:
+                        acct = await rt.active_adapter().get_account(tick)
+                    else:
+                        acct = rt.real.get_account_cached_only(tick)
+                    if acct is not None:
+                        last_acct_at = now_m
                 eff_cs = None
                 if acct is not None:
                     try:
@@ -1027,6 +1042,28 @@ async def trading_ws(websocket: WebSocket) -> None:
                     message["account"] = acct.model_dump(mode="json", by_alias=True)
                 await websocket.send_json(message)
 
+        async def _forward_extra_ticks() -> None:
+            while True:
+                first = await extra_tick_q.get()
+                latest_by_inst: dict[str, Any] = {first.instrument: first}
+                while not extra_tick_q.empty():
+                    try:
+                        t = extra_tick_q.get_nowait()
+                        latest_by_inst[t.instrument] = t
+                    except asyncio.QueueEmpty:
+                        break
+                for tick in latest_by_inst.values():
+                    limits = _get_limits(tick.instrument)
+                    await websocket.send_json(
+                        {
+                            "type": "extra_tick",
+                            "quote": tick.to_schema(
+                                max_age_ms=limits.max_quote_age_ms,
+                                median_spread=rt.median_spread_for(tick.instrument),
+                            ).model_dump(mode="json", by_alias=True),
+                        }
+                    )
+
         async def _forward_events() -> None:
             while True:
                 ev = await event_q.get()
@@ -1038,6 +1075,7 @@ async def trading_ws(websocket: WebSocket) -> None:
 
         tasks = [
             asyncio.create_task(_forward_ticks()),
+            asyncio.create_task(_forward_extra_ticks()),
             asyncio.create_task(_forward_events()),
             asyncio.create_task(_drain_client()),
         ]
@@ -1057,6 +1095,7 @@ async def trading_ws(websocket: WebSocket) -> None:
         pass
     finally:
         rt.market_data.unsubscribe_queue(tick_q)
+        rt.market_data.unsubscribe_extra_queue(extra_tick_q)
         rt.unsubscribe_ws_events(event_q)
 
 

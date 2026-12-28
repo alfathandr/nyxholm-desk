@@ -276,6 +276,19 @@ function Chart({
     fed.current = { owner: a.series, list: candles };
     latest.current.applying = true;
     const grew = old ? candles.length - old.length : -1;
+    const lastIdx = candles.length - 1;
+    const fastTail =
+      old &&
+      grew === 0 &&
+      old.length >= 2 &&
+      old[0] === candles[0] &&
+      old[old.length - 2] === candles[lastIdx - 1] &&
+      timeOf(old[old.length - 1]!, old.length - 1) === timeOf(candles[lastIdx]!, lastIdx);
+    if (fastTail) {
+      if (!same(old[old.length - 1], candles[lastIdx])) a.series.update(point(candles[lastIdx]!, lastIdx));
+      latest.current.applying = false;
+      return;
+    }
     const tail = old && (grew === 0 || grew === 1) && old.every((c, i) => i === old.length - 1 || same(c, candles[i]));
     if (
       old &&
@@ -312,16 +325,21 @@ function Chart({
 
   useLayoutEffect(() => {
     const a = api.current;
-    if (!a || P <= 0 || H <= 0) return;
-    if (latest.current.width !== W) byHand.current = false;
-    latest.current = { applying: true, view: { n, end }, share: P / W, width: W };
+    if (!a || H <= 0) return;
     /* Rentang harga diberikan lewat skala otomatis. Skala manual membuat candle ikut tergeser naik turun. */
     a.series.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: lo, maxValue: hi } }) });
     a.series.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: top / (H + 1), bottom: 0 } });
+  }, [lo, hi, top, H]);
+
+  useLayoutEffect(() => {
+    const a = api.current;
+    if (!a || P <= 0 || H <= 0) return;
+    if (latest.current.width !== W) byHand.current = false;
+    latest.current = { applying: true, view: { n, end }, share: P / W, width: W };
     a.chart.timeScale().setVisibleLogicalRange({ from: end - n, to: end - n + (n * W) / P - 1 });
     latest.current.applying = false;
     /* `view` ikut supaya geseran melewati tepi dikembalikan walaupun n dan end tidak berubah. */
-  }, [P, W, H, n, end, N, lo, hi, top, view]);
+  }, [P, W, H, n, end, N, view]);
 
   /** Mengubah rentang harga. Harga terakhir yang terlihat tetap di tempatnya, jadi candle tidak lari dari layar. */
   const stretch = (from: { lo: number; hi: number }, k: number) => {

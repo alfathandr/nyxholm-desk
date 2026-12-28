@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.exness.errors import ExnessError, ExnessRateLimitError
 from app.instruments import normalize_instrument
-from app.pybots import lab
+from app.pybots import insights, lab
 from app.pybots.config import effective_config
 from app.pybots.indicators import Bar
 from app.pybots.market import TF_SECONDS, parse_bars
@@ -128,9 +128,17 @@ class ReplayDesk:
         eng, job = self._eng, self._job
         assert job is not None
         quote = await eng.hub.quote(inst)
-        spread = quote.ask - quote.bid if quote is not None else eng.hub.median_spread(inst)
-        if not spread or spread <= 0:
-            return self._nothing(bot, inst, days, "Harga belum diterima, jadi spread belum ada.")
+        if quote is None:
+            rt = getattr(eng, "runtime", None)
+            if rt is not None and hasattr(rt, "refresh_instrument_quote"):
+                with contextlib.suppress(Exception):
+                    await rt.refresh_instrument_quote(inst)
+                quote = await eng.hub.quote(inst)
+        if quote is not None and quote.ask > quote.bid:
+            spread = float(quote.ask - quote.bid)
+        else:
+            med = eng.hub.median_spread(inst)
+            spread = float(med) if med and med > 0 else float(insights.pip_price(inst) * 2)
         until = datetime.now(UTC)
         since = until - timedelta(days=days)
         bars = await self._candles(symbol, since, until)

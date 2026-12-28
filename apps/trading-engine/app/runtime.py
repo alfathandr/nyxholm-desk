@@ -1902,6 +1902,7 @@ class TradingRuntime:
         self._instrument_quotes[canon] = tick
         self.alerts.on_quote(tick)
         if streamed:
+            self.market_data.publish_extra_tick(tick)
             try:
                 self.pybots.hub.on_tick(tick)
             except Exception as exc:  # pragma: no cover - defensive
@@ -3824,7 +3825,7 @@ class TradingRuntime:
         return self.real if self.real is not None else self.no_account
 
     async def set_instrument(self, instrument: str) -> TradingStatus:
-        """Switch the single active trading instrument when no open exposure exists."""
+        """Switch the active trading instrument seamlessly (follows the chart the user opens)."""
         if not is_supported_instrument(instrument):
             supported = ", ".join(SUPPORTED_INSTRUMENTS)
             raise ValueError(
@@ -3841,28 +3842,19 @@ class TradingRuntime:
                 f"Simbol yang tersedia: {offered}"
             )
 
-        adapter = self.active_adapter()
-        quote = self.market_data.latest_tick
-        open_positions = await adapter.list_positions(quote)
-        orders = await adapter.list_orders()
-        active_pending = [
-            o
-            for o in orders
-            if o.order_type in ("limit", "stop") and o.state in ("pending_new", "placed")
-        ]
-        if open_positions or active_pending:
-            raise RuntimeError(
-                f"Cannot switch instrument to {canonical}: "
-                f"{len(open_positions)} open position(s) and "
-                f"{len(active_pending)} active pending order(s) exist. "
-                "Close all open positions and cancel active pending orders first."
-            )
+        old_canon = normalize_instrument(self.market_data.instrument)
+        old_tick = self.market_data.latest_tick
+        if old_tick is not None and old_canon != canonical:
+            self._instrument_quotes[old_canon] = dataclasses.replace(old_tick, instrument=old_canon)
 
+        cached_quote = self._instrument_quotes.get(canonical)
         self.store.set_instrument(canonical)
         profile = get_instrument_profile(canonical)
         self.store.sync_active_instrument_risk_limits(canonical)
 
         self.market_data.reset(canonical, profile.point_digits)
+        if cached_quote is not None:
+            self.market_data.seed_latest(cached_quote)
         self._pivot_cache = None
         if self.real is not None:
             self.real.clear_caches()
@@ -3885,21 +3877,26 @@ class TradingRuntime:
 
         if self.real is not None and self.real.rest.access_point is not None:
             try:
-                if self.ws_client is not None:
-                    await self.ws_client.stop()
-                symbol = self._symbol_map.get(canonical) or await self.real.rest.resolve_instrument(
-                    canonical
-                )
-                spec = await self.real.rest.get_instrument_conditions(symbol)
-                self._symbol_specs[canonical] = spec
+                spec = self._symbol_specs.get(canonical)
+                if spec is None:
+                    symbol = self._symbol_map.get(canonical) or await self.real.rest.resolve_instrument(
+                        canonical
+                    )
+                    spec = await self.real.rest.get_instrument_conditions(symbol)
+                    self._symbol_specs[canonical] = spec
+                self.real.rest._instrument_spec = spec
                 self.market_data.reset(spec.instrument, spec.point_digits)
+                if cached_quote is not None:
+                    self.market_data.seed_latest(cached_quote)
                 self._instrument_quotes.pop(canonical, None)
                 self._live_symbol_checks.clear()
                 if self.ws_client is not None:
-                    await self.ws_client.set_extra_symbols(
-                        self._wanted_extra_symbols(spec.instrument)
-                    )
-                    await self.ws_client.start(spec.instrument)
+                    extras = self._wanted_extra_symbols(spec.instrument)
+                    switched = await self.ws_client.switch_active_symbol(spec.instrument, extras)
+                    if not switched:
+                        await self.ws_client.stop()
+                        await self.ws_client.set_extra_symbols(extras)
+                        await self.ws_client.start(spec.instrument)
             except Exception as exc:
                 logger.warning(
                     "Exness re-subscription for %s failed (continuing non-fatally): %s",

@@ -1,9 +1,11 @@
 /** Sambungan harga langsung. Semua pesannya masuk ke cache yang sama dengan jawaban REST. */
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
+import type { Symbol4 } from "@/components/ui/types";
 import type { TradingWsMessage } from "@/lib/api/types/market";
-import type { TradingStatus } from "@/lib/api/types/trading";
+import type { TradingQuote, TradingStatus } from "@/lib/api/types/trading";
 import { openSocket, type SocketState } from "@/lib/api/ws";
+import { symbolOf } from "./base";
 import { keys } from "./keys";
 import { named } from "./owners";
 
@@ -24,12 +26,81 @@ function set(next: Partial<Link>): void {
   state = { ...state, ...next };
   listeners.forEach((l) => l());
 }
+
+/** Store tick langsung per instrumen (di luar cache React Query) agar chart bergerak mulus 60fps. */
+const EMPTY_QUOTES: Partial<Record<Symbol4, TradingQuote>> = {};
+let liveQuotes: Partial<Record<Symbol4, TradingQuote>> = EMPTY_QUOTES;
+const quoteListeners = new Map<Symbol4, Set<() => void>>();
+const allQuoteListeners = new Set<() => void>();
+
+function emitQuotes(updates: Partial<Record<Symbol4, TradingQuote>>): void {
+  const syms = Object.keys(updates) as Symbol4[];
+  if (!syms.length) return;
+  let changed = false;
+  let next: Partial<Record<Symbol4, TradingQuote>> | null = null;
+  for (const s of syms) {
+    const q = updates[s];
+    if (!q) continue;
+    const prev = liveQuotes[s];
+    if (prev && prev.bid === q.bid && prev.ask === q.ask && prev.sourceTimestamp === q.sourceTimestamp) continue;
+    if (!next) next = liveQuotes === EMPTY_QUOTES ? {} : { ...liveQuotes };
+    next[s] = q;
+    changed = true;
+  }
+  if (!changed || !next) return;
+  liveQuotes = next;
+  for (const s of syms) {
+    quoteListeners.get(s)?.forEach((l) => l());
+  }
+  allQuoteListeners.forEach((l) => l());
+}
+
+function clearQuotes(): void {
+  if (liveQuotes === EMPTY_QUOTES) return;
+  liveQuotes = EMPTY_QUOTES;
+  quoteListeners.forEach((set) => set.forEach((l) => l()));
+  allQuoteListeners.forEach((l) => l());
+}
+
+export const liveQuoteOf = (sym: Symbol4): TradingQuote | null => liveQuotes[sym] ?? null;
+export const liveQuotesNow = (): Partial<Record<Symbol4, TradingQuote>> => liveQuotes;
+
+export const useLiveQuote = (sym: Symbol4): TradingQuote | null =>
+  useSyncExternalStore(
+    (l) => {
+      let s = quoteListeners.get(sym);
+      if (!s) {
+        s = new Set();
+        quoteListeners.set(sym, s);
+      }
+      s.add(l);
+      return () => {
+        s!.delete(l);
+        if (!s!.size) quoteListeners.delete(sym);
+      };
+    },
+    () => liveQuotes[sym] ?? null,
+    () => null,
+  );
+
+export const useLiveQuotes = (): Partial<Record<Symbol4, TradingQuote>> =>
+  useSyncExternalStore(
+    (l) => {
+      allQuoteListeners.add(l);
+      return () => void allQuoteListeners.delete(l);
+    },
+    liveQuotesNow,
+    () => EMPTY_QUOTES,
+  );
+
 /** Pindah tab sebentar tidak perlu menyambung ulang. */
 const AWAY = 5000;
 const CRITICAL_KEYS = [keys.status, keys.account, keys.positions, keys.orders] as const;
 const CRITICAL = new Set(CRITICAL_KEYS.map((k) => hashKey(k)));
 /** Batas frekuensi pembaruan indikator latensi agar tick cepat tidak memicu render ulang beruntun. */
 const TELEMETRY_MS = 1_000;
+/** Batas frekuensi penulisan tick-only ke cache React Query agar tidak memicu render ulang global. */
+const QUERY_TICK_MS = 250;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
@@ -75,40 +146,69 @@ export function feedHealth(
   return { tone: "up", label, detail: `Feed harga langsung segar (${label}).` };
 }
 
+/** Test helper untuk menyuntikkan pesan WS langsung ke store quote tanpa membuka socket. */
+export function applyLiveQuoteMessage(m: TradingWsMessage): void {
+  const quote = m.quote ?? m.status?.quote;
+  if (!quote) return;
+  const sym = symbolOf(quote.instrument);
+  if (sym) emitQuotes({ [sym]: quote });
+}
+
 export function startLink(qc: QueryClient): () => void {
   let waiting: TradingWsMessage = { type: "tick" };
+  let waitingQuotes: Partial<Record<Symbol4, TradingQuote>> = {};
+  let pendingQueryTick: TradingWsMessage | null = null;
   let frame = 0;
   let run = 0;
   let reportedAt = 0;
+  let lastQueryTickAt = 0;
 
   /* Tick bisa datang lebih cepat daripada layar. Hanya nilai terakhir per frame yang ditulis. */
   const flush = () => {
     frame = 0;
     const m = waiting;
+    const qs = waitingQuotes;
     waiting = { type: "tick" };
-    if (m.status || m.quote)
-      qc.setQueryData<TradingStatus>(keys.status, (old) => {
-        const base = m.status ?? old;
-        const quote = m.quote ?? base?.quote;
-        return base && { ...base, ...(quote ? { quote } : {}) };
-      });
-    if (m.account) qc.setQueryData(keys.account, m.account);
-    const mode = m.account?.mode ?? qc.getQueryData<TradingStatus>(keys.status)?.mode;
-    if (m.positions && mode) qc.setQueryData(keys.positions, { mode, items: named(m.positions) });
-    if (m.orders && mode) qc.setQueryData(keys.orders, { mode, items: m.orders });
-    if (m.autopilot) qc.setQueryData(keys.autopilot, m.autopilot);
+    waitingQuotes = {};
+
+    emitQuotes(qs);
+
+    const hasStructural = !!(m.status || m.positions || m.orders || m.autopilot);
+    const now = Date.now();
+    if (hasStructural || (m.quote && now - lastQueryTickAt >= QUERY_TICK_MS)) {
+      const target = hasStructural ? m : (pendingQueryTick ?? m);
+      pendingQueryTick = null;
+      lastQueryTickAt = now;
+      if (target.status || target.quote)
+        qc.setQueryData<TradingStatus>(keys.status, (old) => {
+          const base = target.status ?? old;
+          const quote = target.quote ?? base?.quote;
+          return base && { ...base, ...(quote ? { quote } : {}) };
+        });
+      if (target.account) qc.setQueryData(keys.account, target.account);
+      const mode = target.account?.mode ?? qc.getQueryData<TradingStatus>(keys.status)?.mode;
+      if (target.positions && mode) qc.setQueryData(keys.positions, { mode, items: named(target.positions) });
+      if (target.orders && mode) qc.setQueryData(keys.orders, { mode, items: target.orders });
+      if (target.autopilot) qc.setQueryData(keys.autopilot, target.autopilot);
+    } else if (m.quote) {
+      pendingQueryTick = m;
+    }
   };
   const onMessage = (m: TradingWsMessage) => {
     const quote = m.quote ?? m.status?.quote;
     if (quote) {
+      const sym = symbolOf(quote.instrument);
+      if (sym) waitingQuotes[sym] = quote;
       const now = Date.now();
       if (!quote.isStale) priceAt = now;
-      if (now - reportedAt >= TELEMETRY_MS || state.feedAgeMs === null) {
+      if (m.type !== "extra_tick" && (now - reportedAt >= TELEMETRY_MS || state.feedAgeMs === null)) {
         reportedAt = now;
         set({ feedAgeMs: Math.max(0, Math.round(quote.ageMs)), lastTickAt: now });
       }
     }
-    waiting = { ...waiting, ...m };
+    if (m.type !== "extra_tick") {
+      waiting = { ...waiting, ...m };
+    }
     if (!frame) frame = requestAnimationFrame(flush);
   };
   const onState = (socket: SocketState) => {
@@ -154,5 +254,6 @@ export function startLink(qc: QueryClient): () => void {
     stop();
     state = START;
     priceAt = 0;
+    clearQuotes();
   };
 }

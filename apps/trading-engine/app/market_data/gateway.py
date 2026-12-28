@@ -49,6 +49,7 @@ class MarketDataGateway:
         self._latest: TickSnapshot | None = None
         self._listeners: list[TickListener] = []
         self._queues: set[asyncio.Queue[TickSnapshot]] = set()
+        self._extra_queues: set[asyncio.Queue[TickSnapshot]] = set()
         self._bars: dict[Timeframe, deque[_Bar]] = {
             tf: deque(maxlen=max_bars) for tf in TIMEFRAME_SECONDS
         }
@@ -64,6 +65,11 @@ class MarketDataGateway:
         )
         for ring in self._bars.values():
             ring.clear()
+
+    def seed_latest(self, tick: TickSnapshot) -> None:
+        """Seed latest tick and OHLC ring buffers immediately after switching active instrument."""
+        self._latest = tick
+        self._update_bars(tick)
 
     @property
     def latest_tick(self) -> TickSnapshot | None:
@@ -85,6 +91,27 @@ class MarketDataGateway:
 
     def unsubscribe_queue(self, q: asyncio.Queue[TickSnapshot]) -> None:
         self._queues.discard(q)
+
+    def subscribe_extra_queue(self, maxsize: int = 128) -> asyncio.Queue[TickSnapshot]:
+        q: asyncio.Queue[TickSnapshot] = asyncio.Queue(maxsize=maxsize)
+        self._extra_queues.add(q)
+        return q
+
+    def unsubscribe_extra_queue(self, q: asyncio.Queue[TickSnapshot]) -> None:
+        self._extra_queues.discard(q)
+
+    def publish_extra_tick(self, tick: TickSnapshot) -> None:
+        """Non-blocking fanout for streamed non-active instrument ticks."""
+        for q in list(self._extra_queues):
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                q.put_nowait(tick)
+            except asyncio.QueueFull:
+                pass
 
     async def publish_tick(self, tick: TickSnapshot) -> None:
         """Ingest one live tick, update OHLC buckets, and fan out to subscribers."""

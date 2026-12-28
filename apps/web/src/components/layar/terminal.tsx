@@ -68,6 +68,7 @@ import { lot, price, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { UI_ZOOM, useScreen } from "@/lib/desk/layout";
 import { riskReward } from "@/lib/pnl";
+import { useLiveQuote } from "@/lib/desk/link";
 import { useAlarmLayer } from "./alarm-layer";
 import { Alarms } from "./alarms";
 import { AlertSettings } from "./alerts";
@@ -150,8 +151,17 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const seen = (b: ChartOrder["bot"]) => seenIn(b, prefs.bots);
   const orders = prefs.orders ? all.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
-  const markers = chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot));
-  const times = useMemo(() => timeLabels(candles, prefs.tf), [candles, prefs.tf]);
+  const markers = useMemo(
+    () => chartMarkers(desk, sym, orders, activity, history ?? [], candles, prefs.history).filter((m) => seen(m.bot)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [desk, sym, orders, activity, history, candles.length, candles[candles.length - 1]?.t, prefs.history, prefs.bots],
+  );
+  const barKey = `${candles.length}:${candles[candles.length - 1]?.t ?? 0}`;
+  const times = useMemo(
+    () => timeLabels(candles, prefs.tf),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [barKey, prefs.tf],
+  );
   const layers = useMemo(() => layersOf(full, candles, on, prefs.tf), [full, candles, on, prefs.tf]);
   const volume = candles.some((c) => c.v);
   const levels = useLevelLayer({
@@ -370,15 +380,18 @@ type T = ReturnType<typeof useTerminal>;
 /** Order cepat. Bawaannya tanpa SL dan TP, yang lalu dipasang dari label di chart. */
 function useQuick(t: T) {
   const { sym, active } = useUi();
-  const { offline, orderLock } = useCondition();
+  const { orderLock } = useCondition();
   const status = useStatus().data;
+  const live = useLiveQuote(sym);
   const busy = useBusy();
   const act = useActions();
   const lot = t.size;
   const spec = specOf(t.desk, sym);
   const { digits } = t.i;
-  /* String asli dari backend, hanya untuk instrumen aktif. */
-  const raw = t.i.active && status?.quote && symbolOf(status.quote.instrument) === sym ? status.quote : null;
+  /* String asli dari backend, utamakan tick langsung untuk instrumen yang dibuka. */
+  const raw =
+    (live && symbolOf(live.instrument) === sym ? live : null) ??
+    (t.i.active && status?.quote && symbolOf(status.quote.instrument) === sym ? status.quote : null);
   const away = (from: string, k: number) => shift(from, fixed(k * STOP[sym], digits), digits);
   const levels = raw && t.prefs.guard && {
     buy: { stopLoss: away(raw.ask, -1), takeProfit: away(raw.ask, 2) },
@@ -386,7 +399,7 @@ function useQuick(t: T) {
   };
   const blocked =
     active && sym !== active
-      ? `Hanya dilihat. Instrumen aktif: ${active}.`
+      ? "Menyiapkan instrumen..."
       : (orderLock ??
         (status?.haltActive
           ? "Kill switch aktif. Buka kunci trading dulu."
@@ -413,25 +426,9 @@ function useQuick(t: T) {
     send: (side: "buy" | "sell") =>
       raw && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...(levels ? levels[side] : {}) }),
     size: { minLot: spec?.volumeMin ?? 0.01, maxLot: spec?.volumeMax ?? 200, lotStep: spec?.volumeStep ?? 0.01 },
-    /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
-    activate: active && sym !== active ? { disabled: !!offline || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
 }
 type Quick = ReturnType<typeof useQuick>;
-const Activate = ({ sym, q, before }: { sym: Symbol4; q: Quick; before?: (() => void) | undefined }) =>
-  q.activate ? (
-    <Button
-      block
-      variant="neutral"
-      disabled={q.activate.disabled}
-      onClick={() => {
-        before?.();
-        q.activate!.run();
-      }}
-    >
-      Jadikan {sym} aktif
-    </Button>
-  ) : null;
 function Quick({ t, q }: { t: T; q: Quick }) {
   const sym = t.i.symbol;
   const { minLot, maxLot, lotStep } = q.size;
@@ -512,7 +509,6 @@ function Quick({ t, q }: { t: T; q: Quick }) {
         onSell={() => q.send("sell")}
         disabled={!!q.blocked || q.busy}
         note={q.note}
-        action={q.activate ? <Activate sym={sym} q={q} /> : null}
       />
       {edit ? (
         <Dialog label={`Preset lot ${sym}`} title={`Preset lot ${sym}`} max={420} onClose={() => setEdit(null)}>
@@ -753,8 +749,6 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       margin={cash(t.desk, estMargin, false)}
       busy={q.busy}
       {...((blocked ?? short) ? { blockedReason: (blocked ?? short)! } : {})}
-      /* Di samping chart, tombol yang sama sudah ada di atas tiket. */
-      action={onDone ? <Activate sym={sym} q={q} before={onDone} /> : null}
       onSubmit={() => void submit()}
     />
   );
@@ -856,9 +850,9 @@ const ChartSettings = ({ t }: { t: T }) => (
 );
 
 function Book({ t }: { t: T }) {
-  const { sym, active } = useUi();
+  const { sym } = useUi();
   if (!isCrypto(sym)) return <Empty>Order book hanya tersedia untuk BTCUSD dan ETHUSD.</Empty>;
-  if (!t.i.active) return <Empty>Order book mengikuti instrumen aktif{active ? `, sekarang ${active}` : ""}.</Empty>;
+  if (!t.i.active) return <Empty>Menyiapkan order book...</Empty>;
   const d = t.book.data;
   return (
     <Load name="Order book" of={t.book}>
@@ -891,7 +885,7 @@ const PEEK = 62;
 const count = (n: number | undefined) => (n ? { count: n } : {});
 
 function Mobile({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, active, setSym, setFocus, full, setFull } = useUi();
+  const { screen, sym, setSym, setFocus, full, setFull } = useUi();
   const [draw, setDraw] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useState("pos");
@@ -904,8 +898,8 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
   const extra = screen.height - 844 + (t.admin || !full ? 0 : PEEK);
   const peek = t.admin ? 0 : PEEK;
-  /* Tinggi catatan di bawah tombol, atau tombol "Jadikan aktif" yang lebih tinggi. */
-  const note = q.activate ? 52 : 22;
+  /* Tinggi catatan di bawah tombol. */
+  const note = 22;
   /* Ponsel mendatar: panel ada di samping chart, bukan di bawahnya. */
   const flat = screen.height < 500 && screen.land;
   const height = flat
@@ -965,7 +959,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
                     {sym} <Icon name="down" size={18} />
                   </span>
                   <span className="caption nx-muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {i.active || !active ? i.name : "Hanya dilihat"} <LiveTag /> <FeedBadge />
+                    {i.name} <LiveTag /> <FeedBadge />
                   </span>
                 </span>
               </button>
@@ -1046,7 +1040,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
               <InstrumentRow
                 key={v.symbol}
                 symbol={v.symbol}
-                name={v.active ? `${v.name}, aktif` : v.name}
+                name={v.name}
                 price={v.price}
                 change={v.day.change}
                 tone={v.day.tone}
