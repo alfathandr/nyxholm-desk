@@ -3849,6 +3849,9 @@ class TradingRuntime:
             self._instrument_quotes[old_canon] = dataclasses.replace(old_tick, instrument=old_canon)
 
         cached_quote = self._instrument_quotes.get(canonical)
+        if cached_quote is not None and cached_quote.source == "exness_rest":
+            # A polled quote is not a live feed, and the status refuses it as one.
+            cached_quote = None
         self.store.set_instrument(canonical)
         profile = get_instrument_profile(canonical)
         self.store.sync_active_instrument_risk_limits(canonical)

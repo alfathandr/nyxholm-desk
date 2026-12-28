@@ -413,3 +413,13 @@ async def test_extra_ticks_reach_the_runtime_book_without_dropping_the_connectio
     assert client.extra_tick_counts == {"BTCUSD": 2}
     assert client.extra_tick_errors == {}
     assert connects["n"] == 1  # one connection, never torn down by a tick
+
+
+@pytest.mark.asyncio
+async def test_switching_to_a_rest_quoted_symbol_keeps_the_status_valid(tmp_path: Path) -> None:
+    """The status only knows live sources: a polled quote must not become the active feed."""
+    rt = _rt(tmp_path)
+    rt._instrument_quotes["BTCUSD"] = _tick("BTCUSD", "exness_rest")  # noqa: SLF001
+    status = await rt.set_instrument("BTCUSD")
+    assert status.instrument == "BTCUSD"
+    assert status.market_feed_source == "disconnected"
