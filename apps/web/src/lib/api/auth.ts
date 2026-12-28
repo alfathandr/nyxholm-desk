@@ -93,6 +93,16 @@ export const authApi = {
     request<Me>("/auth/phone", { method: "PUT", body: { phone, currentPassword } }),
 };
 
+export interface BotConfigSyncResult {
+  ok: boolean;
+  targetUserId: string;
+  targetUserName: string;
+  bots: string[];
+  syncedCount: number;
+  failedCount: number;
+  results: { botId: string; accountId?: string; ok: boolean; error?: string }[];
+}
+
 /** Hanya diterima server dari admin. */
 export const usersApi = {
   list: (signal?: AbortSignal) => request<{ items: ManagedUser[] }>("/users", signal ? { signal } : {}).then((r) => r.items),
@@ -105,6 +115,8 @@ export const usersApi = {
   /** Ditolak 409 `user_has_positions` selama masih ada posisi terbuka, kecuali `keep`. */
   remove: (id: string, keep: boolean) =>
     request<undefined>(`/users/${id}`, { method: "DELETE", ...(keep ? { query: { openPositions: "keep" } } : {}) }),
+  syncBotConfig: (id: string, body?: { botId?: "all" | "mm_hunter" | "trend_runner" }) =>
+    request<BotConfigSyncResult>(`/users/${encodeURIComponent(id)}/bot-config/sync`, { method: "POST", body: body ?? { botId: "all" } }),
   trading: (signal?: AbortSignal) =>
     request<{ items: UserTrading[]; serverMemoryAvailableBytes: number }>("/users/trading", signal ? { signal } : {}),
 };

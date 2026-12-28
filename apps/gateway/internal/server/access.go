@@ -44,6 +44,7 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/accounts/":                              member,
 	"GET /v1/users/trading":                              admin,
 	"DELETE /v1/users/{id}":                              admin,
+	"POST /v1/users/{id}/bot-config/sync":                admin,
 	"/v1/users/{id}/trading/":                            admin,
 	"GET /v1/trading/fx":                                 member,
 	"/v1/public/trading/chart":                           guest,

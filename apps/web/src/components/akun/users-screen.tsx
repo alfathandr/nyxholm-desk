@@ -186,6 +186,20 @@ function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | 
         await client.invalidateQueries({ queryKey: KEY });
       }
     }, done);
+  const syncableBots = u.bots.filter((b): b is "mm_hunter" | "trend_runner" => b === "mm_hunter" || b === "trend_runner");
+  const syncBots = () =>
+    run(async () => {
+      const res = await usersApi.syncBotConfig(u.id, { botId: "all" });
+      if (!res.ok && res.failedCount > 0) {
+        const firstErr = res.results.find((r) => !r.ok)?.error;
+        throw new Error(
+          firstErr
+            ? `Sinkronisasi sebagian gagal (${res.syncedCount} berhasil, ${res.failedCount} gagal): ${firstErr}`
+            : `Sinkronisasi sebagian gagal (${res.syncedCount} berhasil, ${res.failedCount} gagal).`,
+        );
+      }
+      await client.invalidateQueries({ queryKey: KEY });
+    }, `Setelan bot ${u.name} diperbarui mengikuti akun Anda (risiko pengguna tidak diubah).`);
   const seen = u.lastSeenAt ? `Terakhir aktif ${when(u.lastSeenAt)}` : "Tidak ada perangkat yang sedang masuk";
   return (
     <section className="nx-card" aria-label={u.name}>
@@ -205,6 +219,22 @@ function User({ user: u, trading }: { user: ManagedUser; trading: UserTrading | 
       ) : (
         <>
           <Bots value={u.bots} disabled={off} onChange={(bots) => void change({ bots }, "Izin bot tersimpan.")} />
+          <div style={{ display: "grid", gap: 6 }}>
+            <Button
+              variant="neutral"
+              block
+              loading={busy}
+              disabled={off || syncableBots.length === 0}
+              onClick={() => void syncBots()}
+            >
+              Update bot
+            </Button>
+            <p className="caption nx-muted">
+              {syncableBots.length === 0
+                ? "Aktifkan izin MM Hunter atau Trend Runner terlebih dahulu untuk menyalin setelan."
+                : "Menyalin setelan bot Anda (strategi, filter, exit, dan parameter lanjutan) ke akun ini tanpa mengubah risiko pengguna atau status aktif bot."}
+            </p>
+          </div>
           {open === "password" ? (
             <form
               style={{ display: "grid", gap: 12 }}

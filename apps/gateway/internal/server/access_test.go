@@ -109,8 +109,9 @@ var routeAccess = map[string]map[string]who{
 		"PUT /v1/trading/accounts/x": signedIn, "DELETE /v1/trading/accounts/x": signedIn, "POST /v1/trading/accounts/x/activate": signedIn,
 		"POST /v1/trading/accounts/x/enable": signedIn, "POST /v1/trading/accounts/x/test": signedIn,
 	},
-	"DELETE /v1/users/{id}": {"DELETE /v1/users/" + someID: adminOnly},
-	"GET /v1/users/trading": {"GET /v1/users/trading": adminOnly},
+	"DELETE /v1/users/{id}":               {"DELETE /v1/users/" + someID: adminOnly},
+	"POST /v1/users/{id}/bot-config/sync": {"POST /v1/users/" + someID + "/bot-config/sync": adminOnly},
+	"GET /v1/users/trading":               {"GET /v1/users/trading": adminOnly},
 	"/v1/users/{id}/trading/": {
 		"GET /v1/users/" + someID + "/trading/account": adminOnly, "GET /v1/users/" + someID + "/trading/performance/summary": adminOnly,
 		"POST /v1/users/" + someID + "/trading/positions": adminOnly,

@@ -346,6 +346,9 @@ Daftar aksi yang tersedia (accountId opsional, default akun Exness aktif):
 9. Lainnya:
    - {"action":"set_instrument","accountId":"...","instrument":"XAUUSD"}
    - {"action":"get_journal","accountId":"..."}
+10. Sinkronisasi setelan bot ke akun pengguna lain (admin, tanpa mengubah risiko pengguna):
+   - {"action":"list_users"}
+   - {"action":"sync_bot_config_to_user","targetUserId":"...","targetName":"opsional nama/email","botId":"all|mm_hunter|trend_runner","accountId":"opsional-akun-sumber-admin"}
 
 Snapshot kondisi aplikasi saat ini:
 ` + snapshotJSON
@@ -380,7 +383,7 @@ func extractHermesActions(text string) []map[string]any {
 
 func isInspectionAction(name string) bool {
 	switch name {
-	case "get_bot_detail", "run_backtest", "get_replay", "get_journal":
+	case "get_bot_detail", "run_backtest", "get_replay", "get_journal", "list_users":
 		return true
 	}
 	return false
@@ -782,6 +785,89 @@ func (f *Features) executeHermesAction(ctx context.Context, act map[string]any, 
 
 	case "get_journal":
 		return forward(http.MethodGet, "/v1/trading/journal", nil, "Ringkasan jurnal diambil", true)
+
+	case "list_users":
+		rows, err := f.St.ListUsers(ctx)
+		if err != nil {
+			res.Error = "Gagal memuat daftar pengguna: " + err.Error()
+			return res
+		}
+		type userItem struct {
+			ID     string   `json:"id"`
+			Name   string   `json:"name"`
+			Email  string   `json:"email"`
+			Active bool     `json:"active"`
+			Bots   []string `json:"bots"`
+		}
+		items := make([]userItem, 0, len(rows))
+		for _, row := range rows {
+			if row.User.Role == "admin" {
+				continue
+			}
+			bots, _ := f.St.ListUserBots(ctx, row.User.ID)
+			items = append(items, userItem{
+				ID:     row.User.ID,
+				Name:   row.User.Name,
+				Email:  row.User.Email,
+				Active: !row.User.DisabledAt.Valid,
+				Bots:   bots,
+			})
+		}
+		res.OK = true
+		res.Summary = fmt.Sprintf("Daftar %d pengguna non-admin diambil", len(items))
+		res.Data = mustJSON(items)
+		return res
+
+	case "sync_bot_config_to_user":
+		targetID := strField(act, "targetUserId")
+		if targetID == "" {
+			query := strings.ToLower(strField(act, "targetName"))
+			if query == "" {
+				query = strings.ToLower(strField(act, "targetEmail"))
+			}
+			if query == "" {
+				res.Error = "targetUserId atau targetName wajib diisi"
+				return res
+			}
+			rows, err := f.St.ListUsers(ctx)
+			if err != nil {
+				res.Error = "Gagal mencari pengguna: " + err.Error()
+				return res
+			}
+			var matchedID string
+			matches := 0
+			for _, row := range rows {
+				if row.User.Role == "admin" {
+					continue
+				}
+				if strings.Contains(strings.ToLower(row.User.Name), query) || strings.Contains(strings.ToLower(row.User.Email), query) {
+					matchedID = row.User.ID
+					matches++
+				}
+			}
+			if matches == 0 {
+				res.Error = "Pengguna tidak ditemukan untuk pencarian: " + query
+				return res
+			}
+			if matches > 1 {
+				res.Error = "Lebih dari satu pengguna cocok untuk pencarian: " + query + ". Sebutkan targetUserId atau email lebih spesifik."
+				return res
+			}
+			targetID = matchedID
+		}
+		syncRes, status, _, msg := f.syncBotConfigToUser(ctx, targetID, strField(act, "botId"), strField(act, "accountId"))
+		if status != http.StatusOK {
+			res.Error = msg
+			return res
+		}
+		res.OK = syncRes.OK
+		res.Data = mustJSON(syncRes)
+		if syncRes.OK {
+			res.Summary = fmt.Sprintf("Setelan bot (%s) diperbarui ke akun %s (%d sinkronisasi, risiko pengguna tidak diubah)", strings.Join(syncRes.Bots, ", "), syncRes.TargetUserName, syncRes.SyncedCount)
+		} else {
+			res.Error = fmt.Sprintf("Sebagian/seluruh sinkronisasi gagal (%d berhasil, %d gagal)", syncRes.SyncedCount, syncRes.FailedCount)
+		}
+		return res
 
 	default:
 		res.Error = "Aksi tidak dikenali: " + name

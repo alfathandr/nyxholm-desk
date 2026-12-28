@@ -250,6 +250,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"/v1/trading/accounts/":                              accounts,
 		"GET /v1/users/trading":                              feat.UsersTradingHandler(),
 		"DELETE /v1/users/{id}":                              feat.DeleteUserHandler(),
+		"POST /v1/users/{id}/bot-config/sync":                feat.UserBotConfigSyncHandler(),
 		"/v1/users/{id}/trading/":                            feat.UserTradingHandler(),
 		"/v1/public/trading/chart":                           feat.PublicTradingChartHandler(),
 		"/v1/public/trading/board":                           feat.PublicTradingBoardHandler(),

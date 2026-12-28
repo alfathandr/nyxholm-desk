@@ -34,8 +34,9 @@ const (
 	ActionPasswordCode    = "auth.password.code" // #nosec G101 -- an event name, not a credential
 	ActionUserCreated     = "users.created"
 	ActionUserUpdated     = "users.updated"
-	ActionUserDeleted     = "users.deleted"
-	ActionUserPassword    = "users.password.reset" // #nosec G101 -- an event name, not a credential
+	ActionUserDeleted         = "users.deleted"
+	ActionUserBotConfigSynced = "users.bot_config_synced"
+	ActionUserPassword        = "users.password.reset" // #nosec G101 -- an event name, not a credential
 )
 
 // Entry is one audit event.
