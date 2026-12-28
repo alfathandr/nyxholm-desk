@@ -83,3 +83,20 @@ def test_bots_and_kill_switch_do_not_crash(client: TestClient) -> None:
     res = client.post("/v1/trading/kill-switch", json={"reason": "uji"})
     assert res.status_code == 200, res.text
     assert res.json()["closedPositions"] == 0 and res.json()["errors"] == []
+
+
+def test_a_quiet_socket_sends_a_heartbeat(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr("app.api.router.WS_HEARTBEAT_SECONDS", 0.2)
+    with client.websocket_connect("/v1/trading/ws") as ws:
+        assert ws.receive_json()["type"] == "status"
+        assert ws.receive_json() == {"type": "ping"}
+
+
+def test_a_broker_change_sends_positions_and_orders(client: TestClient) -> None:
+    rt = client.app.state.runtime
+    with client.websocket_connect("/v1/trading/ws") as ws:
+        assert ws.receive_json()["type"] == "status"
+        client.portal.call(rt._on_exness_event, {"event_type": "position_event"})  # noqa: SLF001
+        while (message := ws.receive_json())["type"] != "trading":
+            pass
+        assert message == {"type": "trading", "positions": [], "orders": []}

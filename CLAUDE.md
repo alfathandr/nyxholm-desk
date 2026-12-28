@@ -15,7 +15,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 7. Hak akses diperiksa di gateway. Menyembunyikan tombol tidak cukup. Pengguna hanya bisa mencapai engine, akun, dan riwayatnya sendiri, dan engine ditentukan dari sesi, bukan dari parameter.
 8. Fitur berbiaya AI hanya untuk `admin`. Proses engine milik `user` tidak menerima alamat atau kunci AI.
 9. Jangan menyimpan token di `localStorage`, dan jangan mematikan verifikasi TLS. Rahasia tidak masuk Git, log, bundle klien, atau `NEXT_PUBLIC_*`.
-10. Workflow deploy hanya berjalan manual dan dijalankan pemilik, karena setiap deploy menyalakan ulang engine semua pengguna. Jangan menambahkan pemicu otomatis.
+10. Push ke `main`, termasuk merge PR, otomatis men-deploy produksi dan menyalakan ulang engine semua pengguna (keputusan pemilik, 28 Desember 2026). Tidak ada workflow CI, jadi jalankan test sebelum meminta merge. Merge dilakukan pemilik.
 
 ## Batas aplikasi
 

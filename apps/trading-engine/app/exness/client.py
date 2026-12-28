@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 import websockets
@@ -96,8 +96,10 @@ logger = logging.getLogger("nyxholm.trading.exness")
 # is normal; a connection that delivers NO frame at all for this long is treated as dead and
 # reconnected (the TCP socket can stay open while the gateway stopped publishing).
 TICKS_IDLE_RECONNECT_SECONDS = 45.0
-TICKS_PING_INTERVAL_SECONDS = 10.0
-TICKS_PING_TIMEOUT_SECONDS = 10.0
+# A connection that silently stops passing data is noticed within 8 seconds.
+TICKS_PING_INTERVAL_SECONDS = 4.0
+TICKS_PING_TIMEOUT_SECONDS = 4.0
+TICKS_CLOSE_TIMEOUT_SECONDS = 1.0  # a dead connection never answers the closing handshake
 TICKS_RECONNECT_BACKOFF_MIN = 0.5
 TICKS_RECONNECT_BACKOFF_MAX = 5.0
 
@@ -238,6 +240,17 @@ def _extract_tick_entries(msg: Any) -> list[dict[str, Any]]:
                 if isinstance(item, dict) and "bid" in item and "ask" in item:
                     out.append(_enrich(item))
     return out
+
+
+def _ws_proxy_url(url: str) -> str:
+    """``websockets`` sends the user and password of a proxy address without decoding them.
+
+    The engine token of an account holds a ``:``, which arrived at the gateway as ``%3A`` and
+    was refused with 407, so no tick ever streamed. httpx decodes, hence REST kept working.
+    """
+    parts = urlsplit(url)
+    userinfo, at, host = parts.netloc.rpartition("@")
+    return urlunsplit(parts._replace(netloc=f"{unquote(userinfo)}{at}{host}"))
 
 
 class _ExnessClientConnection(ClientConnection):
@@ -987,6 +1000,18 @@ class ExnessRestClient:
         )
 
 
+async def latest_bid_ask(
+    rest: Any, instrument: str, *, from_ts: datetime, to_ts: datetime
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Newest M1 bid and ask candle from one request (``price_type=both``)."""
+    rows = await rest.get_candles(instrument, "M1", from_ts=from_ts, to_ts=to_ts, price_type="both")
+    if not rows:
+        return None
+    last = rows[-1]
+    head = {k: last[k] for k in ("time", "timestamp") if k in last}
+    return {**head, **last["bid"]}, {**head, **last["ask"]}
+
+
 class ExnessWsClient:
     """Manages Exness dual WebSocket streams (/ws/ticks & /ws/events) with reconnect & proxy."""
 
@@ -1235,11 +1260,12 @@ class ExnessWsClient:
             "user_agent_header": USER_AGENT,
             "ping_interval": TICKS_PING_INTERVAL_SECONDS,
             "ping_timeout": TICKS_PING_TIMEOUT_SECONDS,
+            "close_timeout": TICKS_CLOSE_TIMEOUT_SECONDS,
         }
         if self._ws_connect is websockets.connect:
             kwargs["create_connection"] = _ExnessClientConnection
         if self._rest.proxy_url:
-            kwargs["proxy"] = self._rest.proxy_url
+            kwargs["proxy"] = _ws_proxy_url(self._rest.proxy_url)
         return kwargs
 
     async def start(self, instrument: str) -> None:

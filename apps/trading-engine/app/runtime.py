@@ -43,11 +43,19 @@ from app.exness.client import (
     ExnessRealAdapter,
     ExnessRestClient,
     ExnessWsClient,
+    latest_bid_ask,
     pick_broker_symbol,
 )
 from app.exness.connection_test import build_symbol_spec, margin_levels
-from app.exness.errors import ExnessAuthError, ExnessError, ExnessTradingRuleError
+from app.exness.errors import (
+    ExnessAuthError,
+    ExnessError,
+    ExnessRateLimitError,
+    ExnessTradingRuleError,
+)
 from app.exness.hmr import HmrPeriods
+from app.exness.rate_limit import Priority
+from app.exness.rate_limit import priority as request_priority
 from app.exness.requote import (
     REQUOTE_REASON_CODE,
     is_requote_error,
@@ -311,6 +319,25 @@ def describe_account_error(exc: BaseException) -> str:
     return f"Gagal terhubung ke Exness ({type(exc).__name__})."
 
 
+def bot_fields(
+    rt: TradingRuntime,
+    position_id: str,
+    origin: str | None,
+    *,
+    owners: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """botId/botName for a broker position: the Python bot whose ledger holds it, else by origin.
+    A bot position whose owner is not booked yet says so instead of claiming ``manual``."""
+    from app.pybots.config import BOT_NAMES
+
+    bot = owners.get(position_id) if owners is not None else rt.position_bot(position_id)
+    if bot is None:
+        bot = {"AI_AUTOPILOT": "ai_autopilot", "PYTHON_BOT": "python_bot"}.get(
+            origin or "", "manual"
+        )
+    return {"bot_id": bot, "bot_name": BOT_NAMES.get(bot, bot)}
+
+
 class TradingRuntime:
     """Owns all live trading subsystems inside apps/trading-engine."""
 
@@ -362,6 +389,7 @@ class TradingRuntime:
         self._last_real_position_poll_at: float = 0.0
         self.guard = HardRiskGuard(self.store, self.kill_switch)
         self._ws_event_queues: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._trading_push: asyncio.Task[None] | None = None
         self.notifier = TradeNotifier(settings)
         # Every desk event carries the gateway account id of the active credentials.
         self.notifier.account_id_fn = self._gateway_account_id
@@ -488,6 +516,31 @@ class TradingRuntime:
                 q.put_nowait(payload)
             except asyncio.QueueFull:
                 pass
+
+    def schedule_trading_push(self) -> None:
+        """The broker changed an order or a position: send both lists to the open sockets."""
+        if not self._ws_event_queues or (
+            self._trading_push is not None and not self._trading_push.done()
+        ):
+            return
+        self._trading_push = asyncio.create_task(self._push_trading(), name="trading-push")
+
+    async def _push_trading(self) -> None:
+        await asyncio.sleep(0.2)  # one deal arrives as several events
+        try:
+            adapter = self.active_adapter()
+            positions = await self.position_views()
+            orders = await adapter.list_orders()
+        except Exception as exc:  # the browser still polls
+            logger.debug("Trading push skipped: %s", exc)
+            return
+        await self.broadcast_ws_event(
+            {
+                "type": "trading",
+                "positions": [p.model_dump(mode="json", by_alias=True) for p in positions],
+                "orders": [o.model_dump(mode="json", by_alias=True) for o in orders],
+            }
+        )
 
     def active_account_type(self) -> str:
         """Exness account type of the connected account ("standard" while none is)."""
@@ -921,6 +974,7 @@ class TradingRuntime:
             return False
         self.real = adapter
         self.active_credentials = creds
+        self.market_data.clear_live()
         self._account_status = "connecting"
         self._account_error = None
         if activate_scope:
@@ -1356,10 +1410,13 @@ class TradingRuntime:
                     ]
                     await self._resubscribe_silent_symbols()
                     if targets:
-                        await asyncio.gather(
-                            *(self.refresh_instrument_quote(c) for c in targets),
-                            return_exceptions=True,
-                        )
+                        # Longest waiting first, so one spare slot goes round all symbols.
+                        targets.sort(key=lambda c: self._instrument_rest_at.get(c, -1e9))
+                        with request_priority(Priority.BACKGROUND):
+                            await asyncio.gather(
+                                *(self.refresh_instrument_quote(c) for c in targets),
+                                return_exceptions=True,
+                            )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # pragma: no cover - defensive
@@ -1423,6 +1480,9 @@ class TradingRuntime:
             except asyncio.CancelledError:
                 pass
             self._exness_connect_task = None
+        await self.market_data.close()
+        if self._trading_push is not None:
+            self._trading_push.cancel()
         await self.manual.stop()
         await self.alerts.stop()
         await self.journal.stop()
@@ -1591,6 +1651,7 @@ class TradingRuntime:
                     await self.ws_client.stop()
                     self.ws_client = None
                 await self._drop_unconnected_account()
+                self.market_data.clear_live()
                 if self.store.get_autopilot_config().enabled:
                     self.store.set_autopilot_enabled(False, reason="account_deactivated")
                 self._reset_account_runtime_state()
@@ -1701,19 +1762,12 @@ class TradingRuntime:
         if self.real is not None:
             now = utc_now()
             try:
-                bid_c, ask_c = await asyncio.gather(
-                    self.real.rest.get_candles(
-                        symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                        price_type="bid",
-                    ),
-                    self.real.rest.get_candles(
-                        symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                        price_type="ask",
-                    ),
+                both = await latest_bid_ask(
+                    self.real.rest, symbol, from_ts=now - timedelta(minutes=5), to_ts=now
                 )
-                if bid_c and ask_c:
-                    bid = parse_decimal(str(bid_c[-1]["close"]))
-                    ask = parse_decimal(str(ask_c[-1]["close"]))
+                if both:
+                    bid = parse_decimal(str(both[0]["close"]))
+                    ask = parse_decimal(str(both[1]["close"]))
                     spread = max(ask - bid, ZERO)
                     quote = {
                         "bid": fmt_price(bid, digits),
@@ -1951,21 +2005,13 @@ class TradingRuntime:
         self._instrument_rest_at[canon] = now_m
         now = utc_now()
         try:
-            bid_c, ask_c = await asyncio.gather(
-                self.real.rest.get_candles(
-                    symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                    price_type="bid",
-                ),
-                self.real.rest.get_candles(
-                    symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                    price_type="ask",
-                ),
+            both = await latest_bid_ask(
+                self.real.rest, symbol, from_ts=now - timedelta(minutes=5), to_ts=now
             )
-            if not bid_c or not ask_c:
+            if both is None:
                 return book
-            bar_ts = parse_bar_ts(
-                bid_c[-1].get("time") if "time" in bid_c[-1] else bid_c[-1].get("timestamp")
-            )
+            bid_c, ask_c = both
+            bar_ts = parse_bar_ts(bid_c.get("time", bid_c.get("timestamp")))
             observed = min(now, datetime.fromtimestamp(bar_ts + 60, tz=UTC))
             spec = self._symbol_specs.get(canon)
             digits = spec.point_digits if spec is not None else (
@@ -1973,13 +2019,18 @@ class TradingRuntime:
             )
             tick = TickSnapshot(
                 instrument=canon,
-                bid=parse_decimal(str(bid_c[-1]["close"])),
-                ask=parse_decimal(str(ask_c[-1]["close"])),
+                bid=parse_decimal(str(bid_c["close"])),
+                ask=parse_decimal(str(ask_c["close"])),
                 point_digits=digits,
                 source_timestamp=observed,
                 observed_at=observed,
                 source="exness_rest",  # type: ignore[arg-type]
             )
+        except ExnessRateLimitError as exc:
+            # No slot this time. Forget the attempt so the next round or a bot may ask again.
+            self._instrument_rest_at.pop(canon, None)
+            logger.debug("Quote poll for %s waits for capacity: %s", canon, exc)
+            return book
         except (ExnessError, ValueError, KeyError, TypeError) as exc:
             logger.info("Quote poll for %s unavailable: %s", canon, exc)
             return book
@@ -3157,6 +3208,15 @@ class TradingRuntime:
         if self.real is not None:
             self.real.apply_ws_event(event)
         ev_type = str(event.get("event_type") or event.get("event") or "").lower()
+        if ev_type in (
+            "transaction_event",
+            "position_event",
+            "order_event",
+            "deal_event",
+            "transactions",
+            "trading_state_snapshot",
+        ):
+            self.schedule_trading_push()
         if ev_type == "transaction_event":
             event = ExnessRealAdapter._normalize_operation_payload(event)
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else (
@@ -3688,6 +3748,30 @@ class TradingRuntime:
             logger.debug("bot owner lookup for %s failed: %s", position_id, exc)
             return None
 
+    async def position_views(self) -> list[TradingPosition]:
+        """Open positions as the browser shows them: with their maker and engine settings."""
+        items = await self.active_adapter().list_positions(self.market_data.latest_tick)
+        try:
+            self.origins.reconcile(items)
+        except Exception as exc:
+            logger.warning("Position origin reconcile skipped: %s", exc)
+        described = self.origins.describe_many(items)
+        owners = self.position_bots_map()
+        return [
+            p.model_copy(
+                update={
+                    "origin": (
+                        info := described.get(str(p.id)) or self.origins.describe(p.id, p.comment)
+                    )["origin"],
+                    "manual_ratchet_allowed": info["manualRatchetAllowed"],
+                    **bot_fields(self, str(p.id), info["origin"], owners=owners),
+                    "trailing_distance": self.manual.trailing_distance(p.id),
+                    "scale_out": self.manual.scale_out_of(p.id),
+                }
+            )
+            for p in items
+        ]
+
     def position_bots_map(self) -> dict[str, str]:
         """Batch lookup of {position_id: bot_id} on the active account."""
         try:
@@ -3848,6 +3932,9 @@ class TradingRuntime:
             self._instrument_quotes[old_canon] = dataclasses.replace(old_tick, instrument=old_canon)
 
         cached_quote = self._instrument_quotes.get(canonical)
+        if cached_quote is not None and cached_quote.source == "exness_rest":
+            # A polled quote is not a live feed, and the status refuses it as one.
+            cached_quote = None
         self.store.set_instrument(canonical)
         profile = get_instrument_profile(canonical)
         self.store.sync_active_instrument_risk_limits(canonical)
@@ -3879,9 +3966,8 @@ class TradingRuntime:
             try:
                 spec = self._symbol_specs.get(canonical)
                 if spec is None:
-                    symbol = self._symbol_map.get(canonical) or await self.real.rest.resolve_instrument(
-                        canonical
-                    )
+                    symbol = self._symbol_map.get(canonical)
+                    symbol = symbol or await self.real.rest.resolve_instrument(canonical)
                     spec = await self.real.rest.get_instrument_conditions(symbol)
                     self._symbol_specs[canonical] = spec
                 self.real.rest._instrument_spec = spec

@@ -1,9 +1,9 @@
 /** Sambungan harga langsung. Semua pesannya masuk ke cache yang sama dengan jawaban REST. */
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import type { Symbol4 } from "@/components/ui/types";
+import type { Candle, Symbol4 } from "@/components/ui/types";
 import type { TradingWsMessage } from "@/lib/api/types/market";
-import type { TradingQuote, TradingStatus } from "@/lib/api/types/trading";
+import type { TradingQuote, TradingStatus, TradingTimeframe } from "@/lib/api/types/trading";
 import { openSocket, type SocketState } from "@/lib/api/ws";
 import { symbolOf } from "./base";
 import { keys } from "./keys";
@@ -55,7 +55,47 @@ function emitQuotes(updates: Partial<Record<Symbol4, TradingQuote>>): void {
   allQuoteListeners.forEach((l) => l());
 }
 
+/** Candle dari engine, disimpan beberapa puluh supaya pergantian candle tidak menunggu REST. */
+const LIVE_KEPT = 30;
+const NO_BARS: Candle[] = [];
+let liveBars: Partial<Record<string, Candle[]>> = {};
+let barsEpoch = 0;
+
+export function mergeLiveBars(m: Pick<TradingWsMessage, "bars" | "barsEpoch" | "quote">): void {
+  const sym = m.quote && symbolOf(m.quote.instrument);
+  if (!sym || !m.bars) return;
+  if (m.barsEpoch !== undefined && m.barsEpoch !== barsEpoch) {
+    barsEpoch = m.barsEpoch;
+    liveBars = {};
+  }
+  for (const [tf, rows] of Object.entries(m.bars)) {
+    const key = `${sym}:${tf}`;
+    let list = liveBars[key] ?? NO_BARS;
+    for (const [t, o, h, l, c] of rows) {
+      const i = list.findIndex((b) => b.t === t);
+      const old = list[i];
+      if (old) {
+        const next = { t, o: old.o, h: Math.max(old.h, h), l: Math.min(old.l, l), c };
+        if (next.h !== old.h || next.l !== old.l || next.c !== old.c) list = [...list.slice(0, i), next, ...list.slice(i + 1)];
+      } else if (!list.length || t > list[list.length - 1]!.t!) {
+        list = [...list, { t, o, h, l, c }].slice(-LIVE_KEPT);
+      }
+    }
+    liveBars[key] = list;
+  }
+}
+export const liveBarsOf = (sym: Symbol4, tf: TradingTimeframe): Candle[] => liveBars[`${sym}:${tf}`] ?? NO_BARS;
+/** Berubah bersama harga instrumen itu. */
+export const useLiveBars = (sym: Symbol4, tf: TradingTimeframe): Candle[] =>
+  useSyncExternalStore(
+    (l) => subscribeQuote(sym, l),
+    () => liveBarsOf(sym, tf),
+    () => NO_BARS,
+  );
+
 function clearQuotes(): void {
+  liveBars = {};
+  barsEpoch = 0;
   if (liveQuotes === EMPTY_QUOTES) return;
   liveQuotes = EMPTY_QUOTES;
   quoteListeners.forEach((set) => set.forEach((l) => l()));
@@ -65,20 +105,22 @@ function clearQuotes(): void {
 export const liveQuoteOf = (sym: Symbol4): TradingQuote | null => liveQuotes[sym] ?? null;
 export const liveQuotesNow = (): Partial<Record<Symbol4, TradingQuote>> => liveQuotes;
 
+function subscribeQuote(sym: Symbol4, l: () => void): () => void {
+  let s = quoteListeners.get(sym);
+  if (!s) {
+    s = new Set();
+    quoteListeners.set(sym, s);
+  }
+  s.add(l);
+  return () => {
+    s.delete(l);
+    if (!s.size) quoteListeners.delete(sym);
+  };
+}
+
 export const useLiveQuote = (sym: Symbol4): TradingQuote | null =>
   useSyncExternalStore(
-    (l) => {
-      let s = quoteListeners.get(sym);
-      if (!s) {
-        s = new Set();
-        quoteListeners.set(sym, s);
-      }
-      s.add(l);
-      return () => {
-        s!.delete(l);
-        if (!s!.size) quoteListeners.delete(sym);
-      };
-    },
+    (l) => subscribeQuote(sym, l),
     () => liveQuotes[sym] ?? null,
     () => null,
   );
@@ -100,7 +142,7 @@ const CRITICAL = new Set(CRITICAL_KEYS.map((k) => hashKey(k)));
 /** Batas frekuensi pembaruan indikator latensi agar tick cepat tidak memicu render ulang beruntun. */
 const TELEMETRY_MS = 1_000;
 /** Batas frekuensi penulisan tick-only ke cache React Query agar tidak memicu render ulang global. */
-const QUERY_TICK_MS = 250;
+const QUERY_TICK_MS = 1000;
 /** Jam perangkat saat harga segar terakhir diterima. 0 bila belum ada. */
 let priceAt = 0;
 export const lastPriceAt = () => priceAt;
@@ -148,6 +190,7 @@ export function feedHealth(
 
 /** Test helper untuk menyuntikkan pesan WS langsung ke store quote tanpa membuka socket. */
 export function applyLiveQuoteMessage(m: TradingWsMessage): void {
+  mergeLiveBars(m);
   const quote = m.quote ?? m.status?.quote;
   if (!quote) return;
   const sym = symbolOf(quote.instrument);
@@ -195,6 +238,7 @@ export function startLink(qc: QueryClient): () => void {
     }
   };
   const onMessage = (m: TradingWsMessage) => {
+    mergeLiveBars(m);
     const quote = m.quote ?? m.status?.quote;
     if (quote) {
       const sym = symbolOf(quote.instrument);

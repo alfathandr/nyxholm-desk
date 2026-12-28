@@ -462,7 +462,9 @@ def _bucket_for(key: str, label: str, items: list[dict[str, Any]]) -> dict[str, 
         "netPnlUsd": net_pnl,
         "avgPnlUsd": round(sum(nets) / n, 2) if n else None,
         "expectancyR": round(sum(rs) / n, 4) if n else None,
-        "profitFactor": round(gross_win / gross_loss, 4) if gross_win > 0 and gross_loss > 0 else None,
+        "profitFactor": (
+            round(gross_win / gross_loss, 4) if gross_win > 0 and gross_loss > 0 else None
+        ),
         "sufficientSample": n >= 5,
     }
 
@@ -607,12 +609,14 @@ def _analyse_replay(trades: list[dict[str, Any]]) -> dict[str, Any] | None:
     if best_market:
         tag = " (sampel kecil)" if best_market["lowSample"] else ""
         notes.append(
-            f"Kondisi market terbaik: {best_market['label']} dengan win rate {_pct_text(best_market['winRate'])} "
+            f"Kondisi market terbaik: {best_market['label']} "
+            f"dengan win rate {_pct_text(best_market['winRate'])} "
             f"dari {best_market['trades']} trade{tag}."
         )
     if worst_market and worst_market["key"] != (best_market or {}).get("key"):
         notes.append(
-            f"Kondisi market terlemah: {worst_market['label']} dengan win rate {_pct_text(worst_market['winRate'])} "
+            f"Kondisi market terlemah: {worst_market['label']} "
+            f"dengan win rate {_pct_text(worst_market['winRate'])} "
             f"dari {worst_market['trades']} trade."
         )
     if best_session:
@@ -622,18 +626,21 @@ def _analyse_replay(trades: list[dict[str, Any]]) -> dict[str, Any] | None:
         )
     if best_day:
         notes.append(
-            f"Hari terbaik (WIB): {best_day['label']} ({_pct_text(best_day['winRate'])}, {best_day['trades']} trade)."
+            f"Hari terbaik (WIB): {best_day['label']} "
+            f"({_pct_text(best_day['winRate'])}, {best_day['trades']} trade)."
         )
     if best_hours:
         hrs = ", ".join(h["label"] for h in best_hours)
         notes.append(f"Jam paling produktif (WIB): {hrs}.")
     if best_side and len(by_side) > 1:
         notes.append(
-            f"Arah dominan: {best_side['label']} ({_pct_text(best_side['winRate'])}, {best_side['trades']} trade)."
+            f"Arah dominan: {best_side['label']} "
+            f"({_pct_text(best_side['winRate'])}, {best_side['trades']} trade)."
         )
     if len(trades) < 20:
         notes.append(
-            f"Total hanya {len(trades)} trade. Tambah rentang hari atau instrumen lain sebelum menjadikannya patokan."
+            f"Total hanya {len(trades)} trade. "
+            "Tambah rentang hari atau instrumen lain sebelum menjadikannya patokan."
         )
 
     return {

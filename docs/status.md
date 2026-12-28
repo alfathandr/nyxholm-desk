@@ -396,3 +396,96 @@ Permintaan pemilik, 28 Desember 2026.
   - `pnpm exec next typegen && pnpm exec tsc --noEmit && pnpm test`: 22/22 berkas, 218/218 test lulus.
   - `pnpm build`: lulus (17 rute termasuk `/hermes`).
 
+
+## Optimasi koneksi, Fase 1: uji data lampau dan kuota candle Exness
+
+Semua permintaan candle berbagi satu kuota per akun Exness. Sebelumnya siapa cepat dia dapat, dan satu gangguan sesaat menggagalkan seluruh uji data lampau.
+
+| Hal | Sekarang |
+|---|---|
+| Antrean kuota | Berprioritas: chart di layar, lalu bot dan order, lalu uji data lampau, lalu polling harga latar. Polling latar tidak menunggu dan tidak mengambil jatah terakhir |
+| Uji data lampau | 503, 502, timeout, dan putus jaringan dicoba lagi. Candle yang sudah tertutup disimpan di memori engine (paling banyak 150.000) dan dipakai uji berikutnya |
+| Harga instrumen tidak aktif | Bid dan ask diambil dengan satu permintaan (`price_type=both`), bukan dua |
+| `GET /candles` | Candle tidak menunggu H1 dan pivot harian lebih dari 0,3 detik. Yang terlambat memakai nilai terakhir, atau kosong pada tampilan pertama |
+| Ganti instrumen aktif | Gagal dengan HTTP 400 bila harga instrumen tujuan terakhir berasal dari REST. Sudah diperbaiki |
+| Layar uji | Bila 0 trade, alasan bot tidak entry ditampilkan |
+
+### Bukti
+
+Diukur di Exness tiruan lokal dengan kuota candle 2 per detik, latensi 60 ms, 503 pada permintaan kesembilan, dan hanya XAUUSD yang bergerak. Bukan VPS atau Exness asli.
+
+| Ukuran | Hasil |
+|---|---|
+| Uji 7, 14, 30 hari | Selesai tanpa galat: 35 sampai 36, 55, dan 100 sampai 118 detik |
+| Candle M5 setelah ganti instrumen, chart meminta lebih dulu | 0,39 detik |
+| Sama, didahului 7 permintaan chart kecil | 0,4 sampai 2,1 detik (sebelumnya 1,1 sampai 3,2). Target di bawah 1 detik belum tercapai untuk urutan ini |
+| `pytest` engine | 950 lulus, 1 gagal (`test_multi_instrument`, sudah gagal di `1efb342`) |
+| Web: lint, typecheck, unit, build | Lulus, 222 test |
+| `pnpm e2e` | 224 lulus, 20 gagal. Test yang sama gagal di `1efb342`. Dijalankan sebelum perbaikan ganti instrumen dan `/candles`, yang hanya mengubah engine |
+| `scripts/uji-gateway.sh` | 11 lulus, 2 gagal (`dua-akun`, `koneksi`), keduanya gagal di `1efb342`. Dijalankan sebelum perubahan `/candles` |
+
+7 baris terlalu panjang di `lab.py` dan `runtime.py` dari sebelumnya juga dirapikan.
+
+### Workflow
+
+Atas permintaan pemilik (28 Desember 2026), `ci.yml` dihapus dan `deploy.yml` berjalan otomatis setiap push ke `main`. Langkah pasang dan health check dulu bergantung pada `inputs.pasang`, yang kosong saat dipicu push, jadi syaratnya ikut diubah. Pemicu otomatis ini belum pernah berjalan. Tidak ada lagi test otomatis sebelum pemasangan.
+
+## Optimasi koneksi, Fase 2: candle berjalan dari engine
+
+Sebelumnya browser menghitung candle berjalan dari candle REST ditambah harga Bid terakhir saja. Puncak harga hilang pada tick berikutnya, dan chart berhenti bila REST terlambat lebih dari satu candle.
+
+| Hal | Sekarang |
+|---|---|
+| Engine | Menyusun candle M1 sampai H4 dari setiap tick, untuk instrumen aktif dan yang dialirkan. Pesan tick membawa candle sebelumnya dan yang berjalan (`bars`, `barsEpoch`) |
+| Browser | Menggabungkannya dengan candle REST: High dan Low hanya melebar, candle selesai memakai Close dari REST, candle baru dibuka tanpa menunggu REST |
+| Ganti akun | Candle engine dan browser dikosongkan |
+
+REST tetap diambil tiap 15 detik sebagai pencocokan.
+
+Bukti: di engine asli dengan Exness tiruan, 159 tick selama 80 detik melewati satu pergantian menit tanpa High turun atau Low naik, dan candle sebelumnya ikut terkirim. Penggabungan di browser diuji dengan unit test (225 lulus). Belum dilihat di layar dengan Exness asli.
+
+## Optimasi koneksi, Fase 3: chart halus
+
+DoD (beban ponsel sekitar 25% dan tanpa frame di atas 50 ms) **belum tercapai**.
+
+| Hal | Sekarang |
+|---|---|
+| Tick instrumen lain | Tidak menggambar ulang terminal lagi (`useInstrument`) |
+| Render | React Compiler aktif (`reactCompiler` di `next.config.ts`) |
+| Cache `status` | Diperbarui sekali per detik. Harga order di tiket memakai tick langsung |
+| Gerak candle | Di tablet dan desktop candle terakhir bergerak 150 ms ke harga baru. Hanya gambar, mati bila "kurangi gerak" aktif. Di ponsel tidak dipakai karena terlalu berat |
+
+Diukur di Chromium tanpa GPU, CPU ponsel diperlambat 6 kali, 7 instrumen mengalir:
+
+| Ponsel | Sebelum | Sesudah |
+|---|---|---|
+| Main thread | 90% | 40% |
+| Frame terlama | 200 ms | 133 ms (di antara pengukuran 83 sampai 133) |
+| Frame di atas 50 ms per 6 detik | 52 | 7 |
+
+Tanpa tick sama sekali sudah 18%. Sisa frame panjang berasal dari tick instrumen yang dibuka, yang masih menggambar ulang seluruh terminal. Langkah berikutnya bila masih terasa di HP asli: memecah `terminal.tsx` supaya harga hanya menggambar ulang bagian yang memakainya.
+
+Desktop (24%, tanpa frame panjang) sudah lancar sebelum dan sesudah. e2e web dan gateway: tidak ada kegagalan baru.
+
+## Optimasi koneksi, Fase 4: ketahanan koneksi
+
+| Hal | Sekarang |
+|---|---|
+| Pembaca tick | Tidak menunggu bot lebih dari 50 ms. Tick yang belum diproses bot diantrekan berurutan, paling banyak 20 |
+| Database | Kueri di jalur tick, loop autopilot, dan loop bot Python dijalankan di luar event loop |
+| Posisi dan order | Dikirim lewat WebSocket saat Exness mengabarkan perubahan. Polling order saat socket terbuka menjadi 60 detik |
+| Browser ke server | Engine mengirim denyut tiap 3 detik. Tanpa pesan 8 detik, browser menyambung ulang |
+| Engine ke Exness | Ping 4 detik, batas balasan 4 detik (sebelumnya 10 dan 10) |
+
+Bukti, semuanya di engine asli dengan Exness tiruan:
+
+| Uji | Sebelum | Sesudah |
+|---|---|---|
+| Database diperlambat 0,3 dtk per kueri: jeda harga median dan terburuk | 6,95 dan 18,19 dtk | 0,45 dan 1,07 dtk |
+| Koneksi ke Exness dibekukan 3 kali | tidak diukur | pulih dalam 7,5 sampai 9,5 dtk |
+| Koneksi browser dibekukan 3 kali | tidak terdeteksi | tersambung ulang dalam 9,1 sampai 9,3 dtk |
+
+Batasan:
+- Uji database lambat dilakukan tanpa posisi terbuka dan tanpa bot menyala. Saat keduanya aktif masih ada kueri sinkron di jalur order dan penjagaan posisi.
+- Ping 4 detik lebih peka. Bila VPS sering sibuk sampai event loop tertahan lebih dari 4 detik, log akan menunjukkan sambung ulang `keepalive ping timeout`.
+- Exness yang tetap membalas ping tetapi berhenti mengirim harga masih baru disambung ulang setelah 45 detik, supaya pasar tutup tidak memicu sambung ulang terus.

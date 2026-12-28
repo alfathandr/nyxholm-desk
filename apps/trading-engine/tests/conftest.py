@@ -25,6 +25,12 @@ def open_market_clock() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def listeners_finish_before_publish_returns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Live code stops waiting after 50 ms; on a busy test machine that would be random."""
+    monkeypatch.setattr("app.market_data.gateway.LISTENER_WAIT_SECONDS", 30.0)
+
+
+@pytest.fixture(autouse=True)
 def drop_test_schemas() -> Iterator[None]:
     """Every database a test opened through ``pg.db_url`` disappears with the test."""
     yield

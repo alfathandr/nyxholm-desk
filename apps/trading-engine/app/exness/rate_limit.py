@@ -3,12 +3,41 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from enum import IntEnum
 from typing import Any
 
 from app.exness.errors import ExnessRateLimitError
+
+
+class Priority(IntEnum):
+    """Who gets the next free slot of one operation. The lower number goes first."""
+
+    CHART = 0  # the chart a person is looking at
+    NORMAL = 1  # bots, orders and everything not marked otherwise
+    REPLAY = 2  # the test on past candles
+    BACKGROUND = 3  # quote polls that simply try again a second later
+
+
+# How long one request queues for a slot before it is refused.
+MAX_WAIT = {Priority.CHART: 6.0, Priority.NORMAL: 1.5, Priority.REPLAY: 20.0}
+
+_priority: ContextVar[Priority] = ContextVar("exness_request_priority", default=Priority.NORMAL)
+
+
+@contextlib.contextmanager
+def priority(level: Priority) -> Iterator[None]:
+    """Requests made inside (and by tasks started inside) queue at ``level``."""
+    token = _priority.set(level)
+    try:
+        yield
+    finally:
+        _priority.reset(token)
 
 
 @dataclass(slots=True)
@@ -29,6 +58,7 @@ class ExnessRateLimiter:
         self._method_hits: dict[str, deque[float]] = {}
         self._raw_limits: dict[str, Any] = {}
         self._async_lock = asyncio.Lock()
+        self._waiting: dict[str, dict[Priority, int]] = {}
 
     @property
     def loaded(self) -> bool:
@@ -61,6 +91,9 @@ class ExnessRateLimiter:
                     window_seconds=float(rl.get("window_seconds", 60)),
                     extra_limits=dict(item.get("limits") or {}),
                 )
+
+    def has_rule(self, api_operation_id: str) -> bool:
+        return api_operation_id in self._method_rules
 
     def get_operation_constant(self, api_operation_id: str, key: str) -> Any:
         """Read request-shape constant (e.g. max_candles_per_request, history_range_days)."""
@@ -120,16 +153,49 @@ class ExnessRateLimiter:
                 wait = max(wait, (hits[0] + rule.window_seconds) - now)
         return max(0.0, wait)
 
+    def _spare(self, api_operation_id: str, now: float) -> bool:
+        """True when a background request still leaves one slot of the window for the others."""
+        rule = self._method_rules.get(api_operation_id)
+        if rule is None or rule.limit < 2:
+            return True
+        hits = self._method_hits.setdefault(api_operation_id, deque())
+        self._prune(hits, rule.window_seconds, now)
+        return len(hits) < rule.limit - 1
+
     async def acquire(
-        self, api_operation_id: str, *, max_wait_seconds: float = 1.5
+        self, api_operation_id: str, *, max_wait_seconds: float | None = None
     ) -> None:
-        """Wait briefly for short sliding windows (e.g. 2/1.0s) without blocking other ops."""
-        async with self._async_lock:
-            now = float(self._clock())
-            wait = self._wait_seconds_if_full(api_operation_id, now)
-            if wait <= 0.0 or wait > max_wait_seconds:
-                self.check_and_record(api_operation_id)
-                return
-        await asyncio.sleep(wait + 0.02)
-        async with self._async_lock:
-            self.check_and_record(api_operation_id)
+        """Queue for a short sliding window (e.g. 2/1.0s) without blocking other operations.
+
+        A free slot goes to the most urgent waiter of the same operation. Background requests
+        never wait and never take the last slot.
+        """
+        level = _priority.get()
+        if level is Priority.BACKGROUND:
+            max_wait = 0.0
+        else:
+            max_wait = MAX_WAIT[level] if max_wait_seconds is None else max_wait_seconds
+        deadline = float(self._clock()) + max_wait
+        waiting = self._waiting.setdefault(api_operation_id, {})
+        waiting[level] = waiting.get(level, 0) + 1
+        try:
+            while True:
+                async with self._async_lock:
+                    now = float(self._clock())
+                    wait = self._wait_seconds_if_full(api_operation_id, now)
+                    behind = any(n for p, n in waiting.items() if p < level)
+                    if level is Priority.BACKGROUND:
+                        if behind or not self._spare(api_operation_id, now):
+                            raise ExnessRateLimitError(
+                                f"No spare REST capacity for {api_operation_id}",
+                                http_status=429,
+                                code=3015,
+                                error_message="REQUEST_RATE_LIMIT",
+                            )
+                        behind = False
+                    if (wait <= 0.0 and not behind) or now + wait >= deadline:
+                        self.check_and_record(api_operation_id)
+                        return
+                await asyncio.sleep(max(wait, 0.0) + 0.02)
+        finally:
+            waiting[level] -= 1

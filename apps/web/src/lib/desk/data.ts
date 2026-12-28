@@ -11,16 +11,17 @@ import { autopilotApi, tradingApi } from "@/lib/api/trading";
 import type { TradingAutopilotState } from "@/lib/api/types/autopilot";
 import type { BotChartActivity, PythonBotId } from "@/lib/api/types/bots";
 import type { TradingHistoryItem, TradingTimeframe } from "@/lib/api/types/trading";
+import type { TradingQuote } from "@/lib/api/types/trading";
 import { price, toNumber } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { historyFrom } from "./account";
 import { digitsOf, isDemo, quoteOf, spreadText, SYMBOL_NAME, SYMBOLS, symbolOf, type Desk } from "./base";
 import { keys } from "./keys";
 import { nameClosed, nameOpen, type OwnerSource } from "./owners";
-import { useLink, useLiveQuote, useLiveQuotes } from "./link";
+import { useLink, useLiveBars, useLiveQuote, useLiveQuotes } from "./link";
 import { shareTimeframe, type ClosedOrder } from "./share";
 import { basisOf, CHECK_EVERY, nextCheck, signalBody, signalOf, type Basis, type Signal } from "./signal";
-import { barsOf, candlesOf, dayStats, rangeText, withPrice, type InstrumentView } from "./market";
+import { barsOf, candlesOf, dayStats, rangeText, withLive, withPrice, type InstrumentView } from "./market";
 
 export const makeClient = () =>
   new QueryClient({
@@ -64,7 +65,7 @@ export const usePositions = (background = false) =>
     refetchInterval: useBeat(20_000, 5000),
   });
 export const useOrders = () =>
-  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: useBeat(20_000, 5000) });
+  useQuery({ queryKey: keys.orders, queryFn: ({ signal }) => tradingApi.orders(signal), refetchInterval: useBeat(60_000, 5000) });
 /** AI Autopilot hanya untuk admin. Untuk pengguna lain datanya null, tanpa bertanya ke server. */
 export const useAutopilot = () => {
   const admin = useAdmin();
@@ -196,60 +197,76 @@ export function useActivities(symbols: Symbol4[]): Partial<Record<Symbol4, BotCh
 }
 
 /** Harga dan ringkasan hari ini untuk semua instrumen. Tidak mengubah instrumen aktif. */
+type Watch = Awaited<ReturnType<typeof botsApi.watchChart>> | null | undefined;
+type Status = ReturnType<typeof useStatus>["data"];
+
+const watchQuery = (s: Symbol4, active: Symbol4 | null | undefined) => ({
+  queryKey: keys.watch(s, "H1"),
+  queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.watchChart({ instrument: s, timeframe: "H1", count: 48 }, signal),
+  refetchInterval: s === active ? 60_000 : 15_000,
+});
+/* null berarti sudah dicoba dan gagal, undefined berarti belum dijawab. */
+const answered = (q: { data?: Awaited<ReturnType<typeof botsApi.watchChart>>; errorUpdateCount: number }): Watch =>
+  q.data ?? (q.errorUpdateCount ? null : undefined);
+
+function viewOf(symbol: Symbol4, seen: Watch, lq: TradingQuote | null | undefined, status: Status, desk: Desk): InstrumentView {
+  const w = seen ?? undefined;
+  const isActive = symbol === symbolOf(status?.instrument);
+  const q = lq
+    ? quoteOf(lq)
+    : isActive
+      ? quoteOf(status?.quote)
+      : w?.quote
+        ? { bid: w.quote.bid, ask: w.quote.ask }
+        : null;
+  const h1 = barsOf(w);
+  const last = q?.bid ?? h1[h1.length - 1]?.c ?? null;
+  const digits = digitsOf(desk, symbol, lq?.bid ?? (isActive ? status?.quote?.bid : last));
+  const day = dayStats(h1, last);
+  const hours = desk.specs.find((x) => symbolOf(x.instrument) === symbol)?.marketHours;
+  return {
+    symbol,
+    name: SYMBOL_NAME[symbol],
+    digits,
+    quote: q,
+    last,
+    price: price(last, digits),
+    spread: lq?.spreadPrice
+      ? price(lq.spreadPrice, digits)
+      : isActive && status?.quote?.spreadPrice
+        ? price(status.quote.spreadPrice, digits)
+        : spreadText(q, digits),
+    day,
+    low: rangeText(day.low, digits),
+    high: rangeText(day.high, digits),
+    closed: isActive && status?.marketHours ? !status.marketHours.isOpen : hours?.isOpen === false,
+    active: isActive,
+    loading: last === null && seen === undefined,
+  };
+}
+
 export function useInstruments(): InstrumentView[] {
   const status = useStatus().data;
   const active = symbolOf(status?.instrument);
   const desk = useDesk();
   const live = useLiveQuotes();
   const watch = useQueries({
-    queries: SYMBOLS.map((s) => ({
-      queryKey: keys.watch(s, "H1"),
-      queryFn: ({ signal }: { signal: AbortSignal }) => botsApi.watchChart({ instrument: s, timeframe: "H1", count: 48 }, signal),
-      refetchInterval: s === active ? 60_000 : 15_000,
-    })),
-    /* null berarti sudah dicoba dan gagal, undefined berarti belum dijawab. */
-    combine: (r) => r.map((q) => q.data ?? (q.errorUpdateCount ? null : undefined)),
+    queries: SYMBOLS.map((s) => watchQuery(s, active)),
+    combine: (r) => r.map(answered),
   });
   return useMemo(
-    () =>
-      SYMBOLS.map((symbol, i) => {
-        const w = watch[i] ?? undefined;
-        const isActive = symbol === active;
-        const lq = live[symbol];
-        const q = lq
-          ? quoteOf(lq)
-          : isActive
-            ? quoteOf(status?.quote)
-            : w?.quote
-              ? { bid: w.quote.bid, ask: w.quote.ask }
-              : null;
-        const h1 = barsOf(w);
-        const last = q?.bid ?? h1[h1.length - 1]?.c ?? null;
-        const digits = digitsOf(desk, symbol, lq?.bid ?? (isActive ? status?.quote?.bid : last));
-        const day = dayStats(h1, last);
-        const hours = desk.specs.find((x) => symbolOf(x.instrument) === symbol)?.marketHours;
-        return {
-          symbol,
-          name: SYMBOL_NAME[symbol],
-          digits,
-          quote: q,
-          last,
-          price: price(last, digits),
-          spread: lq?.spreadPrice
-            ? price(lq.spreadPrice, digits)
-            : isActive && status?.quote?.spreadPrice
-              ? price(status.quote.spreadPrice, digits)
-              : spreadText(q, digits),
-          day,
-          low: rangeText(day.low, digits),
-          high: rangeText(day.high, digits),
-          closed: isActive && status?.marketHours ? !status.marketHours.isOpen : hours?.isOpen === false,
-          active: isActive,
-          loading: last === null && watch[i] === undefined,
-        };
-      }),
-    [watch, active, status, desk, live],
+    () => SYMBOLS.map((symbol, i) => viewOf(symbol, watch[i], live[symbol], status, desk)),
+    [watch, status, desk, live],
   );
+}
+
+/** Satu instrumen saja. Komponen yang memakainya tidak digambar ulang oleh tick instrumen lain. */
+export function useInstrument(symbol: Symbol4): InstrumentView {
+  const status = useStatus().data;
+  const desk = useDesk();
+  const live = useLiveQuote(symbol);
+  const watch = answered(useQuery(watchQuery(symbol, symbolOf(status?.instrument))));
+  return useMemo(() => viewOf(symbol, watch, live, status, desk), [symbol, watch, live, status, desk]);
 }
 
 export interface ChartData {
@@ -291,7 +308,11 @@ export function useChart(symbol: Symbol4, tf: TradingTimeframe, count = COUNT, b
     : own
       ? Date.parse(status?.quote?.sourceTimestamp ?? "") / 1000
       : (watch.data?.quote?.at ?? 0);
-  const candles = useMemo(() => withPrice(base, bid, Number.isFinite(at) ? at : 0, tf), [base, bid, at, tf]);
+  const bars = useLiveBars(symbol, tf);
+  const candles = useMemo(
+    () => withPrice(withLive(base, bars, tf), bid, Number.isFinite(at) ? at : 0, tf),
+    [base, bars, bid, at, tf],
+  );
   return {
     candles,
     full: mine,

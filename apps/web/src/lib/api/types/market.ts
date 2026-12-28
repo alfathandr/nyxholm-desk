@@ -1,4 +1,4 @@
-import type { TradingAccount, TradingOrder, TradingPosition, TradingQuote, TradingStatus } from "./trading";
+import type { TradingAccount, TradingOrder, TradingPosition, TradingQuote, TradingStatus, TradingTimeframe } from "./trading";
 import type { TradingAutopilotState } from "./autopilot";
 
 export interface TradingOrderBookLevel {
@@ -55,13 +55,17 @@ export interface TradingKillSwitchResetResult {
 }
 
 export interface TradingWsMessage {
-  type: "status" | "tick" | "extra_tick" | "autopilot_state" | "error";
+  type: "status" | "tick" | "extra_tick" | "trading" | "ping" | "autopilot_state" | "error";
   status?: TradingStatus;
   quote?: TradingQuote;
   account?: TradingAccount;
   positions?: TradingPosition[];
   orders?: TradingOrder[];
   autopilot?: TradingAutopilotState;
+  /** Candle sebelumnya dan yang berjalan per timeframe, disusun engine dari setiap tick: [time, o, h, l, c]. */
+  bars?: Partial<Record<TradingTimeframe, [number, number, number, number, number][]>>;
+  /** Berubah bila candle lama tidak berlaku lagi (ganti akun, engine menyala ulang). */
+  barsEpoch?: number;
 }
 
 /** Spesifikasi kontrak dan jam pasar dari `GET /python-bots/instruments/specs`. */

@@ -33,6 +33,8 @@ const config: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
+  /* Tanpa ini tiap tick menggambar ulang seluruh terminal, dan chart di ponsel tersendat. */
+  reactCompiler: true,
   /* Aturan proyek ada di CLAUDE.md. Jangan biarkan next dev menulis AGENTS.md. */
   agentRules: false,
   headers: async () => [

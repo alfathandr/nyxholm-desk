@@ -7,6 +7,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Coroutine
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, get_args
@@ -21,6 +22,8 @@ from app.bot.journal import evaluate_trade_journal
 from app.bot.quant import build_chart_structures
 from app.chat.hermes import TradingChatRequest
 from app.domain import parse_decimal, utc_now
+from app.exness.rate_limit import Priority
+from app.exness.rate_limit import priority as request_priority
 from app.indicator_settings import (
     DEFAULT_ACCOUNT_KEY,
     IndicatorSettings,
@@ -38,7 +41,7 @@ from app.ledger.store import OptimisticConcurrencyError
 from app.no_account import NoAccountError
 from app.public_board import guest_activity
 from app.public_chart import PublicChartActivity
-from app.runtime import TradingRuntime
+from app.runtime import TradingRuntime, bot_fields
 from app.schemas.trading import (
     Timeframe,
     TradingAccount,
@@ -72,25 +75,6 @@ router = APIRouter(prefix="/v1/trading", tags=["trading"])
 
 def _rt(request: Request) -> TradingRuntime:
     return request.app.state.runtime
-
-
-def _bot_fields(
-    rt: TradingRuntime,
-    position_id: str,
-    origin: str | None,
-    *,
-    owners: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """botId/botName for a broker position: the Python bot whose ledger holds it, else by origin.
-    A bot position whose owner is not booked yet says so instead of claiming ``manual``."""
-    from app.pybots.config import BOT_NAMES
-
-    bot = owners.get(position_id) if owners is not None else rt.position_bot(position_id)
-    if bot is None:
-        bot = {"AI_AUTOPILOT": "ai_autopilot", "PYTHON_BOT": "python_bot"}.get(
-            origin or "", "manual"
-        )
-    return {"bot_id": bot, "bot_name": BOT_NAMES.get(bot, bot)}
 
 
 def _problem(status: int, code: str, title: str, detail: str | None = None) -> JSONResponse:
@@ -155,6 +139,25 @@ async def get_orderbook(
     return await _rt(request).get_orderbook(depth=depth)
 
 
+HELPER_WAIT_SECONDS = 0.3
+_helpers: set[asyncio.Task[Any]] = set()  # keeps late helpers alive until they finish
+# Last H1 candles and pivot per runtime and instrument, shown while a newer pair is still coming.
+_last_helpers: dict[tuple[int, str], tuple[list[TradingCandle], Any]] = {}
+
+
+def _in_background(work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    task = asyncio.create_task(work)
+    _helpers.add(task)
+
+    def done(t: asyncio.Task[Any]) -> None:
+        _helpers.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            logger.debug("chart helper failed: %s", t.exception())
+
+    task.add_done_callback(done)
+    return task
+
+
 async def _safe_h1_candles(rt: TradingRuntime) -> list[TradingCandle]:
     try:
         res = await rt.active_adapter().get_candles("H1", count=72)
@@ -216,20 +219,26 @@ async def get_candles(
     async def _maybe_pivot() -> Any:
         return await rt.daily_pivot() if ind_cfg.daily_pivot_enabled else None
 
-    if timeframe == "H1":
-        candles, pivot, schedule = await asyncio.gather(
-            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
-            _maybe_pivot(),
-            rt.economic_calendar.snapshot(now),
+    seen = (id(rt), rt.active_instrument)
+    with request_priority(Priority.CHART):
+        # Tasks keep the priority they were started with. The candles take the first slot.
+        shown = asyncio.create_task(
+            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end)
         )
+        h1 = None if timeframe == "H1" else _in_background(_safe_h1_candles(rt))
+        daily = _in_background(_maybe_pivot())
+    candles, schedule = await asyncio.gather(shown, rt.economic_calendar.snapshot(now))
+    # The helpers only draw zones and pivot lines: the candles do not wait long for them. A late
+    # one finishes on its own and is there, from the cache, at the next refresh.
+    helpers = [t for t in (h1, daily) if t is not None]
+    await asyncio.wait(helpers, timeout=HELPER_WAIT_SECONDS)
+    old_h1, old_pivot = _last_helpers.get(seen, ([], None))
+    if h1 is None:
         h1_items = list(candles.items)
     else:
-        candles, h1_items, pivot, schedule = await asyncio.gather(
-            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
-            _safe_h1_candles(rt),
-            _maybe_pivot(),
-            rt.economic_calendar.snapshot(now),
-        )
+        h1_items = h1.result() if h1.done() else old_h1
+    pivot = daily.result() if daily.done() and daily.exception() is None else old_pivot
+    _last_helpers[seen] = (h1_items, pivot)
     raw_structures = build_chart_structures(
         candles.items,
         timeframe,
@@ -281,28 +290,7 @@ async def get_public_chart_activity(
 async def list_positions(request: Request) -> TradingPositionsResponse:
     rt = _rt(request)
     adapter = rt.active_adapter()
-    items = await adapter.list_positions(rt.market_data.latest_tick)
-    try:
-        rt.origins.reconcile(items)
-    except Exception as exc:
-        logger.warning("Position origin reconcile skipped: %s", exc)
-    described = rt.origins.describe_many(items)
-    owners = rt.position_bots_map()
-    items = [
-        p.model_copy(
-            update={
-                "origin": (
-                    info := described.get(str(p.id)) or rt.origins.describe(p.id, p.comment)
-                )["origin"],
-                "manual_ratchet_allowed": info["manualRatchetAllowed"],
-                **_bot_fields(rt, str(p.id), info["origin"], owners=owners),
-                "trailing_distance": rt.manual.trailing_distance(p.id),
-                "scale_out": rt.manual.scale_out_of(p.id),
-            }
-        )
-        for p in items
-    ]
-    return TradingPositionsResponse(mode=adapter.mode, items=items)
+    return TradingPositionsResponse(mode=adapter.mode, items=await rt.position_views())
 
 
 class RatchetPermissionRequest(BaseModel):
@@ -542,7 +530,7 @@ async def list_history(
                 if i.position_id
                 else None,
                 **(
-                    _bot_fields(
+                    bot_fields(
                         rt,
                         str(i.position_id),
                         origins.get(str(i.position_id), ORIGIN_EXTERNAL),
@@ -973,6 +961,9 @@ async def chat_stream(request: Request, body: TradingChatRequest) -> StreamingRe
     )
 
 
+WS_HEARTBEAT_SECONDS = 3.0
+
+
 @router.websocket("/ws")
 async def trading_ws(websocket: WebSocket) -> None:
     await websocket.accept()
@@ -983,28 +974,48 @@ async def trading_ws(websocket: WebSocket) -> None:
     try:
         send_lock = asyncio.Lock()
 
+        sent_at = time.monotonic()
+
         async def _send_json(payload: dict[str, Any]) -> None:
+            nonlocal sent_at
             async with send_lock:
                 await websocket.send_json(payload)
+                sent_at = time.monotonic()
+
+        async def _heartbeat() -> None:
+            # The browser cannot tell a quiet market from a dead connection without this.
+            while True:
+                await asyncio.sleep(1)
+                if time.monotonic() - sent_at >= WS_HEARTBEAT_SECONDS:
+                    await _send_json({"type": "ping"})
 
         # Send initial status & latest quote immediately
         await _send_json(
             {"type": "status", "status": rt.get_status().model_dump(mode="json", by_alias=True)}
         )
 
+        # Database reads run in a thread, and a price never waits for a refresh.
         limits_cache: dict[str, tuple[float, Any]] = {}
+        refreshing: dict[str, asyncio.Task[None]] = {}
 
-        def _get_limits(instrument: str) -> Any:
-            now_m = time.monotonic()
+        async def _load_limits(instrument: str) -> None:
+            limits = await asyncio.to_thread(rt.store.get_risk_limits, instrument=instrument)
+            limits_cache[instrument] = (time.monotonic(), limits)
+
+        async def _get_limits(instrument: str) -> Any:
             cached = limits_cache.get(instrument)
-            if cached is not None and now_m - cached[0] < 2.0:
+            if cached is not None and time.monotonic() - cached[0] < 2.0:
                 return cached[1]
-            limits = rt.store.get_risk_limits(instrument=instrument)
-            limits_cache[instrument] = (now_m, limits)
-            return limits
+            task = refreshing.get(instrument)
+            if task is None or task.done():
+                task = refreshing[instrument] = asyncio.create_task(_load_limits(instrument))
+            if cached is None:
+                await task
+            return limits_cache[instrument][1]
 
         async def _forward_ticks() -> None:
             last_acct_at = 0.0
+            pending: asyncio.Task[Any] | None = None
             while True:
                 tick = await tick_q.get()
                 while not tick_q.empty():
@@ -1013,14 +1024,19 @@ async def trading_ws(websocket: WebSocket) -> None:
                     except asyncio.QueueEmpty:
                         break
                 now_m = time.monotonic()
-                limits = _get_limits(tick.instrument)
+                limits = await _get_limits(tick.instrument)
+                if pending is None and now_m - last_acct_at >= 0.25 and rt.real is not None:
+                    pending = asyncio.create_task(
+                        asyncio.to_thread(rt.real.get_account_cached_only, tick)
+                    )
+                    await asyncio.wait({pending}, timeout=0.05)
                 acct = None
-                if now_m - last_acct_at >= 0.25 and rt.real is not None:
+                if pending is not None and pending.done():
                     try:
-                        acct = rt.real.get_account_cached_only(tick)
+                        acct = pending.result()
                     except Exception as exc:
                         logger.debug("WS cached account skipped: %s", exc)
-                        acct = None
+                    pending = None
                     if acct is not None:
                         last_acct_at = now_m
                 eff_cs = None
@@ -1045,6 +1061,8 @@ async def trading_ws(websocket: WebSocket) -> None:
                         median_spread=rt.median_spread_for(tick.instrument),
                     ).model_dump(mode="json", by_alias=True),
                 }
+                message["bars"] = rt.market_data.live_bars(tick.instrument)
+                message["barsEpoch"] = rt.market_data.live_epoch
                 if acct is not None:
                     message["account"] = acct.model_dump(mode="json", by_alias=True)
                 await _send_json(message)
@@ -1060,7 +1078,7 @@ async def trading_ws(websocket: WebSocket) -> None:
                     except asyncio.QueueEmpty:
                         break
                 for tick in latest_by_inst.values():
-                    limits = _get_limits(tick.instrument)
+                    limits = await _get_limits(tick.instrument)
                     await _send_json(
                         {
                             "type": "extra_tick",
@@ -1068,6 +1086,8 @@ async def trading_ws(websocket: WebSocket) -> None:
                                 max_age_ms=limits.max_quote_age_ms,
                                 median_spread=rt.median_spread_for(tick.instrument),
                             ).model_dump(mode="json", by_alias=True),
+                            "bars": rt.market_data.live_bars(tick.instrument),
+                            "barsEpoch": rt.market_data.live_epoch,
                         }
                     )
                 await asyncio.sleep(0.05)
@@ -1086,6 +1106,7 @@ async def trading_ws(websocket: WebSocket) -> None:
             asyncio.create_task(_forward_extra_ticks()),
             asyncio.create_task(_forward_events()),
             asyncio.create_task(_drain_client()),
+            asyncio.create_task(_heartbeat()),
         ]
         try:
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

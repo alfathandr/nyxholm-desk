@@ -123,10 +123,11 @@ class FakeExness:
                 },
             )
         if path.endswith("/candles"):
+            side = {"open": "1", "high": "1", "low": "1", "close": "2650.10"}
+            both = request.url.params.get("price_type") == "both"
+            row = {"bid": side, "ask": side} if both else side
             return httpx.Response(
-                200,
-                json={"candles": [{"time": 1764205200, "open": "1", "high": "1",
-                                   "low": "1", "close": "2650.10", "volume": 1}]},
+                200, json={"candles": [{"time": 1764205200, **row, "volume": 1}]}
             )
         if path.endswith("/deals"):
             return httpx.Response(200, json={"deals": [], "next_cursor": None})

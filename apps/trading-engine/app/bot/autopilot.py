@@ -1275,8 +1275,8 @@ class AIAutopilotRunner:
 
     async def evaluate_schedule(self, *, now: datetime | None = None) -> bool:
         """Auto-start or auto-stop Always-On Autopilot when scheduled hours transition."""
-        cfg = self._rt.store.get_autopilot_config()
-        if not cfg.schedule_enabled or self._rt.kill_switch.is_halted():
+        cfg = await asyncio.to_thread(self._rt.store.get_autopilot_config)
+        if not cfg.schedule_enabled or await asyncio.to_thread(self._rt.kill_switch.is_halted):
             return False
 
         ts = now or utc_now()
@@ -1716,8 +1716,8 @@ class AIAutopilotRunner:
         while not self._stop_event.is_set():
             try:
                 await self.evaluate_schedule()
-                cfg = self._rt.store.get_autopilot_config()
-                if cfg.enabled and not self._rt.kill_switch.is_halted():
+                cfg = await asyncio.to_thread(self._rt.store.get_autopilot_config)
+                if cfg.enabled and not await asyncio.to_thread(self._rt.kill_switch.is_halted):
                     adapter = self._rt.active_adapter()
                     quote = self._rt.market_data.latest_tick
                     positions = await adapter.list_positions(quote)
@@ -2834,9 +2834,10 @@ class AIAutopilotRunner:
         return len(self._armed_plans), 0
 
     async def on_tick(self, tick: TickSnapshot) -> list[str]:
-        if self._rt.kill_switch.is_halted():
+        # Read in a thread: a slow database must not stop the event loop that carries prices.
+        if await asyncio.to_thread(self._rt.kill_switch.is_halted):
             return []
-        cfg = self._rt.store.get_autopilot_config()
+        cfg = await asyncio.to_thread(self._rt.store.get_autopilot_config)
         if not cfg.enabled:
             return []
         if self._tick_lock.locked():

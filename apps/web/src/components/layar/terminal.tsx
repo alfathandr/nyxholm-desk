@@ -50,6 +50,7 @@ import {
   useConditions,
   useDesk,
   useHistory,
+  useInstrument,
   useInstruments,
   useOrders,
   usePositions,
@@ -103,7 +104,7 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const prefs = tf ? { ...saved, tf } : saved;
   useEffect(() => setPrefs(loadPrefs()), []);
   const up = (o: Partial<ChartPrefs>) => setPrefs((p) => ({ ...p, ...o }));
-  const i = useInstruments().find((x) => x.symbol === sym)!;
+  const i = useInstrument(sym);
   const desk = useDesk();
   const chart = useChart(sym, prefs.tf);
   const positions = usePositions().data?.items;
@@ -186,7 +187,10 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
 
   /* Hitungan pratinjau tiket yang dibagikan dengan garis geser di chart. */
   const statusData = useStatus().data;
-  const rawQuote = i.active && statusData?.quote && symbolOf(statusData.quote.instrument) === sym ? statusData.quote : null;
+  /* Harga order memakai tick langsung. Cache `status` hanya diperbarui sekali per detik. */
+  const liveQuote = useLiveQuote(sym);
+  const freshQuote = liveQuote ?? statusData?.quote;
+  const rawQuote = i.active && freshQuote && symbolOf(freshQuote.instrument) === sym ? freshQuote : null;
   const spreadSpike = spreadWarning(rawQuote, i.digits);
   const draftAway = (from: string, k: number) => shift(from, fixed(k * STOP[sym], i.digits), i.digits);
   const draftQuoteFor = (side: Draft["side"]) =>
@@ -884,13 +888,34 @@ const PEEK = 62;
 
 const count = (n: number | undefined) => (n ? { count: n } : {});
 
+/** Terpisah, supaya harga instrumen lain hanya menggambar ulang daftar ini. */
+function InstrumentList({ sym, onPick }: { sym: Symbol4; onPick: (sym: Symbol4) => void }) {
+  return (
+    <div style={{ padding: "0 8px 12px", display: "grid", gap: 4 }}>
+      {useInstruments().map((v) => (
+        <InstrumentRow
+          key={v.symbol}
+          symbol={v.symbol}
+          name={v.name}
+          price={v.price}
+          change={v.day.change}
+          tone={v.day.tone}
+          {...(v.day.spark.length > 1 ? { spark: v.day.spark } : {})}
+          selected={v.symbol === sym}
+          closed={v.closed}
+          onClick={() => onPick(v.symbol)}
+        />
+      ))}
+    </div>
+  );
+}
+
 function Mobile({ t, q }: { t: T; q: Quick }) {
   const { screen, sym, setSym, setFocus, full, setFull } = useUi();
   const [draw, setDraw] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useState("pos");
   const [sheet, setSheet] = useState<Extra | "instrument" | "ticket" | null>(null);
-  const items = useInstruments();
   const positions = usePositions().data?.items;
   const pending = usePending();
   const { i, sel, prefs } = t;
@@ -1035,26 +1060,14 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
 
       {sheet === "instrument" ? (
         <Dialog label="Pilih instrumen" title="Pilih instrumen" onClose={close}>
-          <div style={{ padding: "0 8px 12px", display: "grid", gap: 4 }}>
-            {items.map((v) => (
-              <InstrumentRow
-                key={v.symbol}
-                symbol={v.symbol}
-                name={v.name}
-                price={v.price}
-                change={v.day.change}
-                tone={v.day.tone}
-                {...(v.day.spark.length > 1 ? { spark: v.day.spark } : {})}
-                selected={v.symbol === sym}
-                closed={v.closed}
-                onClick={() => {
-                  setSym(v.symbol);
-                  setFocus(null);
-                  close();
-                }}
-              />
-            ))}
-          </div>
+          <InstrumentList
+            sym={sym}
+            onPick={(next) => {
+              setSym(next);
+              setFocus(null);
+              close();
+            }}
+          />
         </Dialog>
       ) : null}
       {sheet === "indicator" ? (

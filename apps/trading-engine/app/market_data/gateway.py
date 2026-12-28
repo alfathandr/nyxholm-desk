@@ -9,6 +9,8 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -17,6 +19,10 @@ from decimal import Decimal
 from app.domain import TickSnapshot, fmt_price
 from app.instruments import get_instrument_profile, note_price
 from app.schemas.trading import Timeframe, TradingCandle, TradingCandlesResponse
+
+logger = logging.getLogger(__name__)
+PENDING_TICKS = 20
+LISTENER_WAIT_SECONDS = 0.05
 
 TIMEFRAME_SECONDS: dict[Timeframe, int] = {
     "M1": 60,
@@ -52,6 +58,47 @@ class MarketDataGateway:
         self._extra_queues: set[asyncio.Queue[TickSnapshot]] = set()
         self._bars: dict[Timeframe, deque[_Bar]] = {
             tf: deque(maxlen=max_bars) for tf in TIMEFRAME_SECONDS
+        }
+        # The previous and the running candle of every streamed instrument, built from every
+        # tick. Sockets coalesce ticks, so a browser cannot work out high and low by itself.
+        self._live: dict[str, dict[Timeframe, list[_Bar]]] = {}
+        self.live_epoch = time.time_ns() // 1000  # changes when the bars stop being valid
+        # Ticks the listeners (bots, position guard) have not seen yet, oldest dropped first.
+        self._pending: deque[TickSnapshot] = deque(maxlen=PENDING_TICKS)
+        self._runner: asyncio.Task[None] | None = None
+
+    def clear_live(self) -> None:
+        """Another account prices differently: forget the running candles."""
+        self._live.clear()
+        self._pending.clear()  # prices of another account must not reach the bots
+        self.live_epoch = max(self.live_epoch + 1, time.time_ns() // 1000)
+
+    def _update_live(self, tick: TickSnapshot) -> None:
+        ts = int(tick.source_timestamp.timestamp())
+        price = tick.bid
+        frames = self._live.setdefault(tick.instrument, {})
+        for tf, sec in TIMEFRAME_SECONDS.items():
+            bucket = (ts // sec) * sec
+            bars = frames.setdefault(tf, [])
+            if not bars or bucket > bars[-1].bucket:
+                bars.append(_Bar(bucket=bucket, open=price, high=price, low=price, close=price))
+                del bars[:-2]
+                continue
+            for bar in bars:
+                if bar.bucket == bucket:
+                    bar.high = max(bar.high, price)
+                    bar.low = min(bar.low, price)
+                    if bar is bars[-1]:
+                        bar.close = price
+
+    def live_bars(self, instrument: str) -> dict[str, list[list[float]]]:
+        """``{timeframe: [[time, open, high, low, close], ...]}``, oldest first."""
+        return {
+            tf: [
+                [b.bucket, float(b.open), float(b.high), float(b.low), float(b.close)]
+                for b in bars
+            ]
+            for tf, bars in self._live.get(instrument, {}).items()
         }
 
     def reset(self, instrument: str, point_digits: int | None = None) -> None:
@@ -102,6 +149,7 @@ class MarketDataGateway:
 
     def publish_extra_tick(self, tick: TickSnapshot) -> None:
         """Non-blocking fanout for streamed non-active instrument ticks."""
+        self._update_live(tick)
         for q in list(self._extra_queues):
             if q.full():
                 try:
@@ -118,6 +166,7 @@ class MarketDataGateway:
         note_price(tick.instrument, tick.bid)
         self._latest = tick
         self._update_bars(tick)
+        self._update_live(tick)
 
         for q in list(self._queues):
             if q.full():
@@ -130,8 +179,29 @@ class MarketDataGateway:
             except asyncio.QueueFull:
                 pass
 
-        for listener in list(self._listeners):
-            await listener(tick)
+        if not self._listeners:
+            return
+        self._pending.append(tick)
+        if self._runner is None or self._runner.done():
+            self._runner = asyncio.create_task(self._run_listeners(), name="tick-listeners")
+            # Normally they finish at once. A slow database or broker call must not hold up
+            # the next price, so after this short wait they carry on by themselves.
+            await asyncio.wait({self._runner}, timeout=LISTENER_WAIT_SECONDS)
+
+    async def _run_listeners(self) -> None:
+        while self._pending:
+            tick = self._pending.popleft()
+            for listener in list(self._listeners):
+                try:
+                    await listener(tick)
+                except Exception:
+                    logger.exception("Tick listener failed")
+
+    async def close(self) -> None:
+        self._pending.clear()
+        if self._runner is not None and not self._runner.done():
+            self._runner.cancel()
+            await asyncio.gather(self._runner, return_exceptions=True)
 
     def _update_bars(self, tick: TickSnapshot) -> None:
         ts = int(tick.source_timestamp.timestamp())

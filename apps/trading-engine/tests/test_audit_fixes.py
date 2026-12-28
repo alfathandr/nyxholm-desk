@@ -485,6 +485,9 @@ async def test_replay_deduplicates_chunk_boundary_candles(
             def get_operation_constant(self, *_a: Any) -> int:
                 return 60
 
+            def has_rule(self, *_a: Any) -> bool:
+                return True
+
         class FakeRest:
             rate_limiter = FakeLimits()
 

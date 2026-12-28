@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Delta, InstrumentMark, InstrumentRow, PriceChart } from "@/components/ui";
 import { Sk } from "@/components/ui/base";
 import type { Symbol4 } from "@/components/ui/types";
-import { useChart, useInstruments } from "@/lib/desk/data";
+import { useChart, useInstrument, useInstruments } from "@/lib/desk/data";
 import { lastPriceAt } from "@/lib/desk/link";
 import { analysisOf, nearLevels, timeLabels, type InstrumentView } from "@/lib/desk/market";
 import { useBotViews, useNow } from "@/lib/desk/views";
@@ -156,7 +156,7 @@ function Updated() {
 export function Pasar() {
   const { screen, sym } = useUi();
   const admin = useAdmin();
-  const i = useInstruments().find((x) => x.symbol === sym)!;
+  const i = useInstrument(sym);
   const at = <Head tall title={`Bot di ${sym}`} more="Kelola bot" href="/bot" />;
   if (screen.layout === "mobile")
     return (

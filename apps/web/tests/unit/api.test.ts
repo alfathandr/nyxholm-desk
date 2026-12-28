@@ -3,7 +3,7 @@ import { botsApi } from "@/lib/api/bots";
 import { streamChat } from "@/lib/api/chat";
 import { ApiError, NoAnswerError } from "@/lib/api/http";
 import { autopilotApi, tradingApi } from "@/lib/api/trading";
-import { openSocket, type SocketState } from "@/lib/api/ws";
+import { openSocket, SILENCE_MS, type SocketState } from "@/lib/api/ws";
 import type { TradingWsMessage } from "@/lib/api/types/market";
 import { startMock, type MockServer } from "../mock/server";
 
@@ -130,5 +130,51 @@ describe("WebSocket", () => {
     const s = listen();
     await vi.waitFor(() => expect(s.states.at(-1)).toBe("stopped"));
     s.close();
+  });
+});
+
+describe("WebSocket yang mati diam-diam", () => {
+  it("disambung ulang bila denyut berhenti, tanpa menunggu browser menutupnya", async () => {
+    const sockets: Fake[] = [];
+    class Fake {
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      closed = false;
+      constructor() {
+        sockets.push(this);
+      }
+      close() {
+        this.closed = true; /* sengaja tidak memanggil onclose */
+      }
+      say(m: object) {
+        this.onmessage?.({ data: JSON.stringify(m) });
+      }
+    }
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", Fake);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ticket: "t", expiresInSeconds: 30 })));
+    const states: SocketState[] = [];
+    const messages: TradingWsMessage[] = [];
+    const close = openSocket({ onMessage: (m) => messages.push(m), onState: (x) => states.push(x) });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.say({ type: "status" });
+      await vi.advanceTimersByTimeAsync(SILENCE_MS * 3); /* engine lama tanpa denyut tidak diputus */
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.say({ type: "ping" });
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 100);
+      sockets[0]!.say({ type: "ping" });
+      await vi.advanceTimersByTimeAsync(SILENCE_MS - 100);
+      expect(sockets).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(sockets[0]!.closed).toBe(true);
+      expect(sockets).toHaveLength(2);
+      expect(states).toContain("retrying");
+      expect(messages.map((m) => m.type)).toEqual(["status"]);
+    } finally {
+      close();
+      vi.useRealTimers();
+    }
   });
 });

@@ -11,10 +11,10 @@ from typing import Any
 import httpx
 import pytest
 
-from app.api.router import _bot_fields
 from app.domain import utc_now
 from app.pybots.strategies import manage_actions, sl_safe
 from app.runtime import CloseIntent, TradingRuntime, final_close_deals, first_lot
+from app.runtime import bot_fields as _bot_fields
 from app.schemas.trading import TradingPosition
 from tests.test_autopilot_guard import _setup as guard_setup
 from tests.test_exit_plan import _context, _pos
