@@ -1,6 +1,6 @@
 # Memasang di VPS
 
-Semua langkah di sini dijalankan pemilik. Selama masa uji alamatnya `trade-uji.alfathandr.tech`. `app.alfathandr.tech` dan `trade.alfathandr.tech` tetap memakai backend lama dan tidak berubah.
+Semua langkah di sini dijalankan pemilik. Alamatnya `trade.alfathandr.tech`, sejak pemilik tidak lagi memakai aplikasi lama di sana (28 Desember 2026). `app.alfathandr.tech` tetap milik Nyxholm lama dan ditolak `deploy.sh`.
 
 | Container | Isi | Batas memori |
 |---|---|---|
@@ -13,7 +13,7 @@ Folder di VPS: `~/docker-deployment/nyxholm-desk`. Stack Nyxholm lama, Traefik, 
 
 ## 1. Cloudflare
 
-1. DNS: tambahkan record `A` bernama `trade-uji` ke IP VPS, status **Proxied**.
+1. DNS: pastikan record `A` bernama `trade` mengarah ke IP VPS, status **Proxied**.
 2. SSL/TLS tetap **Full (strict)**.
 3. Jangan memasang Cloudflare Access di alamat ini. Login ditangani aplikasi.
 
@@ -31,8 +31,8 @@ Secret boleh disimpan di repository atau di environment bernama `deployment`, na
 | Secret | `VPS_USER` | Pengguna VPS yang menjalankan Docker |
 | Secret | `VPS_SSH_KEY` | Isi berkas kunci privat khusus deploy |
 | Secret | `VPS_KNOWN_HOSTS` | Keluaran `ssh-keyscan -t ed25519 <host VPS>`, dicocokkan dulu dengan sidik jari di VPS |
-| Variable | `APP_URL` | `https://trade-uji.alfathandr.tech` |
-| Variable | `HEALTH_URL` | `https://trade-uji.alfathandr.tech/login` |
+| Variable | `APP_URL` | `https://trade.alfathandr.tech` |
+| Variable | `HEALTH_URL` | `https://trade.alfathandr.tech/login` |
 | Variable, opsional | `VPS_PORT` | Port SSH bila bukan 22 |
 
 Membuat kunci deploy di komputer Anda:
@@ -67,7 +67,7 @@ cp .env.example .env && chmod 600 .env
 nano .env
 ```
 
-Isi `APP_HOST=trade-uji.alfathandr.tech`. `CADANGAN_*` diisi di langkah 8. Bila `.env` Nyxholm lama memakai `EXN_DISCOVERY_BASE_URL` atau `TRAEFIK_CERTRESOLVER` yang berbeda dari bawaan, tulis nilai yang sama di sini.
+Isi `APP_HOST=trade.alfathandr.tech`. `CADANGAN_*` diisi di langkah 8. Bila `.env` Nyxholm lama memakai `EXN_DISCOVERY_BASE_URL` atau `TRAEFIK_CERTRESOLVER` yang berbeda dari bawaan, tulis nilai yang sama di sini.
 
 Membuat kunci rahasia, menyalakan PostgreSQL, dan membuat skemanya:
 
@@ -89,9 +89,17 @@ sudo tail -n +1 secrets/kek secrets/app_database_url secrets/penyedia_database_u
 
 ## 5. Pasang
 
+Pastikan tidak ada container lain yang masih melayani `trade.alfathandr.tech`. Bila ada, Traefik bisa meneruskan sebagian permintaan ke aplikasi lama. Perintah ini hanya membaca:
+
+```bash
+docker ps -q | xargs docker inspect -f '{{.Name}} {{json .Config.Labels}}' | grep 'trade\.alfathandr\.tech' | cut -d' ' -f1
+```
+
+Yang boleh tampil hanya `/nyxholm_desk_web` dan `/nyxholm_desk_gateway`. Sebelum menghentikan container lama, pastikan tidak ada posisi yang masih dijaga bot atau Trailing Stop di sana, dan bahwa container itu tidak ikut melayani `app.alfathandr.tech`.
+
 GitHub, Actions, **deploy**, **Run workflow**, dengan **Pasang di VPS** menyala. Bila ada container yang tidak sehat, skrip kembali ke versi sebelumnya dan workflow menjadi merah.
 
-**Segera** buka `https://trade-uji.alfathandr.tech/daftar` dan buat akun Anda. Akun pertama yang terdaftar menjadi admin, dan pendaftaran terbuka untuk siapa pun yang tahu alamatnya. Setelah masuk, pastikan menu **Pengguna** tampil.
+**Segera** buka `https://trade.alfathandr.tech/daftar` dan buat akun Anda. Akun pertama yang terdaftar menjadi admin, dan pendaftaran terbuka untuk siapa pun yang tahu alamatnya. Setelah masuk, pastikan menu **Pengguna** tampil.
 
 Bila ingin admin sudah ada sebelum halaman dibuka orang lain, buat lewat VPS. Password diketik dua kali dan tidak terlihat:
 
@@ -104,10 +112,10 @@ Perintah yang sama mengganti password admin bila lupa dan OpenWA belum tersambun
 ## 6. Akun Exness demo
 
 1. Siapkan **akun demo** yang tidak sedang dipakai Nyxholm lama. Dua aplikasi di satu akun akan saling mengira posisi pihak lain sebagai posisi asing, dan menghabiskan jatah permintaan yang sama.
-2. Buka `https://trade-uji.alfathandr.tech`, masuk, lalu tambahkan akun di halaman **Akun**: nomor akun, API key, dan API secret. Pilih **Demo**.
+2. Buka `https://trade.alfathandr.tech`, masuk, lalu tambahkan akun di halaman **Akun**: nomor akun, API key, dan API secret. Pilih **Demo**.
 3. Kunci yang ditolak Exness tidak disimpan. Setelah tersambung, chart, saldo, dan label Demo tampil.
 
-Jangan memasukkan akun real sebelum Fase 8.
+Jangan memasukkan akun real sebelum masa uji di bagian 9 selesai.
 
 ## 7. OpenWA, Hermes, dan pengguna lain
 

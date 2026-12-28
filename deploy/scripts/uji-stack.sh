@@ -5,7 +5,7 @@
 # Memakai nama container dan volume yang sama dengan produksi, jadi menolak berjalan bila salah satunya sudah ada.
 set -euo pipefail
 akar="$(cd "$(dirname "$0")/../.." && pwd)"
-PORT=18443 REG=127.0.0.1:15000 HOST=trade-uji.example.test
+PORT=18443 REG=127.0.0.1:15000 HOST=trade.alfathandr.tech
 
 [[ -z "$(docker ps -aq --filter name=nyxholm)" && -z "$(docker volume ls -q --filter name=nyxholm)" ]] ||
   { echo "ada container atau volume Nyxholm di mesin ini, uji dibatalkan" >&2; exit 1; }
@@ -67,10 +67,8 @@ sama "izin rahasia" "$(cut -d' ' -f1-3 <<<"$awal" | tr '\n' ',')" \
   "app_database_url 65532 400,engines_token 65532 400,kek 65532 400,penyedia_database_url 65532 400,postgres_password 999 400,"
 
 langkah "deploy.sh"
-for h in app trade; do
-  sed -i "s|^APP_HOST=.*|APP_HOST=$h.alfathandr.tech|" .env
-  if ./scripts/deploy.sh baik 2>/dev/null; then gagal "deploy.sh menerima $h.alfathandr.tech"; fi
-done
+sed -i "s|^APP_HOST=.*|APP_HOST=app.alfathandr.tech|" .env
+if ./scripts/deploy.sh baik 2>/dev/null; then gagal "deploy.sh menerima app.alfathandr.tech"; fi
 sed -i "s|^APP_HOST=.*|APP_HOST=$HOST|" .env
 ./scripts/deploy.sh baik
 

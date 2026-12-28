@@ -4,7 +4,7 @@ Disusun 26 Desember 2026 (WIB). Acuan kode: `alfathandr/nyxholm` commit `0758d1b
 
 ## 1. Tujuan
 
-Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen dan tidak disentuh. Aplikasi di `trade.alfathandr.tech` tetap berjalan sampai Fase 8.
+Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen dan tidak disentuh. Alamat `trade.alfathandr.tech` dipakai aplikasi ini sejak Fase 7, karena pemilik sudah berhenti memakai aplikasi lama di sana.
 
 ## 2. Keputusan pemilik
 
@@ -25,7 +25,7 @@ Aplikasi trading yang berdiri sendiri. Nyxholm lama menjadi tempat eksperimen da
 | D13 | Notifikasi WhatsApp dikirim ke nomor pemilik akun itu sendiri, lewat OpenWA |
 | D14 | Halaman koneksi Hermes dan OpenWA hanya untuk admin |
 | D15 | Halaman tamu tetap ada |
-| D16 | Repo terpisah, alamat uji terpisah |
+| D16 | Repo terpisah. Alamat uji terpisah diganti `trade.alfathandr.tech` oleh pemilik, 28 Desember 2026 |
 | D17 | Pengguna mendaftar sendiri. Akun pertama otomatis admin, berikutnya pengguna biasa. Lupa dan ganti password memakai kode lewat OpenWA |
 | D18 | Order manual tanpa batas jumlah, waktu, dan rugi harian, dan boleh tanpa Stop Loss. Aksi manual tidak memberi notifikasi, kecuali trigger yang kena |
 | D19 | Pengguna yang diizinkan admin bisa mengimpor bot dari JSON: 5 tersimpan, 2 aktif bersamaan. Boleh di akun real dengan peringatan, keputusannya di pengguna. Bot impor hanya terlihat oleh pembuatnya dan admin. Semua bot dan AI bisa dijadwalkan per hari dan jam, punya preset modal, dan setiap batas risikonya bisa diatur atau dimatikan |
@@ -184,8 +184,8 @@ Tiap fase berhenti untuk konfirmasi pemilik.
 | 4 | Login, role, halaman Pengguna | Setiap endpoint diuji untuk admin, user, dan tamu. Pembatas percobaan dan pencabutan sesi terbukti |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Dua pengguna dengan dua akun tiruan berjalan bersamaan tanpa data tercampur. Satu engine dimatikan, yang lain tetap jalan. Ganti akun dan kembali, riwayatnya benar |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Notifikasi hanya sampai ke pemilik akun. `user` tidak bisa memicu panggilan AI dari jalur mana pun |
-| 7 | Pasang di alamat uji dengan akun demo Exness, 1 sampai 2 minggu | Bot membuka dan menutup posisi sungguhan di akun demo. Tidak ada selisih dengan riwayat Exness. Memori terukur |
-| 8 | Pindah ke `trade.alfathandr.tech` dan akun real | Tidak ada posisi terbuka saat pindah. Cara kembali ke versi lama sudah dicoba |
+| 7 | Pasang di `trade.alfathandr.tech` dengan akun demo Exness, 1 sampai 2 minggu | Bot membuka dan menutup posisi sungguhan di akun demo. Tidak ada selisih dengan riwayat Exness. Memori terukur |
+| 8 | Pindah ke akun real | Tidak ada posisi terbuka saat pindah. Cara kembali ke versi lama sudah dicoba |
 
 ## 11. Risiko
 
@@ -202,7 +202,7 @@ Tiap fase berhenti untuk konfirmasi pemilik.
 
 | Kapan | Yang disiapkan |
 |---|---|
-| Fase 7 | DNS alamat uji, secret deploy di repo ini, akun demo Exness beserta API key, alamat dan kunci OpenWA dan Hermes |
+| Fase 7 | DNS `trade.alfathandr.tech`, secret deploy di repo ini, akun demo Exness beserta API key, alamat dan kunci OpenWA dan Hermes |
 | Fase 8 | Waktu pindah tanpa posisi terbuka |
 
 Tidak ada kunci atau password yang dikirim lewat chat. Semuanya diisi langsung di aplikasi atau di VPS.
