@@ -61,7 +61,7 @@ Skrip menolak bila database `nyxholm` sudah ada, dan menolak cadangan yang terpo
 
 Setelah pulih, periksa posisi dan order di Exness lebih dulu. Cadangan hanya memuat keadaan sampai saat dibuat, sedangkan posisi yang sebenarnya ada di Exness.
 
-`deploy/scripts/uji-pemulihan.sh` menjalankan seluruh alur itu dengan dua server sementara, dan ikut berjalan di CI.
+`deploy/scripts/uji-pemulihan.sh` menjalankan seluruh alur itu dengan dua server sementara.
 
 ## Bila database mati
 

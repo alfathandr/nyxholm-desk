@@ -424,4 +424,8 @@ Diukur di Exness tiruan lokal dengan kuota candle 2 per detik, latensi 60 ms, 50
 | `pnpm e2e` | 224 lulus, 20 gagal. Test yang sama gagal di `1efb342`. Dijalankan sebelum perbaikan ganti instrumen dan `/candles`, yang hanya mengubah engine |
 | `scripts/uji-gateway.sh` | 11 lulus, 2 gagal (`dua-akun`, `koneksi`), keduanya gagal di `1efb342`. Dijalankan sebelum perubahan `/candles` |
 
-`ruff check` masih melaporkan 7 baris terlalu panjang di `lab.py` dan `runtime.py`, sudah ada sebelumnya.
+7 baris terlalu panjang di `lab.py` dan `runtime.py` dari sebelumnya juga dirapikan.
+
+### Workflow
+
+Atas permintaan pemilik (28 Desember 2026), `ci.yml` dihapus dan `deploy.yml` berjalan otomatis setiap push ke `main`. Langkah pasang dan health check dulu bergantung pada `inputs.pasang`, yang kosong saat dipicu push, jadi syaratnya ikut diubah. Pemicu otomatis ini belum pernah berjalan. Tidak ada lagi test otomatis sebelum pemasangan.

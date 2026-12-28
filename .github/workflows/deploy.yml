@@ -1,12 +1,14 @@
 name: deploy
 
-# Hanya manual (Actions, deploy, Run workflow), karena setiap deploy menyalakan ulang engine semua pengguna dan
-# menghentikan bot sebentar. Lihat docs/deploy.md.
-# Test tidak dijalankan di sini. Itu tugas ci.yml di setiap push ke main dan pull request, jadi lihat hasilnya dulu.
+# Berjalan otomatis setiap ada push ke main (termasuk merge PR), atau manual (Actions, deploy, Run workflow).
+# Setiap deploy menyalakan ulang engine semua pengguna dan menghentikan bot sebentar. Lihat docs/deploy.md.
+# Tidak ada test yang dijalankan otomatis, jadi jalankan test sebelum merge.
 # Alur: build tiga image -> push ke GHCR (tag sha-<commit> dan latest) -> scripts/deploy.sh di VPS
 # (menunggu sehat, kembali otomatis bila gagal) -> health check URL publik (opsional, variable HEALTH_URL).
 # Kosongkan "sha" untuk commit terbaru, atau isi SHA lama untuk kembali ke versi itu.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       sha:
@@ -116,7 +118,7 @@ jobs:
           scp "${OPT[@]}" -P "$PORT" deploy/docker-compose.yml deploy/.env.example deploy/cron.example "$USER_@$HOST:$DEPLOY_DIR/"
           scp "${OPT[@]}" -P "$PORT" deploy/scripts/{deploy,siapkan,buat-skema,cadangkan,pulihkan,ukur}.sh "$USER_@$HOST:$DEPLOY_DIR/scripts/"
       - name: Pasang
-        if: inputs.pasang
+        if: github.event_name == 'push' || inputs.pasang
         run: |
           ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER_@$HOST" \
             "cd '$DEPLOY_DIR' && chmod +x scripts/*.sh && ./scripts/deploy.sh 'sha-$SHA'"
@@ -127,7 +129,7 @@ jobs:
   # 3. Verifikasi URL publik (dilewati bila variable HEALTH_URL kosong)
   health:
     needs: deploy
-    if: inputs.pasang
+    if: github.event_name == 'push' || inputs.pasang
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
