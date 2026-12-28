@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -133,13 +134,16 @@ func TestProfileCRUDAndKeyPreservation(t *testing.T) {
 }
 
 func TestProbeModelsAndTextDeltas(t *testing.T) {
-	var seenAuth, seenSessionID, seenSessionKey, seenPath string
+	var seenSessionID, seenSessionKey, seenPath string
 	var seenBody map[string]any
+	var mu sync.Mutex // the probe sends several requests at once
 
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenAuth = r.Header.Get("Authorization")
+		auth := r.Header.Get("Authorization")
+		mu.Lock()
 		seenPath = r.URL.Path
-		if seenAuth != "Bearer coder-token-123" {
+		mu.Unlock()
+		if auth != "Bearer coder-token-123" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
 			return
