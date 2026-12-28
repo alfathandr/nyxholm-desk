@@ -981,8 +981,14 @@ async def trading_ws(websocket: WebSocket) -> None:
     extra_tick_q = rt.market_data.subscribe_extra_queue()
     event_q = rt.subscribe_ws_events()
     try:
+        send_lock = asyncio.Lock()
+
+        async def _send_json(payload: dict[str, Any]) -> None:
+            async with send_lock:
+                await websocket.send_json(payload)
+
         # Send initial status & latest quote immediately
-        await websocket.send_json(
+        await _send_json(
             {"type": "status", "status": rt.get_status().model_dump(mode="json", by_alias=True)}
         )
 
@@ -1009,11 +1015,12 @@ async def trading_ws(websocket: WebSocket) -> None:
                 now_m = time.monotonic()
                 limits = _get_limits(tick.instrument)
                 acct = None
-                if now_m - last_acct_at >= 0.25:
-                    if rt.real is None:
-                        acct = await rt.active_adapter().get_account(tick)
-                    else:
+                if now_m - last_acct_at >= 0.25 and rt.real is not None:
+                    try:
                         acct = rt.real.get_account_cached_only(tick)
+                    except Exception as exc:
+                        logger.debug("WS cached account skipped: %s", exc)
+                        acct = None
                     if acct is not None:
                         last_acct_at = now_m
                 eff_cs = None
@@ -1040,7 +1047,7 @@ async def trading_ws(websocket: WebSocket) -> None:
                 }
                 if acct is not None:
                     message["account"] = acct.model_dump(mode="json", by_alias=True)
-                await websocket.send_json(message)
+                await _send_json(message)
 
         async def _forward_extra_ticks() -> None:
             while True:
@@ -1054,7 +1061,7 @@ async def trading_ws(websocket: WebSocket) -> None:
                         break
                 for tick in latest_by_inst.values():
                     limits = _get_limits(tick.instrument)
-                    await websocket.send_json(
+                    await _send_json(
                         {
                             "type": "extra_tick",
                             "quote": tick.to_schema(
@@ -1063,11 +1070,12 @@ async def trading_ws(websocket: WebSocket) -> None:
                             ).model_dump(mode="json", by_alias=True),
                         }
                     )
+                await asyncio.sleep(0.05)
 
         async def _forward_events() -> None:
             while True:
                 ev = await event_q.get()
-                await websocket.send_json(ev)
+                await _send_json(ev)
 
         async def _drain_client() -> None:
             while True:
