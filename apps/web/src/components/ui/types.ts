@@ -347,6 +347,8 @@ export interface PriceChartProps {
   candles: Candle[];
   height?: number;
   digits?: number;
+  /** Harga Ask saat ini. Candle memakai Bid, jadi jarak keduanya adalah spread. */
+  ask?: number;
   bars?: number;
   style?: "candles" | "hollow" | "bars" | "line" | "area";
   series?: "candles" | "hollow" | "bars" | "line" | "area";

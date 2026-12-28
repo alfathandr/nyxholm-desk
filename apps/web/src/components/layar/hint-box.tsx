@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import { Icon } from "@/components/ui/base";
 import type { Candle, ChartGeometry, Symbol4 } from "@/components/ui/types";
 import { alertStore, useAlerts } from "@/lib/desk/alerts";
@@ -16,7 +15,6 @@ const SIZE = 44;
 export function useHintBox({
   sym,
   space = "",
-  main,
   on,
   signal,
   candles,
@@ -24,8 +22,6 @@ export function useHintBox({
 }: {
   sym: Symbol4;
   space?: Space;
-  /** Chart utama. Kotak layar pantau tidak mengubah pilihan di sini. */
-  main: boolean;
   /** Tombol Rekomendasi Entry menyala. */
   on: boolean;
   signal: Signal | null | undefined;
@@ -41,15 +37,6 @@ export function useHintBox({
     const { [sym]: _, ...rest } = read().closed;
     set({ closed: at === null ? rest : { ...rest, [sym]: at } });
   };
-  /* Menyalakan lagi tombolnya selalu menampilkan kotaknya. */
-  const forget = main && !on && closed[sym] !== undefined;
-  useEffect(() => {
-    if (!forget) return;
-    const { set, read } = alertStore(space);
-    const { [sym]: _, ...rest } = read().closed;
-    set({ closed: rest });
-  }, [forget, space, sym]);
-
   const layer = (g: ChartGeometry) => {
     if (!live || !hidden || g.focused) return null;
     const i = indexOfTime(candles, live.at, step);

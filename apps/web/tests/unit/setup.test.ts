@@ -155,8 +155,11 @@ describe("Rekomendasi Entry", () => {
     expect(tell({ ...s, state: "sl" }, null)).toBeNull();
     expect(tell({ ...s, state: "tp" }, { ...s, state: "sl" })).toBeNull();
   });
-  test("menyala sejak awal untuk pemilik saja", () => {
+  test("notifikasinya mati selama Rekomendasi Entry di chart mati", () => {
     const fresh = parseAlerts(null);
-    expect([hintOn(fresh, ""), hintOn(fresh, "tamu.")]).toEqual([true, false]);
+    expect([hintOn(fresh, ""), hintOn(fresh, "tamu.")]).toEqual([false, false]);
+    expect(hintOn({ ...fresh, hint: true }, "")).toBe(false);
+    const lit = { ...fresh, feature: true };
+    expect([hintOn(lit, ""), hintOn(lit, "tamu."), hintOn({ ...lit, hint: false }, "")]).toEqual([true, false, false]);
   });
 });

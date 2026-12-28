@@ -42,7 +42,7 @@ export interface ChartPrefs {
   orders: boolean;
   history: boolean;
   plan: boolean;
-  /** Rekomendasi entry. */
+  /** Rekomendasi entry. Mati sampai dinyalakan sendiri. */
   hint: boolean;
   magnet: boolean;
   /** Order cepat langsung membawa SL dan TP. */
@@ -60,7 +60,7 @@ export const DEFAULTS: ChartPrefs = {
   orders: true,
   history: true,
   plan: true,
-  hint: true,
+  hint: false,
   magnet: true,
   guard: false,
   shortcuts: true,
@@ -80,11 +80,12 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
         INDICATORS.map((i) => [i.id, typeof v.on?.[i.id] === "boolean" ? v.on[i.id] : i.on]),
       ) as ChartPrefs["on"],
       /* Pilihan yang disimpan sebelum ada bot impor tidak menyebutnya, jadi bukan berarti disembunyikan. */
-      bots: Array.isArray(v.bots) ? DEFAULTS.bots.filter((b) => v.bots!.includes(b) || (b === "custom" && v.v !== 2)) : DEFAULTS.bots,
+      bots: Array.isArray(v.bots) ? DEFAULTS.bots.filter((b) => v.bots!.includes(b) || (b === "custom" && !(v.v! >= 2))) : DEFAULTS.bots,
       orders: flag("orders"),
       history: flag("history"),
       plan: flag("plan"),
-      hint: flag("hint"),
+      /* Sebelum versi 3 nilainya menyala secara bawaan, jadi yang tersimpan bukan pilihan pengguna. */
+      hint: (v.v ?? 0) >= 3 ? flag("hint") : DEFAULTS.hint,
       magnet: flag("magnet"),
       guard: flag("guard"),
       shortcuts: flag("shortcuts"),
@@ -96,9 +97,11 @@ export function loadPrefs(space: Space = ""): ChartPrefs {
 }
 /** Legenda diingat langsung, tanpa ikut menyimpan pilihan lain yang belum disimpan. */
 export const saveGuide = (guide: boolean, space: Space = ""): boolean => savePrefs({ ...loadPrefs(space), guide }, space);
+/** Tombol Rekomendasi Entry juga diingat langsung, karena notifikasinya mengikuti tombol ini. */
+export const saveHint = (hint: boolean, space: Space = ""): boolean => savePrefs({ ...loadPrefs(space), hint }, space);
 export function savePrefs(p: ChartPrefs, space: Space = ""): boolean {
   try {
-    localStorage.setItem(keyOf(space), JSON.stringify({ ...p, v: 2 }));
+    localStorage.setItem(keyOf(space), JSON.stringify({ ...p, v: 3 }));
     return true;
   } catch {
     return false;
