@@ -8,12 +8,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import threading
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from app.exness.errors import ExnessError, ExnessRateLimitError
+from app.exness.rate_limit import Priority
+from app.exness.rate_limit import priority as request_priority
 from app.instruments import normalize_instrument
 from app.pybots import insights, lab
 from app.pybots.config import effective_config
@@ -28,7 +34,12 @@ logger = logging.getLogger("nyxholm.pybots.replay")
 NO_QUOTES = 4004  # MARKET_NO_QUOTES: nothing traded in the range, such as a weekend
 # Candles before the first tested minute, enough for the slowest indicator (320 bars, weekends).
 WARM_UP = {"M1": 3, "M5": 5, "M15": 10, "H1": 25, "H4": 90}
-FETCH_PAUSE = 0.65  # stays under Exness's 2/1.0s getCandleHistory limit and leaves room for live polls
+FETCH_PAUSE = 0.65  # only when Exness published no candle limit to queue on
+# Waits between tries. A short outage at Exness must not throw away a half finished fetch.
+RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 5.0)
+RATE_LIMIT_TRIES = 12
+MAX_RETRY_AFTER = 30.0
+CACHE_BARS = 150_000  # closed candles kept for the next test, oldest chunk dropped first
 WORK_SLICE = 0.02  # seconds of calculation before the thread steps aside for the same time
 
 LIMITATIONS = [
@@ -54,6 +65,7 @@ class ReplayDesk:
         self._cancel = threading.Event()
         self._job: dict[str, Any] | None = None
         self._last: dict[str, dict[str, Any]] = {}
+        self._chunks: OrderedDict[tuple[str, str, str, int], list[Bar]] = OrderedDict()
 
     def view(self, bot: str) -> dict[str, Any]:
         self._eng._check_bot(bot)  # noqa: SLF001
@@ -117,6 +129,9 @@ class ReplayDesk:
             pass
         except ExnessError as exc:
             self._last[bot] = {"error": f"Exness menolak permintaan candle: {exc}"}
+        except httpx.TransportError as exc:
+            logger.warning("replay of %s on %s lost Exness: %s", bot, inst, exc)
+            self._last[bot] = {"error": "Exness tidak bisa dihubungi. Coba lagi sebentar."}
         except Exception:
             logger.exception("replay of %s on %s failed", bot, inst)
             self._last[bot] = {"error": "Uji gagal di server. Coba lagi."}
@@ -129,10 +144,8 @@ class ReplayDesk:
         assert job is not None
         quote = await eng.hub.quote(inst)
         if quote is None:
-            rt = getattr(eng, "runtime", None)
-            if rt is not None and hasattr(rt, "refresh_instrument_quote"):
-                with contextlib.suppress(Exception):
-                    await rt.refresh_instrument_quote(inst)
+            with contextlib.suppress(Exception), request_priority(Priority.REPLAY):
+                await eng._rt.refresh_instrument_quote(inst)  # noqa: SLF001
                 quote = await eng.hub.quote(inst)
         if quote is not None and quote.ask > quote.bid:
             spread = float(quote.ask - quote.bid)
@@ -202,54 +215,97 @@ class ReplayDesk:
         self, symbol: str, since: datetime, until: datetime
     ) -> dict[str, list[Bar]]:
         rest = self._eng._rt.real.rest  # noqa: SLF001
-        limit = rest.rate_limiter.get_operation_constant(
-            "getCandleHistory", "max_candles_per_request"
-        )
-        plan = []
-        for tf, warm in WARM_UP.items():
-            at, span = since - timedelta(days=warm), timedelta(
-                seconds=TF_SECONDS[tf] * int(limit or 1000)
+        limit = int(
+            rest.rate_limiter.get_operation_constant(
+                "getCandleHistory", "max_candles_per_request"
             )
-            while at < until:
-                plan.append((tf, at, min(at + span, until)))
+            or 1000
+        )
+        now = until.timestamp()
+        age = rest.rate_limiter.get_operation_constant("getCandleHistory", "history_age_days")
+        # Rounding a chunk down to the grid must not reach past what Exness keeps.
+        oldest = until - timedelta(days=int(age or 365)) + timedelta(minutes=1)
+        account = str(getattr(rest, "account_id", ""))
+        # Chunks sit on a fixed grid, so the next test asks for the same ranges and finds them.
+        plan: list[tuple[str, datetime, datetime, tuple[str, str, str, int] | None]] = []
+        for tf, warm in WARM_UP.items():
+            sec = TF_SECONDS[tf]
+            span = sec * limit
+            start = max(since - timedelta(days=warm), oldest)
+            at = math.floor(start.timestamp() / span) * span
+            while at < now:
+                frm = datetime.fromtimestamp(at, UTC)
+                closed = frm >= oldest and at + span + sec <= now
+                key = (account, symbol, tf, at) if closed else None
+                plan.append((tf, max(frm, oldest), min(frm + timedelta(seconds=span), until), key))
                 at += span
         bars: dict[str, list[Bar]] = {tf: [] for tf in WARM_UP}
-        for n, (tf, frm, to) in enumerate(plan):
-            bars[tf] += parse_bars(await self._part(rest, symbol, tf, frm, to))
+        pause = 0.0 if rest.rate_limiter.has_rule("getCandleHistory") else FETCH_PAUSE
+        for n, (tf, frm, to, key) in enumerate(plan):
+            got = self._chunks.get(key) if key else None
+            if got is None:
+                got = parse_bars(await self._part(rest, symbol, tf, frm, to))
+                if key:
+                    self._keep(key, got)
+                await asyncio.sleep(pause)
+            else:
+                self._chunks.move_to_end(key)  # type: ignore[arg-type]
+                if self._cancel.is_set():
+                    raise Cancelled
+            bars[tf] += got
             assert self._job is not None
             self._job["progress"] = round((n + 1) / len(plan), 3)
-            await asyncio.sleep(FETCH_PAUSE)
         # The bar that is still open would leak its later prices into earlier minutes.
         # Chunks share their boundary timestamp (to == next from), so deduplicate by bar time.
-        now = until.timestamp()
         out: dict[str, list[Bar]] = {}
         for tf, rows in bars.items():
-            dedup = {b.t: b for b in rows if b.t + TF_SECONDS[tf] <= now}
+            first = (since - timedelta(days=WARM_UP[tf])).timestamp()
+            dedup = {b.t: b for b in rows if b.t >= first and b.t + TF_SECONDS[tf] <= now}
             out[tf] = [dedup[t] for t in sorted(dedup)]
         return out
+
+    def _keep(self, key: tuple[str, str, str, int], bars: list[Bar]) -> None:
+        self._chunks[key] = bars
+        total = sum(len(v) for v in self._chunks.values())
+        while total > CACHE_BARS and len(self._chunks) > 1:
+            total -= len(self._chunks.popitem(last=False)[1])
 
     async def _part(
         self, rest: Any, symbol: str, tf: Any, frm: datetime, to: datetime
     ) -> list[dict[str, Any]]:
-        for attempt in range(12):
+        limited = failed = 0
+        while True:
             if self._cancel.is_set():
                 raise Cancelled
             try:
-                rows: list[dict[str, Any]] = await rest.get_candles(
-                    symbol, tf, from_ts=frm, to_ts=to, price_type="bid"
-                )
+                with request_priority(Priority.REPLAY):
+                    rows: list[dict[str, Any]] = await rest.get_candles(
+                        symbol, tf, from_ts=frm, to_ts=to, price_type="bid"
+                    )
                 return rows
-            except ExnessRateLimitError:
-                if attempt == 11:
+            except ExnessRateLimitError as exc:
+                limited += 1
+                if limited >= RATE_LIMIT_TRIES:
                     raise
-                delay = min(5.0, 0.8 * (attempt + 1))
-                steps = max(1, int(delay / 0.1))
-                for _ in range(steps):
-                    if self._cancel.is_set():
-                        raise Cancelled from None
-                    await asyncio.sleep(delay / steps)
+                await self._pause(exc.retry_after or min(5.0, 0.8 * limited))
             except ExnessError as exc:
                 if exc.code == NO_QUOTES:
                     return []
-                raise
-        return []
+                if not exc.is_retryable or failed >= len(RETRY_DELAYS):
+                    raise
+                await self._pause(exc.retry_after or RETRY_DELAYS[failed])
+                failed += 1
+            except httpx.TransportError:
+                if failed >= len(RETRY_DELAYS):
+                    raise
+                await self._pause(RETRY_DELAYS[failed])
+                failed += 1
+
+    async def _pause(self, seconds: float) -> None:
+        """Sleep in short steps so that stopping the test is felt at once."""
+        seconds = min(seconds, MAX_RETRY_AFTER)
+        steps = max(1, int(seconds / 0.1))
+        for _ in range(steps):
+            if self._cancel.is_set():
+                raise Cancelled
+            await asyncio.sleep(seconds / steps)

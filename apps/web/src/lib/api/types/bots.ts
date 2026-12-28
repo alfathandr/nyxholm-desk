@@ -257,6 +257,8 @@ export interface ReplayResult {
   trades: number;
   /** Alasan tidak ada hasil. */
   note?: string;
+  /** Jumlah menit yang dilewati per kode alasan, terbanyak dulu. */
+  skipReasonBreakdown?: Record<string, number>;
   summary?: {
     n: number;
     winRate: number | null;

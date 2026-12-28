@@ -7,6 +7,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Coroutine
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, get_args
@@ -21,6 +22,8 @@ from app.bot.journal import evaluate_trade_journal
 from app.bot.quant import build_chart_structures
 from app.chat.hermes import TradingChatRequest
 from app.domain import parse_decimal, utc_now
+from app.exness.rate_limit import Priority
+from app.exness.rate_limit import priority as request_priority
 from app.indicator_settings import (
     DEFAULT_ACCOUNT_KEY,
     IndicatorSettings,
@@ -155,6 +158,25 @@ async def get_orderbook(
     return await _rt(request).get_orderbook(depth=depth)
 
 
+HELPER_WAIT_SECONDS = 0.3
+_helpers: set[asyncio.Task[Any]] = set()  # keeps late helpers alive until they finish
+# Last H1 candles and pivot per runtime and instrument, shown while a newer pair is still coming.
+_last_helpers: dict[tuple[int, str], tuple[list[TradingCandle], Any]] = {}
+
+
+def _in_background(work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    task = asyncio.create_task(work)
+    _helpers.add(task)
+
+    def done(t: asyncio.Task[Any]) -> None:
+        _helpers.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            logger.debug("chart helper failed: %s", t.exception())
+
+    task.add_done_callback(done)
+    return task
+
+
 async def _safe_h1_candles(rt: TradingRuntime) -> list[TradingCandle]:
     try:
         res = await rt.active_adapter().get_candles("H1", count=72)
@@ -216,20 +238,26 @@ async def get_candles(
     async def _maybe_pivot() -> Any:
         return await rt.daily_pivot() if ind_cfg.daily_pivot_enabled else None
 
-    if timeframe == "H1":
-        candles, pivot, schedule = await asyncio.gather(
-            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
-            _maybe_pivot(),
-            rt.economic_calendar.snapshot(now),
+    seen = (id(rt), rt.active_instrument)
+    with request_priority(Priority.CHART):
+        # Tasks keep the priority they were started with. The candles take the first slot.
+        shown = asyncio.create_task(
+            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end)
         )
+        h1 = None if timeframe == "H1" else _in_background(_safe_h1_candles(rt))
+        daily = _in_background(_maybe_pivot())
+    candles, schedule = await asyncio.gather(shown, rt.economic_calendar.snapshot(now))
+    # The helpers only draw zones and pivot lines: the candles do not wait long for them. A late
+    # one finishes on its own and is there, from the cache, at the next refresh.
+    helpers = [t for t in (h1, daily) if t is not None]
+    await asyncio.wait(helpers, timeout=HELPER_WAIT_SECONDS)
+    old_h1, old_pivot = _last_helpers.get(seen, ([], None))
+    if h1 is None:
         h1_items = list(candles.items)
     else:
-        candles, h1_items, pivot, schedule = await asyncio.gather(
-            rt.active_adapter().get_candles(timeframe, count=count, start=start, end=end),
-            _safe_h1_candles(rt),
-            _maybe_pivot(),
-            rt.economic_calendar.snapshot(now),
-        )
+        h1_items = h1.result() if h1.done() else old_h1
+    pivot = daily.result() if daily.done() and daily.exception() is None else old_pivot
+    _last_helpers[seen] = (h1_items, pivot)
     raw_structures = build_chart_structures(
         candles.items,
         timeframe,

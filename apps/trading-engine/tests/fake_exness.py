@@ -354,16 +354,12 @@ async def api(request: Request) -> JSONResponse:
         for t in range(int(first), int(min(end, time.time())), step):
             a, b = price(base, t), price(base, min(t + step, time.time()))
             hi, lo = max(a, b) * 1.0002, min(a, b) * 0.9998
-            out.append(
-                {
-                    "time": t,
-                    "open": f"{a:.{d}f}",
-                    "high": f"{hi:.{d}f}",
-                    "low": f"{lo:.{d}f}",
-                    "close": f"{b:.{d}f}",
-                    "volume": 10,
-                }
-            )
+            ohlc = {"open": a, "high": hi, "low": lo, "close": b}
+            side = {k: f"{v:.{d}f}" for k, v in ohlc.items()}
+            if q.get("price_type") == "both":
+                out.append({"time": t, "bid": side, "ask": side, "volume": 10})
+            else:
+                out.append({"time": t, **side, "volume": 10})
         return JSONResponse({"candles": out[: int(q.get("count", 1500))]})
     if rest == "snapshot":
         return JSONResponse(acc.snapshot())

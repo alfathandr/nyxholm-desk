@@ -43,11 +43,19 @@ from app.exness.client import (
     ExnessRealAdapter,
     ExnessRestClient,
     ExnessWsClient,
+    latest_bid_ask,
     pick_broker_symbol,
 )
 from app.exness.connection_test import build_symbol_spec, margin_levels
-from app.exness.errors import ExnessAuthError, ExnessError, ExnessTradingRuleError
+from app.exness.errors import (
+    ExnessAuthError,
+    ExnessError,
+    ExnessRateLimitError,
+    ExnessTradingRuleError,
+)
 from app.exness.hmr import HmrPeriods
+from app.exness.rate_limit import Priority
+from app.exness.rate_limit import priority as request_priority
 from app.exness.requote import (
     REQUOTE_REASON_CODE,
     is_requote_error,
@@ -1356,10 +1364,13 @@ class TradingRuntime:
                     ]
                     await self._resubscribe_silent_symbols()
                     if targets:
-                        await asyncio.gather(
-                            *(self.refresh_instrument_quote(c) for c in targets),
-                            return_exceptions=True,
-                        )
+                        # Longest waiting first, so one spare slot goes round all symbols.
+                        targets.sort(key=lambda c: self._instrument_rest_at.get(c, -1e9))
+                        with request_priority(Priority.BACKGROUND):
+                            await asyncio.gather(
+                                *(self.refresh_instrument_quote(c) for c in targets),
+                                return_exceptions=True,
+                            )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # pragma: no cover - defensive
@@ -1701,19 +1712,12 @@ class TradingRuntime:
         if self.real is not None:
             now = utc_now()
             try:
-                bid_c, ask_c = await asyncio.gather(
-                    self.real.rest.get_candles(
-                        symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                        price_type="bid",
-                    ),
-                    self.real.rest.get_candles(
-                        symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                        price_type="ask",
-                    ),
+                both = await latest_bid_ask(
+                    self.real.rest, symbol, from_ts=now - timedelta(minutes=5), to_ts=now
                 )
-                if bid_c and ask_c:
-                    bid = parse_decimal(str(bid_c[-1]["close"]))
-                    ask = parse_decimal(str(ask_c[-1]["close"]))
+                if both:
+                    bid = parse_decimal(str(both[0]["close"]))
+                    ask = parse_decimal(str(both[1]["close"]))
                     spread = max(ask - bid, ZERO)
                     quote = {
                         "bid": fmt_price(bid, digits),
@@ -1951,21 +1955,13 @@ class TradingRuntime:
         self._instrument_rest_at[canon] = now_m
         now = utc_now()
         try:
-            bid_c, ask_c = await asyncio.gather(
-                self.real.rest.get_candles(
-                    symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                    price_type="bid",
-                ),
-                self.real.rest.get_candles(
-                    symbol, "M1", from_ts=now - timedelta(minutes=5), to_ts=now,
-                    price_type="ask",
-                ),
+            both = await latest_bid_ask(
+                self.real.rest, symbol, from_ts=now - timedelta(minutes=5), to_ts=now
             )
-            if not bid_c or not ask_c:
+            if both is None:
                 return book
-            bar_ts = parse_bar_ts(
-                bid_c[-1].get("time") if "time" in bid_c[-1] else bid_c[-1].get("timestamp")
-            )
+            bid_c, ask_c = both
+            bar_ts = parse_bar_ts(bid_c.get("time", bid_c.get("timestamp")))
             observed = min(now, datetime.fromtimestamp(bar_ts + 60, tz=UTC))
             spec = self._symbol_specs.get(canon)
             digits = spec.point_digits if spec is not None else (
@@ -1973,13 +1969,18 @@ class TradingRuntime:
             )
             tick = TickSnapshot(
                 instrument=canon,
-                bid=parse_decimal(str(bid_c[-1]["close"])),
-                ask=parse_decimal(str(ask_c[-1]["close"])),
+                bid=parse_decimal(str(bid_c["close"])),
+                ask=parse_decimal(str(ask_c["close"])),
                 point_digits=digits,
                 source_timestamp=observed,
                 observed_at=observed,
                 source="exness_rest",  # type: ignore[arg-type]
             )
+        except ExnessRateLimitError as exc:
+            # No slot this time. Forget the attempt so the next round or a bot may ask again.
+            self._instrument_rest_at.pop(canon, None)
+            logger.debug("Quote poll for %s waits for capacity: %s", canon, exc)
+            return book
         except (ExnessError, ValueError, KeyError, TypeError) as exc:
             logger.info("Quote poll for %s unavailable: %s", canon, exc)
             return book

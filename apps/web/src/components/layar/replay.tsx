@@ -18,6 +18,16 @@ import { useUi } from "./ui-state";
 const DAYS = [7, 14, 30] as const;
 const PHASE = { candle: "Mengambil candle dari Exness", uji: "Menjalankan aturan bot" };
 const OUT: Record<ReplayTrade["outcome"], string> = { tp: "Kena TP", sl: "Kena SL", timeout: "Batas waktu", bot: "Ditutup bot", open: "Masih terbuka" };
+const SKIPPED: Record<string, string> = {
+  NO_SETUP: "Syarat entry belum terpenuhi",
+  BLOCKED_SESSION: "Di luar jam aktif bot",
+  BLOCKED_HOSTILE_REGIME: "Kondisi market tidak cocok untuk bot",
+  BLOCKED_HTF_OPPOSING: "Arah timeframe besar berlawanan",
+  BLOCKED_SPREAD_RATIO: "Spread terlalu lebar dibanding target",
+  BLOCKED_DIRECTION_COOLDOWN: "Jeda setelah entry searah",
+  BLOCKED_MIN_LOT_RISK: "Lot terkecil melebihi batas risiko",
+  BLOCKED_NO_DATA: "Data candle belum cukup",
+};
 const DATE = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" });
 const WHEN = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
 const num = (v: number | null | undefined, digits: number) => (v === null || v === undefined ? EMPTY : price(v, digits));
@@ -97,7 +107,13 @@ function Result({ r }: { r: ReplayResult }) {
   const desk = useDesk();
   const s = r.summary;
   const range = r.from && r.to ? `${DATE.format(new Date(r.from))} sampai ${DATE.format(new Date(r.to))}` : `${r.days} hari`;
-  if (!r.trades || !s) return <Empty>{r.note ?? `Tidak ada entry di ${r.instrument} selama ${range}.`}</Empty>;
+  if (!r.trades || !s)
+    return (
+      <>
+        <Empty>{r.note ?? `Tidak ada entry di ${r.instrument} selama ${range}.`}</Empty>
+        <Skipped by={r.skipReasonBreakdown} />
+      </>
+    );
   const rows: [string, string, string?][] = [
     ["Untung bersih", usd(s.netPnlUsd), `nx-${tone(s.netPnlUsd)}`],
     ["Trade", String(r.trades)],
@@ -129,6 +145,25 @@ function Result({ r }: { r: ReplayResult }) {
       {r.daily?.length ? <Daily days={r.daily} /> : null}
       <Trades r={r} desk={desk} />
       <p className="caption nx-muted">Hasil di masa lalu tidak menjamin hasil berikutnya.</p>
+    </div>
+  );
+}
+
+/** Kenapa tidak ada entry. Satu menit yang diperiksa dihitung satu kali. */
+function Skipped({ by }: { by: ReplayResult["skipReasonBreakdown"] }) {
+  const rows = Object.entries(by ?? {});
+  const total = rows.reduce((sum, [, n]) => sum + n, 0);
+  if (!total) return null;
+  return (
+    <div className="nx-form" role="group" aria-label="Alasan tidak ada entry">
+      <h3 className="label">Alasan bot tidak entry</h3>
+      <ul className="nx-rules caption nx-muted">
+        {rows.slice(0, 5).map(([code, n]) => (
+          <li key={code} className="nx-num">
+            {SKIPPED[code] ?? code}: {price(n, 0)} menit ({price((n / total) * 100, 0)}%)
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

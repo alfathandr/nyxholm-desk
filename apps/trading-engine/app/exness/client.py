@@ -987,6 +987,18 @@ class ExnessRestClient:
         )
 
 
+async def latest_bid_ask(
+    rest: Any, instrument: str, *, from_ts: datetime, to_ts: datetime
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Newest M1 bid and ask candle from one request (``price_type=both``)."""
+    rows = await rest.get_candles(instrument, "M1", from_ts=from_ts, to_ts=to_ts, price_type="both")
+    if not rows:
+        return None
+    last = rows[-1]
+    head = {k: last[k] for k in ("time", "timestamp") if k in last}
+    return {**head, **last["bid"]}, {**head, **last["ask"]}
+
+
 class ExnessWsClient:
     """Manages Exness dual WebSocket streams (/ws/ticks & /ws/events) with reconnect & proxy."""
 

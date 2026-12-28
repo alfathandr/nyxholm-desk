@@ -495,8 +495,8 @@ async def test_rest_quote_poll_uses_real_bar_time_not_fetch_time(tmp_path: Path)
     bar_t = {"t": now // 60 * 60}
 
     async def get_candles(symbol: str, tf: str, **kw: Any) -> list[dict[str, Any]]:
-        px = "90000.00" if kw["price_type"] == "bid" else "90012.00"
-        return [{"time": bar_t["t"], "close": px}]
+        assert kw["price_type"] == "both"  # one request, not two
+        return [{"time": bar_t["t"], "bid": {"close": "90000.00"}, "ask": {"close": "90012.00"}}]
 
     rt.real = SimpleNamespace(rest=SimpleNamespace(get_candles=get_candles))  # type: ignore[assignment]
     rt._symbol_map = {"XAUUSD": "XAUUSDm", "BTCUSD": "BTCUSDm"}  # noqa: SLF001

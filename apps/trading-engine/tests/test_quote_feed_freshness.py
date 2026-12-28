@@ -106,8 +106,9 @@ def _live_rt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, polls: list[str]) 
 
     async def get_candles(symbol: str, tf: str, **kw: Any) -> list[dict[str, Any]]:
         polls.append(symbol)
-        px = "3000.00" if kw["price_type"] == "bid" else "3000.50"
-        return [{"time": int(time.time()) // 60 * 60, "close": px}]
+        assert kw["price_type"] == "both"  # one request, not two
+        bid, ask = {"close": "3000.00"}, {"close": "3000.50"}
+        return [{"time": int(time.time()) // 60 * 60, "bid": bid, "ask": ask}]
 
     rt.real = SimpleNamespace(rest=SimpleNamespace(get_candles=get_candles))
     rt._symbol_map = {"XAUUSD": "XAUUSDm", "ETHUSD": "ETHUSDm"}  # noqa: SLF001

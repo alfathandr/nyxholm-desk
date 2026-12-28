@@ -74,6 +74,29 @@ test("uji data lampau berjalan di server, bisa dibatalkan, dan hasilnya terbaca 
   expect(sent(mock, "POST", /positions|orders|start$/)).toHaveLength(0);
 });
 
+test("uji tanpa entry menyebut alasannya", async ({ page, mock }) => {
+  mock.edit((s) => {
+    s.replay = {
+      ...s.replay,
+      result: {
+        botId: "mm_hunter",
+        instrument: "XAUUSD",
+        days: 7,
+        trades: 0,
+        skipReasonBreakdown: { BLOCKED_HOSTILE_REGIME: 750, BLOCKED_SESSION: 250 },
+      },
+    };
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Uji di data lampau" }).click();
+  const why = page.getByRole("group", { name: "Alasan tidak ada entry" });
+  await expect(why.getByRole("listitem")).toHaveText([
+    "Kondisi market tidak cocok untuk bot: 750 menit (75%)",
+    "Di luar jam aktif bot: 250 menit (25%)",
+  ]);
+  await clean(page);
+});
+
 test("JSON bot disalin untuk dibagikan, sama persis dengan yang tersimpan", async ({ page, context, mock }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   mock.edit((s) => {
