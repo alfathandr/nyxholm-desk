@@ -745,7 +745,8 @@ function Chart({
     });
   for (const s of shapes) {
     if (s.q.state !== "ok" || s.q.done || !s.q.text || so || step <= 4.5) continue;
-    const half = s.q.text.length * 3.4;
+    const shownText = s.q.grade ? `${s.q.text} · ${s.q.grade}` : s.q.text;
+    const half = shownText.length * 3.4;
     const y = s.y + s.dy;
     if (
       y > top + 10 &&
@@ -754,7 +755,7 @@ function Chart({
       !placed.some((k) => Math.abs(k.x - s.x) < half + 8 && Math.abs(k.y - y + 4) < 12) &&
       !left.some((k) => s.x + half > (pills.get(k.key) ?? W) && Math.abs(k.ty - y + 4) < 20)
     ) {
-      s.text = s.q.text;
+      s.text = shownText;
       named.push({ x: s.x, y, half });
     }
   }
@@ -989,9 +990,13 @@ function Chart({
                 <g
                   key={`${q.at}${q.side}`}
                   data-pattern={q.state}
+                  data-grade={q.grade}
                   data-done={q.done || undefined}
                   opacity={so ? 0.2 : q.state === "fail" || q.done ? 0.35 : 1}
                 >
+                  {q.state === "ok" && !q.done && q.grade === "A+" ? (
+                    <circle cx={x} cy={y} r="10" fill="none" stroke={col} strokeWidth="1.2" opacity="0.55" />
+                  ) : null}
                   <circle cx={x} cy={y} r="7" fill={q.state === "ok" ? col : "var(--surface-3)"} stroke={col} />
                   <text
                     x={x}

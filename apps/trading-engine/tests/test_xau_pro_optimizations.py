@@ -1206,6 +1206,7 @@ async def test_public_chart_drops_invalidated_plans_and_candles_exposes_structur
             "liquidityZones",
             "patternMarkers",
             "volumeProfile",
+            "marketContext",
         }
         eqh_items = [z for z in body["structures"]["liquidityZones"] if z["kind"] == "eqh"]
         assert len(eqh_items) == 1

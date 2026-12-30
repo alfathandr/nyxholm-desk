@@ -194,6 +194,24 @@ def test_chart_structures_use_settings_toggles() -> None:
     )
 
 
+def test_chart_structures_include_market_context() -> None:
+    from app.schemas.trading import TradingChartStructures
+
+    bars = _uptrend(120)
+    out = build_chart_structures(bars, "M15", h1_candles=bars)
+    mc = out["marketContext"]
+    assert isinstance(mc, dict)
+    assert mc["h1Trend"] in ("bullish", "bearish", "ranging")
+    assert mc["m15Trend"] in ("bullish", "bearish", "ranging")
+    assert mc["ownTrend"] in ("bullish", "bearish", "ranging")
+    assert mc["adx"] is not None and 0.0 <= float(mc["adx"]) <= 100.0
+    assert mc["session"] in ("ASIA", "LONDON", "LONDON_NY_OVERLAP", "NEW_YORK", "OFF_HOURS")
+    assert mc["regime"] in ("trending_bull", "trending_bear", "ranging")
+    validated = TradingChartStructures.model_validate(out)
+    assert validated.market_context is not None
+    assert validated.market_context.own_trend == mc["ownTrend"]
+
+
 def test_analyze_timeframe_honours_periods_and_adx() -> None:
     bars = _uptrend(120)
     cfg = IndicatorSettings(emaPeriods=[10, 30, 90], rsiPeriod=7, atrPeriod=10, adxPeriod=10)

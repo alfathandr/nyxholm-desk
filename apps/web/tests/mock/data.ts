@@ -158,6 +158,16 @@ export function candles(sym: Sym, tf: TradingTimeframe, count: number): TradingC
         pocVolumeSharePct: 8.4,
         sourceDay: iso(Date.now()).slice(0, 10),
       },
+      marketContext: {
+        h1Trend: "bullish",
+        m15Trend: "bullish",
+        ownTrend: "bullish",
+        adx: 24.5,
+        rvol: 1.35,
+        volumeState: "high",
+        session: "LONDON_NY_OVERLAP",
+        regime: "trending_bull",
+      },
     },
   };
 }

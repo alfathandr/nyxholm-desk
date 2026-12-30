@@ -3,7 +3,13 @@ import type { Found } from "./patterns";
 import type { Candle, ChartLevel, PriceChartProps, Symbol4, Tone } from "@/components/ui/types";
 import type { WatchChartResponse } from "@/lib/api/types/bots";
 import type { TradingOrderBookResponse, TradingOrderBookWhaleWall } from "@/lib/api/types/market";
-import type { TradingCandlesResponse, TradingCandlesWithStructures, TradingTimeframe } from "@/lib/api/types/trading";
+import type { TradingChartMarketContext, TradingChartVolumeProfile } from "@/lib/api/types/autopilot";
+import type {
+  TradingCalendarEvent,
+  TradingCandlesResponse,
+  TradingCandlesWithStructures,
+  TradingTimeframe,
+} from "@/lib/api/types/trading";
 import { clock, EMPTY, percent, price, toNumber } from "@/lib/format";
 import { type Quote } from "./base";
 import { indexAt } from "./orders";
@@ -103,10 +109,13 @@ export interface Analysis {
   zones: NonNullable<PriceChartProps["zones"]>;
   /** Sweep dan Tweezer dari server. */
   patterns: Found[];
+  market: TradingChartMarketContext | null;
+  volumeProfile: TradingChartVolumeProfile | null;
+  events: TradingCalendarEvent[];
 }
 /** Semua lapisan ini hanya dikirim untuk instrumen aktif. */
 export function analysisOf(
-  r: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> | undefined,
+  r: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures" | "economicCalendar"> | undefined,
   candles: Candle[],
 ): Analysis {
   const s = r?.structures;
@@ -134,8 +143,21 @@ export function analysisOf(
     })),
     patterns: (s?.patternMarkers ?? []).flatMap((m) => {
       const i = indexAt(candles, m.time);
-      return i < 0 ? [] : [{ at: i, side: m.side, kind: m.kind.startsWith("tweezer") ? "tweezer" : "sweep" }];
+      return i < 0
+        ? []
+        : [
+            {
+              at: i,
+              side: m.side,
+              kind: m.kind.startsWith("tweezer") ? "tweezer" : "sweep",
+              trendContext: m.trendContext ?? null,
+              muted: m.muted,
+            },
+          ];
     }),
+    market: s?.marketContext ?? null,
+    volumeProfile: v ?? null,
+    events: r?.economicCalendar?.events ?? [],
   };
 }
 

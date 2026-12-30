@@ -81,3 +81,96 @@ export function macd(c: Candle[], fast = 12, slow = 26, sign = 9): { line: Serie
   const signal = emaOf(line, sign);
   return { line, signal, hist: line.map((v, i) => (v === null || signal[i] === null ? null : v - signal[i]!)) };
 }
+
+/** ATR Wilder per candle. Selaras dengan compute_atr di backend. */
+export function atrSeries(c: Candle[], n = 14): Series {
+  const out: Series = c.map(() => null);
+  if (n <= 0 || c.length < n + 1) return out;
+  let sum = 0;
+  let atr = 0;
+  for (let i = 1; i < c.length; i++) {
+    const b = c[i]!;
+    const pc = c[i - 1]!.c;
+    const tr = Math.max(b.h - b.l, Math.abs(b.h - pc), Math.abs(b.l - pc));
+    if (i < n) {
+      sum += tr;
+    } else if (i === n) {
+      atr = (sum + tr) / n;
+      out[i] = atr;
+    } else {
+      atr = (atr * (n - 1) + tr) / n;
+      out[i] = atr;
+    }
+  }
+  return out;
+}
+
+/** ADX Wilder (0..100) per candle. Selaras dengan compute_adx di backend. */
+export function adxSeries(c: Candle[], n = 14): Series {
+  const out: Series = c.map(() => null);
+  if (n <= 0 || c.length < 2 * n + 1) return out;
+  const trs: number[] = [];
+  const plusDm: number[] = [];
+  const minusDm: number[] = [];
+  for (let i = 1; i < c.length; i++) {
+    const b = c[i]!;
+    const p = c[i - 1]!;
+    const up = b.h - p.h;
+    const down = p.l - b.l;
+    plusDm.push(up > down && up > 0 ? up : 0);
+    minusDm.push(down > up && down > 0 ? down : 0);
+    trs.push(Math.max(b.h - b.l, Math.abs(b.h - p.c), Math.abs(b.l - p.c)));
+  }
+  let trS = 0;
+  let pdmS = 0;
+  let mdmS = 0;
+  let dxSum = 0;
+  let dxCount = 0;
+  let adx: number | null = null;
+  for (let idx = 0; idx < trs.length; idx++) {
+    if (idx < n) {
+      trS += trs[idx]!;
+      pdmS += plusDm[idx]!;
+      mdmS += minusDm[idx]!;
+      if (idx < n - 1) continue;
+    } else {
+      trS = trS - trS / n + trs[idx]!;
+      pdmS = pdmS - pdmS / n + plusDm[idx]!;
+      mdmS = mdmS - mdmS / n + minusDm[idx]!;
+    }
+    const pdi = trS > 0 ? (100 * pdmS) / trS : 0;
+    const mdi = trS > 0 ? (100 * mdmS) / trS : 0;
+    const total = pdi + mdi;
+    const dx = total > 0 ? (100 * Math.abs(pdi - mdi)) / total : 0;
+    dxCount++;
+    if (dxCount < n) {
+      dxSum += dx;
+    } else if (dxCount === n) {
+      adx = (dxSum + dx) / n;
+      out[idx + 1] = adx;
+    } else {
+      adx = (adx! * (n - 1) + dx) / n;
+      out[idx + 1] = adx;
+    }
+  }
+  return out;
+}
+
+/** Volume relatif (RVOL) terhadap rata-rata n bar sebelumnya yang bervolume positif. */
+export function rvolSeries(c: Candle[], n = 20): Series {
+  return c.map((b, i) => {
+    if (i < 1 || !(b.v && b.v > 0)) return null;
+    const from = Math.max(0, i - n);
+    let sum = 0;
+    let count = 0;
+    for (let k = from; k < i; k++) {
+      const v = c[k]!.v;
+      if (v && v > 0) {
+        sum += v;
+        count++;
+      }
+    }
+    if (!count || sum <= 0) return null;
+    return b.v / (sum / count);
+  });
+}

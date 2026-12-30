@@ -71,6 +71,19 @@ export interface TradingChartPatternMarker {
   kind: "tweezer_bottom" | "tweezer_top" | "bullish_sweep" | "bearish_sweep";
   side: TradingSide;
   label: string;
+  trendContext?: "trend_aligned" | "counter_trend" | null;
+  muted?: boolean;
+}
+
+export interface TradingChartMarketContext {
+  h1Trend?: "bullish" | "bearish" | "ranging" | null;
+  m15Trend?: "bullish" | "bearish" | "ranging" | null;
+  ownTrend: "bullish" | "bearish" | "ranging";
+  adx?: number | null;
+  rvol?: number | null;
+  volumeState?: "climax_spike" | "high" | "normal" | "low" | null;
+  session: "ASIA" | "LONDON" | "LONDON_NY_OVERLAP" | "NEW_YORK" | "OFF_HOURS";
+  regime: "trending_bull" | "trending_bear" | "ranging";
 }
 
 export interface TradingChartVolumeProfile {
@@ -93,6 +106,7 @@ export interface TradingChartStructures {
   liquidityZones: TradingChartLiquidityZone[];
   patternMarkers: TradingChartPatternMarker[];
   volumeProfile?: TradingChartVolumeProfile | null;
+  marketContext?: TradingChartMarketContext | null;
 }
 
 export interface TradingAiPlanVisual {

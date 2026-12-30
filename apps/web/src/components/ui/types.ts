@@ -331,6 +331,13 @@ export interface ChartGeometry {
   /** Rencana satu order sedang dibuka. */
   focused?: boolean;
 }
+export type PatternGrade = "A+" | "A" | "B" | "C";
+export interface PatternFactor {
+  id: string;
+  label: string;
+  detail: string;
+  status: "pass" | "warn" | "fail";
+}
 export interface ChartPattern {
   at: number;
   side: "buy" | "sell";
@@ -342,6 +349,10 @@ export interface ChartPattern {
   done?: boolean;
   /** Tulisan setelah terkonfirmasi, misalnya "Sweep Buy". */
   text?: string;
+  grade?: PatternGrade;
+  score?: number;
+  factors?: PatternFactor[];
+  hardFail?: string | null;
 }
 export interface PriceChartProps {
   candles: Candle[];

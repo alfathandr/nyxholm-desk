@@ -169,11 +169,24 @@ type publicChartLiquidityZone struct {
 }
 
 type publicChartPatternMarker struct {
-	Time  int64   `json:"time"`
-	Price float64 `json:"price"`
-	Kind  string  `json:"kind"`
-	Side  string  `json:"side"`
-	Label string  `json:"label"`
+	Time         int64   `json:"time"`
+	Price        float64 `json:"price"`
+	Kind         string  `json:"kind"`
+	Side         string  `json:"side"`
+	Label        string  `json:"label"`
+	TrendContext string  `json:"trendContext,omitempty"`
+	Muted        bool    `json:"muted,omitempty"`
+}
+
+type publicChartMarketContext struct {
+	H1Trend     string   `json:"h1Trend,omitempty"`
+	M15Trend    string   `json:"m15Trend,omitempty"`
+	OwnTrend    string   `json:"ownTrend"`
+	Adx         *float64 `json:"adx,omitempty"`
+	Rvol        *float64 `json:"rvol,omitempty"`
+	VolumeState string   `json:"volumeState,omitempty"`
+	Session     string   `json:"session"`
+	Regime      string   `json:"regime"`
 }
 
 type publicChartVolumeProfile struct {
@@ -196,6 +209,7 @@ type publicChartStructures struct {
 	LiquidityZones []publicChartLiquidityZone `json:"liquidityZones"`
 	PatternMarkers []publicChartPatternMarker `json:"patternMarkers"`
 	VolumeProfile  *publicChartVolumeProfile  `json:"volumeProfile,omitempty"`
+	MarketContext  *publicChartMarketContext  `json:"marketContext,omitempty"`
 }
 
 // Keep the public response separate from authenticated trading and AI telemetry.
@@ -271,6 +285,38 @@ func sanitizePublicChartVolumeProfile(raw *publicChartVolumeProfile) *publicChar
 	}
 }
 
+func sanitizePublicChartMarketContext(raw *publicChartMarketContext) *publicChartMarketContext {
+	if raw == nil {
+		return nil
+	}
+	ownTrend := publicValue(raw.OwnTrend, "bullish", "bearish", "ranging")
+	session := publicValue(raw.Session, "ASIA", "LONDON", "LONDON_NY_OVERLAP", "NEW_YORK", "OFF_HOURS")
+	regime := publicValue(raw.Regime, "trending_bull", "trending_bear", "ranging")
+	if ownTrend == "" || session == "" || regime == "" {
+		return nil
+	}
+	var adx *float64
+	if raw.Adx != nil && isFiniteFloat(*raw.Adx) && *raw.Adx >= 0 && *raw.Adx <= 100 {
+		v := *raw.Adx
+		adx = &v
+	}
+	var rvol *float64
+	if raw.Rvol != nil && isFiniteFloat(*raw.Rvol) && *raw.Rvol >= 0 {
+		v := *raw.Rvol
+		rvol = &v
+	}
+	return &publicChartMarketContext{
+		H1Trend:     publicValue(raw.H1Trend, "bullish", "bearish", "ranging"),
+		M15Trend:    publicValue(raw.M15Trend, "bullish", "bearish", "ranging"),
+		OwnTrend:    ownTrend,
+		Adx:         adx,
+		Rvol:        rvol,
+		VolumeState: publicValue(raw.VolumeState, "climax_spike", "high", "normal", "low"),
+		Session:     session,
+		Regime:      regime,
+	}
+}
+
 func sanitizePublicChartStructures(raw *publicChartStructures) *publicChartStructures {
 	if raw == nil {
 		return nil
@@ -333,11 +379,13 @@ func sanitizePublicChartStructures(raw *publicChartStructures) *publicChartStruc
 			lbl = lbl[:32]
 		}
 		markers = append(markers, publicChartPatternMarker{
-			Time:  m.Time,
-			Price: m.Price,
-			Kind:  kind,
-			Side:  side,
-			Label: lbl,
+			Time:         m.Time,
+			Price:        m.Price,
+			Kind:         kind,
+			Side:         side,
+			Label:        lbl,
+			TrendContext: publicValue(m.TrendContext, "trend_aligned", "counter_trend"),
+			Muted:        m.Muted,
 		})
 	}
 	return &publicChartStructures{
@@ -345,6 +393,7 @@ func sanitizePublicChartStructures(raw *publicChartStructures) *publicChartStruc
 		LiquidityZones: zones,
 		PatternMarkers: markers,
 		VolumeProfile:  sanitizePublicChartVolumeProfile(raw.VolumeProfile),
+		MarketContext:  sanitizePublicChartMarketContext(raw.MarketContext),
 	}
 }
 

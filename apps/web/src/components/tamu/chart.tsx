@@ -102,7 +102,6 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   const seen = (b: ChartOrder["bot"]) => seenIn(b, prefs.bots);
   const orders = prefs.orders ? drawn.orders.filter((o) => seen(o.bot)) : [];
   const sel = orders.find((o) => o.id === focus) ?? null;
-  const layers = useMemo(() => layersOf(data, candles, on, tf), [data, candles, on, tf]);
   const dense = useScreen().layout === "mobile";
   const times = useMemo(() => timeLabels(candles, tf), [candles, tf]);
   const plan = useMemo(() => {
@@ -115,8 +114,14 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
   }, [data, digits]);
   const quote = data?.quote;
   const spread = quote ? price(Number(quote.ask) - Number(quote.bid), digits) : "-";
+  const spreadNum = quote ? Math.max(0, Number(quote.ask) - Number(quote.bid)) : 0;
   /* Whale Walls dan rekomendasi muncul begitu server mengirimnya (KB-16). */
   const walls = data?.whaleWalls;
+  const guestWalls = useMemo(() => (walls ? wallsOf({ supported: true, whaleWalls: walls }) : []), [walls]);
+  const layers = useMemo(
+    () => layersOf(data, candles, on, tf, { spread: spreadNum, walls: guestWalls, sym }),
+    [data, candles, on, tf, spreadNum, guestWalls, sym],
+  );
   const layersHere = INDICATORS.filter((q) => q.id !== "wall" || walls);
   const sent = signalFrom(data);
   const hint = sent && settle(sent, candles, quote ? { bid: Number(quote.bid), ask: Number(quote.ask) } : null);
@@ -130,8 +135,9 @@ function useGuest(sym: Symbol4, say: Say = silent, only?: TradingTimeframe) {
     say,
     candles,
     full: data,
-    spread: quote ? Math.max(0, Number(quote.ask) - Number(quote.bid)) : 0,
+    spread: spreadNum,
     digits,
+    walls: guestWalls,
   });
   const volume = candles.some((c) => c.v);
   const lines: NonNullable<PriceChartProps["lines"]> =

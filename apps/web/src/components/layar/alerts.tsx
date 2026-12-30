@@ -26,9 +26,10 @@ import { play, preview, TONES, unlock } from "@/lib/desk/sound";
 
 export interface Feed {
   candles: Candle[];
-  full: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures"> | undefined;
+  full: Pick<TradingCandlesWithStructures, "dailyPivot" | "structures" | "economicCalendar"> | undefined;
   spread: number;
   digits: number;
+  walls?: { side: "buy" | "sell"; price: number; size: number }[];
 }
 export type UseFeed = (sym: Symbol4, tf: TradingTimeframe) => Feed;
 export type Push = (a: Omit<Alert, "id">) => void;
@@ -39,15 +40,18 @@ const SHOW = 12_000;
 
 /** Memantau satu chart. Tetap berjalan walaupun pengguna sedang melihat chart atau halaman lain. */
 function Watcher({ sym, tf, space, useFeed, push }: Pair & { space: Space; useFeed: UseFeed; push: Push }) {
-  const { candles, full, spread, digits } = useFeed(sym, tf);
-  const found = useMemo(() => patternsIn(full, candles, tf), [full, candles, tf]);
+  const { candles, full, spread, digits, walls } = useFeed(sym, tf);
+  const found = useMemo(
+    () => patternsIn(full, candles, tf, undefined, { spread, walls, sym }),
+    [full, candles, tf, spread, walls, sym],
+  );
   const steady = useRef(new Map<string, { phase: Phase | null; since: number }>());
   const known = useRef<Set<string> | null>(null);
 
   const check = useCallback(() => {
     if (!candles.length) return;
     const store = alertStore(space);
-    const { all, view, watch, setups } = store.read();
+    const { all, strongOnly, view, watch, setups } = store.read();
     const next = new Map<string, Watch>(Object.entries(watch));
     const pair = { sym, tf };
     const ids = new Map(found.patterns.map((p) => [patternId(pair, candles[p.at]!.t!, p.side), p]));
@@ -56,7 +60,7 @@ function Watcher({ sym, tf, space, useFeed, push }: Pair & { space: Space; useFe
         /* Yang sudah selesai saat halaman dibuka tidak diberitahukan. Yang baru saja selesai tetap masuk. */
         const fresh = known.current && !known.current.has(id) && p.at + 2 === candles.length - 1;
         if (!next.has(id) && (p.state === "wait" || fresh))
-          next.set(id, { ...pair, time: candles[p.at]!.t!, name: p.text ?? p.label, phase: "wait" });
+          next.set(id, { ...pair, time: candles[p.at]!.t!, name: p.text ?? p.label, phase: "wait", auto: true });
       }
     known.current = new Set([...(known.current ?? []), ...ids.keys()]);
 
@@ -74,6 +78,10 @@ function Watcher({ sym, tf, space, useFeed, push }: Pair & { space: Space; useFe
         if (seen?.phase !== now) steady.current.set(id, { phase: now, since: Date.now() });
         if (seen?.phase !== now || Date.now() - seen.since < STEADY) continue;
         steady.current.delete(id);
+        if (w.auto && strongOnly && now === "open" && p?.grade !== "A+") {
+          next.delete(id);
+          continue;
+        }
         const s = now === "open" && p ? frozen(space, id, candles, p, found.levels, spread) : null;
         const note = now && alertOf(w, now, s, digits);
         if (note) push(note);
@@ -189,6 +197,13 @@ export function AlertSettings({ space = "", sound, hinted = true }: { space?: Sp
         hint="Di chart yang terakhir dibuka, selama aplikasi terbuka"
         checked={s.all}
         onChange={(all) => set({ all })}
+      />
+      <Switch
+        label="Hanya sinyal terkuat (A+)"
+        hint="Saring notifikasi pola otomatis khusus skor ≥ 85"
+        disabled={!s.all}
+        checked={s.all && s.strongOnly}
+        onChange={(strongOnly) => set({ strongOnly })}
       />
       {hinted ? (
         <Switch

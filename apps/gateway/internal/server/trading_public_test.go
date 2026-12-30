@@ -914,3 +914,74 @@ func TestPublicTradingChartRateLimitsWithoutInstrument(t *testing.T) {
 		t.Fatal("expected 429 Too Many Requests when flooding /v1/public/trading/chart without ?instrument=")
 	}
 }
+
+func TestSanitizePublicChartMarketContextAndTrendContext(t *testing.T) {
+	adxValid := 27.5
+	rvolValid := 1.4
+	out := sanitizePublicChartStructures(&publicChartStructures{
+		PatternMarkers: []publicChartPatternMarker{
+			{Time: 1000, Price: 3640, Kind: "bullish_sweep", Side: "buy", Label: "Bull Sweep", TrendContext: "trend_aligned", Muted: false},
+			{Time: 1300, Price: 3650, Kind: "bearish_sweep", Side: "sell", Label: "Bear Sweep", TrendContext: "bogus_context", Muted: true},
+		},
+		MarketContext: &publicChartMarketContext{
+			H1Trend:     "bullish",
+			M15Trend:    "ranging",
+			OwnTrend:    "bullish",
+			Adx:         &adxValid,
+			Rvol:        &rvolValid,
+			VolumeState: "high",
+			Session:     "LONDON_NY_OVERLAP",
+			Regime:      "trending_bull",
+		},
+	})
+	if out == nil || out.MarketContext == nil {
+		t.Fatal("expected sanitized marketContext to be preserved")
+	}
+	if out.MarketContext.H1Trend != "bullish" || out.MarketContext.M15Trend != "ranging" || out.MarketContext.OwnTrend != "bullish" {
+		t.Fatalf("unexpected trends: %+v", out.MarketContext)
+	}
+	if out.MarketContext.Adx == nil || *out.MarketContext.Adx != 27.5 || out.MarketContext.Rvol == nil || *out.MarketContext.Rvol != 1.4 {
+		t.Fatalf("unexpected adx/rvol: %+v", out.MarketContext)
+	}
+	if out.PatternMarkers[0].TrendContext != "trend_aligned" || out.PatternMarkers[0].Muted {
+		t.Fatalf("unexpected first marker: %+v", out.PatternMarkers[0])
+	}
+	if out.PatternMarkers[1].TrendContext != "" || !out.PatternMarkers[1].Muted {
+		t.Fatalf("expected invalid trendContext cleared while muted preserved: %+v", out.PatternMarkers[1])
+	}
+
+	adxBad := 150.0
+	rvolBad := -0.5
+	nan := math.NaN()
+	if sanitizePublicChartMarketContext(&publicChartMarketContext{OwnTrend: "bad", Session: "LONDON", Regime: "ranging"}) != nil {
+		t.Fatal("expected invalid ownTrend to drop marketContext")
+	}
+	if sanitizePublicChartMarketContext(&publicChartMarketContext{OwnTrend: "bullish", Session: "INVALID", Regime: "ranging"}) != nil {
+		t.Fatal("expected invalid session to drop marketContext")
+	}
+	if sanitizePublicChartMarketContext(&publicChartMarketContext{OwnTrend: "bullish", Session: "ASIA", Regime: "invalid"}) != nil {
+		t.Fatal("expected invalid regime to drop marketContext")
+	}
+	bounded := sanitizePublicChartMarketContext(&publicChartMarketContext{
+		H1Trend:     "invalid",
+		OwnTrend:    "ranging",
+		Adx:         &adxBad,
+		Rvol:        &rvolBad,
+		VolumeState: "secret",
+		Session:     "OFF_HOURS",
+		Regime:      "ranging",
+	})
+	if bounded == nil || bounded.H1Trend != "" || bounded.VolumeState != "" || bounded.Adx != nil || bounded.Rvol != nil {
+		t.Fatalf("expected out-of-range adx/rvol and invalid optional enums cleared: %+v", bounded)
+	}
+	nanCtx := sanitizePublicChartMarketContext(&publicChartMarketContext{
+		OwnTrend: "ranging",
+		Adx:      &nan,
+		Rvol:     &nan,
+		Session:  "ASIA",
+		Regime:   "ranging",
+	})
+	if nanCtx == nil || nanCtx.Adx != nil || nanCtx.Rvol != nil {
+		t.Fatalf("expected NaN adx/rvol cleared: %+v", nanCtx)
+	}
+}

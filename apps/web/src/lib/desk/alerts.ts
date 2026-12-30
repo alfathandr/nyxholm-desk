@@ -23,6 +23,7 @@ export interface Watch extends Pair {
   time: number;
   name: string;
   phase: Phase;
+  auto?: boolean;
 }
 export interface Alert {
   id: number;
@@ -33,6 +34,8 @@ export interface Alert {
 export interface AlertState {
   /** Semua pola di chart yang terakhir dibuka. */
   all: boolean;
+  /** Saring notifikasi pola otomatis hanya untuk sinyal terkuat (A+). */
+  strongOnly: boolean;
   sound: boolean;
   /** Rekomendasi Entry di chart menyala. Ditulis oleh chart. */
   feature: boolean;
@@ -47,7 +50,17 @@ export interface AlertState {
 }
 export const patternId = (p: Pair, time: number, side: string) => `${p.sym}|${p.tf}|${time}|${side}`;
 
-const EMPTY: AlertState = { all: false, sound: true, feature: false, hint: null, view: null, watch: {}, setups: {}, closed: {} };
+const EMPTY: AlertState = {
+  all: false,
+  strongOnly: false,
+  sound: true,
+  feature: false,
+  hint: null,
+  view: null,
+  watch: {},
+  setups: {},
+  closed: {},
+};
 const KEEP = 60;
 const isPair = (v: unknown): v is Pair => !!v && SYMBOLS.includes((v as Pair).sym) && TIMEFRAMES.includes((v as Pair).tf);
 const PHASES: Phase[] = ["wait", "open", "be"];
@@ -60,6 +73,7 @@ export function parseAlerts(raw: string | null, now = Date.now() / 1000): AlertS
     const number = (x: unknown) => typeof x === "number" && Number.isFinite(x);
     return {
       all: v.all === true,
+      strongOnly: v.strongOnly === true,
       sound: v.sound !== false,
       feature: v.feature === true,
       hint: typeof v.hint === "boolean" ? v.hint : null,
@@ -119,6 +133,7 @@ function createStore(space: Space) {
       /* Membuka chart saja tidak meninggalkan apa pun di perangkat. */
       const used =
         state.all ||
+        state.strongOnly ||
         !state.sound ||
         state.feature ||
         state.hint !== null ||
@@ -199,7 +214,7 @@ export function alertOf(w: Watch, to: Phase, s: Setup | null, digits: number): O
       return {
         tone: "open",
         title: head(`${s.name} terkonfirmasi`),
-        text: `Entry ${f(s.entry)} · SL ${f(s.sl)} · TP ${f(s.tp)}`,
+        text: `Entry ${f(s.entry)} · SL ${f(s.sl)} · TP ${f(s.tp)}${s.grade ? ` · ${s.grade}${s.score != null ? ` (${s.score})` : ""}` : ""}`,
       };
     case "be":
       return { tone: "profit", title: head("sampai BE"), text: `${s.name}: SL bisa digeser ke entry ${f(s.entry)}.` };

@@ -148,7 +148,8 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
   const spread = i.quote ? Math.max(0, i.quote.ask - i.quote.bid) : 0;
   const dense = useScreen().layout === "mobile";
   const box = useHintBox({ sym, on: prefs.hint, signal: hint, candles, step: SECONDS[prefs.tf] });
-  const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits });
+  const bookWalls = useMemo(() => wallsOf(i.active ? book.data : undefined), [i.active, book.data]);
+  const setups = useSetups({ sym, tf: prefs.tf, main: !only, dense, say, candles, full, spread, digits: i.digits, walls: bookWalls });
 
   const bots = useBots().data?.items;
   /* Tombol filter yang tidak ada isinya tidak ditampilkan. */
@@ -176,7 +177,10 @@ export function useTerminal(only?: Symbol4, tf?: TradingTimeframe) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [barKey, prefs.tf],
   );
-  const layers = useMemo(() => layersOf(full, candles, on, prefs.tf), [full, candles, on, prefs.tf]);
+  const layers = useMemo(
+    () => layersOf(full, candles, on, prefs.tf, { spread, walls: bookWalls, sym }),
+    [full, candles, on, prefs.tf, spread, bookWalls, sym],
+  );
   const volume = candles.some((c) => c.v);
   const levels = useLevelLayer({
     sym,

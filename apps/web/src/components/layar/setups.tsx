@@ -46,7 +46,7 @@ export function useSetups({
   dense: boolean;
   say: (text: string, long?: boolean) => unknown;
 }) {
-  const { candles, full, spread } = feed;
+  const { candles, full, spread, walls } = feed;
   const store = alertStore(space);
   const { all, watch, setups } = useAlerts(space);
   const [picked, setPicked] = useState<string | null>(null);
@@ -66,7 +66,10 @@ export function useSetups({
     if (main) alertStore(space).set({ view: { sym, tf } });
   }, [main, space, sym, tf]);
 
-  const { levels, patterns } = useMemo(() => patternsIn(full, candles, tf), [full, candles, tf]);
+  const { levels, patterns } = useMemo(
+    () => patternsIn(full, candles, tf, undefined, { spread, walls, sym }),
+    [full, candles, tf, spread, walls, sym],
+  );
   const idOf = (p: ChartPattern) => patternId({ sym, tf }, candles[p.at]!.t!, p.side);
   const at = picked ?? hover;
   const p = at ? patterns.find((q) => idOf(q) === at) : undefined;
@@ -127,6 +130,7 @@ export function useSetups({
     const above = !!mark && mark.y - 66 > g.top && (p?.side === "sell" || mark.y + 66 > g.height);
     /* Kartu berada di sisi SL, supaya tidak menutupi TP. */
     const low = shown?.side === "buy";
+    const statusGlyph = { pass: "✓", warn: "!", fail: "×" } as const;
     return (
       <>
         {marks.map((m) => {
@@ -170,7 +174,7 @@ export function useSetups({
           >
             <span className="nx-grow">
               <b>{name}</b>
-              <span>menunggu konfirmasi</span>
+              <span>menunggu konfirmasi multi-faktor</span>
             </span>
             {bell(at, p, "wait")}
           </div>
@@ -187,6 +191,12 @@ export function useSetups({
               <b className="nx-grow">
                 {shown.name} · {STATE[shown.state]}
               </b>
+              {shown.grade ? (
+                <span className="nx-grade" data-grade={shown.grade}>
+                  {shown.grade}
+                  {shown.score != null ? ` · ${shown.score}` : ""}
+                </span>
+              ) : null}
               {isDone(shown.state) ? null : bell(picked, p, shown.state)}
               <IconButton variant="ghost" icon="close" label="Tutup setup" onClick={() => setPicked(null)} />
             </header>
@@ -199,6 +209,17 @@ export function useSetups({
                   : "2x jarak SL, karena tidak ada level kuat yang pas"}
               .{shown.block ? ` Ada ${shown.block} sebelum BE${dense ? "" : ", harga bisa tertahan di sana"}.` : ""}
             </p>
+            {shown.factors?.length ? (
+              <ul className="nx-factors" aria-label="Faktor konfirmasi">
+                {shown.factors.map((f) => (
+                  <li key={f.id} data-status={f.status}>
+                    <i aria-hidden>{statusGlyph[f.status]}</i>
+                    <b>{f.label}</b>
+                    {dense ? null : <span>{f.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         ) : null}
       </>

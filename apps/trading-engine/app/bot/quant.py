@@ -2053,6 +2053,49 @@ def compute_volume_profile(
     }
 
 
+def _session_for_chart(
+    now: datetime,
+) -> Literal["ASIA", "LONDON", "LONDON_NY_OVERLAP", "NEW_YORK", "OFF_HOURS"]:
+    h = now.astimezone(UTC).hour
+    if 12 <= h < 16:
+        return "LONDON_NY_OVERLAP"
+    if 7 <= h < 12:
+        return "LONDON"
+    if 16 <= h < 21:
+        return "NEW_YORK"
+    if 0 <= h < 7:
+        return "ASIA"
+    return "OFF_HOURS"
+
+
+def _build_market_context(
+    candles: Sequence[TradingCandle],
+    h1_trend: TrendBias | None,
+    m15_trend: TrendBias | None,
+    cfg: IndicatorSettings,
+    ref_now: datetime,
+) -> dict[str, object]:
+    own_trend = compute_trend_bias(candles, cfg.ema_periods)
+    adx_val = compute_adx(candles, cfg.adx_period)
+    rvol_val, vol_state = compute_volume_metrics(candles, 20)
+    if adx_val is not None and adx_val >= Decimal("25") and own_trend == "bullish":
+        regime: Literal["trending_bull", "trending_bear", "ranging"] = "trending_bull"
+    elif adx_val is not None and adx_val >= Decimal("25") and own_trend == "bearish":
+        regime = "trending_bear"
+    else:
+        regime = "ranging"
+    return {
+        "h1Trend": h1_trend,
+        "m15Trend": m15_trend,
+        "ownTrend": own_trend,
+        "adx": round(float(adx_val), 2) if adx_val is not None else None,
+        "rvol": round(float(rvol_val), 2) if rvol_val is not None else None,
+        "volumeState": vol_state,
+        "session": _session_for_chart(ref_now),
+        "regime": regime,
+    }
+
+
 def build_chart_structures(
     candles: Sequence[TradingCandle],
     timeframe: Timeframe,
@@ -2074,6 +2117,7 @@ def build_chart_structures(
             "liquidityZones": [],
             "patternMarkers": [],
             "volumeProfile": None,
+            "marketContext": None,
         }
     atr14 = compute_atr(candles, cfg.atr_period)
     fvgs = _active_fvg_chart_list(
@@ -2129,9 +2173,11 @@ def build_chart_structures(
         if cfg.volume_profile_enabled
         else None
     )
+    market_context = _build_market_context(candles, h1_trend, m15_trend, cfg, ref_now)
     return {
         "fvgs": fvgs,
         "liquidityZones": liquidity_zones,
         "patternMarkers": pattern_markers,
         "volumeProfile": volume_profile,
+        "marketContext": market_context,
     }

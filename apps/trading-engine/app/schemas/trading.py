@@ -301,6 +301,23 @@ class TradingChartVolumeProfile(StrictModel):
     source_day: str = Field(alias="sourceDay")
 
 
+class TradingChartMarketContext(StrictModel):
+    h1_trend: Literal["bullish", "bearish", "ranging"] | None = Field(
+        default=None, alias="h1Trend"
+    )
+    m15_trend: Literal["bullish", "bearish", "ranging"] | None = Field(
+        default=None, alias="m15Trend"
+    )
+    own_trend: Literal["bullish", "bearish", "ranging"] = Field(alias="ownTrend")
+    adx: float | None = None
+    rvol: float | None = None
+    volume_state: Literal["climax_spike", "high", "normal", "low"] | None = Field(
+        default=None, alias="volumeState"
+    )
+    session: Literal["ASIA", "LONDON", "LONDON_NY_OVERLAP", "NEW_YORK", "OFF_HOURS"]
+    regime: Literal["trending_bull", "trending_bear", "ranging"]
+
+
 class TradingChartStructures(StrictModel):
     fvgs: list[TradingChartFvg] = Field(default_factory=list)
     liquidity_zones: list[TradingChartLiquidityZone] = Field(
@@ -311,6 +328,9 @@ class TradingChartStructures(StrictModel):
     )
     volume_profile: TradingChartVolumeProfile | None = Field(
         default=None, alias="volumeProfile"
+    )
+    market_context: TradingChartMarketContext | None = Field(
+        default=None, alias="marketContext"
     )
 
 

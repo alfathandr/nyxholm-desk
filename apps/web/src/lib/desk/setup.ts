@@ -4,7 +4,7 @@
  * SL dan TP diletakkan menurut struktur harga. SL berada di luar ujung pola, di balik likuiditas yang menempel di sana.
  * TP berada sedikit di depan level kuat berikutnya. Jarak penyangganya sama dengan bawaan strategi sweep di server.
  */
-import type { Candle, ChartLevel, ChartPattern } from "@/components/ui/types";
+import type { Candle, ChartLevel, ChartPattern, PatternFactor, PatternGrade } from "@/components/ui/types";
 
 export type SetupState = "open" | "be" | "tp" | "sl" | "even" | "expired";
 export interface Setup {
@@ -25,6 +25,9 @@ export interface Setup {
   from: number;
   at: number;
   spread: number;
+  grade?: PatternGrade;
+  score?: number;
+  factors?: PatternFactor[];
 }
 
 const BUFFER = 0.35;
@@ -112,6 +115,9 @@ export function setupOf(c: Candle[], p: ChartPattern, levels: ChartLevel[], spre
     from: c[p.at]!.t!,
     at: c[n]!.t!,
     spread,
+    ...(p.grade ? { grade: p.grade } : {}),
+    ...(p.score !== undefined ? { score: p.score } : {}),
+    ...(p.factors ? { factors: p.factors } : {}),
   };
 }
 

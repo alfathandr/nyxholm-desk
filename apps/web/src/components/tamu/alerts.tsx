@@ -6,7 +6,7 @@ import type { Candle } from "@/components/ui/types";
 import type { PublicChartResponse } from "@/lib/api/public";
 import type { TradingTimeframe } from "@/lib/api/types/trading";
 import { symbolOf } from "@/lib/desk/base";
-import { candlesOf, withPrice } from "@/lib/desk/market";
+import { candlesOf, wallsOf, withPrice } from "@/lib/desk/market";
 import { settle } from "@/lib/desk/signal";
 import { signalFrom } from "@/lib/tamu";
 import { toNumber } from "@/lib/format";
@@ -21,7 +21,11 @@ const useFeed: UseFeed = (sym, tf) => {
   const full = symbolOf(query.data?.instrument) === sym ? query.data : undefined;
   const candles = useMemo(() => guestCandles(full, tf), [full, tf]);
   const q = full?.quote;
-  return { candles, full, digits: digitsFrom(full), spread: q ? Math.max(0, Number(q.ask) - Number(q.bid)) : 0 };
+  const walls = useMemo(
+    () => (full?.whaleWalls ? wallsOf({ supported: true, whaleWalls: full.whaleWalls }) : undefined),
+    [full?.whaleWalls],
+  );
+  return { candles, full, digits: digitsFrom(full), spread: q ? Math.max(0, Number(q.ask) - Number(q.bid)) : 0, walls };
 };
 const useHint: UseHint = (sym) => {
   const data = useGuestChart(sym, "M5", true).data;

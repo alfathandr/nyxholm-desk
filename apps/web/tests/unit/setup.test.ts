@@ -133,6 +133,23 @@ describe("notifikasi", () => {
     expect(Object.keys(parseAlerts(raw(1000), 1300).watch)).toEqual([id]);
     expect(parseAlerts(raw(1000), 1000 + 90_000).watch).toEqual({});
     expect(parseAlerts(raw(1000, "M1"), 1300).watch).toEqual({});
+    expect(parseAlerts(JSON.stringify({ all: true, strongOnly: true })).strongOnly).toBe(true);
+    expect(parseAlerts(JSON.stringify({ all: true })).strongOnly).toBe(false);
+  });
+  test("Setup dan notifikasi terkonfirmasi menyimpan grade, skor, dan faktor", () => {
+    const scoredHammer: ChartPattern = {
+      ...hammer("buy"),
+      grade: "A+",
+      score: 91,
+      factors: [{ id: "candle", label: "Kualitas Candle", detail: "Body kuat", status: "pass" }],
+    };
+    const s = setupOf(buy, scoredHammer, [], 0)!;
+    expect(s.grade).toBe("A+");
+    expect(s.score).toBe(91);
+    expect(s.factors).toHaveLength(1);
+    const note = alertOf(w, "open", s, 2)!;
+    expect(note.title).toBe("BTCUSD M5: Hammer Buy terkonfirmasi");
+    expect(note.text).toContain("A+ (91)");
   });
 });
 
