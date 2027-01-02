@@ -80,6 +80,7 @@ export function Feed({
       commands={COMMANDS}
       locked={!!lock}
       switching={switching}
+      allowImages
       {...(lock ? { placeholder: lock } : {})}
       {...rest}
     />

@@ -141,18 +141,20 @@ test("pengguna mengatur nomornya sendiri dan mengirim pesan uji, tanpa menyentuh
   await box.getByRole("switch", { name: /Kirim notifikasi ke WhatsApp/ }).click();
   const save = box.getByRole("button", { name: "Simpan notifikasi" });
   await expect(save).toBeDisabled();
-  await box.getByLabel("Nomor WhatsApp Anda").fill("0812");
-  await save.click();
-  await expect(box.getByRole("alert")).toHaveText("Nomor WhatsApp tidak valid. Contoh: 0812 3456 7890.");
-  await box.getByLabel("Nomor WhatsApp Anda").fill("0812 0000 1111");
+  const add = box.getByRole("button", { name: "Tambah nomor" });
+  await box.getByLabel("Tambah nomor WhatsApp").fill("0812");
+  await add.click();
+  await expect(box.getByRole("alert")).toHaveText("Nomor harus berisi 8 sampai 15 digit. Contoh: 081234567890.");
+  await box.getByLabel("Tambah nomor WhatsApp").fill("0812 0000 1111");
+  await add.click();
   await box.getByRole("switch", { name: "Jeda bot setelah rugi" }).click();
   await save.click();
   await expect(box.getByRole("status")).toHaveText("Pengaturan notifikasi tersimpan.");
-  await expect(box.getByLabel("Nomor WhatsApp Anda")).toHaveValue("+6281200001111");
+  await expect(box.getByRole("listitem")).toContainText("+6281200001111");
   await box.getByRole("button", { name: "Kirim pesan uji" }).click();
-  await expect(box.getByRole("status")).toHaveText("Pesan uji dikirim ke +6281200001111.");
+  await expect(box.getByRole("status")).toHaveText("Pesan uji dikirim ke 1 nomor.");
   expect(writes(mock, /notifications/).slice(-2)).toEqual([
-    ["PUT", "/trading/notifications/config", { enabled: true, number: "0812 0000 1111", categories: ["execution", "ratchet", "system_health", "alarm"] }],
+    ["PUT", "/trading/notifications/config", { accountId: expect.any(String), enabled: true, numbers: ["6281200001111"], number: "6281200001111", categories: ["execution", "ratchet", "system_health", "alarm"] }],
     ["POST", "/trading/notifications/test", expect.anything()],
   ]);
   expect(mock.calls().filter((c) => /^\/(users|wa|hermes|trading\/ai)(\/|$)/.test(c.path))).toEqual([]);

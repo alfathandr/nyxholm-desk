@@ -2,7 +2,7 @@
 
 import { botOf } from "./bot-id";
 import { useEffect, useRef, useState, type ClipboardEvent, type PointerEvent } from "react";
-import { readImageFilesAsDataUrls, HERMES_MAX_IMAGES } from "@/lib/api/hermes-chat";
+import { readImageFilesAsDataUrls, HERMES_MAX_IMAGES } from "@/lib/chat-images";
 import { Icon, IconButton, Button, Segmented, Switch, BotBadge, cx } from "./base";
 import { Markdown } from "./markdown";
 import type {
@@ -219,7 +219,7 @@ export function ChatComposer({
   commands = [],
   streaming,
   disabled,
-  allowImages = true,
+  allowImages = false,
   placeholder = "Tanya posisi, analisa, atau ketik /",
 }: ChatComposerProps) {
   const [images, setImages] = useState<string[]>([]);
@@ -234,7 +234,8 @@ export function ChatComposer({
     const el = taRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    /* Kosong: satu baris. Petunjuknya bisa terukur dua baris sebelum font selesai dimuat. */
+    if (value) el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, [value]);
 
   const addFiles = async (files: FileList | File[]) => {
@@ -470,7 +471,7 @@ export function AiFeed({
   placeholder,
   locked,
   switching,
-  allowImages = true,
+  allowImages = false,
   readOnly,
 }: AiFeedProps) {
   const [filter, setFilter] = useState<"all" | "decision" | "message">(defaultFilter),

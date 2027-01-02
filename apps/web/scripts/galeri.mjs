@@ -31,7 +31,7 @@ export async function buildGallery() {
     root,
     configFile: false,
     logLevel: "error",
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', "process.env.NYXTRADE_BASE_PATH": '""', "process.env.NYXTRADE_BUILD": '"galeri"' },
     build: {
       outDir: join(out, "dist"),
       emptyOutDir: true,

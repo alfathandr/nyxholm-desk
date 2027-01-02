@@ -652,6 +652,7 @@ export interface ChatComposerProps {
   commands?: { cmd: string; desc: string; takesArgs?: boolean }[];
   streaming?: boolean;
   disabled?: boolean;
+  /** Tombol lampiran gambar. Mati secara bawaan, sama seperti di desain. */
   allowImages?: boolean;
   placeholder?: string;
 }

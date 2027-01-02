@@ -209,13 +209,25 @@ export function useSetups({
                   : "2x jarak SL, karena tidak ada level kuat yang pas"}
               .{shown.block ? ` Ada ${shown.block} sebelum BE${dense ? "" : ", harga bisa tertahan di sana"}.` : ""}
             </p>
-            {shown.factors?.length ? (
+            {shown.factors?.length && dense ? (
+              /* Di chart kecil daftarnya menutupi garis SL, jadi hanya yang belum lolos disebut. */
+              <p>
+                {shown.factors.filter((f) => f.status === "pass").length} dari {shown.factors.length} faktor lolos
+                {shown.factors.some((f) => f.status !== "pass")
+                  ? `. Belum: ${shown.factors
+                      .filter((f) => f.status !== "pass")
+                      .map((f) => f.label)
+                      .join(", ")}`
+                  : ""}
+                .
+              </p>
+            ) : shown.factors?.length ? (
               <ul className="nx-factors" aria-label="Faktor konfirmasi">
                 {shown.factors.map((f) => (
                   <li key={f.id} data-status={f.status}>
                     <i aria-hidden>{statusGlyph[f.status]}</i>
                     <b>{f.label}</b>
-                    {dense ? null : <span>{f.detail}</span>}
+                    <span>{f.detail}</span>
                   </li>
                 ))}
               </ul>
@@ -228,7 +240,7 @@ export function useSetups({
   /* Ruang di balik SL disediakan untuk kartunya, supaya kartu tidak menutupi label dan penanda. Di balik TP ada
      ruang untuk namanya. */
   const fit = shown
-    ? [shown.tp + (shown.tp - shown.sl) * (dense ? 0.12 : 0.08), shown.sl - (shown.tp - shown.sl) * (dense ? 0.72 : 0.46)]
+    ? [shown.tp + (shown.tp - shown.sl) * (dense ? 0.12 : 0.08), shown.sl - (shown.tp - shown.sl) * (dense ? (shown.factors?.length ? 1 : 0.72) : 0.46)]
     : [];
   return { shown, fit, aged, layer };
 }

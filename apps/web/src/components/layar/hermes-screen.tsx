@@ -9,13 +9,12 @@ import { Screen } from "@/components/akun/frame";
 import {
   expandHermesCommand,
   HERMES_COMMANDS,
-  HERMES_MAX_IMAGES,
   hermesChatApi,
-  readImageFilesAsDataUrls,
   streamHermesChat,
   type HermesActionResult,
   type HermesChatTurn,
 } from "@/lib/api/hermes-chat";
+import { HERMES_MAX_IMAGES, readImageFilesAsDataUrls } from "@/lib/chat-images";
 import { useOffline } from "@/lib/desk/views";
 
 interface Msg extends HermesChatTurn {

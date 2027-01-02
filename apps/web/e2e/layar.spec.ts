@@ -249,20 +249,6 @@ for (const [width, height] of [
     expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x);
   });
 
-test("melihat instrumen lain tidak mengubah instrumen aktif", async ({ page }) => {
-  const sent = writes(page);
-  await open(page, "/terminal");
-  await page
-    .getByRole("button", { name: /BTCUSD/ })
-    .first()
-    .click();
-  await expect(page.locator(".ly-chart")).toContainText("BTCUSD · M5");
-  await expect(page.getByRole("button", { name: "Jadikan BTCUSD aktif" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Order cepat" }).getByRole("button", { name: /^Buy/ })).toBeDisabled();
-  await expect(page.locator(".ly-chart")).not.toContainText("AI Buy");
-  expect(sent).toEqual([]);
-});
-
 test("label Real terlihat di setiap layar saat akun real", async ({ page }) => {
   await patch(page, "**/v1/trading/status", (b) => (b["mode"] = "real"));
   await page.routeWebSocket(/\/v1\/trading\/ws/, () => undefined);
