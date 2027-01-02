@@ -333,15 +333,38 @@ test("pengaturan bot: instrumen, AI Autopilot per bot, jeda, dan mati", async ({
   for (const c of writes(mock)) expect(c.body["confirmLive"] ?? false).toBe(false);
 });
 
-test("membuka instrumen lain menjadikannya aktif, juga saat masih ada posisi, lalu order memakainya", async ({ page, mock }) => {
+test("menjadikan instrumen aktif: konfirmasi, batal, penolakan, lalu berhasil walau masih ada posisi", async ({ page, mock }) => {
   await open(page, "/terminal", PHONE);
   await page.locator(".ly-pick").click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /BTCUSD/ })
     .click();
+  await expect(page.locator(".ly-pick")).toContainText("Hanya dilihat");
+  await expect(quick(page, "Buy")).toBeDisabled();
+  const ask = page.getByRole("alertdialog");
+  const start = () => page.getByRole("button", { name: "Jadikan BTCUSD aktif" }).click();
+  const confirm = () => ask.getByRole("button", { name: "Jadikan aktif" }).click();
+  await start();
+  await expect(ask).toContainText("Posisi dan pending order yang sudah ada tidak berubah.");
+  await ask.getByRole("button", { name: "Batal" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(writes(mock)).toEqual([]);
+
+  mock.edit((s) => (s.pinned = true));
+  await start();
+  await confirm();
+  await expect(toast(page)).not.toHaveText("");
+  await expect(quick(page, "Buy")).toBeDisabled();
+
+  mock.edit((s) => {
+    expect(s.positions.length).toBeGreaterThan(0);
+    s.pinned = false;
+  });
+  if (!(await ask.count())) await start();
+  await confirm();
+  await expect(toast(page)).toHaveText("Instrumen aktif: BTCUSD.");
   await expect(quick(page, "Buy")).toBeEnabled();
-  expect(writes(mock).map((c) => [c.method, c.path, c.body["instrument"]])).toEqual([["PUT", "/trading/instrument", "BTCUSD"]]);
   await quick(page, "Buy").click();
   await expect.poll(() => writes(mock).at(-1)).toMatchObject({ path: "/trading/positions", body: { instrument: "BTCUSD" } });
 });

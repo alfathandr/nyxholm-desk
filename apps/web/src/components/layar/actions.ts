@@ -317,6 +317,31 @@ export function useActions() {
         seen: () => !pendings().some((o) => o.id === id),
       });
 
+    const activate = (sym: Symbol4) => {
+      const from = symbolOf(status()?.instrument);
+      open({
+        kind: "confirm",
+        title: `Jadikan ${sym} aktif?`,
+        body: `Instrumen aktif berlaku untuk seluruh sistem. Order manual${admin ? ", chart utama, dan AI Autopilot" : " dan chart utama"} pindah ke instrumen ini. Posisi dan pending order yang sudah ada tidak berubah.`,
+        facts: [
+          { label: "Sekarang", value: from ?? "-" },
+          { label: "Menjadi", value: sym },
+        ],
+        confirmLabel: "Jadikan aktif",
+        danger: false,
+        run: () =>
+          act({
+            slot: slots.account,
+            sig: `instrumen:${sym}`,
+            send: (key) => tradingApi.setInstrument(sym, key),
+            done: `Instrumen aktif: ${sym}.`,
+            unsure: "Periksa instrumen aktif di Terminal.",
+            seen: () => symbolOf(status()?.instrument) === sym,
+            all: true,
+          }),
+      });
+    };
+
     const uses = admin ? "Order, chat AI, dan bot" : "Order dan bot";
     const accountsNow = () => qc.getQueryData<Awaited<ReturnType<typeof accountsApi.list>>>(keys.accounts);
     const pickProfile = (p: { id: string; name: string; detail: string }) => {
@@ -685,6 +710,7 @@ export function useActions() {
       editOrder,
       breakeven,
       cancel,
+      activate,
       pickProfile,
       toggleBot,
       toggleAi,

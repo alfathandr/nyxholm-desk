@@ -538,7 +538,7 @@ Semua di mesin uji dengan Exness tiruan, 2 Januari 2027.
 | `pytest` engine | 959 lulus, 1 gagal | 981 lulus |
 | `go test -race ./...` gateway | lulus | lulus |
 | Unit web | 234 lulus | 238 lulus |
-| `pnpm e2e` | 215 lulus, 29 gagal | 246 lulus, 2 gagal karena gambar kartu bagikan belum selesai saat difoto. Waktu tunggunya diperbaiki dan 6 test galeri lulus, tetapi 248 test belum diulang sekaligus |
+| `pnpm e2e` | 215 lulus, 29 gagal | lulus di CI, ketiga bagian (`24e679f`) |
 | `scripts/uji-gateway.sh` | 11 lulus, 2 gagal | 13 lulus |
 | `uji-pemulihan.sh` | gagal | 65 tabel sama persis |
 | `uji-stack.sh` | belum dijalankan | lulus: deploy web saja mengganti satu container, proses engine tetap sama, rollback kembali, engine mati dikabarkan pada pemeriksaan kedua |
@@ -549,6 +549,6 @@ Semua di mesin uji dengan Exness tiruan, 2 Januari 2027.
 - Pemantau luar sungguhan. Test memakai penerima lokal.
 - Rapor sinyal dengan candle Exness asli, termasuk lamanya dan pemakaian kuota candle.
 
-### Perlu keputusan pemilik
+### Konfirmasi instrumen aktif
 
-`CLAUDE.md` menyebut melihat instrumen lain tidak mengubah instrumen aktif, dan menjadikannya aktif memakai konfirmasi. Sejak `e37b514` membuka instrumen langsung mengaktifkannya tanpa konfirmasi. Kode dibiarkan, dan test mengikuti kode.
+Keputusan pemilik, 2 Januari 2027: konfirmasi dikembalikan. Membuka instrumen hanya melihatnya ("Hanya dilihat", Buy dan Sell nonaktif), dan "Jadikan aktif" adalah langkah terpisah dengan konfirmasi. Sejak `e37b514` membuka instrumen langsung mengaktifkannya. Yang dipertahankan dari `e37b514`: instrumen bisa diganti walau masih ada posisi atau pending order, yang tidak ikut berubah.

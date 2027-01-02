@@ -609,7 +609,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       }
       if (is("PUT", "instrument")) {
         if (!sample.isSym(body["instrument"])) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");
-        if (s.pinned) throw new Problem(503, "engine_unavailable", "Instrumen tetap di mock bersama");
+        if (s.pinned) throw new Problem(422, "invalid_instrument", "Instrumen tetap di mock ini");
         s.instrument = body["instrument"];
         s.price = sample.MARKET[s.instrument].last;
         return status();

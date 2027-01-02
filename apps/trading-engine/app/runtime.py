@@ -3919,7 +3919,7 @@ class TradingRuntime:
         return self.real if self.real is not None else self.no_account
 
     async def set_instrument(self, instrument: str) -> TradingStatus:
-        """Switch the active trading instrument seamlessly (follows the chart the user opens)."""
+        """Switch the active instrument. Open positions and pending orders stay as they are."""
         if not is_supported_instrument(instrument):
             supported = ", ".join(SUPPORTED_INSTRUMENTS)
             raise ValueError(
