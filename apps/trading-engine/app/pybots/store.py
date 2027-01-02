@@ -25,6 +25,8 @@ from app.domain import utc_now
 if TYPE_CHECKING:
     from app.ledger.store import TradingStore
 
+KEEP_TESTS = 20
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS python_bot_configs (
     bot_id TEXT PRIMARY KEY,
@@ -197,6 +199,23 @@ CREATE TABLE IF NOT EXISTS python_bot_settings (
 );
 CREATE OR REPLACE VIEW python_bot_trades AS
     SELECT * FROM python_bot_positions WHERE status = 'closed';
+CREATE TABLE IF NOT EXISTS python_bot_tests (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    days BIGINT NOT NULL,
+    created_at TEXT NOT NULL,
+    result_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_python_bot_tests ON python_bot_tests(account_key, bot_id, id);
+CREATE TABLE IF NOT EXISTS signal_reports (
+    account_key TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    PRIMARY KEY (account_key, instrument)
+);
 """
 
 POSITION_COLUMNS = (
@@ -272,6 +291,60 @@ class PyBotStore:
         self._store = store
         with store.connect() as conn:
             conn.executescript(SCHEMA)
+
+    # -- tests on past candles ------------------------------------------------------------------
+
+    def add_test(self, account_key: str, result: dict[str, Any]) -> None:
+        """Keep a bot's test. Only the newest ``KEEP_TESTS`` of each bot stay."""
+        bot = result["botId"]
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO python_bot_tests (account_key, bot_id, instrument, days, created_at, "
+                "result_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (account_key, bot, result["instrument"], result["days"], _now(),
+                 json.dumps(result, ensure_ascii=False)),
+            )  # fmt: skip
+            conn.execute(
+                "DELETE FROM python_bot_tests WHERE account_key = ? AND bot_id = ? AND id NOT IN ("
+                "SELECT id FROM python_bot_tests WHERE account_key = ? AND bot_id = ? "
+                "ORDER BY id DESC LIMIT ?)",
+                (account_key, bot, account_key, bot, KEEP_TESTS),
+            )
+
+    def tests(self, account_key: str, bot: str) -> list[dict[str, Any]]:
+        """Newest first."""
+        with self._store.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, created_at, result_json FROM python_bot_tests "
+                "WHERE account_key = ? AND bot_id = ? ORDER BY id DESC",
+                (account_key, bot),
+            ).fetchall()
+        return [
+            {**json.loads(r["result_json"]), "id": int(r["id"]), "testedAt": r["created_at"]}
+            for r in rows
+        ]
+
+    def forget_tests(self, bot: str) -> None:
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM python_bot_tests WHERE bot_id = ?", (bot,))
+
+    def save_report(self, account_key: str, instrument: str, result: dict[str, Any]) -> None:
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO signal_reports (account_key, instrument, created_at, result_json) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (account_key, instrument) DO UPDATE SET "
+                "created_at = excluded.created_at, result_json = excluded.result_json",
+                (account_key, instrument, _now(), json.dumps(result, ensure_ascii=False)),
+            )
+
+    def reports(self, account_key: str) -> list[dict[str, Any]]:
+        with self._store.connect() as conn:
+            rows = conn.execute(
+                "SELECT created_at, result_json FROM signal_reports WHERE account_key = ? "
+                "ORDER BY created_at DESC",
+                (account_key,),
+            ).fetchall()
+        return [{**json.loads(r["result_json"]), "testedAt": r["created_at"]} for r in rows]
 
     # -- config ---------------------------------------------------------------------------------
 

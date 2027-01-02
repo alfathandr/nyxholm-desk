@@ -72,6 +72,7 @@ from app.pybots.market import MarketDataHub, Quote
 from app.pybots.regime import RegimeSnapshot, SharedRegimeEngine
 from app.pybots.replay import ReplayDesk
 from app.pybots.rules import Program
+from app.pybots.signals import SignalDesk
 from app.pybots.store import PyBotStore
 from app.pybots.strategies import (
     ENTRY,
@@ -212,6 +213,7 @@ class PyBotsEngine:
         self.custom = CustomBots(runtime.store)
         self.hub = MarketDataHub(runtime)
         self.replay = ReplayDesk(self)
+        self.signals = SignalDesk(self)
         self.regime = SharedRegimeEngine(self.hub)
         self.bridge = ExecutionBridge(runtime, self.store)
         self._configs: dict[str, tuple[BotConfig, int]] = {}
