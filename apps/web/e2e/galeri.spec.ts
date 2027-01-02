@@ -24,7 +24,16 @@ async function shot(page: Page, url: string, theme: string) {
   }, theme);
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(url.includes("Share") ? 500 : 120);
-  return page.screenshot({ fullPage: true, animations: "disabled" });
+  const take = () => page.screenshot({ fullPage: true, animations: "disabled" });
+  let now = await take();
+  /* Kartu bagikan digambar ke kanvas dan bisa lebih lama di mesin yang sibuk, jadi ditunggu sampai tidak berubah lagi. */
+  for (let i = 0; url.includes("Share") && i < 20; i++) {
+    await page.waitForTimeout(250);
+    const next = await take();
+    if (next.equals(now)) break;
+    now = next;
+  }
+  return now;
 }
 
 /** Bagian piksel yang berbeda jelas (jumlah selisih RGB lebih dari 60), dan gambar berdampingan. */

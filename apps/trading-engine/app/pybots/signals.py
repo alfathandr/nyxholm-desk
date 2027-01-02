@@ -40,8 +40,7 @@ LIMITATIONS = [
     "Dinding order book ikut menilai pola di chart, tetapi riwayatnya tidak ada. Nilai pola di "
     "sini bisa sedikit berbeda dari yang pernah tampil.",
     "Jadwal berita lama bisa tidak lengkap, jadi sebagian pola di dekat berita ikut terhitung.",
-    "Komisi dan selisih harga saat Stop Loss kena ikut dihitung. Swap tidak, karena Exness tidak "
-    "menyebut satuannya.",
+    "Swap tidak dihitung, karena Exness tidak menyebut satuannya.",
     "Pola diikuti paling lama 48 candle dan pindah ke harga entry setelah untung 1R, sama dengan "
     "kotak setup di chart. Rekomendasi Entry diikuti paling lama 4 jam.",
     "Bila Stop Loss dan Take Profit tersentuh di candle yang sama, dihitung kena Stop Loss.",
