@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Uji nyata berkas deploy: seluruh stack di belakang Traefik, dengan skrip yang sama seperti di VPS.
-# Memeriksa akses hanya dari Cloudflare, login lewat HTTPS, engine, batas jaringan, cadangan, pemulihan, dan rollback.
+# Memeriksa akses hanya dari Cloudflare, login lewat HTTPS, engine, batas jaringan, deploy tampilan saja, rollback,
+# kabar ke pemantau, cadangan, dan pemulihan.
 # Butuh Docker, age, rclone, curl, python3, dan tiga image: uji-web, uji-gateway, uji-trading-engine.
 # Memakai nama container dan volume yang sama dengan produksi, jadi menolak berjalan bila salah satunya sudah ada.
 set -euo pipefail
 akar="$(cd "$(dirname "$0")/../.." && pwd)"
-PORT=18443 REG=127.0.0.1:15000 HOST=trade.alfathandr.tech
+PORT=18443 REG=127.0.0.1:15000 HOST=trade.alfathandr.tech PANTAU=127.0.0.1:18444
+SOKET="${DOCKER_HOST:-unix:///var/run/docker.sock}"; SOKET="${SOKET#unix://}"
 
 [[ -z "$(docker ps -aq --filter name=nyxholm)" && -z "$(docker volume ls -q --filter name=nyxholm)" ]] ||
   { echo "ada container atau volume Nyxholm di mesin ini, uji dibatalkan" >&2; exit 1; }
@@ -16,6 +18,7 @@ cp -r "$akar/deploy" "$kerja/deploy"
 rm -rf "$kerja/deploy/secrets" "$kerja/deploy/cadangan" "$kerja/deploy/.env"
 cd "$kerja/deploy"
 bersih() {
+  if [[ -n "${pemantau:-}" ]]; then kill "$pemantau" 2>/dev/null || true; fi
   NYXTRADE_TAG=x docker compose down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   docker rm -f nyxdesk_uji_traefik nyxdesk_uji_registry >/dev/null 2>&1 || true
   docker network rm proxy_net >/dev/null 2>&1 || true
@@ -37,16 +40,18 @@ langkah "Traefik dan registry"
 docker network create proxy_net >/dev/null
 docker run -d --name nyxdesk_uji_registry -p "$REG:5000" registry:2 >/dev/null
 docker run -d --name nyxdesk_uji_traefik --network proxy_net -p "127.0.0.1:$PORT:443" \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro traefik:v3.6 \
+  -v "$SOKET:/var/run/docker.sock:ro" traefik:v3.6 \
   --providers.docker=true --providers.docker.exposedbydefault=false --entrypoints.websecure.address=:443 \
   --certificatesresolvers.myresolver.acme.caserver=https://127.0.0.1:1/ --certificatesresolvers.myresolver.acme.tlschallenge=true \
   --certificatesresolvers.myresolver.acme.storage=/acme.json >/dev/null
 # "rusak" berbeda hanya pada gateway, yang langsung mati saat dinyalakan.
 printf 'FROM busybox:1.37\nENTRYPOINT ["false"]\n' | docker build -q -t uji-gateway-rusak - >/dev/null
+# "tampilan" berbeda hanya pada web.
+printf 'FROM uji-web\nLABEL uji=tampilan\n' | docker build -q -t uji-web-tampilan - >/dev/null
 tunggu registry 200 curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://$REG/v2/"
 for n in web gateway trading-engine; do
-  for t in baik rusak; do
-    asal="uji-$n"; if [[ $n-$t = gateway-rusak ]]; then asal=uji-gateway-rusak; fi
+  for t in baik tampilan rusak; do
+    asal="uji-$n"; case "$n-$t" in gateway-rusak | web-tampilan) asal="uji-$n-$t" ;; esac
     docker tag "$asal" "$REG/nyxholm-desk-$n:$t"
     docker push -q "$REG/nyxholm-desk-$n:$t" >/dev/null
   done
@@ -123,14 +128,58 @@ docker compose exec -T desk-engine python -m app.cocokkan | tee "$kerja/cocok.tx
 grep -q '^engine ' "$kerja/cocok.txt" || gagal "cocokkan tidak menemukan engine"
 ./scripts/ukur.sh; ./scripts/ukur.sh; ./scripts/ukur.sh ringkas
 
+langkah "deploy tampilan saja"
+# Pola uvicor[n] tidak cocok dengan perintah grep itu sendiri.
+nyala() { docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Pid}}' "nyxholm_desk_$1"; }
+proses_engine() { docker compose exec -T desk-engine sh -c 'grep -lz "uvicor[n]" /proc/[0-9]*/cmdline' 2>/dev/null | sort; }
+sebelum="$(nyala db; nyala gateway; nyala engine; proses_engine)"; web_lama="$(nyala web)"
+./scripts/deploy.sh tampilan | tee "$kerja/tampilan.log"
+grep -q "^diganti: web. Isinya sama: gateway engine$" "$kerja/tampilan.log" || gagal "yang diganti bukan hanya web"
+sama "container selain web" "$(nyala db; nyala gateway; nyala engine; proses_engine)" "$sebelum"
+[[ "$(nyala web)" != "$web_lama" ]] || gagal "web tidak diganti"
+tunggu "halaman setelah deploy tampilan" 200 status "https://$HOST:$PORT/login"
+
 langkah "rollback"
+engine_lama="$(nyala engine; proses_engine)"
 if DEPLOY_TUNGGU=60 ./scripts/deploy.sh rusak >"$kerja/rusak.log" 2>&1; then gagal "deploy rusak dianggap berhasil"; fi
-grep -q "kembali ke baik selesai" "$kerja/rusak.log" || { cat "$kerja/rusak.log"; gagal "tidak kembali ke versi lama"; }
-sama "tag setelah rollback" "$(sed -n 's/^NYXTRADE_TAG=//p' .env)" baik
+grep -q "kembali ke tampilan selesai" "$kerja/rusak.log" || { cat "$kerja/rusak.log"; gagal "tidak kembali ke versi lama"; }
+sama "tag setelah rollback" "$(sed -n 's/^[A-Z]*_TAG=//p' .env | tr '\n' ' ')" "tampilan tampilan baik baik "
+sama "engine selama deploy rusak" "$(nyala engine; proses_engine)" "$engine_lama"
 tunggu "halaman setelah rollback" 200 status "https://$HOST:$PORT/login"
 
-langkah "cadangan dan pemulihan"
+langkah "kabar ke pemantau"
+python3 - "${PANTAU#*:}" "$kerja/kabar" <<'PY' &
+import http.server, sys
+class Kabar(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        isi = self.rfile.read(int(self.headers["Content-Length"])).decode().replace("\n", "; ")
+        with open(sys.argv[2], "a") as f: f.write(f"{self.path} {isi}\n")
+        self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Kabar).serve_forever()
+PY
+pemantau=$!
+: > "$kerja/kabar"
+sed -i "s|^PANTAU_URL=.*|PANTAU_URL=http://$PANTAU/uji|" .env
+# Isi disk mesin uji tidak boleh menentukan hasilnya.
+export DISK_PERSEN=101 NO_PROXY="127.0.0.1" no_proxy="127.0.0.1"
+kabar() { tail -n 1 "$kerja/kabar"; }
+for _ in 1 2; do if ./scripts/detak.sh; then gagal "tanpa cadangan dianggap baik"; fi; done
+sama "kabar tanpa cadangan" "$(cat "$kerja/kabar")" "/uji/fail belum ada cadangan yang tercatat"
 ./scripts/cadangkan.sh
+./scripts/detak.sh || gagal "stack sehat dianggap bermasalah"
+sama "kabar sehat" "$(kabar)" "/uji baik"
+if DISK_PERSEN=0 PANTAU_URL="" ./scripts/detak.sh 2>"$kerja/disk.txt"; then gagal "disk penuh dianggap baik"; fi
+grep -q "disk terisi" "$kerja/disk.txt" || gagal "disk penuh tidak disebut"
+./scripts/detak.sh
+docker stop nyxholm_desk_engine >/dev/null
+if ./scripts/detak.sh; then gagal "engine mati dianggap baik"; fi
+sama "kegagalan pertama belum dikabarkan" "$(kabar)" "/uji baik"
+if ./scripts/detak.sh; then gagal "engine mati dianggap baik"; fi
+[[ "$(kabar)" = "/uji/fail container engine: exited"*"; keadaan engine tidak terbaca" ]] || gagal "kabar engine mati: $(kabar)"
+docker start nyxholm_desk_engine >/dev/null
+
+langkah "pemulihan"
 docker compose down --timeout 20 >/dev/null 2>&1
 docker volume rm nyxholm_desk_db nyxholm_desk_engine >/dev/null
 cp secrets/kek "$kerja/kek" 2>/dev/null || sudo cp secrets/kek "$kerja/kek"

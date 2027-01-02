@@ -3,3 +3,5 @@
 40 18 * * * cd "$HOME/docker-deployment/nyxholm-desk" && ./scripts/cadangkan.sh >> cadangan.log 2>&1
 # Pencatatan memori selama masa uji. Hapus baris ini setelah Fase 7.
 */5 * * * * cd "$HOME/docker-deployment/nyxholm-desk" && ./scripts/ukur.sh >> ukuran.log 2>&1
+# Kabar tiap menit ke pemantau di luar VPS. Alamatnya dibaca dari PANTAU_URL di .env.
+* * * * * cd "$HOME/docker-deployment/nyxholm-desk" && ./scripts/detak.sh 2>> detak.log

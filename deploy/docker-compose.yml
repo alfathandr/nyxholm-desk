@@ -4,6 +4,7 @@
 # Berdampingan dengan stack Nyxholm lama tanpa menyentuhnya. Di proxy_net, nama service menjadi alamat yang terlihat
 # oleh semua stack, jadi semuanya berawalan desk-. Service bernama "gateway" di sini akan ikut menerima permintaan
 # yang ditujukan ke gateway Nyxholm lama.
+# Tag per service diisi deploy.sh. Image yang isinya sama memakai tag lamanya, jadi containernya tidak dinyalakan ulang.
 name: nyxholm-desk
 
 x-hardened: &hardened
@@ -40,12 +41,12 @@ services:
 
   desk-gateway:
     <<: *hardened
-    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-gateway:${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-gateway:${GATEWAY_TAG:-${NYXTRADE_TAG:?diisi oleh scripts/deploy.sh, misalnya sha-<commit>}}
     container_name: nyxholm_desk_gateway
     depends_on: { desk-db: { condition: service_healthy } }
     environment:
       NYX_ENV: prod
-      NYX_VERSION: ${NYXTRADE_TAG}
+      NYX_VERSION: ${GATEWAY_TAG:-${NYXTRADE_TAG}}
       NYX_HTTP_ADDR: ":8080"
       NYX_APP_ORIGIN: https://${APP_HOST:?isi APP_HOST di .env}
       NYX_LOG_LEVEL: ${NYX_LOG_LEVEL:-info}
@@ -88,7 +89,7 @@ services:
   # Satu container, satu proses engine per pengguna. Tidak punya akses internet: semua keluar lewat gateway.
   desk-engine:
     <<: *hardened
-    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-trading-engine:${NYXTRADE_TAG}
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-trading-engine:${ENGINE_TAG:-${NYXTRADE_TAG}}
     container_name: nyxholm_desk_engine
     init: true
     depends_on: { desk-gateway: { condition: service_healthy } }
@@ -111,7 +112,7 @@ services:
 
   desk-web:
     <<: *hardened
-    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-web:${NYXTRADE_TAG}
+    image: ${NYXDESK_REGISTRY:-ghcr.io/alfathandr}/nyxholm-desk-web:${WEB_TAG:-${NYXTRADE_TAG}}
     container_name: nyxholm_desk_web
     tmpfs: ["/tmp:size=16m,mode=1777"]
     networks: [proxy_net]

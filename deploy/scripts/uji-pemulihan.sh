@@ -32,7 +32,7 @@ isi_tabel() { # sidik jari setiap tabel di setiap skema
   $PG_JALANKAN psql -X -U postgres -d nyxholm -At <<'SQL'
 SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM %I.%I t;',
               schemaname || '.' || tablename || ' milik ' || tableowner, schemaname, tablename)
-FROM pg_tables WHERE schemaname = 'app' OR schemaname LIKE 'engine\_%' ORDER BY 1 \gexec
+FROM pg_tables WHERE (schemaname = 'app' AND tablename <> 'backups') OR schemaname LIKE 'engine\_%' ORDER BY 1 \gexec
 SQL
 }
 gateway() { # berkas url; menyalakan gateway asli, meminta daftar engine seperti pengawas, lalu mematikannya
@@ -90,7 +90,8 @@ INSERT INTO exness_accounts (id, alias, account_id, sealed_api_key, sealed_api_s
 SQL
 gateway "$RAHASIA_DIR/app_database_url"
 berkas_engine
-admin=engine_0000a; teman=engine_0000b
+# Admin tanpa akun memakai engine atas namanya sendiri, selebihnya satu engine per akun Exness.
+admin=engine_0000a; teman=engine_x
 for s in engine_admin engine_teman; do
   engine "$RAHASIA_DIR/${s}_database_url" "
 for i in range(50): store.append_audit('uji', {'i': i, 'teks': 'é \u20ac % \' \\\\\\\\ baris\nbaru', 'siapa': '$s'})
@@ -109,6 +110,9 @@ psql -X -q "$url" -c "SELECT 1 FROM audit_ledger LIMIT 1" >/dev/null || gagal "e
 
 "$akar/deploy/scripts/cadangkan.sh"
 berkas="$(ls "$kerja"/luar/nyxholm-*.sql.gz.age)"
+# Dicatat setelah selesai, jadi catatan ini tidak ikut di dalam cadangannya sendiri.
+tercatat="$($PG_JALANKAN psql -X -U postgres -d nyxholm -Atc "SELECT bytes FROM app.backups WHERE finished_at > extract(epoch FROM now()) - 60")"
+[[ "$tercatat" = "$(stat -c %s "$berkas")" ]] || gagal "waktu cadangan tidak tercatat: '$tercatat'"
 if grep -aqE "CREATE|SCRAM|audit" "$berkas"; then gagal "isi cadangan terbaca"; fi
 sebelum="$(isi_tabel)"
 for t in app.schema_migrations "$admin.audit_ledger" "$teman.risk_limits"; do
