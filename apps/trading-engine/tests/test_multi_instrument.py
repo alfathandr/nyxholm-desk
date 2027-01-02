@@ -198,7 +198,7 @@ def test_eurusd_five_digit_quote_spread_and_infer_digits() -> None:
     assert q_from_pts.spread_usd == "0.00012"
 
 
-def test_put_instrument_switches_persists_adapts_and_blocks_on_open_exposure(
+def test_put_instrument_switches_persists_adapts_and_keeps_open_exposure(
     tmp_path: Path,
 ) -> None:
     client, rt = _make_app(tmp_path)
@@ -260,11 +260,14 @@ def test_put_instrument_switches_persists_adapts_and_blocks_on_open_exposure(
     assert len(positions) == 1
     assert positions[0].instrument == "EURUSD"
 
-    # Switching while a position is open -> 409 Conflict
-    r_conflict_pos = client.put("/v1/trading/instrument", json={"instrument": "BTCUSD"})
-    assert r_conflict_pos.status_code == 409
+    # The chart may move on while a position is open; the position stays as it is
+    r_open = client.put("/v1/trading/instrument", json={"instrument": "BTCUSD"})
+    assert (r_open.status_code, r_open.json()["instrument"]) == (200, "BTCUSD")
+    assert client.put("/v1/trading/instrument", json={"instrument": "EURUSD"}).status_code == 200
+    asyncio.run(rt.market_data.publish_tick(_tick("EURUSD", "1.08510", "1.08520", digits=5)))
+    kept = asyncio.run(rt.demo.list_positions(rt.market_data.latest_tick))
+    assert [(p.id, p.instrument) for p in kept] == [(positions[0].id, "EURUSD")]
 
-    # Close the position -> switching succeeds again
     asyncio.run(
         rt.close_position_guarded(
             positions[0].id,
@@ -273,8 +276,7 @@ def test_put_instrument_switches_persists_adapts_and_blocks_on_open_exposure(
         )
     )
 
-    # Owner enables pending orders for EURUSD (non-gold); then a pending limit order blocks
-    # switching with 409 Conflict
+    # Owner enables pending orders for EURUSD (non-gold); a pending order survives a switch too
     rt.store.update_risk_limits(
         rt.store.get_risk_limits(instrument="EURUSD").model_copy(
             update={"allow_pending_orders": True}
@@ -294,11 +296,11 @@ def test_put_instrument_switches_persists_adapts_and_blocks_on_open_exposure(
         )
     )
     assert ord_decision.allowed and ord_ack is not None
-    r_conflict_ord = client.put("/v1/trading/instrument", json={"instrument": "XAUUSD"})
-    assert r_conflict_ord.status_code == 409
+    assert client.put("/v1/trading/instrument", json={"instrument": "XAUUSD"}).status_code == 200
+    assert ord_ack.order_id in [o.id for o in asyncio.run(rt.demo.list_orders())]
+    assert client.put("/v1/trading/instrument", json={"instrument": "EURUSD"}).status_code == 200
 
-    # Cancel the pending order -> switching to XAUUSD succeeds and clears MarketDataGateway
-    assert ord_ack.order_id is not None
+    # Switching to an instrument without a price clears MarketDataGateway
     asyncio.run(rt.cancel_order_guarded(ord_ack.order_id, source="manual"))
     r_ok = client.put("/v1/trading/instrument", json={"instrument": "XAUUSD"})
     assert r_ok.status_code == 200
