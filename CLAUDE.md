@@ -15,7 +15,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 7. Hak akses diperiksa di gateway. Menyembunyikan tombol tidak cukup. Pengguna hanya bisa mencapai engine, akun, dan riwayatnya sendiri, dan engine ditentukan dari sesi, bukan dari parameter.
 8. Fitur berbiaya AI hanya untuk `admin`. Proses engine milik `user` tidak menerima alamat atau kunci AI.
 9. Jangan menyimpan token di `localStorage`, dan jangan mematikan verifikasi TLS. Rahasia tidak masuk Git, log, bundle klien, atau `NEXT_PUBLIC_*`.
-10. Push ke `main`, termasuk merge PR, otomatis men-deploy produksi dan menyalakan ulang engine semua pengguna (keputusan pemilik, 28 Desember 2026). Tidak ada workflow CI, jadi jalankan test sebelum meminta merge. Merge dilakukan pemilik.
+10. Push ke `main`, termasuk merge PR, otomatis men-deploy produksi (keputusan pemilik, 28 Desember 2026). Hanya bagian yang isinya berubah yang dinyalakan ulang. Perubahan di `apps/trading-engine` menyalakan ulang engine semua pengguna, jadi sebutkan di PR. `ci.yml` menjalankan test di PR dan tidak menahan deploy, jadi lihat hasilnya sebelum meminta merge. Merge dilakukan pemilik.
 
 ## Batas aplikasi
 
@@ -61,6 +61,7 @@ Path `src/`, `e2e/`, dan `docs/desain/` di bawah ini relatif ke `apps/web`.
 - Tampilkan `currentActivity` apa adanya tanpa emoji. Jangan membuat langkah, persentase, atau animasi berpikir palsu.
 - Bot impor hanya data JSON yang dibaca `app/pybots/custom.py` dan `rules.py`. Jangan pernah menjalankan kode dari pengguna. Batasnya 5 tersimpan dan 2 aktif, diperiksa engine, dan izinnya (`custom`) diperiksa gateway.
 - Alarm harga dan peringatan margin hanya memberi tahu, tidak pernah mengirim order atau menutup posisi.
+- Hasil uji dan rapor sinyal selalu setelah biaya (spread, slippage, komisi), menyebut jumlah trade, dan menyebut yang tidak dihitung (swap). Sampel di bawah batas ditulis belum cukup.
 - Uji data lampau (`app/pybots/replay.py`) tidak mengirim order dan tidak mengubah status bot. Keterbatasannya selalu bisa dibaca di layar, dan hasil dengan sedikit trade disebut belum bisa menjadi pegangan.
 - Menghapus pengguna tidak menutup posisinya di Exness, dan layar harus mengatakannya sebelum tombol ditekan.
 - Setiap batas risiko boleh dimatikan pengguna. Jangan mewajibkannya lagi saat bot dinyalakan.
