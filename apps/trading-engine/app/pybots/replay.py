@@ -12,6 +12,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -20,8 +21,8 @@ import httpx
 from app.exness.errors import ExnessError, ExnessRateLimitError
 from app.exness.rate_limit import Priority
 from app.exness.rate_limit import priority as request_priority
-from app.instruments import normalize_instrument
-from app.pybots import insights, lab
+from app.instruments import is_supported_instrument, normalize_instrument
+from app.pybots import evaluate, insights, lab
 from app.pybots.config import effective_config
 from app.pybots.indicators import Bar
 from app.pybots.market import TF_SECONDS, parse_bars
@@ -46,7 +47,9 @@ LIMITATIONS = [
     "Sinyal dan aturan keluar bot diperiksa sekali per menit saat candle M1 ditutup. Bot asli "
     "memeriksanya beberapa detik sekali.",
     "Exness tidak memberi spread masa lalu, jadi spread saat uji dimulai dipakai terus.",
-    "Tidak ada selisih harga eksekusi, order ditolak, swap, atau komisi.",
+    "Komisi memakai tarif akun saat ini. Selisih harga saat Stop Loss kena memakai nilai tengah "
+    "dari trade bot di akun ini, dan dihitung nol selama datanya belum cukup.",
+    "Exness tidak menyebut satuan swap, jadi swap tidak dihitung. Order ditolak juga tidak.",
     "Satu posisi pada satu waktu. Jeda setelah rugi, batas harian, dan jeda berita tidak ikut "
     "dihitung.",
     "Bila Stop Loss dan Take Profit tersentuh di menit yang sama, dihitung kena Stop Loss.",
@@ -64,49 +67,97 @@ class ReplayDesk:
         self._task: asyncio.Task[None] | None = None
         self._cancel = threading.Event()
         self._job: dict[str, Any] | None = None
-        self._last: dict[str, dict[str, Any]] = {}
+        self._errors: dict[str, str] = {}
         self._chunks: OrderedDict[tuple[str, str, str, int], list[Bar]] = OrderedDict()
 
     def view(self, bot: str) -> dict[str, Any]:
-        self._eng._check_bot(bot)  # noqa: SLF001
-        last = self._last.get(bot, {})
+        eng = self._eng
+        eng._check_bot(bot)  # noqa: SLF001
+        tests = eng.store.tests(eng.bridge.account_key("live"), bot)
+        error = self._errors.get(bot)
+        busy = self._job is not None and self._job["botId"] == bot
+        newest = None if busy or error or not tests else dict(tests[0])
+        if newest is not None:
+            newest["live"] = self._live(bot, newest)
+            newest.pop("rs", None)
         return {
             "running": dict(self._job) if self._job else None,
-            "result": last.get("result"),
-            "error": last.get("error"),
+            "result": newest,
+            "error": error,
+            "history": [_short(t) for t in tests],
             "limitations": LIMITATIONS,
         }
 
-    def start(self, bot: str, instrument: str | None, days: int) -> dict[str, Any]:
+    def _live(self, bot: str, test: dict[str, Any]) -> dict[str, Any] | None:
+        """The same bot's real trades since the first tested minute."""
+        since = test.get("from")
+        if not since:
+            return None
+        live, other = evaluate.live_results(
+            self._eng, bot, test["instrument"], since, test.get("configRevision")
+        )
+        out = evaluate.compare_live(test.get("rs") or [], live)
+        return {"verdict": out["verdict"], "results": out["live"], "otherSettings": other}
+
+    def symbol(self, instrument: str | None) -> tuple[str, str]:
+        """Canonical and broker name of an instrument whose candles can be fetched now."""
         from app.pybots.orchestrator import LifecycleError
 
         eng = self._eng
-        eng._check_bot(bot)  # noqa: SLF001
         if self._job is not None:
             raise LifecycleError(409, "replay_running", "Uji lain masih berjalan. Tunggu selesai.")
-        inst = normalize_instrument(instrument or eng.hub.active_instrument())
+        wanted = instrument or eng.hub.active_instrument()
+        if not is_supported_instrument(wanted):
+            raise LifecycleError(422, "invalid_instrument", f"Instrumen {wanted} tidak dikenal.")
+        inst = normalize_instrument(wanted)
         runtime = eng._rt  # noqa: SLF001
         symbol = runtime._symbol_map.get(inst)  # noqa: SLF001
         if runtime.real is None or symbol is None:
             raise LifecycleError(
                 409, "no_history", f"Candle {inst} belum tersedia: akun Exness belum tersambung."
             )
+        return inst, symbol
+
+    def start(self, bot: str, instrument: str | None, days: int) -> dict[str, Any]:
+        eng = self._eng
+        eng._check_bot(bot)  # noqa: SLF001
+        inst, symbol = self.symbol(instrument)
+        account = eng.bridge.account_key("live")
+
+        async def work() -> None:
+            result = await self._replay(bot, inst, symbol, days)
+            eng.store.add_test(account, result)
+
+        self.begin(bot, inst, days, work)
+        return self.view(bot)
+
+    def begin(self, owner: str, inst: str, days: int, work: Callable[[], Awaitable[None]]) -> None:
+        """One heavy calculation at a time. ``owner`` is a bot, or the signal report."""
         self._job = {
-            "botId": bot,
+            "botId": owner,
             "instrument": inst,
             "days": days,
             "phase": "candle",
             "progress": 0.0,
         }
-        self._last.pop(bot, None)
+        self._errors.pop(owner, None)
         self._cancel.clear()
-        self._task = asyncio.create_task(self._run(bot, inst, symbol, days))
-        return self.view(bot)
+        self._task = asyncio.create_task(self._run(owner, inst, work))
+
+    @property
+    def job(self) -> dict[str, Any] | None:
+        return self._job
+
+    def error(self, owner: str) -> str | None:
+        return self._errors.get(owner)
 
     async def cancel(self, bot: str) -> dict[str, Any]:
-        if self._job is not None and self._job["botId"] == bot:
-            await self.stop()
+        await self.stop_job(bot)
         return self.view(bot)
+
+    async def stop_job(self, owner: str) -> None:
+        if self._job is not None and self._job["botId"] == owner:
+            await self.stop()
 
     async def stop(self) -> None:
         self._cancel.set()
@@ -116,52 +167,46 @@ class ReplayDesk:
                 await self._task
 
     def forget(self, bot: str) -> None:
-        self._last.pop(bot, None)
+        self._errors.pop(bot, None)
         if self._job is not None and self._job["botId"] == bot:
             self._cancel.set()
+        self._eng.store.forget_tests(bot)
 
-    async def _run(self, bot: str, inst: str, symbol: str, days: int) -> None:
-        assert self._job is not None
+    async def _run(self, owner: str, inst: str, work: Callable[[], Awaitable[None]]) -> None:
         try:
-            result = await self._replay(bot, inst, symbol, days)
-            self._last[bot] = {"result": result}
+            await work()
         except Cancelled:
             pass
         except ExnessError as exc:
-            self._last[bot] = {"error": f"Exness menolak permintaan candle: {exc}"}
+            self._errors[owner] = f"Exness menolak permintaan candle: {exc}"
         except httpx.TransportError as exc:
-            logger.warning("replay of %s on %s lost Exness: %s", bot, inst, exc)
-            self._last[bot] = {"error": "Exness tidak bisa dihubungi. Coba lagi sebentar."}
+            logger.warning("replay of %s on %s lost Exness: %s", owner, inst, exc)
+            self._errors[owner] = "Exness tidak bisa dihubungi. Coba lagi sebentar."
         except Exception:
-            logger.exception("replay of %s on %s failed", bot, inst)
-            self._last[bot] = {"error": "Uji gagal di server. Coba lagi."}
+            logger.exception("replay of %s on %s failed", owner, inst)
+            self._errors[owner] = "Uji gagal di server. Coba lagi."
         finally:
             self._job = None
             self._task = None
 
-    async def _replay(self, bot: str, inst: str, symbol: str, days: int) -> dict[str, Any]:
-        eng, job = self._eng, self._job
-        assert job is not None
+    async def spread(self, inst: str) -> float:
+        """The spread now. Exness keeps none of the past."""
+        eng = self._eng
         quote = await eng.hub.quote(inst)
         if quote is None:
             with contextlib.suppress(Exception), request_priority(Priority.REPLAY):
                 await eng._rt.refresh_instrument_quote(inst)  # noqa: SLF001
                 quote = await eng.hub.quote(inst)
         if quote is not None and quote.ask > quote.bid:
-            spread = float(quote.ask - quote.bid)
-        else:
-            med = eng.hub.median_spread(inst)
-            spread = float(med) if med and med > 0 else float(insights.pip_price(inst) * 2)
-        until = datetime.now(UTC)
-        since = until - timedelta(days=days)
-        bars = await self._candles(symbol, since, until)
-        first = next((b for b in bars["M1"] if b.t >= since.timestamp()), None)
-        if first is None:
-            return self._nothing(bot, inst, days, "Exness tidak mengirim candle untuk rentang ini.")
-        job.update(phase="uji", progress=0.0)
-        config, revision = eng.config(bot)
-        eff = effective_config(config, inst, eng._account_profile())  # noqa: SLF001
-        lo, hi = float(first.t), bars["M1"][-1].t + 60.0
+            return float(quote.ask - quote.bid)
+        med = eng.hub.median_spread(inst)
+        return float(med) if med and med > 0 else float(insights.pip_price(inst) * 2)
+
+    def stepper(self, lo: float, hi: float) -> Callable[[float], None]:
+        """Called with the time reached: reports progress, stops on request, leaves the processor
+        to the live bots half of the time."""
+        job = self._job
+        assert job is not None
         slice_start = time.perf_counter()
 
         def step(now: float) -> None:
@@ -174,6 +219,27 @@ class ReplayDesk:
                 time.sleep(worked)
                 slice_start = time.perf_counter()
 
+        return step
+
+    def phase(self, name: str) -> None:
+        assert self._job is not None
+        self._job.update(phase=name, progress=0.0)
+
+    async def _replay(self, bot: str, inst: str, symbol: str, days: int) -> dict[str, Any]:
+        eng = self._eng
+        spread = await self.spread(inst)
+        until = datetime.now(UTC)
+        since = until - timedelta(days=days)
+        bars = await self._candles(symbol, since, until)
+        first = next((b for b in bars["M1"] if b.t >= since.timestamp()), None)
+        if first is None:
+            return self._nothing(bot, inst, days, "Exness tidak mengirim candle untuk rentang ini.")
+        self.phase("uji")
+        config, revision = eng.config(bot)
+        eff = effective_config(config, inst, eng._account_profile())  # noqa: SLF001
+        lo, hi = float(first.t), bars["M1"][-1].t + 60.0
+        costs = evaluate.measure_costs(eng, inst)
+        every: list[dict[str, Any]] = []
         out = await asyncio.to_thread(
             lab._replay,  # noqa: SLF001
             bot,
@@ -187,7 +253,9 @@ class ReplayDesk:
             0,
             eng,
             managed=True,
-            step=step,
+            step=self.stepper(lo, hi),
+            costs=costs,
+            every=every,
         )
         return {
             **out,
@@ -196,6 +264,11 @@ class ReplayDesk:
             "days": days,
             "configRevision": revision,
             "assumedSpread": spread,
+            "costs": {**costs.view(), **_paid(every)},
+            "periods": evaluate.periods(
+                every, datetime.fromtimestamp(lo, UTC), datetime.fromtimestamp(hi, UTC)
+            ),
+            "rs": [t["rMultiple"] for t in every],
             "from": datetime.fromtimestamp(lo, UTC).isoformat(),
             "to": datetime.fromtimestamp(hi, UTC).isoformat(),
         }
@@ -211,14 +284,10 @@ class ReplayDesk:
             "note": note,
         }
 
-    async def _candles(
-        self, symbol: str, since: datetime, until: datetime
-    ) -> dict[str, list[Bar]]:
+    async def _candles(self, symbol: str, since: datetime, until: datetime) -> dict[str, list[Bar]]:
         rest = self._eng._rt.real.rest  # noqa: SLF001
         limit = int(
-            rest.rate_limiter.get_operation_constant(
-                "getCandleHistory", "max_candles_per_request"
-            )
+            rest.rate_limiter.get_operation_constant("getCandleHistory", "max_candles_per_request")
             or 1000
         )
         now = until.timestamp()
@@ -309,3 +378,35 @@ class ReplayDesk:
             if self._cancel.is_set():
                 raise Cancelled
             await asyncio.sleep(seconds / steps)
+
+
+def _paid(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the costs took off, and how many trades may have cost a swap on top."""
+    return {
+        "grossPnlUsd": round(sum(t["grossPnlUsd"] for t in trades), 2),
+        "commissionUsd": round(sum(t["commissionUsd"] for t in trades), 2),
+        "slippageUsd": round(sum(t["slippageUsd"] for t in trades), 2),
+        "overnightTrades": sum(
+            evaluate.crosses_rollover(t["openedAt"], t["closedAt"]) for t in trades
+        ),
+    }
+
+
+def _short(test: dict[str, Any]) -> dict[str, Any]:
+    """One line of the list of earlier tests."""
+    s = test.get("summary") or {}
+    return {
+        "id": test["id"],
+        "testedAt": test["testedAt"],
+        "instrument": test["instrument"],
+        "days": test["days"],
+        "configRevision": test.get("configRevision"),
+        "trades": test["trades"],
+        "winRate": s.get("winRate"),
+        "expectancyR": s.get("expectancyR"),
+        "netPnlUsd": s.get("netPnlUsd"),
+        "profitFactor": s.get("profitFactor"),
+        "maxDrawdownUsd": s.get("maxDrawdownUsd"),
+        "sufficientSample": bool(s.get("sufficientSample")),
+        "periods": (test.get("periods") or {}).get("verdict"),
+    }

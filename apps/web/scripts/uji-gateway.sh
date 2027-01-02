@@ -14,7 +14,8 @@ bersih() {
   for p in "${proses[@]}"; do kill "$p" 2>/dev/null || true; done
   wait "${proses[@]}" 2>/dev/null || true
   # Hanya engine yang tercatat di skema ini, supaya database yang dipakai bersama tetap utuh.
-  for e in $(sql -Atc "SELECT 'engine_' || replace(user_id, '-', '') FROM $skema.engines" 2>/dev/null); do
+  for e in $(sql -Atc "SELECT 'engine_' || translate(id, '-_', '') FROM (
+    SELECT user_id AS id FROM $skema.engines UNION SELECT id FROM $skema.exness_accounts) e" 2>/dev/null); do
     sql -c "DROP SCHEMA IF EXISTS $e CASCADE" -c "DROP OWNED BY $e" -c "DROP ROLE $e" 2>/dev/null || true
   done
   sql -c "DROP SCHEMA IF EXISTS $skema CASCADE" 2>/dev/null || true

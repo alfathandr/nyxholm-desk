@@ -23,7 +23,7 @@ const toast = (page: Page) => page.locator(".ly-toast");
 const writes = (m: MockServer) =>
   m
     .calls()
-    .filter((c) => c.method !== "GET" && c.path.startsWith("/trading") && !/\/(ws-ticket|mm_hunter\/backtest)$/.test(c.path));
+    .filter((c) => c.method !== "GET" && /^\/(trading|hermes\/chat)/.test(c.path) && !/\/(ws-ticket|mm_hunter\/backtest)$/.test(c.path));
 const num = (s: string) => Number(s.replaceAll(".", "").replace(",", "."));
 
 test.describe("akun Exness", () => {
@@ -143,16 +143,16 @@ test.describe("akun Exness", () => {
     await page.getByRole("navigation").getByRole("link", { name: "AI", exact: true }).click();
     await expect(page.locator(".nx-msg.is-assistant")).toContainText("Jawaban contoh dari mock untuk: Buy 0.01 XAUUSD");
     expect(writes(mock)).toHaveLength(1);
-    expect(writes(mock)[0]).toMatchObject({ path: "/trading/chat/stream", body: { message: "Buy 0.01 XAUUSD" } });
+    expect(writes(mock)[0]).toMatchObject({ path: "/hermes/chat/stream", body: { message: "Buy 0.01 XAUUSD" } });
     await input.fill("/status");
     await input.press("Enter");
-    await expect(page.locator(".nx-msg.is-assistant").last()).toContainText(
-      "Akun: Exness (Real)",
-    );
+    /* Perintah ditulis ulang menjadi kalimat untuk Hermes. */
+    await expect(page.locator(".nx-msg.is-assistant").last()).toContainText("semua akun Exness, saldo/status engine");
+    await expect(page.getByRole("button", { name: "Hentikan respon AI" })).toHaveCount(0);
     await input.fill("Lanjut");
     await input.press("Enter");
-    await expect.poll(() => writes(mock).length).toBe(2);
-    expect(writes(mock)[1]!.body["history"]).toHaveLength(2);
+    await expect.poll(() => writes(mock).length).toBe(3);
+    expect(writes(mock)[2]!.body["history"]).toHaveLength(4);
     await input.fill("/new");
     await input.press("Enter");
     await expect(page.locator(".nx-msg")).toHaveCount(0);
@@ -333,29 +333,40 @@ test("pengaturan bot: instrumen, AI Autopilot per bot, jeda, dan mati", async ({
   for (const c of writes(mock)) expect(c.body["confirmLive"] ?? false).toBe(false);
 });
 
-test("menjadikan instrumen aktif: konfirmasi, penolakan, lalu berhasil", async ({ page, mock }) => {
+test("menjadikan instrumen aktif: konfirmasi, batal, penolakan, lalu berhasil walau masih ada posisi", async ({ page, mock }) => {
   await open(page, "/terminal", PHONE);
   await page.locator(".ly-pick").click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /BTCUSD/ })
     .click();
+  await expect(page.locator(".ly-pick")).toContainText("Hanya dilihat");
   await expect(quick(page, "Buy")).toBeDisabled();
-  const go = async () => {
-    await page.getByRole("button", { name: "Jadikan BTCUSD aktif" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Jadikan aktif" }).click();
-  };
-  await go();
-  await expect(toast(page)).toHaveText("Instrumen belum bisa diganti. Tutup semua posisi dan batalkan pending order dulu.");
+  const ask = page.getByRole("alertdialog");
+  const start = () => page.getByRole("button", { name: "Jadikan BTCUSD aktif" }).click();
+  const confirm = () => ask.getByRole("button", { name: "Jadikan aktif" }).click();
+  await start();
+  await expect(ask).toContainText("Posisi dan pending order yang sudah ada tidak berubah.");
+  await ask.getByRole("button", { name: "Batal" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(writes(mock)).toEqual([]);
+
+  mock.edit((s) => (s.pinned = true));
+  await start();
+  await confirm();
+  await expect(toast(page)).not.toHaveText("");
+  await expect(quick(page, "Buy")).toBeDisabled();
+
   mock.edit((s) => {
-    s.positions = [];
-    s.orders = [];
+    expect(s.positions.length).toBeGreaterThan(0);
+    s.pinned = false;
   });
-  await go();
+  if (!(await ask.count())) await start();
+  await confirm();
   await expect(toast(page)).toHaveText("Instrumen aktif: BTCUSD.");
   await expect(quick(page, "Buy")).toBeEnabled();
   await quick(page, "Buy").click();
-  await expect.poll(() => writes(mock).at(-1)!.body["instrument"]).toBe("BTCUSD");
+  await expect.poll(() => writes(mock).at(-1)).toMatchObject({ path: "/trading/positions", body: { instrument: "BTCUSD" } });
 });
 
 test("ganti akun Exness: akun real minta persetujuan, akun demo Exness tidak", async ({ page, mock }) => {

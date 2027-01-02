@@ -58,7 +58,6 @@ test("XAGUSD, GBPUSD, dan USDJPY bisa dijadikan aktif, dibeli, dan nilainya dala
       expect(p.instrument).toMatch(new RegExp(`^${s.symbol}`));
       const move = (Number(p.currentPrice) - Number(p.openPrice)) * 0.1 * s.lot;
       expect(Math.abs(Number(p.floatingPnl) - (s.symbol === "USDJPY" ? move / Number(p.currentPrice) : move))).toBeLessThan(0.02);
-      /* Instrumen aktif tidak bisa diganti selama masih ada posisi. */
       expect((await call(friend, "DELETE", `/trading/positions/${p.id}`)).status).toBeLessThan(300);
       await expect.poll(find, { timeout: 15_000 }).toBeUndefined();
     });
@@ -68,5 +67,17 @@ test("XAGUSD, GBPUSD, dan USDJPY bisa dijadikan aktif, dibeli, dan nilainya dala
     await friend.getByRole("button", { name: /^USDJPY/ }).first().click();
     await expect(friend.locator(".nx-itabs").getByRole("button")).toHaveCount(7);
     await expect(friend.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
+  });
+
+  await test.step("melihat XAUUSD tidak mengubah instrumen aktif di engine, konfirmasi yang mengubahnya", async () => {
+    const active = async () => (await call<Status>(friend, "GET", "/trading/status")).body.instrument;
+    await friend.getByRole("button", { name: /^XAUUSD/ }).first().click();
+    const ask = friend.getByRole("button", { name: "Jadikan XAUUSD aktif" });
+    await expect(ask).toBeVisible();
+    expect(await active()).toMatch(/^USDJPY/);
+    await ask.click();
+    await friend.getByRole("alertdialog").getByRole("button", { name: "Jadikan aktif" }).click();
+    await expect(ask).toHaveCount(0, { timeout: 30_000 });
+    expect(await active()).toMatch(/^XAUUSD/);
   });
 });

@@ -1,9 +1,10 @@
 name: deploy
 
 # Berjalan otomatis setiap ada push ke main (termasuk merge PR), atau manual (Actions, deploy, Run workflow).
-# Setiap deploy menyalakan ulang engine semua pengguna dan menghentikan bot sebentar. Lihat docs/deploy.md.
-# Tidak ada test yang dijalankan otomatis, jadi jalankan test sebelum merge.
-# Alur: build tiga image -> push ke GHCR (tag sha-<commit> dan latest) -> scripts/deploy.sh di VPS
+# Hanya bagian yang isinya berubah yang dibangun dan dinyalakan ulang. Bila apps/trading-engine berubah, engine semua
+# pengguna menyala ulang dan bot berhenti sebentar. Lihat docs/deploy.md.
+# Test berjalan di pull request (ci.yml) dan tidak ditunggu di sini, jadi lihat hasilnya sebelum merge.
+# Alur: build image yang berubah -> push ke GHCR (tag sha-<commit>, isi-<hash>, latest) -> scripts/deploy.sh di VPS
 # (menunggu sehat, kembali otomatis bila gagal) -> health check URL publik (opsional, variable HEALTH_URL).
 # Kosongkan "sha" untuk commit terbaru, atau isi SHA lama untuk kembali ke versi itu.
 on:
@@ -19,6 +20,10 @@ on:
         description: "Pasang di VPS. Matikan untuk pertama kali: image dibangun dan berkas disalin saja"
         type: boolean
         default: true
+      bangun_ulang:
+        description: "Bangun ulang ketiga image walaupun isinya sama, untuk mengambil pembaruan keamanan image dasar. Engine ikut menyala ulang"
+        type: boolean
+        default: false
 
 # Satu deploy pada satu waktu; yang baru menunggu yang sedang berjalan.
 concurrency:
@@ -29,7 +34,8 @@ permissions:
   contents: read
 
 jobs:
-  # 1. Build image. Image versi lama yang masih ada di GHCR dipakai lagi tanpa build.
+  # 1. Build image. Yang sudah ada di GHCR dipakai lagi tanpa build: dari commit yang sama, atau dari commit lain yang
+  #    isinya sama. Image yang sama membuat deploy.sh tidak menyalakan ulang containernya.
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -39,9 +45,16 @@ jobs:
     strategy:
       matrix:
         include:
-          - { nama: web, konteks: apps/web }
-          - { nama: gateway, konteks: . }
-          - { nama: trading-engine, konteks: . }
+          # "isi" adalah semua yang disalin Dockerfile. Yang tidak tertulis di sini tidak memicu build.
+          - nama: web
+            konteks: apps/web
+            isi: apps/web/Dockerfile apps/web/.dockerignore apps/web/package.json apps/web/pnpm-lock.yaml apps/web/next.config.ts apps/web/tsconfig.json apps/web/src apps/web/public
+          - nama: gateway
+            konteks: .
+            isi: .dockerignore apps/gateway
+          - nama: trading-engine
+            konteks: .
+            isi: .dockerignore apps/trading-engine/Dockerfile apps/trading-engine/requirements.txt apps/trading-engine/app
     env:
       SHA: ${{ inputs.sha || github.sha }}
       IMAGE: ghcr.io/alfathandr/nyxholm-desk-${{ matrix.nama }}
@@ -61,8 +74,22 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Cari image yang sudah ada
         id: ada
+        env:
+          ISI: ${{ matrix.isi }}
+          ULANG: ${{ inputs.bangun_ulang }}
         run: |
-          if docker buildx imagetools inspect "$IMAGE:sha-$SHA" >/dev/null 2>&1; then echo "ya=1" >> "$GITHUB_OUTPUT"; fi
+          # Test Go tidak ikut ke dalam image.
+          read -ra daftar <<< "$ISI"
+          kunci="isi-$(git ls-tree -r HEAD -- "${daftar[@]}" | grep -v '_test\.go$' | sha256sum | cut -c1-40)"
+          echo "kunci=$kunci" >> "$GITHUB_OUTPUT"
+          ada() { docker buildx imagetools inspect "$IMAGE:$1" >/dev/null 2>&1; }
+          if [ "$ULANG" = true ]; then echo "dibangun ulang"; exit 0; fi
+          if ada "sha-$SHA"; then echo "image commit ini sudah ada"; echo "ya=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if ada "$kunci"; then
+            echo "isinya sama dengan $kunci, diberi tag baru tanpa build"
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:sha-$SHA" -t "$IMAGE:latest" "$IMAGE:$kunci"
+            echo "ya=1" >> "$GITHUB_OUTPUT"
+          fi
       - id: waktu
         run: echo "sekarang=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -77,6 +104,7 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:sha-${{ env.SHA }}
+            ${{ env.IMAGE }}:${{ steps.ada.outputs.kunci }}
           cache-from: type=gha,scope=${{ matrix.nama }}
           cache-to: type=gha,mode=max,scope=${{ matrix.nama }}
 
@@ -116,7 +144,7 @@ jobs:
           OPT=(-i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
           ssh "${OPT[@]}" -p "$PORT" "$USER_@$HOST" "mkdir -p '$DEPLOY_DIR/scripts'"
           scp "${OPT[@]}" -P "$PORT" deploy/docker-compose.yml deploy/.env.example deploy/cron.example "$USER_@$HOST:$DEPLOY_DIR/"
-          scp "${OPT[@]}" -P "$PORT" deploy/scripts/{deploy,siapkan,buat-skema,cadangkan,pulihkan,ukur}.sh "$USER_@$HOST:$DEPLOY_DIR/scripts/"
+          scp "${OPT[@]}" -P "$PORT" deploy/scripts/{deploy,siapkan,buat-skema,cadangkan,pulihkan,ukur,detak}.sh "$USER_@$HOST:$DEPLOY_DIR/scripts/"
       - name: Pasang
         if: github.event_name == 'push' || inputs.pasang
         run: |

@@ -15,7 +15,11 @@ import type {
   BotTrade,
   CustomBot,
   PythonBotId,
+  ReplayRecord,
   ReplayResult,
+  SignalReport,
+  TestPeriods,
+  TestStats,
 } from "../../src/lib/api/types/bots.ts";
 import type { DeskEvent, InstrumentSpec, TradingOrderBookResponse } from "../../src/lib/api/types/market.ts";
 import type {
@@ -578,6 +582,54 @@ export const LIMITATIONS = [
   "Sinyal dan aturan keluar bot diperiksa sekali per menit saat candle M1 ditutup.",
   "Exness tidak memberi spread masa lalu, jadi spread saat uji dimulai dipakai terus.",
 ];
+/** Ringkasan dalam R, dihitung dari daftar hasil seperti di engine. */
+export function stats(rs: number[], minSample = 20): TestStats {
+  const wins = rs.filter((r) => r > 0);
+  const losses = rs.filter((r) => r < 0);
+  const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
+  const n = rs.length;
+  return {
+    trades: n, wins: wins.length, losses: losses.length, winRate: n ? wins.length / n : null,
+    winRateCI95: n ? [Math.max(0, wins.length / n - 0.1), Math.min(1, wins.length / n + 0.1)] : null,
+    expectancyR: n ? sum(rs) / n : null, netR: sum(rs),
+    profitFactor: wins.length && losses.length ? sum(wins) / Math.abs(sum(losses)) : null,
+    sufficientSample: n >= minSample, minSample,
+  };
+}
+const times = (n: number, ...rs: number[]) => Array.from({ length: n }, () => rs).flat();
+const COSTS = { commissionPerLotUsd: 7, commissionSource: "live" as const, stopSlippage: null, slippageSample: 2, slippageMinSample: 5 };
+const periods = (first: number[], second: number[], verdict: TestPeriods["verdict"]): TestPeriods => ({
+  splitAt: ago(3 * 1440), first: stats(first), second: stats(second), verdict,
+});
+
+export const record = (r: ReplayResult, id: number): ReplayRecord => ({
+  id, testedAt: r.testedAt!, instrument: r.instrument, days: r.days, configRevision: id, trades: r.trades, winRate: r.summary!.winRate,
+  expectancyR: r.summary!.expectancyR, netPnlUsd: r.summary!.netPnlUsd, profitFactor: r.summary!.profitFactor,
+  maxDrawdownUsd: r.summary!.maxDrawdownUsd, sufficientSample: r.summary!.sufficientSample, periods: r.periods!.verdict,
+});
+
+export function signalReport(instrument: string, days: number): SignalReport {
+  const group = (key: string, rs: number[]) => ({ key, ...stats(rs) });
+  return {
+    instrument, days, testedAt: ago(0), from: ago(days * 1440), to: ago(0), assumedSpread: 0.18, costs: COSTS,
+    entry: {
+      total: stats([1.5, -1.1, 1.5, -1.1]),
+      periods: periods([1.5, -1.1, 1.5], [-1.1], "few_trades"),
+      groups: { session: [group("LONDON", [1.5, -1.1, 1.5]), group("ASIA", [-1.1])] },
+    },
+    patterns: {
+      total: stats(times(20, 1.9, -1.1, -1.1)),
+      periods: periods(times(14, 1.9, 1.9, -1.1), times(8, 1.9, -1.1, -1.1, -1.1), "only_first"),
+      groups: {
+        grade: [group("low", times(30, 1.9, -1.1, -1.1)), group("A", times(18, 1.9, -1.1, -1.1)), group("A+", [1.9, -1.1, -1.1, 1.9, -1.1, -1.1])],
+        timeframe: [group("M5", times(12, 1.9, -1.1, -1.1)), group("M15", times(8, 1.9, -1.1, -1.1))],
+        session: [group("LONDON", times(20, 1.9, -1.1, -1.1))],
+        kind: [group("sweep", times(20, 1.9, -1.1, -1.1))],
+      },
+    },
+  };
+}
+
 export function replay(botId: string, instrument: string, days: number): ReplayResult {
   const base = MARKET[instrument as Sym].last;
   const pnl = [1, -0.5, 1, -0.5, -0.5, 1, 1, -0.5];
@@ -585,6 +637,10 @@ export function replay(botId: string, instrument: string, days: number): ReplayR
     botId,
     instrument,
     days,
+    testedAt: ago(0),
+    costs: { ...COSTS, grossPnlUsd: 2.6, commissionUsd: 0.6, slippageUsd: 0, overnightTrades: 1 },
+    periods: periods([1, -1, 1, -1, -1], [1, 1, -1], "few_trades"),
+    live: { verdict: "below", results: stats(times(10, 0.5, -1.2, -1.2)), otherSettings: 4 },
     trades: pnl.length,
     summary: { n: pnl.length, winRate: 0.5, netPnlUsd: 2, profitFactor: 2, maxDrawdownUsd: 1, expectancyR: 0.5, sufficientSample: false },
     daily: [3, 2, 1].map((d, i) => ({ day: ago(d * 1440).slice(0, 10), trades: [3, 3, 2][i]!, pnlUsd: [1.5, 0, 0.5][i]! })),

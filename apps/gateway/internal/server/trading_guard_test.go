@@ -189,10 +189,16 @@ func TestUsersShareTheOpenWAOfTheAdmin(t *testing.T) {
 // null takes a Stop Loss away, a missing field leaves it: the engine must see which of the two was sent.
 func TestForwardedRequestsArriveUnchanged(t *testing.T) {
 	type call struct{ uri, body, key string }
+	var mu sync.Mutex
 	var last call
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		last = call{r.Method + " " + r.URL.RequestURI(), string(raw), r.Header.Get("Idempotency-Key")}
+		// The gateway asks for the rupiah rate by itself, at any moment.
+		if r.URL.Path != "/v1/trading/quote" {
+			mu.Lock()
+			last = call{r.Method + " " + r.URL.RequestURI(), string(raw), r.Header.Get("Idempotency-Key")}
+			mu.Unlock()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/deposit") {
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -227,8 +233,11 @@ func TestForwardedRequestsArriveUnchanged(t *testing.T) {
 		}
 		r := h.do(c.method, c.path, body, hdr)
 		want := call{c.method + " " + c.path, c.body, "niat-0001"}
-		if r.status != http.StatusAccepted || last != want {
-			t.Errorf("%s %s: %d %s, engine got %+v", c.method, c.path, r.status, r.body, last)
+		mu.Lock()
+		got := last
+		mu.Unlock()
+		if r.status != http.StatusAccepted || got != want {
+			t.Errorf("%s %s: %d %s, engine got %+v", c.method, c.path, r.status, r.body, got)
 		}
 	}
 	r := h.do("POST", "/v1/trading/exness-account/deposit", map[string]any{"amount": "10"}, hdr)

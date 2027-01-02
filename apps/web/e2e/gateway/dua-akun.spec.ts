@@ -68,7 +68,10 @@ test("dua pengguna dengan dua akun berjalan bersamaan tanpa data tercampur", asy
   });
 
   await test.step("satu engine dimatikan, yang lain tetap jalan", async () => {
-    const started = () => [...readFileSync(process.env["NYX_UJI_SUP_LOG"]!, "utf8").matchAll(new RegExp(`engine ${id} started on port \\d+ \\(pid (\\d+)\\)`, "g"))];
+    /* Satu engine untuk setiap akun Exness, jadi pengawas mencatat id akunnya. */
+    const { body: list } = await call<{ accounts: { id: string }[] }>(friend, "GET", "/trading/accounts");
+    const engine = list.accounts[0]!.id;
+    const started = () => [...readFileSync(process.env["NYX_UJI_SUP_LOG"]!, "utf8").matchAll(new RegExp(`engine ${engine} started on port \\d+ \\(pid (\\d+)\\)`, "g"))];
     expect(started()).toHaveLength(1);
     process.kill(Number(started()[0]![1]), "SIGKILL");
     expect((await call(friend, "GET", "/trading/positions")).status).toBe(502);

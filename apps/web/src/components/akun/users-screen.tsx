@@ -10,7 +10,7 @@ import { cx } from "@/components/ui/base";
 import { TextField } from "@/components/ui/field";
 import { Load } from "@/components/layar/parts";
 import { usersApi, type GrantedBot, type ManagedUser, type UserTrading } from "@/lib/api/auth";
-import { EMPTY as EMPTY_VALUE, money, price, tone, toNumber } from "@/lib/format";
+import { EMPTY as EMPTY_VALUE, memory, money, tone, toNumber } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import { useAdmin } from "@/lib/session";
 import { goodLength, RULE } from "@/lib/password";
@@ -107,9 +107,7 @@ function NewPassword({ value, onChange, disabled }: { value: string; onChange: (
   );
 }
 
-const megabytes = (bytes: number) => `${price(bytes / 1024 ** 2, 0)} MB`;
-const memory = (bytes: number) => (bytes < 1024 ** 3 ? megabytes(bytes) : `${price(bytes / 1024 ** 3, 1)} GB`);
-const ENGINE: Record<UserTrading["engineState"], string> = {
+export const ENGINE: Record<UserTrading["engineState"], string> = {
   running: "Berjalan",
   starting: "Sedang dinyalakan",
   no_memory: "Tidak menyala, memori server tidak cukup",
@@ -144,7 +142,7 @@ function Summary({ user: u, trading: t }: { user: ManagedUser; trading: UserTrad
       </dl>
       <p className={cx("caption nx-num", t.engineState === "no_memory" ? "nx-down" : "nx-muted")}>
         Engine: {ENGINE[t.engineState]}
-        {t.engineState === "running" && t.engineMemoryBytes ? `, ${megabytes(t.engineMemoryBytes)}` : ""}
+        {t.engineState === "running" && t.engineMemoryBytes ? `, ${memory(t.engineMemoryBytes)}` : ""}
         {t.engineRestarts ? `, menyala ulang ${t.engineRestarts} kali` : ""}
       </p>
       {!u.active && t.openPositionsCount ? (

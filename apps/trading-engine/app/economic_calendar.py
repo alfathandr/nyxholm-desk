@@ -205,6 +205,10 @@ class EconomicCalendar:
             events=sorted(events.values(), key=lambda event: (event.time, event.name)),
         )
 
+    def known_times(self) -> list[int]:
+        """Release times of everything in the cache, without the window of ``snapshot``."""
+        return sorted({e.time for entries in list(self._events.values()) for e in entries})
+
     async def _refresh(self, now: datetime) -> None:
         async with httpx.AsyncClient(
             proxy=self._proxy,

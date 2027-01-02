@@ -39,7 +39,11 @@ await cp(`${root}/public`, `${standalone}/public`, { recursive: true });
 run(process.execPath, [`${standalone}/server.js`], { env: { PORT: String(APP), HOSTNAME: "127.0.0.1" } });
 
 if (gatewayBin) run(gatewayBin, [], { env: { NYX_HTTP_ADDR: `127.0.0.1:${GATEWAY}`, NYX_APP_ORIGIN: origin } });
-else await (await import("../tests/mock/server.ts")).startMock(GATEWAY);
+else {
+  /* Dipakai banyak test bersamaan, jadi instrumennya tidak boleh diganti salah satunya. */
+  const mock = await (await import("../tests/mock/server.ts")).startMock(GATEWAY);
+  mock.edit((s) => void (s.pinned = true));
+}
 
 const under = (url, prefix) => url === prefix || url.startsWith(`${prefix}/`) || url.startsWith(`${prefix}?`);
 const target = (url) => {

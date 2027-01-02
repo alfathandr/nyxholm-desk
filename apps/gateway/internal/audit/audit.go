@@ -24,16 +24,16 @@ const (
 
 // Actions recorded by auth. These are event names, not credentials.
 const (
-	ActionLogin           = "auth.login"
-	ActionLogout          = "auth.logout"
-	ActionSessionRevoked  = "auth.session.revoked"
-	ActionReuseDetected   = "auth.refresh.reuse_detected"
-	ActionLockout         = "auth.lockout"
-	ActionPasswordChanged = "auth.password.changed" // #nosec G101 -- an event name, not a credential
-	ActionPhoneChanged    = "auth.phone.changed"
-	ActionPasswordCode    = "auth.password.code" // #nosec G101 -- an event name, not a credential
-	ActionUserCreated     = "users.created"
-	ActionUserUpdated     = "users.updated"
+	ActionLogin               = "auth.login"
+	ActionLogout              = "auth.logout"
+	ActionSessionRevoked      = "auth.session.revoked"
+	ActionReuseDetected       = "auth.refresh.reuse_detected"
+	ActionLockout             = "auth.lockout"
+	ActionPasswordChanged     = "auth.password.changed" // #nosec G101 -- an event name, not a credential
+	ActionPhoneChanged        = "auth.phone.changed"
+	ActionPasswordCode        = "auth.password.code" // #nosec G101 -- an event name, not a credential
+	ActionUserCreated         = "users.created"
+	ActionUserUpdated         = "users.updated"
 	ActionUserDeleted         = "users.deleted"
 	ActionUserBotConfigSynced = "users.bot_config_synced"
 	ActionUserPassword        = "users.password.reset" // #nosec G101 -- an event name, not a credential

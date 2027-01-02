@@ -74,12 +74,15 @@ const Price = ({ i }: { i: InstrumentView }) => (
     {i.loading ? <Sk w={56} /> : <Delta value={i.day.change} tone={i.day.tone} size="sm" />}
   </div>
 );
-const Name = ({ i }: { i: InstrumentView }) => (
-  <div className="nx-grow" style={{ display: "flex", flexDirection: "column" }}>
-    <span className="heading">{i.symbol}</span>
-    <span className="caption nx-muted">{i.name}</span>
-  </div>
-);
+const Name = ({ i }: { i: InstrumentView }) => {
+  const { active } = useUi();
+  return (
+    <div className="nx-grow" style={{ display: "flex", flexDirection: "column" }}>
+      <span className="heading">{i.symbol}</span>
+      <span className="caption nx-muted">{i.active || !active ? i.name : `${i.name} · Hanya dilihat`}</span>
+    </div>
+  );
+};
 const Facts = ({ i }: { i: InstrumentView }) =>
   (
     [
@@ -95,6 +98,7 @@ const Facts = ({ i }: { i: InstrumentView }) =>
   ));
 
 function Levels({ i }: { i: InstrumentView }) {
+  const { active } = useUi();
   const chart = useChart(i.symbol, "M5", 120);
   const near = useMemo(() => {
     const a = analysisOf(chart.full, []);
@@ -115,7 +119,11 @@ function Levels({ i }: { i: InstrumentView }) {
             ))}
           </div>
         ) : (
-          <p className="caption nx-muted">Belum ada level untuk instrumen ini.</p>
+          <p className="caption nx-muted">
+            {i.active
+              ? "Belum ada level untuk instrumen ini."
+              : `Level hanya dihitung untuk instrumen aktif${active ? `, sekarang ${active}` : ""}.`}
+          </p>
         )}
       </Load>
     </section>

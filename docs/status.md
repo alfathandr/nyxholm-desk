@@ -9,7 +9,7 @@
 | 4 | Login, role, halaman Pengguna | Selesai |
 | 5 | Engine per pengguna, akun Exness, tampilan admin | Selesai |
 | 6 | Koneksi Hermes dan OpenWA, notifikasi per pengguna | Selesai |
-| 7 | Uji di `trade.alfathandr.tech` dengan akun demo | Berkas dan panduan siap. Menunggu pemilik memasang di VPS, lalu uji 1 sampai 2 minggu |
+| 7 | Uji di `trade.alfathandr.tech` dengan akun demo | Terpasang otomatis dari `main`, terakhir `70ea0cc` (30 Desember 2026). Masa uji belum dinyatakan selesai: hasil `cocokkan` dan `ukur.sh` belum tercatat di sini |
 | 8 | Pindah ke akun real | Belum |
 
 ## Asal kode
@@ -366,7 +366,6 @@ Diuji di `tests/test_new_instruments.py` (engine) dan `apps/web/e2e/gateway/inst
 - Cloudflare dan Traefik milik VPS, sertifikat sungguhan, serta pengelola password di ponsel.
 - Exness sungguhan, termasuk batas permintaan per IP. Semua test memakai broker tiruan.
 - Penggabungan fitur dari `nyxholm-trading` baru dicoba dengan perubahan buatan di clone sementara.
-- Workflow deploy sampai ke VPS.
 
 ## Multi-akun paralel, analisa uji lampau, WhatsApp per akun, Hermes penuh, dan tautan tamu
 
@@ -489,3 +488,67 @@ Batasan:
 - Uji database lambat dilakukan tanpa posisi terbuka dan tanpa bot menyala. Saat keduanya aktif masih ada kueri sinkron di jalur order dan penjagaan posisi.
 - Ping 4 detik lebih peka. Bila VPS sering sibuk sampai event loop tertahan lebih dari 4 detik, log akan menunjukkan sambung ulang `keepalive ping timeout`.
 - Exness yang tetap membalas ping tetapi berhenti mengirim harga masih baru disambung ulang setelah 45 detik, supaya pasar tutup tidak memicu sambung ulang terus.
+
+## Konfirmasi pola candle bertingkat
+
+Dipasang 30 Desember 2026 (`70ea0cc`), baru dicatat di sini 2 Januari 2027. Pola candle dinilai dari beberapa faktor (kualitas candle, tren dan timeframe besar, regime, volume, momentum, lokasi, ruang target, sesi dan spread). Hanya skor 70 ke atas (Grade A) dan 85 ke atas (Grade A+) yang terkonfirmasi di chart. Apakah batas itu memang lebih baik baru bisa dilihat di rapor sinyal.
+
+## Fase A: membuktikan strategi
+
+Permintaan pemilik, 2 Januari 2027. DoD: setiap sinyal dan bot punya angka hasil setelah biaya, jumlah sampel, dan keterangan bila sampelnya belum cukup.
+
+| Bagian | Sekarang | Kode |
+|---|---|---|
+| Rapor sinyal | Halaman `/rapor`: Rekomendasi Entry dan pola candle dinilai atas 7, 14, atau 30 hari candle asli, per sesi, grade, timeframe, dan jenis pola. Dihitung di server, tanpa order | `app/pybots/signals.py`, `layar/rapor.tsx` |
+| Biaya | Spread, komisi akun (atau daftar tarif bila akun tidak mengirimnya), dan selisih harga saat Stop Loss kena yang diukur dari trade bot di akun itu, minimal 5 trade | `app/pybots/evaluate.py` |
+| Riwayat uji | Hasil uji disimpan di database dan bisa dibandingkan, lengkap dengan setelan yang dipakai | `app/ledger/store.py`, `layar/hasil.tsx` |
+| Dua periode | Setiap hasil dibagi menjadi bagian awal dan akhir. Untung di awal lalu rugi di akhir ditandai mungkin hanya cocok dengan masa lalu | Sama |
+| Uji dan sungguhan | Hasil uji bot dibandingkan dengan trade live di rentang yang sama. Selisihnya baru disebut bermasalah bila melebihi yang wajar karena kebetulan | Sama |
+
+Yang tidak dihitung dan ditulis di layar: swap (Exness tidak menyebut satuannya), spread masa lalu (memakai spread saat uji), dan riwayat dinding order book.
+
+## Fase B: keandalan
+
+DoD: server atau engine yang mati diketahui dalam hitungan menit, dan perubahan tampilan tidak mengganggu bot.
+
+| Bagian | Sekarang |
+|---|---|
+| Pemantau dari luar | `deploy/scripts/detak.sh` mengirim kabar tiap menit. **Pemilik perlu membuat akunnya dan mengisi `PANTAU_URL`**, lihat `docs/deploy.md` bagian 8 |
+| Deploy per bagian | Image diberi nama menurut isinya. Yang isinya sama tidak dibangun lagi, dan containernya tidak dinyalakan ulang |
+| Test di PR | `ci.yml` kembali, hanya untuk pull request dan tidak menahan deploy |
+| Kesehatan server | Halaman `/kesehatan` untuk admin: memori, umur cadangan, ukuran database, dan tiap engine (sambung ulang Exness, umur harga, menyala ulang) |
+
+Cacat aplikasi yang ditemukan dari test lama dan diperbaiki:
+
+| Cacat | Perbaikan |
+|---|---|
+| Legenda chart menutupi label order, sehingga Stop Loss dan Take Profit di bawahnya tidak bisa digeser | Label selalu di atas legenda |
+| Kode klien API ikut termuat di halaman tamu | Pembaca gambar dipindah ke `src/lib/chat-images.ts` |
+| Kartu setup pola menutupi label SL di layar 360 px | Di chart kecil hanya faktor yang belum lolos yang disebut |
+| Tombol "Tambah nomor" menimpa isian di layar 320 px | Turun ke baris berikutnya |
+| Kolom chat kosong terkadang setinggi dua baris | Satu baris selama kosong |
+| Uji pemulihan dan test gateway masih menganggap satu engine per pengguna | Mengikuti satu engine per akun Exness |
+
+### Bukti
+
+Semua di mesin uji dengan Exness tiruan, 2 Januari 2027.
+
+| Pemeriksaan | Sebelum | Sesudah |
+|---|---|---|
+| `pytest` engine | 959 lulus, 1 gagal | 981 lulus |
+| `go test -race ./...` gateway | lulus | lulus |
+| Unit web | 234 lulus | 238 lulus |
+| `pnpm e2e` | 215 lulus, 29 gagal | lulus di CI, ketiga bagian (`24e679f`) |
+| `scripts/uji-gateway.sh` | 11 lulus, 2 gagal | 13 lulus |
+| `uji-pemulihan.sh` | gagal | 65 tabel sama persis |
+| `uji-stack.sh` | belum dijalankan | lulus: deploy web saja mengganti satu container, proses engine tetap sama, rollback kembali, engine mati dikabarkan pada pemeriksaan kedua |
+
+### Belum diuji
+
+- Pembuatan dan pemakaian ulang image di GitHub Actions dan GHCR. Yang sudah dibuktikan hanya bahwa tag baru menunjuk image yang sama di registry lokal.
+- Pemantau luar sungguhan. Test memakai penerima lokal.
+- Rapor sinyal dengan candle Exness asli, termasuk lamanya dan pemakaian kuota candle.
+
+### Konfirmasi instrumen aktif
+
+Keputusan pemilik, 2 Januari 2027: konfirmasi dikembalikan. Membuka instrumen hanya melihatnya ("Hanya dilihat", Buy dan Sell nonaktif), dan "Jadikan aktif" adalah langkah terpisah dengan konfirmasi. Sejak `e37b514` membuka instrumen langsung mengaktifkannya. Yang dipertahankan dari `e37b514`: instrumen bisa diganti walau masih ada posisi atau pending order, yang tidak ikut berubah.

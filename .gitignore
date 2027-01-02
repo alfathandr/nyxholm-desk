@@ -21,3 +21,4 @@ deploy/cadangan/
 .coverage
 deploy/*.log
 deploy/ukuran.csv
+deploy/.detak.*

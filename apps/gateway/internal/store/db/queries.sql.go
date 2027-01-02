@@ -667,7 +667,7 @@ type RotateSessionRefreshParams struct {
 	OldHash     []byte
 }
 
-// Zero rows: another request rotated this token first.
+// Zero rows: another request rotated this token first or the session was revoked.
 func (q *Queries) RotateSessionRefresh(ctx context.Context, arg RotateSessionRefreshParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, rotateSessionRefresh,
 		arg.RefreshHash,

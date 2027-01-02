@@ -91,7 +91,7 @@ test("admin menyambungkan OpenWA dan Hermes, lalu notifikasi hanya sampai ke pem
     await page.goto(at("/akun"));
     const box = region(page, "Notifikasi WhatsApp");
     await box.getByRole("switch", { name: /Kirim notifikasi ke WhatsApp/ }).click();
-    await box.getByLabel("Nomor WhatsApp Anda").fill(number);
+    await box.getByLabel("Tambah nomor WhatsApp").fill(number);
     await box.getByRole("button", { name: "Simpan notifikasi" }).click();
     await expect(box.getByRole("status")).toHaveText("Pengaturan notifikasi tersimpan.");
     return box;
@@ -109,7 +109,7 @@ test("admin menyambungkan OpenWA dan Hermes, lalu notifikasi hanya sampai ke pem
     await notify(admin, "0811 0000 0001");
     const box = await notify(friend, "+62 811-0000-0002");
     await box.getByRole("button", { name: "Kirim pesan uji" }).click();
-    await expect(box.getByRole("status")).toHaveText("Pesan uji dikirim ke +6281100000002.");
+    await expect(box.getByRole("status")).toHaveText("Pesan uji dikirim ke 1 nomor.");
     expect(sent().map(([to]) => to)).toEqual([friendChat]);
   });
 

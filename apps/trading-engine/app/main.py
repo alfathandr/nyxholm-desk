@@ -18,6 +18,7 @@ from app.api.journal import router as journal_router
 from app.api.manual import router as manual_router
 from app.api.public import router as public_router
 from app.api.router import router as trading_router
+from app.api.signals import router as signals_router
 from app.api.strategies import router as strategies_router
 from app.config import Settings
 from app.exness.errors import (
@@ -169,8 +170,11 @@ def create_app(
 
     @application.get("/healthz")
     async def healthz() -> JSONResponse:
+        # The supervisor passes the feed on to the health page of the admin. No account data here:
+        # this route answers without a token.
+        runtime = application.state.runtime
         return JSONResponse(
-            content={"status": "ok"},
+            content={"status": "ok", "feed": runtime.feed_health() if runtime else None},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -180,6 +184,7 @@ def create_app(
     application.include_router(manual_router)
     application.include_router(journal_router)
     application.include_router(alerts_router)
+    application.include_router(signals_router)
     application.include_router(public_router)
     application.include_router(strategies_router)
     return application

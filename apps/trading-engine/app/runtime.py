@@ -1681,6 +1681,16 @@ class TradingRuntime:
             return "reconnecting"
         return "connected"
 
+    def feed_health(self) -> dict[str, Any]:
+        """The price stream in three numbers, for the health page of the admin. No account data."""
+        ws, tick = self.ws_client, self.market_data.latest_tick
+        live = tick is not None and tick.source == "exness_ws"
+        return {
+            "status": self._connection_status(),
+            "reconnects": ws.reconnects if ws is not None else 0,
+            "priceAgeSeconds": tick.age_ms() // 1000 if live and tick is not None else None,
+        }
+
     def account_view(self) -> dict[str, Any]:
         """Engine view of the active trading account (no secrets)."""
         creds = self.active_credentials
@@ -3909,7 +3919,7 @@ class TradingRuntime:
         return self.real if self.real is not None else self.no_account
 
     async def set_instrument(self, instrument: str) -> TradingStatus:
-        """Switch the active trading instrument seamlessly (follows the chart the user opens)."""
+        """Switch the active instrument. Open positions and pending orders stay as they are."""
         if not is_supported_instrument(instrument):
             supported = ", ".join(SUPPORTED_INSTRUMENTS)
             raise ValueError(

@@ -222,8 +222,8 @@ function Form({ accountId, data }: { accountId: string; data: NotifyConfig }) {
             ))}
           </ul>
         )}
-        <div className="nx-row" style={{ gap: 8, alignItems: "end" }}>
-          <div className="nx-grow" style={{ minWidth: 0 }}>
+        <div className="nx-row" style={{ gap: 8, alignItems: "end", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 180px", minWidth: 0 }}>
             <TextField
               label="Tambah nomor WhatsApp"
               type="tel"

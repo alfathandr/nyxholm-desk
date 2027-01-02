@@ -89,6 +89,7 @@ export function duration(seconds: Numeric): string {
   if (h < 24) return m % 60 ? `${h} jam ${m % 60} mnt` : `${h} jam`;
   return h % 24 ? `${Math.floor(h / 24)} hari ${h % 24} jam` : `${Math.floor(h / 24)} hari`;
 }
+export const memory = (bytes: number): string => (bytes < 1024 ** 3 ? `${price(bytes / 1024 ** 2, 0)} MB` : `${price(bytes / 1024 ** 3, 1)} GB`);
 /** Awal hari trading berjalan: 00:00 WIB. */
 export function tradingDayStart(now = Date.now()): number {
   const day = 86_400_000;

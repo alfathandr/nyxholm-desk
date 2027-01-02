@@ -74,7 +74,29 @@ test("alarm berbunyi, bot diuji di data lampau, lalu akunnya dihapus admin", asy
     expect((await items(friend, "/trading/positions")).map((p) => p.id)).toEqual(before);
   });
 
+  await test.step("rapor sinyal dihitung engine asli, setelah biaya, tanpa order", async () => {
+    const before = (await items(friend, "/trading/positions")).map((p) => p.id);
+    await friend.goto(at("/rapor"));
+    await friend.getByRole("radio", { name: "BTC" }).click();
+    await friend.getByRole("radio", { name: "7 hari" }).click();
+    await friend.getByRole("button", { name: "Hitung rapor" }).click();
+    for (const name of ["Rekomendasi Entry", "Pola candle A dan A+"])
+      await expect(friend.getByRole("region", { name, exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(friend.getByRole("region", { name: "Cara menghitung" })).toContainText("jadi spread saat laporan dibuat dipakai terus");
+    expect((await items(friend, "/trading/positions")).map((p) => p.id)).toEqual(before);
+  });
+
+  await test.step("halaman kesehatan membaca engine dan cadangan yang sebenarnya, hanya untuk admin", async () => {
+    await admin.goto(at("/kesehatan"));
+    const engine = admin.getByRole("region", { name: /^Engine Nadia/ });
+    await expect(engine).toContainText("Tersambung", { timeout: 30_000 });
+    await expect(engine).toContainText("MB");
+    await expect(admin.getByRole("region", { name: "Cadangan database" })).toContainText("Belum ada cadangan yang tercatat.");
+    expect((await call(friend, "GET", "/system/health")).status).toBe(403);
+  });
+
   await test.step("admin menghapus akunnya setelah menyetujui posisi yang masih terbuka", async () => {
+    await admin.goto(at("/pengguna"));
     const card = admin.getByRole("region", { name: "Nadia", exact: true });
     await card.getByRole("button", { name: "Hapus akun" }).click();
     await card.getByRole("button", { name: "Hapus Nadia" }).click();

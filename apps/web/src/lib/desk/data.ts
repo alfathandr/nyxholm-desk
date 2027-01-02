@@ -128,6 +128,12 @@ export const useReplay = (bot: PythonBotId) =>
     queryFn: ({ signal }) => botsApi.replay(bot, signal),
     refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
   });
+export const useSignalReport = () =>
+  useQuery({
+    queryKey: keys.signalReport,
+    queryFn: ({ signal }) => botsApi.signalReport(signal),
+    refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
+  });
 
 export const useLimits = () =>
   useQuery({ queryKey: keys.limits, queryFn: ({ signal }) => tradingApi.riskLimits(signal), refetchInterval: 60_000 });

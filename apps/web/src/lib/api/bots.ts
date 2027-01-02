@@ -18,12 +18,14 @@ import type {
   PythonBotId,
   ReplayDays,
   ReplayView,
+  SignalReportView,
   WatchChartResponse,
 } from "./types/bots";
 import type { TradingTimeframe } from "./types/trading";
 
 type Signal = AbortSignal | undefined;
 const B = "/trading/python-bots";
+const REPORT = "/trading/signal-report";
 const get = <R>(path: string, signal: Signal, query?: SendOptions["query"]) =>
   request<R>(B + path, { ...(query ? { query } : {}), ...(signal ? { signal } : {}) });
 const write = <R>(method: "POST" | "PUT", path: string, body: unknown, key: string) =>
@@ -58,6 +60,12 @@ export const botsApi = {
     write<ReplayView>("POST", `/${bot}/replay`, body, key),
   cancelReplay: (bot: PythonBotId, key: string) =>
     request<ReplayView>(`${B}/${bot}/replay`, { method: "DELETE", idempotencyKey: key }),
+
+  /** Hasil sinyal chart di candle lama. Berjalan di server dan tidak membuka posisi. */
+  signalReport: (s?: Signal) => request<SignalReportView>(REPORT, s ? { signal: s } : {}),
+  startSignalReport: (body: { instrument: string; days: ReplayDays }, key: string) =>
+    request<SignalReportView>(REPORT, { method: "POST", body, idempotencyKey: key }),
+  cancelSignalReport: (key: string) => request<SignalReportView>(REPORT, { method: "DELETE", idempotencyKey: key }),
 
   config: (bot: PythonBotId, s?: Signal) =>
     get<{ activeConfig: BotConfig }>(`/${bot}`, s, { fields: "activeConfig", includeSchema: "false" }).then((r) => r.activeConfig),

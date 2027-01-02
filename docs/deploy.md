@@ -152,6 +152,30 @@ crontab -e
 
 Hasil tiap malam tercatat di `cadangan.log`. Periksa sesekali bahwa berkas terbaru ada di penyimpanan luar.
 
+### Pemantau dari luar
+
+Peringatan dari dalam VPS tidak berguna bila VPS yang mati. Jadi ada dua pemantau di luar, dan keduanya dibuat pemilik:
+
+| Pemantau | Menangkap | Cara |
+|---|---|---|
+| Denyut, misalnya healthchecks.io | VPS mati, container tidak sehat, engine diam 3 menit atau kehabisan memori, cadangan lebih dari 26 jam, disk terisi 90% | `detak.sh` mengirim kabar tiap menit. Kabar yang berhenti juga dianggap gangguan |
+| Alamat publik, misalnya UptimeRobot | Cloudflare, Traefik, DNS, sertifikat | Pemantau membuka `https://trade.alfathandr.tech/login` dan menunggu HTTP 200 |
+
+1. Buat satu check di pemantau denyut dengan period 1 menit dan grace 3 menit, lalu pilih cara memberi tahu (email, Telegram, atau lainnya).
+2. Isi alamatnya di `.env` VPS: `PANTAU_URL=https://hc-ping.com/<kode>`. Jangan membagikan alamat itu.
+3. Coba sekali. Tanpa keluaran berarti semua baik dan kabarnya terkirim:
+
+   ```bash
+   ./scripts/detak.sh
+   ```
+
+4. Tambahkan baris `detak.sh` dari `cron.example` lewat `crontab -e`.
+5. Uji sekali di saat tidak ada bot yang aktif: jalankan `docker stop nyxholm_desk_web`, tunggu kabarnya datang, lalu `docker start nyxholm_desk_web`.
+
+Masalah baru dikabarkan setelah dua pemeriksaan berturut-turut, supaya deploy biasa tidak dianggap gangguan. Yang dikirim hanya jenis masalahnya, tanpa nama pengguna, nomor akun, atau saldo.
+
+Rincian keadaan server ada di halaman **Kesehatan server**, di menu profil admin.
+
 ## 9. Selama masa uji
 
 Uji berlangsung 1 sampai 2 minggu di akun demo. Fase 7 selesai bila ketiga baris ini terpenuhi.
@@ -188,7 +212,24 @@ Yang juga hanya bisa diperiksa di sini: login dari ponsel dengan pengelola passw
 
 ## 10. Memperbarui dan kembali ke versi lama
 
-Setiap push ke `main`, termasuk merge pull request, langsung membangun dan memasang versi itu. Tidak ada test otomatis, jadi jalankan test sebelum merge. Setiap pemasangan menyalakan ulang semua engine: bot berhenti sebentar dan stop loss tidak digeser selama itu, sedangkan stop loss yang sudah terpasang tetap berlaku di Exness.
+Setiap push ke `main`, termasuk merge pull request, langsung membangun dan memasang versi itu. Test berjalan di pull request dan tidak menahan pemasangan, jadi lihat hasilnya sebelum merge.
+
+Hanya bagian yang isinya berubah yang dinyalakan ulang:
+
+| Yang berubah | Akibatnya |
+|---|---|
+| `apps/web` | Halaman berganti. Bot dan koneksi ke Exness tidak terganggu |
+| `apps/gateway` | Login, chart, dan semua permintaan ke Exness terputus beberapa detik. Proses engine tetap hidup dan menyambung lagi |
+| `apps/trading-engine` | Semua engine menyala ulang. Bot berhenti sebentar dan stop loss tidak digeser selama itu, sedangkan stop loss yang sudah terpasang tetap berlaku di Exness |
+| `deploy/docker-compose.yml` | Service yang setelannya berubah menyala ulang |
+
+`deploy.sh` mencetak bagian yang diganti dan yang tetap. Tag tiap service tersimpan di `.env` (`WEB_TAG`, `GATEWAY_TAG`, `ENGINE_TAG`). Jangan mengubahnya dengan tangan.
+
+Image yang isinya sama tidak dibangun lagi, jadi pembaruan keamanan image dasar juga tidak ikut. Sekitar sebulan sekali jalankan **Run workflow** dengan **bangun_ulang** menyala, di saat bot boleh berhenti sebentar. PostgreSQL diperbarui terpisah, juga dengan jeda singkat:
+
+```bash
+docker compose pull desk-db && docker compose up -d --wait desk-db
+```
 
 Kembali ke versi lama: **Run workflow** dengan kolom `sha` diisi commit lama, atau di VPS:
 

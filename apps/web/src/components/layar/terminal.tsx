@@ -402,7 +402,7 @@ type T = ReturnType<typeof useTerminal>;
 /** Order cepat. Bawaannya tanpa SL dan TP, yang lalu dipasang dari label di chart. */
 function useQuick(t: T) {
   const { sym, active } = useUi();
-  const { orderLock } = useCondition();
+  const { offline, orderLock } = useCondition();
   const status = useStatus().data;
   const live = useLiveQuote(sym);
   const busy = useBusy();
@@ -421,7 +421,7 @@ function useQuick(t: T) {
   };
   const blocked =
     active && sym !== active
-      ? "Menyiapkan instrumen..."
+      ? `Hanya dilihat. Instrumen aktif: ${active}.`
       : (orderLock ??
         (status?.haltActive
           ? "Kill switch aktif. Buka kunci trading dulu."
@@ -448,9 +448,25 @@ function useQuick(t: T) {
     send: (side: "buy" | "sell") =>
       raw && void act.order({ sym, side, type: "market", volume: fixed(lot, 2), ...(levels ? levels[side] : {}) }),
     size: { minLot: spec?.volumeMin ?? 0.01, maxLot: spec?.volumeMax ?? 200, lotStep: spec?.volumeStep ?? 0.01 },
+    /** Hanya ada saat instrumen yang dilihat bukan instrumen aktif. */
+    activate: active && sym !== active ? { disabled: !!offline || busy.has(slots.account), run: () => act.activate(sym) } : null,
   };
 }
 type Quick = ReturnType<typeof useQuick>;
+const Activate = ({ sym, q, before }: { sym: Symbol4; q: Quick; before?: (() => void) | undefined }) =>
+  q.activate ? (
+    <Button
+      block
+      variant="neutral"
+      disabled={q.activate.disabled}
+      onClick={() => {
+        before?.();
+        q.activate!.run();
+      }}
+    >
+      Jadikan {sym} aktif
+    </Button>
+  ) : null;
 function Quick({ t, q }: { t: T; q: Quick }) {
   const sym = t.i.symbol;
   const { minLot, maxLot, lotStep } = q.size;
@@ -531,6 +547,7 @@ function Quick({ t, q }: { t: T; q: Quick }) {
         onSell={() => q.send("sell")}
         disabled={!!q.blocked || q.busy}
         note={q.note}
+        action={q.activate ? <Activate sym={sym} q={q} /> : null}
       />
       {edit ? (
         <Dialog label={`Preset lot ${sym}`} title={`Preset lot ${sym}`} max={420} onClose={() => setEdit(null)}>
@@ -771,6 +788,8 @@ function Ticket({ t, q, onDone }: { t: T; q: Quick; onDone?: () => void }) {
       margin={cash(t.desk, estMargin, false)}
       busy={q.busy}
       {...((blocked ?? short) ? { blockedReason: (blocked ?? short)! } : {})}
+      /* Di samping chart, tombol yang sama sudah ada di atas tiket. */
+      action={onDone ? <Activate sym={sym} q={q} before={onDone} /> : null}
       onSubmit={() => void submit()}
     />
   );
@@ -872,9 +891,9 @@ const ChartSettings = ({ t }: { t: T }) => (
 );
 
 function Book({ t }: { t: T }) {
-  const { sym } = useUi();
+  const { sym, active } = useUi();
   if (!isCrypto(sym)) return <Empty>Order book hanya tersedia untuk BTCUSD dan ETHUSD.</Empty>;
-  if (!t.i.active) return <Empty>Menyiapkan order book...</Empty>;
+  if (!t.i.active) return <Empty>Order book mengikuti instrumen aktif{active ? `, sekarang ${active}` : ""}.</Empty>;
   const d = t.book.data;
   return (
     <Load name="Order book" of={t.book}>
@@ -914,7 +933,7 @@ function InstrumentList({ sym, onPick }: { sym: Symbol4; onPick: (sym: Symbol4) 
         <InstrumentRow
           key={v.symbol}
           symbol={v.symbol}
-          name={v.name}
+          name={v.active ? `${v.name}, aktif` : v.name}
           price={v.price}
           change={v.day.change}
           tone={v.day.tone}
@@ -929,7 +948,7 @@ function InstrumentList({ sym, onPick }: { sym: Symbol4; onPick: (sym: Symbol4) 
 }
 
 function Mobile({ t, q }: { t: T; q: Quick }) {
-  const { screen, sym, setSym, setFocus, full, setFull } = useUi();
+  const { screen, sym, active, setSym, setFocus, full, setFull } = useUi();
   const [draw, setDraw] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useState("pos");
@@ -941,8 +960,8 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
   /* Ukuran desain dibuat untuk layar setinggi 844. Selisih tingginya diberikan ke chart. */
   const extra = screen.height - 844 + (t.admin || !full ? 0 : PEEK);
   const peek = t.admin ? 0 : PEEK;
-  /* Tinggi catatan di bawah tombol. */
-  const note = 22;
+  /* Tinggi catatan di bawah tombol, atau tombol "Jadikan aktif" yang lebih tinggi. */
+  const note = q.activate ? 52 : 22;
   /* Ponsel mendatar: panel ada di samping chart, bukan di bawahnya. */
   const flat = screen.height < 500 && screen.land;
   const height = flat
@@ -1002,7 +1021,7 @@ function Mobile({ t, q }: { t: T; q: Quick }) {
                     {sym} <Icon name="down" size={18} />
                   </span>
                   <span className="caption nx-muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    {i.name} <LiveTag /> <FeedBadge />
+                    {i.active || !active ? i.name : "Hanya dilihat"} <LiveTag /> <FeedBadge />
                   </span>
                 </span>
               </button>

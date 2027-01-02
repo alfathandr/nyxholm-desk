@@ -28,7 +28,7 @@ const tool = (page: Page, name: string) =>
   page.getByRole("toolbar", { name: "Alat gambar" }).getByRole("button", { name }).click();
 
 test("penggaris menghitung uang dari lot yang dipasang", async ({ page }) => {
-  const b = await open(page);
+  const b = await bare(page);
   await tool(page, "Pengukur jarak");
   await drag(page, b.x + 200, b.y + 300, 200, -120);
   const ruler = page.locator('[data-drawing="measure"]');
@@ -402,7 +402,7 @@ test("pola candle: huruf saat menunggu, nama dan arah setelah terkonfirmasi, pud
   for (const kind of ["ok", "fail"]) {
     const list = page.locator(`[data-pattern="${kind}"]`);
     for (const text of await list.allTextContents())
-      expect(text).toMatch(kind === "ok" ? /^[SETH]((Sweep|Engulfing|Tweezer|Hammer|Star) (Buy|Sell))?$/ : /^[SETH]$/);
+      expect(text).toMatch(kind === "ok" ? /^[SETH]((Sweep|Engulfing|Tweezer|Hammer|Star) (Buy|Sell)( · A\+?)?)?$/ : /^[SETH]$/);
   }
 });
 

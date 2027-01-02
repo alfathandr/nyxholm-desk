@@ -32,6 +32,7 @@ from app.pybots.strategies import (
 )
 
 if TYPE_CHECKING:
+    from app.pybots.evaluate import Costs
     from app.pybots.orchestrator import PyBotsEngine
 
 MAX_BACKTEST_M1_BARS = 1000
@@ -131,9 +132,12 @@ def _replay(
     *,
     managed: bool = False,
     step: Callable[[float], None] = lambda _now: None,
+    costs: Costs | None = None,
+    every: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every M1 close in ``lo..hi``. ``managed`` also runs the bot's own exit rules (BE+, trailing,
-    partial, time stop); without it a trade ends at its first SL or TP."""
+    partial, time stop); without it a trade ends at its first SL or TP. ``costs`` are taken off each
+    trade, and ``every`` receives all trades, where the answer only holds the last ones."""
     m1 = bars["M1"]
     prof = get_instrument_profile(inst)
     windows = eff.sessions()
@@ -210,6 +214,8 @@ def _replay(
             trade, end_i = _follow(bot, eff, sig, m1, i + 1, spread, vol, cs, look)
         else:
             trade, end_i = _simulate(sig, m1, i + 1, spread, max_hold_minutes, vol, cs)
+        if costs is not None:
+            _charge(trade, costs, cs)
         trade["openedAt"] = datetime.fromtimestamp(now, UTC).isoformat()
         wib_open = datetime.fromtimestamp(now + 7 * 3600, UTC)
         mc_key, _ = _classify_market_condition(regime)
@@ -224,7 +230,28 @@ def _replay(
         trade["closedAt"] = datetime.fromtimestamp(closed_ts, UTC).isoformat()
         closes.insert(0, {"side": sig.side, "exit": trade["outcome"], "ts": closed_ts})
         i = max(end_i, i + 1)
+    if every is not None:
+        every.extend(trades)
     return _summarise(trades, skips)
+
+
+def _charge(trade: dict[str, Any], costs: Costs, cs: float) -> None:
+    """Commission of the whole position, and the slippage of what was left when the stop was hit."""
+    volume = float(trade["volume"])
+    fees = costs.commission(volume)
+    slip = 0.0
+    if trade["outcome"] == "sl":
+        # A bar that opened past the stop already filled worse than the stop.
+        more = max(0.0, costs.stop_slippage - float(trade.get("gap") or 0.0))
+        slip = more * float(trade.get("exitVolume") or volume) * cs
+    gross = float(trade["pnlUsd"])
+    risk = abs(float(trade["entry"]) - float(trade["stopLoss"])) * volume * cs
+    trade["grossPnlUsd"] = gross
+    trade["commissionUsd"] = round(fees, 4)
+    trade["slippageUsd"] = round(slip, 4)
+    trade["pnlUsd"] = round(gross - fees - slip, 4)
+    if risk > 0:
+        trade["rMultiple"] = round(float(trade["rMultiple"]) - (fees + slip) / risk, 4)
 
 
 def _simulate(
@@ -317,7 +344,7 @@ def _follow(
         "opened_at": datetime.fromtimestamp(m1[start].t, UTC).isoformat(),
     }
     pnl = best = worst = 0.0
-    outcome, exit_px, why, j = "open", sig.entry, "", start
+    outcome, exit_px, why, j, gap = "open", sig.entry, "", start, 0.0
 
     def book(price: float, volume: float) -> float:
         return (price - sig.entry) * d * volume * cs
@@ -331,6 +358,7 @@ def _follow(
         if (bad - pos["stop_loss"]) * d <= 0:  # SL first when both are inside the same bar
             # A bar that opens past the stop fills at its open, not at the stop.
             exit_px = min(pos["stop_loss"] * d, (b.o + ask) * d) * d
+            gap = (pos["stop_loss"] - exit_px) * d
             outcome = "sl"
             break
         if pos["take_profit"] is not None and (good - pos["take_profit"]) * d >= 0:
@@ -384,6 +412,8 @@ def _follow(
             "heldMinutes": j - start + 1,
             "reason": sig.reason,
             "exitReason": why,
+            "exitVolume": pos["volume"],
+            "gap": gap,
         },
         j + 1,
     )

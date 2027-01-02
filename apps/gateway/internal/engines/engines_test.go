@@ -299,12 +299,24 @@ func TestTokensAndSupervisor(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"token":"`+r.Token(admin)+`"`) {
 		t.Fatalf("sync: %d %s", w.Code, w.Body)
 	}
+	w = call(supervisorToken, `{"engines":{"`+admin+`":{"state":"running","rssBytes":7,"restarts":2,"uptimeSeconds":60,
+	  "feed":{"status":"connected","reconnects":3,"priceAgeSeconds":1}}},"availableBytes":9,"maxEngineBytes":512}`)
+	list, rep, fresh, err := r.Overview(t.Context())
+	if err != nil || w.Code != 200 || !fresh || rep.AvailableBytes != 9 || rep.MaxEngineBytes != 512 || len(list) != 1 {
+		t.Fatalf("overview: %+v %+v %v %v", list, rep, fresh, err)
+	}
+	if e := list[0]; e.UserName == "" || e.AccountAlias != "" || e.UptimeSeconds != 60 || e.Feed == nil || e.Feed.Reconnects != 3 || *e.Feed.PriceAgeSeconds != 1 {
+		t.Fatalf("overview row: %+v", e)
+	}
 	if s, free := r.Status(admin); s.State != StateRunning || s.RSSBytes != 7 || s.Restarts != 2 || free != 9 {
 		t.Fatalf("status: %+v %d", s, free)
 	}
 	r.now = func() time.Time { return time.Now().Add(time.Minute) }
 	if s, _ := r.Status(admin); s.State != StateUnknown {
 		t.Fatalf("an old report must not count: %+v", s)
+	}
+	if list, _, fresh, err := r.Overview(t.Context()); err != nil || fresh || list[0].State != StateUnknown || list[0].Feed != nil {
+		t.Fatalf("overview of an old report: %+v %v %v", list, fresh, err)
 	}
 }
 

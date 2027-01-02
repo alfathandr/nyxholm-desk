@@ -36,4 +36,9 @@ rclone copyto "$berkas" "$CADANGAN_TUJUAN/$(basename "$berkas")"
 rclone check -q "$dir" "$CADANGAN_TUJUAN" --one-way --include "$(basename "$berkas")"
 find "$dir" -name 'nyxholm-*.sql.gz.age' -mtime +7 -delete
 rclone delete "$CADANGAN_TUJUAN" --min-age 30d --include 'nyxholm-*.sql.gz.age'
+# Dibaca halaman kesehatan admin dan detak.sh. Cadangannya sudah aman, jadi gagal mencatat tidak menggagalkan skrip.
+# shellcheck disable=SC2086
+$PG psql -X -q -U postgres -d nyxholm -v ON_ERROR_STOP=1 -c "INSERT INTO app.backups (finished_at, bytes)
+  VALUES ($(date +%s), $(stat -c %s "$berkas")) ON CONFLICT (finished_at) DO NOTHING" </dev/null ||
+  echo "peringatan: cadangan berhasil, tetapi waktunya tidak tercatat di database" >&2
 echo "cadangan: $berkas ($(stat -c %s "$berkas") byte), tersalin ke $CADANGAN_TUJUAN" >&2

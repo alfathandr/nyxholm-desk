@@ -105,12 +105,14 @@ export function Profile({ hero }: { hero?: boolean }) {
       onHero={!!hero}
       links={[
         { icon: "journal", label: "Jurnal trading", onClick: () => router.push("/jurnal") },
+        { icon: "style", label: "Rapor sinyal", onClick: () => router.push("/rapor") },
         { icon: "user", label: "Akun dan perangkat", onClick: () => router.push("/akun") },
         ...(admin
           ? [
               { icon: "chat", label: "Hermes", onClick: () => router.push("/hermes") },
               { icon: "users", label: "Pengguna", onClick: () => router.push("/pengguna") },
               { icon: "settings", label: "Koneksi", onClick: () => router.push("/koneksi") },
+              { icon: "online", label: "Kesehatan server", onClick: () => router.push("/kesehatan") },
             ]
           : []),
       ]}
@@ -177,7 +179,7 @@ function NewVersion() {
   );
 }
 
-const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/jurnal": "Jurnal", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi" };
+const TITLES: Record<string, string> = { "/pasar": "Pasar", "/bot": "Bot", "/ai": "AI", "/jurnal": "Jurnal", "/rapor": "Rapor sinyal", "/akun": "Akun", "/pengguna": "Pengguna", "/koneksi": "Koneksi", "/kesehatan": "Kesehatan server" };
 function TopbarInstruments({ at }: { at: string }) {
   const router = useRouter();
   const items = useInstruments();
