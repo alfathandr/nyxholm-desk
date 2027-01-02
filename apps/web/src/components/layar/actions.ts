@@ -596,6 +596,26 @@ export function useActions() {
         done: "",
         unsure: "Tutup lalu buka lagi panel ini.",
       });
+    const startReport = (instrument: Symbol4, days: ReplayDays) =>
+      act({
+        slot: slots.replay,
+        quick: true,
+        only: [],
+        sig: `rapor:${instrument}:${days}`,
+        send: async (key) => qc.setQueryData(keys.signalReport, await botsApi.startSignalReport({ instrument, days }, key)),
+        done: "",
+        unsure: "Muat ulang halaman ini.",
+      });
+    const cancelReport = () =>
+      act({
+        slot: slots.replay,
+        quick: true,
+        only: [],
+        sig: "batal-rapor",
+        send: async (key) => qc.setQueryData(keys.signalReport, await botsApi.cancelSignalReport(key)),
+        done: "",
+        unsure: "Muat ulang halaman ini.",
+      });
     const scan = () => {
       if (status()?.haltActive) return say(KILLED, true);
       say("Analisa diminta. Hasilnya muncul di daftar keputusan.");
@@ -683,6 +703,8 @@ export function useActions() {
       setMarginAlarm,
       startReplay,
       cancelReplay,
+      startReport,
+      cancelReport,
       scan,
       stopBots,
       killAll,

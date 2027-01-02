@@ -60,7 +60,9 @@ def test_healthz_and_skeleton_status_endpoint(tmp_path: Path) -> None:
 
     health = client.get("/healthz")
     assert health.status_code == 200
-    assert health.json() == {"status": "ok"}
+    # Answers without a token, so nothing about the account may appear here.
+    feed = {"status": "not_configured", "reconnects": 0, "priceAgeSeconds": None}
+    assert health.json() == {"status": "ok", "feed": feed}
     assert health.headers["cache-control"] == "no-store"
 
     status = client.get("/v1/trading/status")

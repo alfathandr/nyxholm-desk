@@ -249,6 +249,7 @@ func Build(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.L
 		"/v1/trading/accounts":                               accounts,
 		"/v1/trading/accounts/":                              accounts,
 		"GET /v1/users/trading":                              feat.UsersTradingHandler(),
+		"GET /v1/system/health":                              feat.SystemHealthHandler(),
 		"DELETE /v1/users/{id}":                              feat.DeleteUserHandler(),
 		"POST /v1/users/{id}/bot-config/sync":                feat.UserBotConfigSyncHandler(),
 		"/v1/users/{id}/trading/":                            feat.UserTradingHandler(),

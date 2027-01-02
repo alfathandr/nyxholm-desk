@@ -33,7 +33,7 @@ const friend = (mock: MockServer, over = {}) =>
     for (const x of [...s.positions, ...s.history]) if (x.botId === "ai_autopilot") x.botId = "manual";
   });
 /** Panggilan yang ditolak gateway untuk pengguna biasa. Layar tidak boleh memintanya sama sekali. */
-const FORBIDDEN = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
+const FORBIDDEN = /^\/(users|system|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const forbidden = (mock: MockServer) => mock.calls().filter((c) => FORBIDDEN.test(c.path));
 const axe = async (page: Page) => {
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -230,7 +230,7 @@ test.describe("akun Exness", () => {
     expect(mock.calls().filter((c) => c.method === "PUT")[1]!.body).toMatchObject({ alias: "Exness Standard", mode: "real", apiKey: "kunci-baru" });
 
     await std.getByRole("button", { name: "Pakai akun ini" }).click();
-    await expect(std).toContainText("Posisi di akun sebelumnya tetap terbuka di Exness.");
+    await expect(std).toContainText("Bot yang aktif di akun Exness lain tetap berjalan di latar belakang.");
     await std.getByRole("button", { name: "Pakai Exness Standard" }).click();
     await expect(std).toContainText("Dipakai");
     await expect(raw).not.toContainText("Dipakai");
@@ -441,7 +441,7 @@ test.describe("pengguna biasa", () => {
 
   test("halaman admin dialihkan ke Beranda", async ({ page, mock }) => {
     friend(mock);
-    for (const path of ["/pengguna", "/pengguna/u-3", "/koneksi", "/ai"]) {
+    for (const path of ["/pengguna", "/pengguna/u-3", "/koneksi", "/kesehatan", "/ai"]) {
       await page.goto(at(path));
       await expect(page).toHaveURL(url());
       await expect(title(page, "Beranda")).toBeVisible();

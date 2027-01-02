@@ -63,7 +63,11 @@ test("uji data lampau berjalan di server, bisa dibatalkan, dan hasilnya terbaca 
   await expect(result).toContainText("+$2,00", { timeout: 10_000 });
   await expect(result).toContainText("50%");
   await expect(result).toContainText("Jumlah trade masih sedikit");
-  await expect(result.getByRole("listitem")).toHaveCount(3);
+  await expect(result.getByRole("list", { name: "PnL per hari" }).getByRole("listitem")).toHaveCount(3);
+  await expect(result.getByRole("group", { name: "Biaya" })).toContainText("baru 2 dari 5 trade");
+  await expect(result.getByRole("group", { name: "Biaya" })).toContainText("1 trade melewati pergantian hari");
+  await expect(result.getByRole("group", { name: "Dua periode" })).toContainText("belum punya cukup trade");
+  await expect(result.getByRole("group", { name: "Dibanding trade sungguhan" })).toContainText("lebih buruk dari uji");
   await result.getByRole("button", { name: "Tampilkan 8 trade" }).click();
   await expect(result.getByText("Ditutup bot")).toHaveCount(1);
   await box.getByText("Yang tidak ikut dihitung").click();
@@ -71,6 +75,41 @@ test("uji data lampau berjalan di server, bisa dibatalkan, dan hasilnya terbaca 
   await box.getByText("Untung bersih").scrollIntoViewIfNeeded();
   await shot(page, "uji-hasil");
   await clean(page);
+  await expect(box.getByText("Bandingkan dengan uji sebelumnya")).toHaveCount(0);
+  await box.getByRole("radio", { name: "7 hari" }).click();
+  await box.getByRole("button", { name: "Mulai uji" }).click();
+  await box.getByText("Bandingkan dengan uji sebelumnya (1)").click({ timeout: 10_000 });
+  await expect(box.getByRole("list", { name: "Uji tersimpan" }).getByRole("listitem")).toHaveText([/XAUUSD, 7 hari \(terakhir\)/, /XAUUSD, 14 hari.*revisi 1/]);
+  await clean(page);
+  expect(sent(mock, "POST", /positions|orders|start$/)).toHaveLength(0);
+});
+
+test("rapor sinyal dihitung di server dan menandai sampel yang sedikit", async ({ page, mock }) => {
+  for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+    mock.edit((s) => {
+      s.report = { ...s.report, running: null, reports: [] };
+      s.replayStep = 0;
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto(at("/bot"));
+    await page.getByRole("link", { name: "Lihat hasilnya" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Rapor sinyal" })).toBeVisible();
+    await expect(page.getByText("Belum ada rapor untuk XAUUSD.")).toBeVisible();
+    await page.getByRole("button", { name: "Hitung rapor" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "XAUUSD:" })).toContainText("0%");
+    expect(sent(mock, "POST", /signal-report$/).at(-1)!.body).toEqual({ instrument: "XAUUSD", days: 30 });
+    mock.edit((s) => (s.replayStep = 0.6));
+    const entry = page.getByRole("region", { name: "Rekomendasi Entry" });
+    await expect(entry).toContainText("Baru 4 dari minimal 20, belum bisa menjadi pegangan", { timeout: 10_000 });
+    const patterns = page.getByRole("region", { name: "Pola candle A dan A+" });
+    await expect(patterns).toContainText("Rugi setelah biaya");
+    await expect(patterns.getByRole("group", { name: "Dua periode" })).toContainText("mungkin hanya cocok dengan masa lalu");
+    await expect(patterns.getByRole("list", { name: "Grade" }).getByRole("listitem")).toHaveText([/Di bawah A/, /Grade A/, /Grade A\+.*sedikit/]);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(wide).toBeLessThanOrEqual(0);
+    await shot(page, `rapor-${width}`);
+    expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations.map((v) => v.id)).toEqual([]);
+  }
   expect(sent(mock, "POST", /positions|orders|start$/)).toHaveLength(0);
 });
 

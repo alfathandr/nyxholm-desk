@@ -31,18 +31,18 @@ const (
 // *.exness.com, crypto Level 2 orderbook venues (fapi.binance.com, www.okx.com, api.kraken.com),
 // and configured Hermes hosts without direct internet access or proxy_net exposure.
 type ConnectProxy struct {
-	policy       *egress.Policy
-	allowedPorts map[string]struct{}
-	allowPrivate bool // test-only override for loopback upstreams
-	dialTimeout  time.Duration
-	keepAlive    time.Duration
-	idleTimeout  time.Duration
-	semMu        sync.Mutex
-	sems         map[string]chan struct{} // open tunnels per engine
+	policy         *egress.Policy
+	allowedPorts   map[string]struct{}
+	allowPrivate   bool // test-only override for loopback upstreams
+	dialTimeout    time.Duration
+	keepAlive      time.Duration
+	idleTimeout    time.Duration
+	semMu          sync.Mutex
+	sems           map[string]chan struct{} // open tunnels per engine
 	identify       func(token string) (userID string, ok bool)
 	identifyEngine func(token string) (userID, accountID string, ok bool)
 	supervisor     http.Handler
-	log          *slog.Logger
+	log            *slog.Logger
 
 	peerMu          sync.Mutex
 	allowedPeerHost string

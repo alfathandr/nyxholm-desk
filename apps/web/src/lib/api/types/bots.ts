@@ -278,11 +278,100 @@ export interface ReplayResult {
   assumedSpread?: number;
   from?: string;
   to?: string;
+  testedAt?: string;
+  costs?: TestCosts & {
+    grossPnlUsd: number;
+    commissionUsd: number;
+    slippageUsd: number;
+    /** Trade yang melewati pergantian hari broker. Swap-nya tidak diketahui. */
+    overnightTrades: number;
+  };
+  periods?: TestPeriods;
+  /** Trade sungguhan bot ini sejak awal rentang uji. */
+  live?: {
+    verdict: "few_trades" | "in_line" | "below" | "above";
+    results: TestStats;
+    /** Yang berjalan dengan setelan selain yang diuji. */
+    otherSettings: number;
+  } | null;
+}
+/** Hasil dalam R. 1R adalah rugi bila Stop Loss awal kena. */
+export interface TestStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  /** Rentang win rate yang masih mungkin dengan jumlah trade ini. */
+  winRateCI95: [number, number] | null;
+  expectancyR: number | null;
+  netR: number;
+  profitFactor: number | null;
+  sufficientSample: boolean;
+  minSample: number;
+}
+export interface TestCosts {
+  commissionPerLotUsd: number;
+  commissionSource: "live" | "fallback" | null;
+  /** Null selama trade yang kena Stop Loss belum cukup untuk mengukurnya. */
+  stopSlippage: number | null;
+  slippageSample: number;
+  slippageMinSample: number;
+}
+export type PeriodVerdict = "few_trades" | "both_positive" | "only_first" | "only_second" | "both_negative";
+export interface TestPeriods {
+  splitAt: string;
+  first: TestStats;
+  second: TestStats;
+  verdict: PeriodVerdict;
+}
+export interface ReplayRecord {
+  id: number;
+  testedAt: string;
+  instrument: string;
+  days: number;
+  configRevision: number | null;
+  trades: number;
+  winRate: number | null;
+  expectancyR: number | null;
+  netPnlUsd: number | null;
+  profitFactor: number | null;
+  maxDrawdownUsd: number | null;
+  sufficientSample: boolean;
+  periods: PeriodVerdict | null;
+}
+export interface ReportGroup extends TestStats {
+  key: string;
+}
+export interface ReportPart<K extends string> {
+  total: TestStats;
+  periods: TestPeriods;
+  groups: Record<K, ReportGroup[]>;
+}
+export interface SignalReport {
+  instrument: string;
+  days: number;
+  testedAt: string;
+  from: string;
+  to: string;
+  assumedSpread: number;
+  costs: TestCosts;
+  /** Rekomendasi Entry. */
+  entry: ReportPart<"session">;
+  /** Pola A dan A+. Kelompok `grade` juga memuat `low`: pola yang tidak lolos penilaian. */
+  patterns: ReportPart<"grade" | "timeframe" | "session" | "kind">;
+}
+export interface SignalReportView {
+  running: ReplayView["running"];
+  error: string | null;
+  reports: SignalReport[];
+  limitations: string[];
 }
 export interface ReplayView {
   running: { botId: string; instrument: string; days: number; phase: "candle" | "uji"; progress: number } | null;
   result: ReplayResult | null;
   error: string | null;
+  /** Uji yang tersimpan, terbaru dulu. */
+  history: ReplayRecord[];
   limitations: string[];
 }
 

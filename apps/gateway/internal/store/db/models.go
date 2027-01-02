@@ -8,6 +8,14 @@ import (
 	"database/sql"
 )
 
+type AccountEngine struct {
+	AccountID  string
+	UserID     string
+	Port       int64
+	SchemaName string
+	CreatedAt  int64
+}
+
 type Audit struct {
 	ID      string
 	At      int64
@@ -16,6 +24,11 @@ type Audit struct {
 	Actor   string
 	Ip      string
 	Detail  string
+}
+
+type Backup struct {
+	FinishedAt int64
+	Bytes      int64
 }
 
 type BotAccess struct {
@@ -80,6 +93,15 @@ type ExnessAccount struct {
 	CreatedAt           int64
 	UpdatedAt           int64
 	UserID              string
+}
+
+type ExnessNotificationSetting struct {
+	AccountID  string
+	UserID     string
+	Enabled    int64
+	Numbers    string
+	Categories string
+	UpdatedAt  int64
 }
 
 type FxRate struct {
@@ -149,8 +171,9 @@ type RememberedSession struct {
 }
 
 type RemovedEngine struct {
-	UserID string
-	Port   int64
+	UserID     string
+	Port       int64
+	SchemaName string
 }
 
 type Session struct {

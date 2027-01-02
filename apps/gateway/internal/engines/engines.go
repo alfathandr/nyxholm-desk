@@ -50,15 +50,33 @@ const (
 
 // Status is what the supervisor last said about one engine.
 type Status struct {
-	State    string `json:"state"`
-	RSSBytes int64  `json:"rssBytes"`
-	Restarts int    `json:"restarts"`
+	State         string `json:"state"`
+	RSSBytes      int64  `json:"rssBytes"`
+	Restarts      int    `json:"restarts"`
+	UptimeSeconds int64  `json:"uptimeSeconds"`
+	// Feed is nil until the engine has answered.
+	Feed *Feed `json:"feed"`
+}
+
+// Feed describes the price stream of one engine.
+type Feed struct {
+	Status          string `json:"status"`
+	Reconnects      int    `json:"reconnects"`
+	PriceAgeSeconds *int64 `json:"priceAgeSeconds"`
 }
 
 // Report is the body of a supervisor call.
 type Report struct {
 	Engines        map[string]Status `json:"engines"`
 	AvailableBytes int64             `json:"availableBytes"`
+	MaxEngineBytes int64             `json:"maxEngineBytes"`
+}
+
+// Running is one engine that should run, whom it belongs to, and what the supervisor last said about it.
+type Running struct {
+	UserName     string `json:"userName"`
+	AccountAlias string `json:"accountAlias"` // empty: an admin without an account
+	Status
 }
 
 // Spec tells the supervisor how to run one engine.
@@ -89,13 +107,13 @@ type Registry struct {
 
 	OnRemoved func(engineID string) // optional cleanup hook called after a deleted engine is deprovisioned
 
-	mu              sync.Mutex
-	provisioned     map[string]bool
-	ports           map[string]int    // userID -> fallback or active account port
-	userActive      map[string]string // userID -> active/primary engineID for Status lookup
-	accountPorts    map[string]int    // accountID -> port
-	report          Report
-	reportedAt      time.Time
+	mu           sync.Mutex
+	provisioned  map[string]bool
+	ports        map[string]int    // userID -> fallback or active account port
+	userActive   map[string]string // userID -> active/primary engineID for Status lookup
+	accountPorts map[string]int    // accountID -> port
+	report       Report
+	reportedAt   time.Time
 }
 
 // Config is what New needs besides the database.
@@ -336,6 +354,35 @@ func (r *Registry) Status(userID string) (Status, int64) {
 		}
 	}
 	return Status{State: StateStarting}, r.report.AvailableBytes
+}
+
+// Overview returns every engine that should run and the last report. fresh is false when the supervisor has been
+// silent, and then nothing is known about the engines.
+func (r *Registry) Overview(ctx context.Context) (list []Running, rep Report, fresh bool, err error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, name, alias FROM (
+		   SELECT a.id, COALESCE(NULLIF(u.name, ''), u.email) AS name, a.alias, u.role, u.created_at FROM exness_accounts a JOIN users u ON u.id = a.user_id WHERE a.enabled = 1
+		   UNION ALL
+		   SELECT f.id, COALESCE(NULLIF(u.name, ''), u.email), '', f.role, f.created_at FROM (`+wantedFallbackAdmins+`) f JOIN users u ON u.id = f.id
+		 ) e ORDER BY role, created_at, alias, id`)
+	if err != nil {
+		return nil, Report{}, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	list = []Running{}
+	for rows.Next() {
+		var id string
+		var e Running
+		if err := rows.Scan(&id, &e.UserName, &e.AccountAlias); err != nil {
+			return nil, Report{}, false, err
+		}
+		e.Status, _ = r.AccountStatus(id)
+		list = append(list, e)
+	}
+	r.mu.Lock()
+	rep, fresh = r.report, r.now().Sub(r.reportedAt) <= staleAfter
+	r.mu.Unlock()
+	return list, rep, fresh, rows.Err()
 }
 
 // WaitReady waits until the engine of the owner (and optional account) in ctx answers.

@@ -43,6 +43,22 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+class Answer:
+    status = 200
+
+    def __init__(self, body: dict[str, Any]) -> None:
+        self._body = json.dumps(body).encode()
+
+    def read(self, _n: int) -> bytes:
+        return self._body
+
+    def __enter__(self) -> Answer:
+        return self
+
+    def __exit__(self, *_a: object) -> None:
+        pass
+
+
 class Gateway:
     def __init__(self) -> None:
         self.engines: list[dict[str, Any]] = []
@@ -223,6 +239,34 @@ def test_available_memory_is_the_smaller_of_server_and_container(tmp_path: Path)
     (cgroup / "memory.current").write_text(str(2 * MIB))
     (cgroup / "memory.stat").write_text(f"anon 1\ninactive_file {MIB}\n")
     assert available_bytes(tmp_path) == 2 * MIB
+
+
+def test_the_report_and_the_heartbeat_show_every_engine(
+    sup: Supervisor, gateway: Gateway, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway.add("a")
+    until(sup, lambda: running(sup) == {"a"})
+    engine = sup._engines["a"]
+    assert sup.report()["engines"]["a"]["feed"] is None  # an answer without one is no error
+    feed = {"status": "connected", "reconnects": 2, "priceAgeSeconds": 1}
+    monkeypatch.setattr(sup._http, "open", lambda *_a, **_k: Answer({"feed": feed}))
+    assert sup._healthy(engine)
+    report = sup.report()
+    assert report["maxEngineBytes"] == supervisor.MAX_RSS_BYTES
+    assert report["engines"]["a"]["feed"] == feed
+    assert report["engines"]["a"]["uptimeSeconds"] >= 0
+
+    # An engine that keeps dying is silent for longer and longer, however often it is started.
+    monkeypatch.undo()
+    engine.answered_at -= 300
+    monkeypatch.setattr(sup, "_healthy", lambda _e: False)
+    sup._stop([engine])
+    sup._retry_later(engine, time.monotonic())
+    sup.tend()
+    sup._beat()
+    name, state, silent = (tmp_path / supervisor.HEARTBEAT).read_text().split()
+    assert (name, state) == ("a", "starting") and int(silent) >= 300
+    assert sup.report()["engines"]["a"]["feed"] is None
 
 
 def test_healthcheck_follows_the_supervisor(sup, tmp_path, monkeypatch) -> None:

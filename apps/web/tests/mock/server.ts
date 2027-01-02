@@ -18,8 +18,9 @@ import { WebSocketServer, type WebSocket } from "ws";
 import * as sample from "./data.ts";
 import { journal, readJournal } from "./journal.ts";
 import type { HermesProfile, WaConnection, WaSession } from "../../src/lib/api/connections.ts";
+import type { SystemHealth } from "../../src/lib/api/health.ts";
 import type { DeviceSession, ManagedUser, Me, UserTrading } from "../../src/lib/api/auth.ts";
-import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot, ReplayView } from "../../src/lib/api/types/bots.ts";
+import type { BotConfig, BotConfigPatch, BotDefinition, BotRunMode, BotSummary, CustomBot, ReplayView, SignalReportView } from "../../src/lib/api/types/bots.ts";
 import type { TradingWsMessage } from "../../src/lib/api/types/market.ts";
 import type { AlarmsView, InstrumentConditions, TradingMode, TradingPosition, TradingRiskLimitsUpdate, TradingStatus, TradingTimeframe } from "../../src/lib/api/types/trading.ts";
 
@@ -88,6 +89,19 @@ const users = (): ManagedUser[] => [
   { id: "u-2", email: "teman@example.com", name: "Teman Satu", role: "user", active: true, bots: ["mm_hunter"], createdAt: ago(40_000), lastSeenAt: ago(600) },
   { id: "u-3", email: "teman.kedua.dengan.alamat.panjang@example.com", name: "Teman Dua", role: "user", active: false, bots: [], createdAt: ago(30_000) },
 ];
+const health = (): SystemHealth => ({
+  version: "sha-uji",
+  build: "",
+  database: { bytes: 48 * 1024 ** 2 },
+  supervisorReporting: true,
+  memoryAvailableBytes: 1.4 * 1024 ** 3,
+  maxEngineBytes: 512 * 1024 ** 2,
+  engines: [
+    { userName: "Pemilik", accountAlias: "Utama", state: "running", rssBytes: 182 * 1024 ** 2, restarts: 0, uptimeSeconds: 183_600, feed: { status: "connected", reconnects: 3, priceAgeSeconds: 0 } },
+    { userName: "Teman Satu", accountAlias: "Akun demo dengan nama yang panjang", state: "starting", rssBytes: 0, restarts: 4, uptimeSeconds: 0, feed: null },
+  ],
+  backup: { finishedAt: new Date(Date.now() - 8 * 3_600_000).toISOString(), bytes: 3.2 * 1024 ** 2 },
+});
 const trading = (): UserTrading[] => [
   {
     userId: "u-2",
@@ -122,12 +136,14 @@ const trading = (): UserTrading[] => [
 export const CONNECTION_KEY = "kunci-contoh";
 const KINDS = ["execution", "ratchet", "audit_cooldown", "system_health", "alarm", "daily_report"];
 /** Seperti aturan akses di gateway: rute berbiaya AI dan pengelolaan pengguna hanya untuk admin. */
-const ADMIN_ONLY = /^\/(users|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
+const ADMIN_ONLY = /^\/(users|system|wa|hermes|trading\/(autopilot|chat|ai|ai-router|events\/settings)|trading\/python-bots\/[^/]+\/ai-autopilot)(\/|$)/;
 const setting = (hours: string[] = []): BotConfig => ({ risk: sample.botRisk(), filters: sample.botFilters(hours) });
 const fresh = () => ({
   scenario: "normal" as Scenario,
   mode: "real" as TradingMode,
   instrument: "XAUUSD" as sample.Sym,
+  /** Menolak ganti instrumen, untuk mock yang dipakai banyak test sekaligus. */
+  pinned: false,
   halt: false,
   price: sample.MARKET.XAUUSD.last,
   observedAt: Date.now(),
@@ -161,13 +177,15 @@ const fresh = () => ({
   /** Isi `higherMarginPeriods` di syarat instrumen. */
   highMargin: [] as InstrumentConditions["higherMarginPeriods"],
   /** Uji data lampau. Setiap pembacaan memajukan kemajuannya. */
-  replay: { running: null, result: null, error: null, limitations: sample.LIMITATIONS } as ReplayView,
+  replay: { running: null, result: null, error: null, history: [], limitations: sample.LIMITATIONS } as ReplayView,
+  report: { running: null, error: null, reports: [], limitations: sample.LIMITATIONS } as SignalReportView,
   /** Setiap pembacaan uji menambah kemajuan sebesar ini. */
   replayStep: 0.5,
   sessions: sessions(),
   users: users(),
   /** Ringkasan akun Exness milik pengguna lain. */
   trading: trading(),
+  health: health(),
   tickets: new Set<string>(),
   answers: new Map<string, { status: number; body: unknown }>(),
   calls: [] as Call[],
@@ -398,6 +416,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         return;
       }
     }
+    if (area === "system" && is("GET", "health")) return s.health;
     if (area === "wa") {
       const key = () => {
         if (!/^https:\/\//.test(String(body["url"])) && !body["allowPrivate"]) throw new Problem(400, "bad_request", "Bad Request");
@@ -590,8 +609,7 @@ export async function startMock(port = 0): Promise<MockServer> {
       }
       if (is("PUT", "instrument")) {
         if (!sample.isSym(body["instrument"])) throw new Problem(422, "invalid_instrument", "Instrumen tidak didukung");
-        if (s.positions.length || s.orders.length)
-          throw new Problem(409, "instrument_switch_blocked", "Masih ada posisi atau pending order terbuka");
+        if (s.pinned) throw new Problem(503, "engine_unavailable", "Instrumen tetap di mock bersama");
         s.instrument = body["instrument"];
         s.price = sample.MARKET[s.instrument].last;
         return status();
@@ -674,9 +692,23 @@ export async function startMock(port = 0): Promise<MockServer> {
         else if (s.replay.running) {
           const r = s.replay.running;
           const progress = r.progress + s.replayStep;
-          s.replay = progress > 1 ? { ...s.replay, running: null, result: sample.replay(id, r.instrument, r.days) } : { ...s.replay, running: { ...r, phase: "uji", progress } };
+          const result = sample.replay(id, r.instrument, r.days);
+          s.replay = progress > 1 ? { ...s.replay, running: null, result, history: [sample.record(result, s.replay.history.length + 1), ...s.replay.history] } : { ...s.replay, running: { ...r, phase: "uji", progress } };
         }
         return s.replay;
+      }
+      if (p[0] === "signal-report") {
+        const r = s.report.running;
+        if (method === "POST") {
+          if (r) throw new Problem(409, "replay_running", "Uji lain masih berjalan. Tunggu selesai.");
+          s.report = { ...s.report, running: { botId: "signals", instrument: String(body["instrument"]), days: Number(body["days"]), phase: "candle", progress: 0 } };
+        } else if (method === "DELETE") s.report = { ...s.report, running: null };
+        else if (r) {
+          const progress = r.progress + s.replayStep;
+          const others = s.report.reports.filter((x) => x.instrument !== r.instrument);
+          s.report = progress > 1 ? { ...s.report, running: null, reports: [sample.signalReport(r.instrument, r.days), ...others] } : { ...s.report, running: { ...r, phase: "uji", progress } };
+        }
+        return s.report;
       }
       if (is("GET", "journal")) return readJournal(s.journal, q);
       if (is("PUT", "journal/days/*")) {
@@ -893,7 +925,7 @@ export async function startMock(port = 0): Promise<MockServer> {
         return json(202, { ...ack(), status: "rejected", reasonCode: "REQUOTE", message: "REQUOTE" });
       access(path);
       if (path === "/public/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
-      if (path === "/trading/chat/stream" && method === "POST") return chat(res, String(body["message"]));
+      if (["/trading/chat/stream", "/hermes/chat/stream"].includes(path) && method === "POST") return chat(res, String(body["message"]));
 
       /* Kunci yang sama mendapat jawaban yang sama, tanpa mengulang aksinya. */
       const memo = key && method !== "GET" ? `${method} ${path} ${key}` : null;

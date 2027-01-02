@@ -43,6 +43,7 @@ var routeRules = map[string]auth.Rule{
 	"/v1/trading/accounts":                               member, // the first account is what starts an engine
 	"/v1/trading/accounts/":                              member,
 	"GET /v1/users/trading":                              admin,
+	"GET /v1/system/health":                              admin,
 	"DELETE /v1/users/{id}":                              admin,
 	"POST /v1/users/{id}/bot-config/sync":                admin,
 	"/v1/users/{id}/trading/":                            admin,
@@ -69,6 +70,9 @@ var routeRules = map[string]auth.Rule{
 	"PUT /v1/trading/exness-account/leverage":             trader,
 	"PUT /v1/trading/exness-account/execution-type":       trader,
 	"POST /v1/trading/exness-account/deposit":             trader,
+	"GET /v1/trading/signal-report":                       trader,
+	"POST /v1/trading/signal-report":                      trader,
+	"DELETE /v1/trading/signal-report":                    trader,
 	"GET /v1/trading/alarms":                              trader,
 	"POST /v1/trading/alarms":                             trader,
 	"PUT /v1/trading/alarms/margin":                       trader,

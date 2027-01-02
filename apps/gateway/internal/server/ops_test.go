@@ -103,3 +103,30 @@ func TestSystemStatusReportsUnconfiguredServices(t *testing.T) {
 		t.Fatalf("status needs a session: %d", r.status)
 	}
 }
+
+func TestSystemHealthShowsTheLatestBackup(t *testing.T) {
+	h := newHarness(t)
+	access := h.onboard()
+	get := func() map[string]any {
+		t.Helper()
+		r := h.do("GET", "/v1/system/health", nil, bearer(access))
+		if r.status != 200 {
+			t.Fatalf("health: %d %s", r.status, r.body)
+		}
+		return r.json(t)
+	}
+	got := get()
+	if got["backup"] != nil || got["memoryAvailableBytes"] != nil || got["supervisorReporting"] != false {
+		t.Fatalf("nothing was reported, so nothing may be claimed: %v", got)
+	}
+	if got["database"].(map[string]any)["bytes"].(float64) <= 0 {
+		t.Fatalf("database size: %v", got)
+	}
+	if _, err := h.st.DB.Exec(`INSERT INTO backups (finished_at, bytes) VALUES (100, 1), (200, 2)`); err != nil {
+		t.Fatal(err)
+	}
+	b := get()["backup"].(map[string]any)
+	if b["finishedAt"] != "1970-01-01T00:03:20Z" || b["bytes"] != float64(2) {
+		t.Fatalf("backup: %v", b)
+	}
+}

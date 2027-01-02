@@ -112,6 +112,7 @@ var routeAccess = map[string]map[string]who{
 	"DELETE /v1/users/{id}":               {"DELETE /v1/users/" + someID: adminOnly},
 	"POST /v1/users/{id}/bot-config/sync": {"POST /v1/users/" + someID + "/bot-config/sync": adminOnly},
 	"GET /v1/users/trading":               {"GET /v1/users/trading": adminOnly},
+	"GET /v1/system/health":               {"GET /v1/system/health": adminOnly},
 	"/v1/users/{id}/trading/": {
 		"GET /v1/users/" + someID + "/trading/account": adminOnly, "GET /v1/users/" + someID + "/trading/performance/summary": adminOnly,
 		"POST /v1/users/" + someID + "/trading/positions": adminOnly,
@@ -138,6 +139,9 @@ var routeAccess = map[string]map[string]who{
 	"GET /v1/trading/exness-account":                      {"GET /v1/trading/exness-account": onEngine},
 	"PUT /v1/trading/exness-account/leverage":             {"PUT /v1/trading/exness-account/leverage": onEngine},
 	"PUT /v1/trading/exness-account/execution-type":       {"PUT /v1/trading/exness-account/execution-type": onEngine},
+	"GET /v1/trading/signal-report":                       {"GET /v1/trading/signal-report": onEngine},
+	"POST /v1/trading/signal-report":                      {"POST /v1/trading/signal-report": onEngine},
+	"DELETE /v1/trading/signal-report":                    {"DELETE /v1/trading/signal-report": onEngine},
 	"GET /v1/trading/alarms":                              {"GET /v1/trading/alarms": onEngine},
 	"POST /v1/trading/alarms":                             {"POST /v1/trading/alarms": onEngine},
 	"PUT /v1/trading/alarms/margin":                       {"PUT /v1/trading/alarms/margin": onEngine},

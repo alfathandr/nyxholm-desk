@@ -41,6 +41,8 @@
 .ly-body{display:flex;flex-direction:column;height:100%;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 .ly-page{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding:max(16px,env(safe-area-inset-top)) 12px calc(104px + env(safe-area-inset-bottom))}
 .ly-page>*{flex-shrink:0}
+.ly-rapor{flex:1;min-height:0;overflow-y:auto;display:grid;gap:12px;align-content:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:start}.ly-rapor>.ly-stale{grid-column:1/-1}@media(min-width:1200px){.ly-rapor>[aria-label="Cara menghitung"]{grid-column:1}.ly-rapor>[aria-label^="Pola"],.ly-rapor>[aria-label="Rekomendasi Entry"]{grid-row:span 2}}
+.nx-tests{list-style:none;margin:0;padding:0}.nx-tests>li{display:grid;gap:2px}
 .ly-page.is-home{padding-top:max(12px,env(safe-area-inset-top))}
 
 .ly-title{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 4px 8px}

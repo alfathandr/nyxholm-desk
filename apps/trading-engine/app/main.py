@@ -170,8 +170,11 @@ def create_app(
 
     @application.get("/healthz")
     async def healthz() -> JSONResponse:
+        # The supervisor passes the feed on to the health page of the admin. No account data here:
+        # this route answers without a token.
+        runtime = application.state.runtime
         return JSONResponse(
-            content={"status": "ok"},
+            content={"status": "ok", "feed": runtime.feed_health() if runtime else None},
             headers={"Cache-Control": "no-store"},
         )
 

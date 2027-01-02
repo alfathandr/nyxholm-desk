@@ -89,10 +89,13 @@ class Engine:
     state: str = "starting"
     started_at: float = 0.0
     healthy_at: float = 0.0
+    # Unlike healthy_at this is never moved by a start, so it shows an engine that keeps failing.
+    answered_at: float = field(default_factory=time.monotonic)
     retry_at: float = 0.0
     failures: int = 0
     restarts: int = 0
     rss: int = 0
+    feed: dict[str, Any] | None = None
 
 
 def available_bytes(root: Path = Path("/")) -> int:
@@ -147,11 +150,22 @@ class Supervisor:
     # The gateway
 
     def report(self) -> dict[str, Any]:
+        now = time.monotonic()
         engines = {
-            e.spec.id: {"state": e.state, "rssBytes": e.rss, "restarts": e.restarts}
+            e.spec.id: {
+                "state": e.state,
+                "rssBytes": e.rss,
+                "restarts": e.restarts,
+                "uptimeSeconds": int(now - e.started_at) if e.process is not None else 0,
+                "feed": e.feed,
+            }
             for e in self._engines.values()
         }
-        return {"engines": engines, "availableBytes": self._available()}
+        return {
+            "engines": engines,
+            "availableBytes": self._available(),
+            "maxEngineBytes": MAX_RSS_BYTES,
+        }
 
     def fetch(self) -> tuple[list[Spec], list[str]]:
         """The engines to run, and the ids of deleted users whose files can go."""
@@ -215,15 +229,22 @@ class Supervisor:
         e.retry_at = now + min(MAX_BACKOFF_SECONDS, 2.0**e.failures)
         e.failures = min(e.failures + 1, 10)
         e.restarts += 1
-        e.process, e.state, e.rss = None, "starting", 0
+        e.process, e.state, e.rss, e.feed = None, "starting", 0, None
 
     def _healthy(self, e: Engine) -> bool:
         try:
             url = f"http://127.0.0.1:{e.spec.port}/healthz"
             with self._http.open(url, timeout=HEALTH_TIMEOUT_SECONDS) as resp:
-                return resp.status == 200
+                body = resp.read(4096)
+                ok = resp.status == 200
         except (OSError, urllib.error.URLError, ValueError):
             return False
+        try:
+            feed = json.loads(body).get("feed")
+        except (ValueError, AttributeError):
+            feed = None
+        e.feed = feed if isinstance(feed, dict) else None
+        return ok
 
     def _stop(self, engines: list[Engine]) -> None:
         """SIGTERM first: the engine closes its sockets and database, but never its positions."""
@@ -272,7 +293,8 @@ class Supervisor:
                 continue
             e.rss = rss_bytes(e.process.pid)
             if health[e.spec.id]:
-                e.healthy_at, e.state = now, "running"
+                e.healthy_at = e.answered_at = now
+                e.state = "running"
             silent = now - e.healthy_at
             if e.rss > MAX_RSS_BYTES or silent > SILENT_SECONDS:
                 logger.error(
@@ -300,9 +322,17 @@ class Supervisor:
         return True
 
     def _beat(self) -> None:
-        """The container health check reads the age of this file."""
+        """The container health check reads the age of this file, and deploy/scripts/detak.sh its
+        lines: id, state, and the seconds since the engine last answered."""
+        now = time.monotonic()
+        lines = [
+            f"{e.spec.id} {e.state} {int(now - e.answered_at)}\n"
+            for e in self._engines.values()
+        ]
         with suppress(OSError):
-            (self._data / HEARTBEAT).touch()
+            part = self._data / f"{HEARTBEAT}.part"
+            part.write_text("".join(lines))
+            part.replace(self._data / HEARTBEAT)
 
     def run(self) -> None:
         try:

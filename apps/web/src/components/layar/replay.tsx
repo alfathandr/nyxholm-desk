@@ -4,14 +4,16 @@ import { useState } from "react";
 import { Button, Icon, Segmented } from "@/components/ui";
 import { cx } from "@/components/ui/base";
 import { botOf } from "@/components/ui/bot-id";
-import type { PythonBotId, ReplayAnalytics, ReplayBucket, ReplayDays, ReplayResult, ReplayTrade } from "@/lib/api/types/bots";
+import type { PythonBotId, ReplayAnalytics, ReplayBucket, ReplayDays, ReplayRecord, ReplayResult, ReplayTrade } from "@/lib/api/types/bots";
 import type { Symbol4 } from "@/components/ui/types";
 import { useBusy } from "@/lib/desk/act";
 import { digitsOf, SYMBOL_OPTIONS, SYMBOLS, usd, type Desk } from "@/lib/desk/base";
 import { useActiveSymbol, useBots, useDesk, useReplay } from "@/lib/desk/data";
+import { costText, inR, liveText, percent, PERIOD_TEXT } from "@/lib/desk/tests";
 import { useOffline } from "@/lib/desk/views";
 import { EMPTY, price, tone } from "@/lib/format";
 import { slots, useActions } from "./actions";
+import { Note, Parts } from "./hasil";
 import { CardHead, Empty, Load } from "./parts";
 import { useUi } from "./ui-state";
 
@@ -64,7 +66,9 @@ export function Replay({ bot }: { bot: PythonBotId }) {
         {run ? (
           <div className="nx-form" role="status">
             <p className="label nx-num">
-              {here ? `${PHASE[run.phase]}, ${Math.round(run.progress * 100)}%` : `${botOf(run.botId as PythonBotId).name} sedang diuji. Tunggu sampai selesai.`}
+              {here
+                ? `${PHASE[run.phase]}, ${Math.round(run.progress * 100)}%`
+                : `${run.botId === "signals" ? "Rapor sinyal sedang dihitung" : `${botOf(run.botId as PythonBotId).name} sedang diuji`}. Tunggu sampai selesai.`}
             </p>
             {here ? (
               <>
@@ -88,6 +92,7 @@ export function Replay({ bot }: { bot: PythonBotId }) {
           </p>
         ) : null}
         {d?.result && !here ? <Result r={d.result} /> : null}
+        {d && d.history.length > 1 ? <History items={d.history} /> : null}
         {d ? (
           <details className="nx-more">
             <summary className="label">Yang tidak ikut dihitung</summary>
@@ -127,6 +132,7 @@ function Result({ r }: { r: ReplayResult }) {
       <h3 className="heading">
         {r.instrument}, {range}
       </h3>
+      {r.testedAt ? <p className="caption nx-muted nx-num">Diuji {WHEN.format(new Date(r.testedAt))} WIB</p> : null}
       <dl className="nx-stats">
         {rows.map(([k, v, color]) => (
           <div key={k}>
@@ -141,11 +147,101 @@ function Result({ r }: { r: ReplayResult }) {
           <span>Jumlah trade masih sedikit, jadi hasil ini belum bisa menjadi pegangan.</span>
         </p>
       )}
+      {r.costs ? <Costs r={r} costs={r.costs} desk={desk} /> : null}
+      {r.periods ? <Parts p={r.periods} /> : null}
+      {r.live ? <Live live={r.live} tested={s.expectancyR} /> : null}
       {r.analytics ? <Analytics a={r.analytics} /> : null}
       {r.daily?.length ? <Daily days={r.daily} /> : null}
       <Trades r={r} desk={desk} />
       <p className="caption nx-muted">Hasil di masa lalu tidak menjamin hasil berikutnya.</p>
     </div>
+  );
+}
+
+function Costs({ r, costs: c, desk }: { r: ReplayResult; costs: NonNullable<ReplayResult["costs"]>; desk: Desk }) {
+  const rows: [string, number][] = [
+    ["Sebelum biaya", c.grossPnlUsd],
+    ["Komisi", -c.commissionUsd],
+    ["Selisih harga Stop Loss", -c.slippageUsd],
+  ];
+  return (
+    <div className="nx-form" role="group" aria-label="Biaya">
+      <h3 className="label">Biaya</h3>
+      <dl className="nx-stats">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt className="caption nx-muted">{k}</dt>
+            <dd className="num-sm nx-num">{usd(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      <ul className="nx-rules caption nx-muted">
+        {costText(c, digitsOf(desk, r.instrument, r.sample?.[0]?.entry ?? 0)).map((x) => (
+          <li key={x}>{x}</li>
+        ))}
+        {c.overnightTrades ? <li>{c.overnightTrades} trade melewati pergantian hari. Swap-nya tidak ikut dihitung.</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+function Live({ live, tested }: { live: NonNullable<ReplayResult["live"]>; tested: number | null }) {
+  const t = liveText(live);
+  const s = live.results;
+  return (
+    <div className="nx-form" role="group" aria-label="Dibanding trade sungguhan">
+      <h3 className="label">Dibanding trade sungguhan</h3>
+      {s.trades ? (
+        <dl className="nx-stats">
+          <div>
+            <dt className="caption nx-muted">Rata-rata uji</dt>
+            <dd className="num-sm nx-num">{inR(tested)}</dd>
+          </div>
+          <div>
+            <dt className="caption nx-muted">Rata-rata sungguhan</dt>
+            <dd className="num-sm nx-num">{inR(s.expectancyR)}</dd>
+          </div>
+          <div>
+            <dt className="caption nx-muted">Trade sungguhan</dt>
+            <dd className="num-sm nx-num">{s.trades}</dd>
+          </div>
+        </dl>
+      ) : null}
+      <Note warn={t.warn}>{t.text}</Note>
+      {live.otherSettings ? (
+        <p className="caption nx-muted">{live.otherSettings} trade sungguhan berjalan dengan setelan lain dari yang diuji.</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Uji yang tersimpan, supaya dua setelan bisa dibandingkan. */
+function History({ items }: { items: ReplayRecord[] }) {
+  return (
+    <details className="nx-more">
+      <summary className="label">Bandingkan dengan uji sebelumnya ({items.length - 1})</summary>
+      <ul className="nx-tests" aria-label="Uji tersimpan">
+        {items.map((t, i) => (
+          <li key={t.id} className="ly-row">
+            <span className="nx-row">
+              <span className="label nx-grow nx-num">
+                {t.instrument}, {t.days} hari{i ? "" : " (terakhir)"}
+              </span>
+              <span className={cx("num-sm nx-num", t.netPnlUsd === null ? "" : `nx-${tone(t.netPnlUsd)}`)}>
+                {t.netPnlUsd === null ? EMPTY : usd(t.netPnlUsd)}
+              </span>
+            </span>
+            <span className="caption nx-muted nx-num">
+              {WHEN.format(new Date(t.testedAt))} WIB, setelan revisi {t.configRevision ?? EMPTY}
+            </span>
+            <span className="caption nx-muted nx-num">
+              {t.trades} trade{t.sufficientSample ? "" : " (sedikit)"}, menang {percent(t.winRate)}, rata-rata {inR(t.expectancyR)}, profit factor {num(t.profitFactor, 2)}
+            </span>
+            {t.periods && t.sufficientSample ? <span className="caption nx-muted">{PERIOD_TEXT[t.periods].text}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -206,7 +302,7 @@ function Analytics({ a }: { a: ReplayAnalytics }) {
           <div key={k}>
             <dt className="caption nx-muted">{k}</dt>
             <dd className="label ly-break">{v}</dd>
-            {sub ? <span className="caption nx-muted nx-num">{sub}</span> : null}
+            {sub ? <dd className="caption nx-muted nx-num">{sub}</dd> : null}
           </div>
         ))}
       </dl>

@@ -70,6 +70,8 @@ const Audit = ({ bot }: { bot: BotKey }) => (
   </section>
 );
 
+const ReportLink = () => <Head title="Rapor sinyal chart" more="Lihat hasilnya" href="/rapor" />;
+
 export function Bot() {
   const { screen, open } = useUi();
   const [chosen, setPicked] = useState<BotKey>("mm_hunter");
@@ -88,6 +90,7 @@ export function Bot() {
           <Cards onPick={(bot) => open({ kind: "bot", bot })} audit />
         </Load>
         <CustomCard />
+        <ReportLink />
         <Guard />
       </main>
     );
@@ -107,6 +110,7 @@ export function Bot() {
         </div>
       </Load>
       <CustomCard />
+      <ReportLink />
       <Head title="Posisi yang dipegang bot" more="Buka chart" href="/terminal" />
       <Positions two bots empty={<Empty>Tidak ada posisi yang dipegang bot.</Empty>} />
     </>
